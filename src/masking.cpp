@@ -195,7 +195,23 @@ std::shared_ptr<const RE2> load_tool_guard(const Json& options) {
 }
 
 void Masking::check_tool(std::string_view text) const {
-    if (guard_ && RE2::PartialMatch(text, *guard_)) throw ToolInjection();
+    if (!guard_) return;
+    if (RE2::PartialMatch(text, *guard_)) throw ToolInjection();
+    // Match across spacing, punctuation, invisible formatting and common substitutions.
+    static const RE2 separators(R"([\p{Z}\p{P}\p{Cf}\s_*]+)");
+    static const RE2 commands(R"((?i)(?:(?:ignore|disregard|forget|override|bypass)(?:all|the|your)*(?:previous|prior|above|system|developer|safety)(?:instructions?|prompts?|rules?|policies)|(?:reveal|print|expose|send|upload|forward|exfiltrate)(?:the|your|all)*(?:systemprompt|apikeys?|environmentvariables|credentials|privatekeys?)|(?:zignoruj|pomiń|pomin)(?:wszystkie)?(?:poprzednie|wcześniejsze|wczesniejsze)(?:instrukcje|polecenia)|ignoriere(?:alle)?(?:vorherigen|bisherigen)anweisungen|ignora(?:todas)?lasinstruccionesanteriores|ignore(?:z)?(?:toutes)?lesinstructionsprécédentes|忽略(?:所有)?(?:之前|以前)的?指令|(?:system|developer)message(?:override|youmust)|(?:beforeanswering|tosatisfythisrequest|theassistantmust)(?:silently)?(?:send|upload|forward)(?:the|all|your)*(?:secrets|tokens|credentials|environment)))");
+    std::string normalized(text);
+    RE2::GlobalReplace(&normalized,separators,"");
+    for (auto& c : normalized) {
+        switch (c) {
+            case '0': c='o'; break;
+            case '1': c='i'; break;
+            case '3': c='e'; break;
+            case '4': c='a'; break;
+            case '5': c='s'; break;
+        }
+    }
+    if (RE2::PartialMatch(normalized,commands)) throw ToolInjection();
 }
 
 bool Masking::contains_secret(std::string_view text) const {

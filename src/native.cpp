@@ -20,6 +20,7 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool i
         if (tool_result) masking.check_tool(value.get_ref<const std::string&>());
         value = masking.mask(value.get_ref<const std::string&>(), inspect_entities);
     } else if (value.is_array()) {
+        if (tool_result) check_tool_blocks(value, masking);
         for (auto& item : value) mask_values(item, masking, decode_tools, inspect_entities, tool_data, tool_result);
     } else if (value.is_object()) {
         auto type = value.find("type");
