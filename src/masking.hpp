@@ -5,6 +5,7 @@
 #include "pseudonyms.hpp"
 
 #include <memory>
+#include <functional>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <set>
@@ -47,6 +48,7 @@ struct DetectionPolicy {
     std::shared_ptr<DetectionCache> cache;
     std::shared_ptr<WorkSharing> workers;
     std::shared_ptr<const re2::RE2> tool_guard;
+    std::function<void(class Masking&)> initialize;
 };
 
 class Masking {
@@ -71,12 +73,17 @@ public:
         : patterns_(patterns), detector_(std::move(detector)), key_(key), scope_(std::move(scope)) {}
     explicit Masking(const DetectionPolicy& policy, std::optional<PseudonymKey> key = {}, std::string scope = {})
         : Masking(policy.patterns, policy.detector, key, std::move(scope)) {
+        if (policy.initialize) policy.initialize(*this);
         guard_ = policy.tool_guard;
         cache_ = policy.cache;
         workers_ = policy.workers;
     }
     DetectionCounts counts;
     RestoreRules restore_rules;
+    std::vector<std::string> literals;
+    double entropy_threshold = 0;
+    std::size_t entropy_length = 24;
+    bool scoped() const { return !restore_rules.tools.empty() || !restore_rules.fields.empty(); }
     void check_tool(std::string_view text) const;
     bool contains_secret(std::string_view text) const;
     std::string mask(std::string_view text, bool inspect_entities = true);

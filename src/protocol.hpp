@@ -20,6 +20,7 @@ using Json = nlohmann::json;
 enum class Api { chat, responses, messages, gemini };
 void mask_tool_fields(Json& value, Masking& masking);
 bool mask_native(Json& body, Masking& masking, Api api);
+void restore_arguments(Json& value, Masking& masking, const std::string& tool, bool encoded);
 void restore_native(Json& body, Masking& masking);
 
 Json parse_json(std::string_view input);
@@ -39,9 +40,12 @@ private:
     struct Pending {
         std::string content;
         std::string refusal;
-        std::map<unsigned, std::string> arguments;
+        std::map<unsigned, std::string> arguments, names;
     };
 
+    void flush_arguments(Pending&, Json&);
+    std::map<unsigned, std::string> names_;
+    std::size_t buffered_ = 0;
     Api api_;
     std::size_t event_limit_;
     struct Fragment {

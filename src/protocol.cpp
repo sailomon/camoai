@@ -137,9 +137,10 @@ void restore_response(Json& response, Masking& masking) {
         }
         if (masking.restore_rules.arguments && message.contains("tool_calls")) {
             for (auto& call : message.at("tool_calls")) {
-                const auto tool = call.value("name", call.value("function", Json::object()).value("name", std::string{}));
-                if (!masking.restore_rules.allows(tool, "arguments", true)) continue;
-                if (call.contains("function")) restore_native(call.at("function").at("arguments"), masking);
+                if (call.contains("function")) {
+                    auto& fn = call.at("function");
+                    restore_arguments(fn.at("arguments"), masking, fn.value("name", ""), true);
+                }
             }
         }
     }
@@ -202,6 +203,20 @@ void SseResponse::emit_json(const Json& chunk) {
     emit_("data: " + chunk.dump() + "\n\n");
 }
 
+void SseResponse::flush_arguments(Pending& pending, Json& delta) {
+    for (auto& [i, part] : pending.arguments) {
+        if (part.empty()) continue;
+        Json value = part;
+        if (masking_.scoped()) {
+            buffered_ -= part.size();
+            restore_arguments(value, masking_, pending.names[i], true);
+        }
+        delta["tool_calls"].push_back({{"index",i},{"function",{{"arguments",value}}}});
+    }
+    pending.arguments.clear();
+    pending.names.clear();
+}
+
 void SseResponse::process_event() {
     data_.pop_back();
     if (api_ == Api::gemini) return gemini_event();
@@ -210,10 +225,13 @@ void SseResponse::process_event() {
         auto leftover = Json::array();
         for (std::size_t index = 0; index < pending_.size(); ++index) {
             auto& pending = pending_[index];
-            if (pending.content.empty() && pending.refusal.empty()) continue;
             auto delta = Json::object();
-            restore_delta(delta, "content", pending.content, true, masking_);
-            restore_delta(delta, "refusal", pending.refusal, true, masking_);
+            flush_arguments(pending, delta);
+            if (pending.content.empty() && pending.refusal.empty() && delta.empty()) continue;
+            if (masking_.restore_rules.text) {
+                restore_delta(delta, "content", pending.content, true, masking_);
+                restore_delta(delta, "refusal", pending.refusal, true, masking_);
+            }
             leftover.push_back({{"index", index}, {"delta", std::move(delta)}, {"finish_reason", nullptr}});
         }
         if (!leftover.empty()) {
@@ -245,19 +263,22 @@ void SseResponse::process_event() {
                 require(i < limits::max_pending_deltas);
                 std::string tool_name;
                 if (tool.contains("function") && tool.at("function").contains("name")) tool_name = tool.at("function").at("name").get<std::string>();
+                if (masking_.scoped() && !tool_name.empty()) {
+                    if ((buffered_ += tool_name.size()) > event_limit_) throw std::length_error("Tool name too large");
+                    pending.names[i] += tool_name;
+                }
                 if (tool.contains("function") && tool.at("function").contains("arguments")) {
                     auto& args = tool.at("function").at("arguments").get_ref<std::string&>();
-                    if (masking_.restore_rules.allows(tool_name, "arguments", true))
-                        args = masking_.restore_fragment(args, pending.arguments[i], final, true);
+                    if (!masking_.restore_rules.arguments) continue;
+                    if (masking_.scoped()) {
+                        if ((buffered_ += args.size()) > event_limit_) throw std::length_error("Tool arguments too large");
+                        pending.arguments[i] += args;
+                        args.clear();
+                    } else args = masking_.restore_fragment(args, pending.arguments[i], final, true);
                 }
             }
         }
-        if (final) {
-            for (auto& [i, part] : pending.arguments) {
-                if (!part.empty()) delta["tool_calls"].push_back({{"index",i},{"function",{{"arguments",part}}}});
-            }
-            pending.arguments.clear();
-        }
+        if (final) flush_arguments(pending, delta);
     }
     for (const auto* key : {"id", "object", "created", "model", "system_fingerprint", "service_tier"}) {
         const auto field = chunk.find(key);

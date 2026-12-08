@@ -107,16 +107,38 @@ bool mask_native(Json& body, Masking& masking, Api api) {
     return body.value("stream", false);
 }
 
+void restore_arguments(Json& value, Masking& masking, const std::string& tool, bool encoded) {
+    const auto& rules = masking.restore_rules;
+    if (!rules.allows(tool, "arguments", true) || (masking.scoped() && tool.empty())) return;
+    if (encoded && value.is_string()) {
+        auto args = Json::parse(value.get_ref<const std::string&>(), nullptr, false);
+        if (args.is_discarded()) {
+            if (!masking.scoped()) {
+                std::string pending;
+                value = masking.restore_fragment(value.get_ref<const std::string&>(), pending, true, true);
+            }
+            return;
+        }
+        restore_arguments(args, masking, tool, false);
+        value = args.dump();
+    } else if (value.is_string()) {
+        value = masking.restore(value.get_ref<const std::string&>());
+    } else if (value.is_structured()) {
+        for (auto& [key, child] : value.items())
+            if (rules.allows(tool, key, true)) restore_arguments(child, masking, tool, false);
+    }
+}
+
 void restore_native(Json& body, Masking& masking) {
     if (body.is_string()) {
-        body = masking.restore(body.get_ref<const std::string&>());
+        if (masking.restore_rules.text) body = masking.restore(body.get_ref<const std::string&>());
     } else if (body.is_structured()) {
         if (signed_block(body)) return;
         for (auto& [name, item] : body.items()) {
-            if (opaque_field(name)) continue;
-            if (name == "arguments" && item.is_string()) {
-                std::string pending;
-                item = masking.restore_fragment(item.get_ref<const std::string&>(), pending, true, true);
+            if (name == "arguments" || name == "args" || (name == "input" && body.contains("name"))) {
+                restore_arguments(item, masking, body.value("name", ""), name == "arguments");
+            } else if (opaque_field(name) || name == "name") {
+                continue;
             } else {
                 restore_native(item, masking);
             }
@@ -138,7 +160,7 @@ void SseResponse::gemini_event() {
             for (auto& part : candidate.at("content").at("parts")) {
                 if (part.contains("text")) {
                     auto& text = part.at("text").get_ref<std::string&>();
-                    text = masking_.restore_fragment(text, pending, false);
+                    if (masking_.restore_rules.text) text = masking_.restore_fragment(text, pending, false);
                 } else restore_native(part, masking_);
             }
         }
@@ -167,6 +189,13 @@ void SseResponse::native_event() {
         return;
     }
 
+    const auto slot = chunk.value(messages ? "index" : "output_index", 0u);
+    if (masking_.scoped() && (type == "content_block_start" || type == "response.output_item.added")) {
+        const auto block = messages ? "content_block" : "item";
+        if (names_.size() >= limits::max_pending_deltas) throw std::length_error("Too many tools");
+        names_[slot] = chunk.value(block, Json::object()).value("name", "");
+        if ((buffered_ += names_[slot].size()) > event_limit_) throw std::length_error("Tool names too large");
+    }
     const bool delta = messages ? type == "content_block_delta" : type.ends_with(".delta");
     if (delta && chunk.contains("delta")) {
         auto& payload = chunk.at("delta");
@@ -187,7 +216,13 @@ void SseResponse::native_event() {
                 fragments_.erase(previous);
             }
             const bool escaped = field == "partial_json" || (type == "response.function_call_arguments.delta" || type == "response.mcp_call_arguments.delta");
-            text = masking_.restore_fragment(text, pending, false, escaped);
+            if (escaped && masking_.scoped() && masking_.restore_rules.arguments) {
+                if ((buffered_ += text.size()) > event_limit_) throw std::length_error("Tool arguments too large");
+                pending += text;
+                text.clear();
+            } else if (escaped ? masking_.restore_rules.arguments : masking_.restore_rules.text) {
+                text = masking_.restore_fragment(text, pending, false, escaped);
+            }
             if (!pending.empty()) {
                 if (fragments_.size() >= limits::max_pending_deltas) throw std::length_error("Too many pending deltas");
                 auto copy = chunk;
@@ -198,7 +233,7 @@ void SseResponse::native_event() {
         }
     } else {
         for (auto it = fragments_.begin(); it != fragments_.end();) {
-            const auto& fragment = it->second;
+            auto& fragment = it->second;
             const bool end_block = messages && type == "content_block_stop" &&
                 chunk.at("index") == fragment.chunk.at("index");
             const bool end_output = !messages && type.ends_with(".done") &&
@@ -208,13 +243,23 @@ void SseResponse::native_event() {
                   chunk.value("content_index", 0) == fragment.chunk.value("content_index", 0) &&
                   chunk.value("summary_index", 0) == fragment.chunk.value("summary_index", 0)));
             if (terminal || end_block || end_output) {
+                auto& part = fragment.chunk.at("delta");
+                if (masking_.scoped() && (messages ? part.contains("partial_json") :
+                    fragment.chunk.at("type").get<std::string>().ends_with("_arguments.delta"))) {
+                    const auto id = fragment.chunk.value(messages ? "index" : "output_index", 0u);
+                    buffered_ -= fragment.pending.size();
+                    restore_arguments(messages ? part.at("partial_json") : part, masking_, names_.at(id), true);
+                }
                 send(fragment.chunk, fragment.event);
                 it = fragments_.erase(it);
             } else {
                 ++it;
             }
         }
-        restore_native(chunk, masking_);
+        if (masking_.scoped() && chunk.contains("arguments") && names_.contains(slot))
+            restore_arguments(chunk.at("arguments"), masking_, names_.at(slot), true);
+        else restore_native(chunk, masking_);
+        if (type == "content_block_stop" || type == "response.output_item.done") names_.erase(slot);
     }
     send(chunk, event_);
     if (terminal) done_ = true;
