@@ -106,6 +106,10 @@ Provider parse_provider(const Json& entry) {
 } // namespace
 
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler) {
+    return config_from_env(std::move(scheduler), false);
+}
+
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     Json settings = Json::object();
     const auto path = env("CAMOAI_CONFIG");
     if (!path.empty()) {
@@ -301,7 +305,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler) {
             throw std::invalid_argument("Unknown provider rule scope");
     }
     const auto& management = config.management;
-    policy.patterns = camo::load_patterns(settings, !management.bearer.empty() && management.audit && management.counts);
+    policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() && management.audit && management.counts));
     std::size_t builtin = 0, custom = 0;
     for (const auto& pattern : policy.patterns) {
         if (pattern.builtin_count) builtin += pattern.builtin_count;
