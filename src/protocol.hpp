@@ -17,7 +17,7 @@ namespace camo {
 using Json = nlohmann::json;
 
 
-enum class Api { chat, responses, messages, gemini };
+enum class Api { chat, responses, messages, gemini, mcp };
 void mask_tool_fields(Json& value, Masking& masking);
 bool mask_native(Json& body, Masking& masking, Api api);
 void restore_arguments(Json& value, Masking& masking, const std::string& tool, bool encoded);

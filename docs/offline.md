@@ -10,7 +10,7 @@ camoai scan --file ./prompt.txt --config ./policy.json --json
 printf '%s' 'Send to person@example.org' | camoai scan --stdin --json
 ```
 
-Both commands return before curl initialization or listener startup. `--config` overrides `CAMOAI_CONFIG`. Validation loads local configuration, key references and configured models using the same loader as the server. It cannot verify remote credentials. Scan accepts one plain text input up to 16 MiB. It applies global rules and local detectors without selecting a provider or application. It treats JSON as text and does not decode embedded strings or simulate tool policies.
+Both commands return before curl initialization or listener startup. `--config` overrides `CAMOAI_CONFIG`. Validation loads local configuration, key references and configured models using the same loader as the server. It cannot verify remote credentials. Scan accepts one plain text input up to 16 MiB. It applies global rules and local detectors without selecting a provider or application. It treats input as text. The optional [encoded data guard](discovery.md#encoded-and-fragmented-content) checks the masked preview. Scans do not simulate tool policies.
 
 Exit 0 means clean or valid, 1 means findings or a policy block, and 2 means invalid options, input or configuration. JSON output reports counts, detected categories and a masked preview. A block suppresses the preview. Unmatched text is visible, so avoid publishing scan output in public CI logs.
 

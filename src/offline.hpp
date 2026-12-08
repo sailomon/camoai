@@ -42,8 +42,10 @@ inline int offline(int argc, char** argv) {
         Masking masking(cfg.detection);
         bool blocked = false;
         std::string preview;
-        try { preview = masking.mask(data); }
-        catch (const PolicyBlocked&) { blocked = true; }
+        try {
+            preview = masking.mask(data);
+            if (masking.decode_depth) masking.inspect_encoded(preview);
+        } catch (const PolicyBlocked&) { blocked = true; preview.clear(); }
         const auto& c = masking.counts;
         Json rules = c.types;
         if (c.ner) rules["ner"] = c.ner;

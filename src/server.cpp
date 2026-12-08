@@ -1,4 +1,6 @@
 #include "server.hpp"
+#include "observation.hpp"
+#include "mcp.hpp"
 #include "compression.hpp"
 #include "responses_socket.hpp"
 #include <boost/beast/websocket/rfc6455.hpp>
@@ -49,6 +51,8 @@ class Client {
 public:
     explicit Client(const ServerSettings& settings) : server(settings), stream(io_) {}
     RequestEvent event;
+    std::shared_ptr<Observation> observer;
+    std::string project;
 
     const ServerSettings& server;
 
@@ -130,6 +134,7 @@ public:
 
 class Transfer {
 public:
+    Json mcp_id;
     Transfer(CURL* curl, Client& client, camo::Masking& masking, bool streaming, Api api)
         : curl_(curl), client_(client), masking_(masking), streaming_(streaming),
           api_(api), sse_(masking, [&client](std::string_view frame) { client.chunk(frame); }, api, client.server.max_sse_event_bytes) {}
@@ -179,6 +184,8 @@ public:
             client_.error(http::status::bad_gateway, "Invalid upstream response", "upstream_transport");
             return;
         }
+        if (api_ == Api::mcp && mcp_id.is_null() && result == CURLE_OK && status == 202)
+            return client_.reply_body(http::status::accepted,"","application/json");
         if (result != CURLE_OK || status != 200 || streaming_ || !has_media("application/json")) {
             client_.error(http::status::bad_gateway, "Invalid upstream response", "invalid_upstream_response");
             return;
@@ -188,7 +195,13 @@ public:
         try {
             response = camo::parse_json(body_);
             if (api_ == Api::chat) camo::restore_response(response, masking_);
-            else camo::restore_native(response, masking_);
+            else if (api_ == Api::mcp) {
+                protect_mcp_result(response,masking_,mcp_id);
+                client_.event.counts = masking_.counts;
+            } else camo::restore_native(response, masking_);
+        } catch (const PolicyBlocked&) {
+            client_.event.blocked = true;
+            return client_.error(http::status::forbidden,"MCP result blocked by policy","policy_blocked");
         } catch (const std::exception&) {
             client_.error(http::status::bad_gateway, "Invalid upstream response", "invalid_upstream_response");
             return;
@@ -267,6 +280,15 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
     }
 
     Transfer transfer(curl, client, masking, streaming, config.api);
+    if (config.api == Api::mcp) {
+        transfer.mcp_id = parse_json(payload).value("id",Json());
+        if (fields.count("MCP-Protocol-Version")) {
+            std::string version(fields["MCP-Protocol-Version"]);
+            if (version.size() != 10 || version.find_first_not_of("0123456789-") != version.npos)
+                return client.error(http::status::bad_request,"Invalid MCP version");
+            header(("MCP-Protocol-Version: " + version).c_str());
+        }
+    }
     const auto option = [curl](CURLoption name, auto value) {
         if (curl_easy_setopt(curl, name, value) != CURLE_OK) {
             throw std::runtime_error("Cannot configure upstream connection");
@@ -298,6 +320,13 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
     const auto start = Clock::now();
     auto result = curl_easy_perform(curl);
     client.event.upstream_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    if (client.observer && !payload.empty()) {
+        curl_off_t sent = 0;
+        auto measured = curl_easy_getinfo(curl,CURLINFO_SIZE_UPLOAD_T,&sent) == CURLE_OK;
+        auto outcome = !measured ? "unknown" : sent == 0 ? "failed" :
+            sent < static_cast<curl_off_t>(payload.size()) ? "partial" : "forwarded";
+        client.observer->submit(payload,config.name,client.event.application,client.project,outcome);
+    }
     transfer.finish(result);
 }
 
@@ -394,9 +423,11 @@ prepare_request(std::string_view input, const Provider& provider, Masking& maski
     constexpr RequestError invalid{http::status::bad_request, "Unsupported text request", "invalid_request"};
     try {
         auto body = parse_json(input);
-        const bool streaming = provider.api == Api::chat ? mask_request(body, masking) :
+        const bool streaming = provider.api == Api::mcp ? prepare_mcp(body,masking) :
+                               provider.api == Api::chat ? mask_request(body, masking) :
                                                            mask_native(body, masking, provider.api);
         if (streaming && provider.operation != Operation::generate) return std::unexpected(invalid);
+        masking.inspect_encoded(body);
         return PreparedRequest{body.dump(), streaming};
     } catch (const ToolInjection&) {
         return std::unexpected(RequestError{http::status::forbidden, "Tool result blocked by local policy",
@@ -449,13 +480,75 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     if (request.method() == http::verb::get && request.target() == "/metrics") {
         const auto& policy = config.detection;
         auto metrics = policy.cache->metrics();
+        if (config.observation) metrics += config.observation->metrics();
         metrics += "camoai_ner_inferences_total " + std::to_string(policy.detector ? policy.detector->inferences() : 0) + "\n";
         metrics += "camoai_assisted_tasks_total " + std::to_string(policy.workers->assisted()) + "\n";
         client.reply_body(http::status::ok, std::move(metrics), "text/plain; version=0.0.4");
         return;
     }
+    if (config.observation && request.target().starts_with("/discovery")) {
+        auto observer = config.observation;
+        if (request.count(http::field::authorization) != 1 || !management.authorized(request[http::field::authorization]))
+            return client.error(http::status::unauthorized, "Management credentials required");
+        std::string url(request.target());
+        auto delimiter = url.find('?');
+        auto path = url.substr(0,delimiter);
+        auto query = delimiter == url.npos ? std::string{} : url.substr(delimiter+1);
+        auto method = request.method();
+        constexpr std::string_view prefix = "/discovery/findings/";
+        try {
+            if (method == http::verb::get) {
+                if (url == "/discovery") return client.reply(http::status::ok,observer->summary());
+                if (url == "/discovery/recommendations") return client.reply(http::status::ok,observer->recommendations());
+                if (path == "/discovery/findings") return client.reply(http::status::ok,observer->page(query));
+                if (url == "/discovery/stream") {
+                    if (!management.subscribe([connection,observer]{
+                        connection->begin_sse();
+                        uint64_t cursor = 0;
+                        for (;;) {
+                            auto page = observer->page("after=" + std::to_string(cursor));
+                            for (auto& item : page.at("findings")) connection->chunk("event: finding\ndata: " + item.dump() + "\n\n");
+                            cursor = page.at("cursor").get<uint64_t>();
+                            if (page.at("findings").empty()) {
+                                connection->chunk(": keep-alive\n\n");
+                                std::this_thread::sleep_for(std::chrono::seconds(1));
+                            }
+                        }
+                    })) client.error(http::status::service_unavailable,"Stream limit reached");
+                    return;
+                }
+            }
+            if (method == http::verb::delete_ && url == "/discovery/findings") {
+                observer->clear();
+                return client.reply(http::status::ok,{{"cleared",true}});
+            }
+            if (url.starts_with(prefix)) {
+                auto id = url.substr(prefix.size());
+                bool dismiss = method == http::verb::post && id.ends_with("/dismiss");
+                if (dismiss) id.resize(id.size()-8);
+                if (dismiss || method == http::verb::get) {
+                    auto item = observer->detail(id,dismiss);
+                    if (!item.is_null()) return client.reply(http::status::ok,item);
+                }
+            }
+            return client.error(http::status::not_found,"Unknown discovery route");
+        } catch (const std::invalid_argument&) {
+            return client.error(http::status::bad_request,"Invalid discovery query");
+        }
+    }
     if (manage(connection, management, config.management, request, active.load())) return;
     auto target = std::string(request.target());
+    client.observer = config.observation;
+    const Patterns* project_rules = nullptr;
+    if (target.starts_with("/projects/")) {
+        auto slash = target.find('/',10);
+        client.project = target.substr(10,slash-10);
+        auto project = config.projects.find(client.project);
+        if (slash == target.npos || project == config.projects.end())
+            return client.error(http::status::not_found,"Unknown project");
+        project_rules = &project->second;
+        target.erase(0,slash);
+    }
     std::string application;
     const Patterns* app_rules = nullptr;
     if (target.starts_with("/apps/")) {
@@ -506,11 +599,14 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     const auto attach_route = [&] {
         client.event.provider = &route->second;
         client.event.application = application;
-        client.event.app_rules = app_rules ? app_rules->size() : 0;
+        client.event.project = client.project;
+        client.event.app_rules = (app_rules ? app_rules->size() : 0) + (project_rules ? project_rules->size() : 0);
     };
     attach_route();
     auto policy = config.detection;
-    if (!route->second.rules.empty() || app_rules) {
+    auto scope = route->second.pseudonym_scope;
+    if (project_rules) scope += "\nproject=" + client.project;
+    if (!route->second.rules.empty() || app_rules || project_rules) {
         // A global cache hit cannot replace a scan under a stricter policy.
         policy.cache.reset();
         auto append = [&](const Patterns& extra) {
@@ -518,10 +614,11 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         };
         append(route->second.rules);
         if (app_rules) append(*app_rules);
+        if (project_rules) append(*project_rules);
     }
-    if (!gemini_suffix.empty() && Masking(policy.patterns).contains_secret(gemini_suffix))
+    if (!gemini_suffix.empty() && Masking(policy).contains_secret(gemini_suffix))
         return client.error(http::status::bad_request, "Invalid Gemini model", "invalid_request");
-    if (!query.empty() && !valid_model_query(std::string_view(query).substr(1), Masking(policy.patterns)))
+    if (!query.empty() && !valid_model_query(std::string_view(query).substr(1), Masking(policy)))
         return client.error(http::status::bad_request, "Invalid model query", "invalid_request");
     const bool models = route->second.operation == Operation::models;
     const bool websocket = target == "/v1/responses" && beast::websocket::is_upgrade(request) &&
@@ -587,7 +684,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
             client.event = RequestEvent{};
             attach_route();
             client.event.websocket = true;
-            Masking turn(policy, config.pseudonym_key, route->second.pseudonym_scope);
+            Masking turn(policy, config.pseudonym_key, scope);
             auto prepared = prepare_request(payload, route->second, turn);
             client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - client.event.start).count();
             client.event.counts = std::move(turn.counts);
@@ -603,7 +700,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
             client.event = RequestEvent{};
         }
     }
-    camo::Masking masking(policy, config.pseudonym_key, route->second.pseudonym_scope);
+    camo::Masking masking(policy, config.pseudonym_key, scope);
     if (models) {
         auto provider = route->second;
         provider.upstream_url += query;
@@ -625,7 +722,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     }
     auto prepared = prepare_request(body, route->second, masking);
     client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-    client.event.counts = std::move(masking.counts);
+    client.event.counts = masking.counts;
     if (!prepared) {
         const auto& error = prepared.error();
         client.event.blocked = error.blocked;
