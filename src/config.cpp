@@ -315,6 +315,19 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         }
         settings.erase("mcp_servers");
     }
+    if (settings.contains("notifications")) {
+        auto options = settings.at("notifications");
+        auto& notify = config.management.notifications;
+        notify.enabled = options.value("enabled",false);
+        auto dest = options.value("target","stderr");
+        auto interval = options.value("interval_seconds", Json(60));
+        for (auto k : {"enabled","target","interval_seconds"}) options.erase(k);
+        if (!options.empty() || (dest != "stderr" && dest != "syslog") || !interval.is_number_integer() || interval < 1 || interval > 86400)
+            throw std::invalid_argument("Invalid notifications configuration");
+        notify.system_log = dest == "syslog";
+        notify.interval_seconds = interval.get<unsigned>();
+        settings.erase("notifications");
+    }
     if (settings.contains("discovery")) {
         auto options = settings.at("discovery");
         auto observer = std::make_shared<Observation>(options);

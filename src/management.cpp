@@ -63,6 +63,8 @@ void Management::expire(Clock::time_point now) {
 }
 
 void Management::record(const RequestEvent& e) {
+    if (e.blocked) settings_.notifications.emit(Notifications::Kind::blocked);
+    if (e.error_code == "ner_failed") settings_.notifications.emit(Notifications::Kind::detection);
     if (!e.provider || settings_.bearer.empty()) return;
     const auto now = Clock::now();
     const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
