@@ -63,8 +63,12 @@ FetchContent_Declare(re2 GIT_REPOSITORY https://github.com/google/re2.git
     GIT_TAG b654eab8f96ef2264105343d56d45d0bf1134231)
 FetchContent_MakeAvailable(abseil re2)
 
-add_library(camo_core STATIC src/compression.cpp src/masking.cpp src/protocol.cpp src/native.cpp src/ner.cpp src/pseudonyms.cpp
+find_path(YAML_INCLUDE_DIR yaml.h REQUIRED)
+find_library(YAML_LIBRARY yaml REQUIRED)
+add_library(camo_core STATIC src/discovery.cpp src/compression.cpp src/masking.cpp src/protocol.cpp src/native.cpp src/ner.cpp src/pseudonyms.cpp
     src/detection_cache.cpp src/work_sharing.cpp)
+target_include_directories(camo_core PRIVATE "${YAML_INCLUDE_DIR}")
+target_link_libraries(camo_core PRIVATE "${YAML_LIBRARY}")
 target_compile_features(camo_core PUBLIC cxx_std_23)
 target_include_directories(camo_core PUBLIC src PRIVATE "${ZSTD_INCLUDE_DIR}")
 target_link_libraries(camo_core PRIVATE ZLIB::ZLIB "${ZSTD_LIBRARY}")
