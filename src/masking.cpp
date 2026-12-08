@@ -1,5 +1,6 @@
 #include "constants.hpp"
 #include "masking.hpp"
+#include "discovery.hpp"
 #include "detection_cache.hpp"
 #include "work_sharing.hpp"
 
@@ -198,6 +199,7 @@ void Masking::check_tool(std::string_view text) const {
 }
 
 bool Masking::contains_secret(std::string_view text) const {
+    if (!discover(*this, text, nullptr).empty()) return true;
     for (const auto& pattern : patterns_) {
         std::string_view match;
         std::size_t cursor = 0;
@@ -273,7 +275,9 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         spans.insert(spans.end(), entities.begin(), entities.end());
     }
     // A custom match can overlap an email or credential. Cover the entire union.
-    if (detector_ || patterns_.size() > 1) {
+    auto local = discover(*this, text, &counts);
+    spans.insert(spans.end(), local.begin(), local.end());
+    if (!local.empty() || detector_ || patterns_.size() > 1) {
         std::sort(spans.begin(), spans.end(), [](const Detection& a, const Detection& b) {
             return a.start < b.start;
         });

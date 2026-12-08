@@ -1,4 +1,5 @@
 #include "config.hpp"
+#include "discovery.hpp"
 #include "detection_cache.hpp"
 #include "work_sharing.hpp"
 #include "constants.hpp"
@@ -269,6 +270,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler) {
     if (!restore.empty()) throw std::invalid_argument("Unknown restore setting");
     settings.erase("restore");
     policy.initialize = [rules](Masking& masking) { masking.restore_rules = rules; };
+    configure_discovery(settings, std::filesystem::path(path).parent_path(), policy);
     policy.tool_guard = load_tool_guard(settings.value("tool_guard", Json::object()));
     settings.erase("tool_guard");
     config.parallelism = settings.value("parallelism", Json::object());
