@@ -246,6 +246,29 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler) {
         settings.erase("pseudonyms");
     }
     auto& policy = config.detection;
+    auto restore = settings.value("restore", Json::object());
+    if (!restore.is_object()) throw std::invalid_argument("Expected restore object");
+    Masking::RestoreRules rules;
+    rules.text = restore.value("text", true);
+    rules.arguments = restore.value("arguments", true);
+    for (auto key : {"tools", "fields"}) {
+        if (!restore.contains(key)) continue;
+        if (!restore.at(key).is_object()) throw std::invalid_argument("Invalid restore map");
+        for (auto& [tool, value] : restore.at(key).items()) {
+            if (tool.empty()) throw std::invalid_argument("Empty tool name");
+            if (key == std::string_view("tools")) rules.tools[tool] = value.get<bool>();
+            else {
+                if (!value.is_object()) throw std::invalid_argument("Invalid field map");
+                for (auto& [field, enabled] : value.items()) rules.fields[tool][field] = enabled.get<bool>();
+            }
+        }
+        restore.erase(key);
+    }
+    restore.erase("text");
+    restore.erase("arguments");
+    if (!restore.empty()) throw std::invalid_argument("Unknown restore setting");
+    settings.erase("restore");
+    policy.initialize = [rules](Masking& masking) { masking.restore_rules = rules; };
     policy.tool_guard = load_tool_guard(settings.value("tool_guard", Json::object()));
     settings.erase("tool_guard");
     config.parallelism = settings.value("parallelism", Json::object());
