@@ -1,0 +1,16 @@
+{
+  "ner": {
+    "model": "build-assets/bert/model_quantized.onnx",
+    "vocab": "build-assets/bert/vocab.txt",
+    "config": "build-assets/bert/config.json",
+    "max_tokens": 512,
+    "threshold": 0.85,
+    "default_action": "mask",
+    "actions": {
+      "PER": "mask",
+      "ORG": "redact",
+      "LOC": "block",
+      "MISC": "allow"
+    }
+  }
+}

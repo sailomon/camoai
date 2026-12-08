@@ -1,0 +1,108 @@
+#pragma once
+
+#include <boost/test/unit_test.hpp>
+#include <nlohmann/json.hpp>
+
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include <fstream>
+#include <spawn.h>
+#include <string>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace test {
+
+class ProxyProcess {
+    std::string path_ = "/tmp/camoai-test-XXXXXX";
+    pid_t pid_ = -1;
+    int output_ = -1;
+
+public:
+    ProxyProcess() {
+        const int file = mkstemp(path_.data());
+        BOOST_REQUIRE(file >= 0);
+        close(file);
+    }
+
+    ProxyProcess(const ProxyProcess&) = delete;
+    ProxyProcess& operator=(const ProxyProcess&) = delete;
+
+    ~ProxyProcess() {
+        if (pid_ > 0) {
+            kill(pid_, SIGTERM);
+            while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
+        }
+        if (output_ >= 0) close(output_);
+        std::remove(path_.c_str());
+    }
+
+    void launch(const nlohmann::json& config, const std::string& root = {}) {
+        std::ofstream file(path_);
+        file << config;
+        file.close();
+        BOOST_REQUIRE(file.good());
+
+        auto& suite = boost::unit_test::framework::master_test_suite();
+        BOOST_REQUIRE_EQUAL(suite.argc, 2);
+        char* args[] = {suite.argv[1], nullptr};
+        std::vector<std::string> variables = {
+            "CAMOAI_PORT=0", "CAMOAI_ADMIN_KEY=admin-key", std::string("CAMOAI_CONFIG=") + path_,
+            "CAMOAI_UPSTREAM=" + root + "/v1/",
+            "TEST_PSEUDONYM_KEY=" + std::string(64, 'a'),
+            "FIRST_KEY=synthetic-upstream-key", "SECOND_KEY=second-key",
+            config.contains("providers") ? "CAMOAI_API_KEY=ignored-key" :
+                                           "CAMOAI_API_KEY=synthetic-upstream-key"
+        };
+        std::vector<char*> environment;
+        if (const char* profile = std::getenv("LLVM_PROFILE_FILE")) {
+            variables.push_back(std::string("LLVM_PROFILE_FILE=") + profile);
+        }
+        for (auto& variable : variables) environment.push_back(variable.data());
+        environment.push_back(nullptr);
+
+        int descriptors[2];
+        BOOST_REQUIRE_EQUAL(pipe(descriptors), 0);
+        output_ = descriptors[0];
+        posix_spawn_file_actions_t actions;
+        BOOST_REQUIRE_EQUAL(posix_spawn_file_actions_init(&actions), 0);
+        posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDOUT_FILENO);
+        posix_spawn_file_actions_addclose(&actions, descriptors[1]);
+        posix_spawn_file_actions_addclose(&actions, output_);
+        pid_t child;
+        const int result = posix_spawn(&child, args[0], &actions, nullptr, args, environment.data());
+        posix_spawn_file_actions_destroy(&actions);
+        close(descriptors[1]);
+        BOOST_REQUIRE_EQUAL(result, 0);
+        pid_ = child;
+    }
+
+    void reload(const nlohmann::json& config) {
+        std::ofstream file(path_);
+        file << config;
+        file.close();
+        BOOST_REQUIRE(file.good());
+        BOOST_REQUIRE_EQUAL(kill(pid_, SIGHUP), 0);
+    }
+
+    void expect_failure() {
+        int status = 0;
+        BOOST_REQUIRE_EQUAL(waitpid(pid_, &status, 0), pid_);
+        pid_ = -1;
+        BOOST_REQUIRE(WIFEXITED(status));
+        BOOST_TEST(WEXITSTATUS(status) == 1);
+    }
+
+    unsigned short port() const {
+        std::string line;
+        char byte;
+        while (read(output_, &byte, 1) == 1 && byte != '\n') line += byte;
+        BOOST_REQUIRE_MESSAGE(line.starts_with("CamoAI listening on http://127.0.0.1:"), line);
+        return static_cast<unsigned short>(std::stoul(line.substr(line.rfind(':') + 1)));
+    }
+};
+
+} // namespace test

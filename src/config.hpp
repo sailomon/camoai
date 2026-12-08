@@ -1,0 +1,65 @@
+#pragma once
+
+#include "protocol.hpp"
+
+#include <chrono>
+#include <map>
+#include <string>
+
+namespace camo {
+
+enum class Operation { generate, count_tokens, compact, models };
+
+struct Provider {
+    std::string upstream_url;
+    std::string api_key;
+    Api api = Api::chat;
+    Operation operation = Operation::generate;
+    std::string auth = "auto";
+    std::string pseudonym_scope;
+    std::string name = "default";
+    Patterns rules;
+    Json rule_counts;
+};
+
+struct ServerSettings {
+    bool operator==(const ServerSettings&) const = default;
+    unsigned short port;
+    unsigned workers;
+    unsigned max_concurrent_requests;
+    long connect_timeout_seconds;
+    long upstream_timeout_seconds;
+    std::chrono::seconds client_timeout;
+    unsigned max_header_bytes;
+    unsigned max_request_bytes;
+    unsigned max_response_bytes;
+    unsigned max_sse_event_bytes;
+};
+
+struct ManagementSettings {
+    bool operator==(const ManagementSettings&) const = default;
+    std::string bearer;
+    unsigned capacity = defaults::event_capacity;
+    unsigned retention_minutes = defaults::retention_minutes;
+    unsigned max_streams = defaults::stream_workers;
+    bool logs = true;
+    bool audit = true;
+    bool timings = true;
+    bool counts = true;
+    bool warnings_only = false;
+};
+
+struct Config {
+    ServerSettings server;
+    std::map<std::string, Provider> routes;
+    DetectionPolicy detection;
+    std::optional<PseudonymKey> pseudonym_key;
+    ManagementSettings management;
+    std::map<std::string, Patterns> applications;
+    Json parallelism;
+    Json codex_models = Json::array();
+};
+
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {});
+
+} // namespace camo

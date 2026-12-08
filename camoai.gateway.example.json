@@ -1,0 +1,11 @@
+{
+  "default_provider": "company",
+  "fallback_provider": "company",
+  "providers": {
+    "company": {
+      "base_url": "https://gateway.corp.example/v1",
+      "api_key_env": "COMPANY_GATEWAY_KEY",
+      "auth": "bearer"
+    }
+  }
+}

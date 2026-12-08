@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+proxy="$1"
+provider="$2"
+tmp=$(mktemp -d /tmp/camo23smoke.XXXXXXXX)
+
+mkdir "$tmp/work" "$tmp/home" "$tmp/codex"
+cd "$tmp/work"
+printf 'TEST_FILE_OK\n' > smoke@example.org
+"$provider" > "$tmp/mock.log" &
+mockpid=$!
+trap 'kill "$mockpid" ${proxypid:-} 2>/dev/null || true; rm -rf "$tmp"' EXIT
+for i in {1..100}; do test -s "$tmp/mock.log" && break; sleep 0.1; done
+port=$(head -1 "$tmp/mock.log")
+echo '{"management":{"enabled":true},"server":{"port":0},"providers":{"mock":{"base_url":"http://127.0.0.1:'"$port"'/v1"}},"default_provider":"mock","fallback_provider":"mock","gemini":"mock"}' > "$tmp/proxy.json"
+env -i CAMOAI_ADMIN_KEY=fixture CAMOAI_CONFIG="$tmp/proxy.json" "$proxy" > "$tmp/proxy.log" &
+proxypid=$!
+for i in {1..100}; do test -s "$tmp/proxy.log" && break; sleep 0.1; done
+base=$(awk '{print $NF}' "$tmp/proxy.log")
+[[ "$base" == http://127.0.0.1:* ]]
+cat > "$tmp/codex/config.toml" <<CONFIG
+model_provider="camoai"
+[model_providers.camoai]
+name="CamoAI"
+base_url="$base/v1"
+wire_api="responses"
+supports_websockets=true
+requires_openai_auth=false
+CONFIG
+prompt="Read the local file smoke@example.org and confirm the result."
+env -i PATH="$PATH" HOME="$tmp/home" CODEX_HOME="$tmp/codex" codex exec --ephemeral --skip-git-repo-check -s read-only -m gpt-5.4 "$prompt" >"$tmp/codex.log" 2>&1 || { tail -8 "$tmp/codex.log"; exit 1; }
+env -i PATH="$PATH" HOME="$tmp/home" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 ANTHROPIC_BASE_URL="$base" ANTHROPIC_API_KEY=local claude --bare --no-session-persistence --tools Read --allowedTools Read -p "$prompt" > "$tmp/claude.log" 2>&1 || { tail -5 "$tmp/claude.log"; exit 1; }
+grep -F 'Verified smoke@example.org' "$tmp/codex.log"
+grep -F 'Verified smoke@example.org' "$tmp/claude.log"
+test "$(grep -c 'follow=1 ' "$tmp/mock.log")" -ge 2
+if [[ "${CAMOAI_EXTRA_AGENT_TESTS:-0}" == 1 ]]; then
+    mkdir "$tmp/home/.gemini"
+    echo '{"security":{"auth":{"selectedType":"gemini-api-key"}}}' > "$tmp/home/.gemini/settings.json"
+    isolated=(env -i "PATH=$PATH" "HOME=$tmp/home" CI=1 NO_PROXY=localhost,127.0.0.1
+              HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1)
+    prompt="Reply exactly with smoke@example.org"
+    "${isolated[@]}" CLINE_TRUST_WORKSPACE=1 cline auth openai -m mock -k local -b "$base/v1"
+    "${isolated[@]}" CLINE_TRUST_WORKSPACE=1 cline --auto-approve false -P openai-compatible -m mock -t 15 "$prompt" > "$tmp/cline.log"
+    "${isolated[@]}" GEMINI_API_KEY=local GOOGLE_GEMINI_BASE_URL="$base" GEMINI_CLI_TRUST_WORKSPACE=true GEMINI_CLI_NO_RELAUNCH=true \
+        gemini -m gemini-2.5-flash -p "$prompt" > "$tmp/gemini.log"
+    settings='{"provider":{"local":{"npm":"@ai-sdk/openai-compatible","name":"local","options":{"baseURL":"'"$base"'/v1","apiKey":"local"},"models":{"local":{"name":"local"}}}}}'
+    "${isolated[@]}" OPENCODE_CONFIG_CONTENT="$settings" OPENCODE_DISABLE_MODELS_FETCH=true OPENCODE_DISABLE_AUTOUPDATE=true \
+        opencode run -m local/local "$prompt" > "$tmp/opencode.log"
+    printf "\n" | "${isolated[@]}" OPENAI_API_KEY=local AIDER_ANALYTICS=false LITELLM_LOCAL_MODEL_COST_MAP=True \
+        aider --openai-api-base "$base/v1" --no-git --no-check-update --no-show-model-warnings \
+        --model openai/gpt-4o --chat-mode ask --message "$prompt" > "$tmp/aider.log"
+    for name in cline gemini opencode aider; do grep -F 'Verified smoke@example.org' "$tmp/$name.log"; done
+fi
+if grep -q 'leak=1' "$tmp/mock.log"; then exit 1; fi
+curl -fsS --noproxy '*' -H 'Authorization: Bearer fixture' "$base/audit" > "$tmp/audit"
+grep -q '"transport":"websocket"' "$tmp/audit" || { cat "$tmp/audit"; exit 1; }

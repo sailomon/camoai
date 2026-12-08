@@ -1,0 +1,14 @@
+{
+  "management": {
+    "enabled": true,
+    "api_key_env": "CAMOAI_ADMIN_KEY",
+    "logs": true,
+    "audit": true,
+    "level": "info",
+    "buffer_size": 10000,
+    "retention_minutes": 60,
+    "max_streams": 4,
+    "include_timings": true,
+    "include_detection_counts": true
+  }
+}

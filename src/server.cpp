@@ -1,0 +1,719 @@
+#include "server.hpp"
+#include "compression.hpp"
+#include "responses_socket.hpp"
+#include <boost/beast/websocket/rfc6455.hpp>
+#include "management.hpp"
+#include "detection_cache.hpp"
+#include "work_sharing.hpp"
+#include "config.hpp"
+#include "constants.hpp"
+#include "protocol.hpp"
+
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/signal_set.hpp>
+#include <algorithm>
+#include <cctype>
+#include <boost/asio/write.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
+#include <curl/curl.h>
+
+#include <atomic>
+#include <chrono>
+#include <expected>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+namespace camo {
+namespace {
+
+namespace net = boost::asio;
+namespace beast = boost::beast;
+namespace http = beast::http;
+using tcp = net::ip::tcp;
+
+bool media_is(std::string_view header, std::string_view expected) {
+    auto type = header.substr(0, header.find(';'));
+    const auto first = type.find_first_not_of(" \t");
+    if (first == std::string_view::npos) return false;
+    type = type.substr(first, type.find_last_not_of(" \t") - first + 1);
+    return beast::iequals(type, expected);
+}
+
+class Client {
+    net::io_context io_;
+public:
+    explicit Client(const ServerSettings& settings) : server(settings), stream(io_) {}
+    RequestEvent event;
+
+    const ServerSettings& server;
+
+    beast::tcp_stream stream;
+    unsigned version = 11;
+    std::unique_ptr<ResponsesSocket> socket;
+    void upgrade(const http::request<http::string_body>& request) {
+        socket = std::make_unique<ResponsesSocket>(stream, io_, server, request);
+    }
+
+    template<class Operation>
+    beast::error_code run(Operation operation) {
+        beast::error_code error;
+        stream.expires_after(server.client_timeout);
+        operation([&error](beast::error_code code, std::size_t) { error = code; });
+        io_.restart();
+        io_.run();
+        return error;
+    }
+
+    void reply_body(http::status status, std::string payload, const char* type) {
+        event.status = static_cast<unsigned>(status);
+        http::response<http::string_body> response{status, version};
+        response.keep_alive(false);
+        response.set(http::field::content_type, type);
+        response.set(http::field::cache_control, "no-store");
+        response.body() = std::move(payload);
+        response.prepare_payload();
+        if (run([&](auto done) { http::async_write(stream, response, done); }) && event.error_code.empty())
+            event.error_code = "client_write_failed";
+    }
+
+    void reply(http::status status, const Json& payload) {
+        reply_body(status, payload.dump(), "application/json");
+    }
+
+    void error(http::status status, std::string_view message, std::string_view code = {}) {
+        event.error_code = code;
+        if (socket) {
+            event.status = static_cast<unsigned>(status);
+            return socket->fail(event.status, code, message);
+        }
+        reply(status, {{"error", {{"message", message}, {"type", "camoai_error"}}}});
+    }
+
+    void begin_sse() {
+        event.status = 200;
+        if (socket) return;
+        http::response<http::empty_body> response{http::status::ok, version};
+        response.keep_alive(false);
+        response.chunked(true);
+        response.set(http::field::content_type, "text/event-stream; charset=utf-8");
+        response.set(http::field::cache_control, "no-store");
+        http::response_serializer<http::empty_body> serializer{response};
+        if (run([&](auto done) { http::async_write_header(stream, serializer, done); })) {
+            if (event.error_code.empty()) event.error_code = "client_write_failed";
+            throw std::runtime_error("Client disconnected");
+        }
+    }
+
+    void chunk(std::string_view bytes) {
+        if (socket) return socket->event(bytes);
+        const auto chunk = http::make_chunk(net::buffer(bytes.data(), bytes.size()));
+        if (run([&](auto done) { net::async_write(stream, chunk, done); })) {
+            if (event.error_code.empty()) event.error_code = "client_write_failed";
+            throw std::runtime_error("Client disconnected");
+        }
+    }
+
+    void end_sse() {
+        if (socket) return;
+        const auto last = http::make_chunk_last();
+        if (run([&](auto done) { net::async_write(stream, last, done); }) && event.error_code.empty())
+            event.error_code = "client_write_failed";
+    }
+
+
+};
+
+class Transfer {
+public:
+    Transfer(CURL* curl, Client& client, camo::Masking& masking, bool streaming, Api api)
+        : curl_(curl), client_(client), masking_(masking), streaming_(streaming),
+          api_(api), sse_(masking, [&client](std::string_view frame) { client.chunk(frame); }, api, client.server.max_sse_event_bytes) {}
+
+    static std::size_t receive(char* data, std::size_t size, std::size_t count, void* context) noexcept {
+        try {
+            auto& transfer = *static_cast<Transfer*>(context);
+            if (size * count != 0) transfer.consume({data, size * count});
+            return size * count;
+        } catch (...) {
+            return 0;
+        }
+    }
+
+    void finish(CURLcode result) {
+        if (started_) {
+            if (sse_.done()) return;
+            if (api_ == Api::gemini && result == CURLE_OK) return client_.end_sse();
+            if (client_.event.error_code.empty()) client_.event.error_code = "stream_interrupted";
+            try {
+                Json error{{"message", "Upstream stream interrupted"}, {"type", "camoai_error"}};
+                Json frame{{"error", error}};
+                if (api_ == Api::messages) frame["type"] = "error";
+                if (api_ == Api::responses) {
+                    frame = {{"type", "error"}, {"code", "server_error"}, {"message", error.at("message")}};
+                }
+                const std::string prefix = api_ == Api::chat ? "" : "event: error\n";
+                client_.chunk(prefix + "data: " + frame.dump() + "\n\n");
+            } catch (...) {
+                return;
+            }
+            client_.end_sse();
+            return;
+        }
+
+        long status = 0;
+        curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &status);
+        if (status >= 400 && status <= 599) {
+            client_.error(static_cast<http::status>(status), "Upstream rejected the request", "upstream_http");
+            return;
+        }
+        if (result == CURLE_OPERATION_TIMEDOUT) {
+            client_.error(http::status::gateway_timeout, "Upstream timed out", "upstream_timeout");
+            return;
+        }
+        if (result != CURLE_OK && result != CURLE_WRITE_ERROR) {
+            client_.error(http::status::bad_gateway, "Invalid upstream response", "upstream_transport");
+            return;
+        }
+        if (result != CURLE_OK || status != 200 || streaming_ || !has_media("application/json")) {
+            client_.error(http::status::bad_gateway, "Invalid upstream response", "invalid_upstream_response");
+            return;
+        }
+
+        Json response;
+        try {
+            response = camo::parse_json(body_);
+            if (api_ == Api::chat) camo::restore_response(response, masking_);
+            else camo::restore_native(response, masking_);
+        } catch (const std::exception&) {
+            client_.error(http::status::bad_gateway, "Invalid upstream response", "invalid_upstream_response");
+            return;
+        }
+        client_.reply(http::status::ok, response);
+    }
+
+private:
+    bool has_media(std::string_view expected) const {
+        char* content_type = nullptr;
+        return curl_easy_getinfo(curl_, CURLINFO_CONTENT_TYPE, &content_type) == CURLE_OK &&
+               content_type && media_is(content_type, expected);
+    }
+
+    void consume(std::string_view bytes) {
+        long status = 0;
+        curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &status);
+        if (status != 200) return;
+
+        if (streaming_) {
+            if (!started_) {
+                if (!has_media("text/event-stream")) {
+                    throw std::invalid_argument("Upstream did not return SSE");
+                }
+                started_ = true;
+                client_.begin_sse();
+            }
+            if (sse_.done()) return;
+            sse_.feed(bytes);
+            if (sse_.done()) client_.end_sse();
+        } else {
+            if (bytes.size() > client_.server.max_response_bytes - body_.size()) {
+                throw std::length_error("Upstream response exceeds limit");
+            }
+            body_.append(bytes);
+        }
+    }
+
+    CURL* curl_;
+    Client& client_;
+    camo::Masking& masking_;
+    bool streaming_;
+    Api api_;
+    bool started_ = false;
+    camo::SseResponse sse_;
+    std::string body_;
+};
+
+void forward(CURL* curl, Client& client, const Provider& config, std::string_view payload,
+             camo::Masking& masking, bool streaming, const http::fields& fields) {
+    curl_easy_reset(curl);
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(nullptr, curl_slist_free_all);
+    const auto header = [&](const char* value) {
+        auto* list = curl_slist_append(headers.get(), value);
+        if (!list) throw std::bad_alloc();
+        headers.release();
+        headers.reset(list);
+    };
+    header("Content-Type: application/json");
+    header(streaming ? "Accept: text/event-stream" : "Accept: application/json");
+    header("Expect:");
+    if (!config.api_key.empty()) {
+        const bool use_key = config.auth == "x-api-key" ||
+            (config.auth == "auto" && config.api == Api::messages);
+        if (config.api == Api::gemini && config.auth == "auto")
+            header(("x-goog-api-key: " + config.api_key).c_str());
+        else header(((use_key ? "x-api-key: " : "Authorization: Bearer ") + config.api_key).c_str());
+    }
+    if (config.api == Api::messages) {
+        const auto version = fields["anthropic-version"];
+        header(version.empty() ? "anthropic-version: 2023-06-01" :
+               ("anthropic-version: " + std::string(version)).c_str());
+        if (fields.count("anthropic-beta")) {
+            header(("anthropic-beta: " + std::string(fields["anthropic-beta"])).c_str());
+        }
+    }
+
+    Transfer transfer(curl, client, masking, streaming, config.api);
+    const auto option = [curl](CURLoption name, auto value) {
+        if (curl_easy_setopt(curl, name, value) != CURLE_OK) {
+            throw std::runtime_error("Cannot configure upstream connection");
+        }
+    };
+    option(CURLOPT_URL, config.upstream_url.c_str());
+#if LIBCURL_VERSION_NUM >= 0x075500
+    option(CURLOPT_PROTOCOLS_STR, config.upstream_url.starts_with("https://") ? "https" : "http");
+#else
+    option(CURLOPT_PROTOCOLS, config.upstream_url.starts_with("https://") ? CURLPROTO_HTTPS : CURLPROTO_HTTP);
+#endif
+    option(CURLOPT_FOLLOWLOCATION, 0L);
+    option(CURLOPT_PROXY, "");
+    option(CURLOPT_SSL_VERIFYPEER, 1L);
+    option(CURLOPT_SSL_VERIFYHOST, 2L);
+    option(CURLOPT_HTTPHEADER, headers.get());
+    if (config.operation == Operation::models) {
+        option(CURLOPT_HTTPGET, 1L);
+    } else {
+        option(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(payload.size()));
+        option(CURLOPT_POSTFIELDS, payload.data());
+    }
+    option(CURLOPT_CONNECTTIMEOUT, client.server.connect_timeout_seconds);
+    option(CURLOPT_TIMEOUT, client.server.upstream_timeout_seconds);
+    option(CURLOPT_NOSIGNAL, 1L);
+    option(CURLOPT_ACCEPT_ENCODING, "");
+    option(CURLOPT_WRITEFUNCTION, &Transfer::receive);
+    option(CURLOPT_WRITEDATA, &transfer);
+    const auto start = Clock::now();
+    auto result = curl_easy_perform(curl);
+    client.event.upstream_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    transfer.finish(result);
+}
+
+bool local_host(std::string_view host, unsigned short port) {
+    const auto port_suffix = ":" + std::to_string(port);
+    return beast::iequals(host, "localhost") || beast::iequals(host, "localhost" + port_suffix) ||
+           host == defaults::loopback_address || host == defaults::loopback_address + port_suffix;
+}
+
+bool valid_model_query(std::string_view query, const Masking& masking) {
+    while (!query.empty()) {
+        const auto separator = query.find('&');
+        const auto pair = query.substr(0, separator);
+        const auto equal = pair.find('=');
+        if (equal == std::string_view::npos) return false;
+        const auto name = pair.substr(0, equal);
+        const auto value = pair.substr(equal + 1);
+        if (name != "limit" && name != "before_id" && name != "after_id" && name != "beta") return false;
+        if (value.empty() || value.find_first_not_of(characters::model_query_value) != std::string_view::npos ||
+            masking.contains_secret(value)) return false;
+        if (separator == std::string_view::npos) break;
+        query.remove_prefix(separator + 1);
+    }
+    return true;
+}
+
+void stream_events(Client& client, Management& management, const EventQuery& query) {
+    client.begin_sse();
+    std::optional<std::uint64_t> cursor;
+    for (;;) {
+        auto page = management.read(query, cursor);
+        if (page.gap) client.chunk("event: gap\ndata: {}\n\n");
+        if (page.events.empty()) client.chunk(": keep-alive\n\n");
+        for (auto& event : page.events) {
+            client.chunk(std::string(query.audit ? "event: audit" : "event: log") +
+                         "\ndata: " + event->dump() + "\n\n");
+        }
+        cursor = page.cursor;
+    }
+}
+
+bool manage(const std::shared_ptr<Client>& client, Management& management,
+            const ManagementSettings& settings, const http::request<http::string_body>& request,
+            unsigned active) {
+    if (settings.bearer.empty()) return false;
+    const auto target = request.target();
+    const auto path = target.substr(0, target.find('?'));
+    const bool logs = path == "/logs" || path == "/logs/stream";
+    const bool audit = path == "/audit" || path == "/audit/stream";
+    if (!(logs && settings.logs) && !(audit && settings.audit) && path != "/stats" && path != "/version")
+        return false;
+    if (request.count(http::field::authorization) != 1 ||
+        !management.authorized(request[http::field::authorization])) {
+        client->error(http::status::unauthorized, "Management credentials required");
+    } else if (request.method() != http::verb::get || request.version() != 11) {
+        client->error(http::status::method_not_allowed, "Use HTTP/1.1 GET");
+    } else if (target == "/stats") {
+        client->reply(http::status::ok, management.stats(active));
+    } else if (target == "/version") {
+        client->reply(http::status::ok, {{"name", "CamoAI"}, {"version", CAMOAI_VERSION}});
+    } else {
+        try {
+            if (!logs && !audit) throw std::invalid_argument("Unexpected query");
+            EventQuery query(target);
+            if (query.stream) {
+                if (!management.subscribe([client, &management, query] { stream_events(*client, management, query); }))
+                    client->error(http::status::service_unavailable, "Stream limit reached");
+            } else {
+                Json events = Json::array();
+                for (auto& event : management.read(query).events) events.push_back(*event);
+                client->reply(http::status::ok, {{"events", std::move(events)}});
+            }
+        } catch (const std::invalid_argument&) {
+            client->error(http::status::bad_request, "Invalid management query");
+        }
+    }
+    return true;
+}
+
+struct PreparedRequest {
+    std::string payload;
+    bool streaming;
+};
+
+struct RequestError {
+    http::status status;
+    std::string_view message;
+    std::string_view code;
+    bool blocked = false;
+};
+
+std::expected<PreparedRequest, RequestError>
+prepare_request(std::string_view input, const Provider& provider, Masking& masking) {
+    constexpr RequestError invalid{http::status::bad_request, "Unsupported text request", "invalid_request"};
+    try {
+        auto body = parse_json(input);
+        const bool streaming = provider.api == Api::chat ? mask_request(body, masking) :
+                                                           mask_native(body, masking, provider.api);
+        if (streaming && provider.operation != Operation::generate) return std::unexpected(invalid);
+        return PreparedRequest{body.dump(), streaming};
+    } catch (const ToolInjection&) {
+        return std::unexpected(RequestError{http::status::forbidden, "Tool result blocked by local policy",
+                                            "tool_injection", true});
+    } catch (const PolicyBlocked&) {
+        return std::unexpected(RequestError{http::status::forbidden, "Request blocked by local privacy policy",
+                                            "policy_blocked", true});
+    } catch (const InferenceFailed&) {
+        return std::unexpected(RequestError{http::status::service_unavailable, "Local entity detection failed",
+                                            "ner_failed"});
+    } catch (const Json::exception&) {
+        return std::unexpected(invalid);
+    } catch (const std::invalid_argument&) {
+        return std::unexpected(invalid);
+    } catch (const std::length_error&) {
+        return std::unexpected(invalid);
+    }
+}
+
+void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config& config,
+            std::atomic_uint& active, Management& management) {
+    auto& client = *connection;
+    beast::flat_buffer buffer;
+    http::request_parser<http::string_body> parser;
+    parser.header_limit(client.server.max_header_bytes);
+    parser.body_limit(client.server.max_request_bytes);
+    const auto read_header = client.run([&](auto done) {
+        http::async_read_header(client.stream, buffer, parser, done);
+    });
+    if (read_header) {
+        if (read_header == http::error::header_limit) {
+            client.error(http::status::request_header_fields_too_large, "Request headers exceed configured limit");
+        } else if (read_header == http::error::body_limit) {
+            client.error(http::status::payload_too_large, "Request body exceeds configured limit", "body_too_large");
+        }
+        return;
+    }
+
+    const auto& request = parser.get();
+    client.version = request.version();
+    if (request.count(http::field::host) != 1 || !local_host(request[http::field::host], config.server.port) ||
+        request.count(http::field::origin) != 0) {
+        client.error(http::status::forbidden, "Only direct local clients are allowed");
+        return;
+    }
+    if (request.method() == http::verb::get && request.target() == "/healthz") {
+        client.reply(http::status::ok, {{"status", "ok"}});
+        return;
+    }
+    if (request.method() == http::verb::get && request.target() == "/metrics") {
+        const auto& policy = config.detection;
+        auto metrics = policy.cache->metrics();
+        metrics += "camoai_ner_inferences_total " + std::to_string(policy.detector ? policy.detector->inferences() : 0) + "\n";
+        metrics += "camoai_assisted_tasks_total " + std::to_string(policy.workers->assisted()) + "\n";
+        client.reply_body(http::status::ok, std::move(metrics), "text/plain; version=0.0.4");
+        return;
+    }
+    if (manage(connection, management, config.management, request, active.load())) return;
+    auto target = std::string(request.target());
+    std::string application;
+    const Patterns* app_rules = nullptr;
+    if (target.starts_with("/apps/")) {
+        const auto slash = target.find('/', 6);
+        application = target.substr(6, slash - 6);
+        const auto app = config.applications.find(application);
+        if (slash == target.npos || app == config.applications.end())
+            return client.error(http::status::not_found, "Unknown application route");
+        app_rules = &app->second;
+        target.erase(0, slash);
+    }
+    if (request.method() == http::verb::get && target.starts_with("/v1/models?client_version=") &&
+        config.routes.contains("/v1/responses")) {
+        // Codex uses a different model catalog schema from Anthropic and OpenAI.
+        client.reply(http::status::ok, {{"models", config.codex_models}});
+        return;
+    }
+    if (target == "/v1/messages?beta=true" || target == "/v1/messages/count_tokens?beta=true") {
+        target.resize(target.find('?'));
+    }
+    std::string query;
+    if (target.starts_with("/v1/models?")) {
+        query = target.substr(target.find('?'));
+        target.resize(target.find('?'));
+
+    }
+    std::string gemini_suffix;
+    bool gemini_stream = false;
+    if (target.starts_with("/v1beta/models/")) {
+        const auto delimiter = target.find(':');
+        const auto model = std::string_view(target).substr(15, delimiter - 15);
+        const auto operation = delimiter == target.npos ? std::string{} : target.substr(delimiter);
+        gemini_stream = operation == ":streamGenerateContent?alt=sse";
+        if ((!gemini_stream && operation != ":generateContent" && operation != ":countTokens") ||
+            model.empty() || model.find_first_not_of(characters::gemini_model) != model.npos ||
+            model == "." || model == ".." || Masking(config.detection.patterns).contains_secret(model))
+            return client.error(http::status::bad_request, "Invalid Gemini model or operation");
+        gemini_suffix = target.substr(7);
+        target = "/v1beta/models";
+    } else if (target == "/v1beta/models") {
+        return client.error(http::status::not_found, "Missing Gemini model");
+    }
+    const auto route = config.routes.find(target);
+    if (route == config.routes.end()) {
+        client.error(http::status::not_found, "Unknown route");
+        return;
+    }
+    const auto attach_route = [&] {
+        client.event.provider = &route->second;
+        client.event.application = application;
+        client.event.app_rules = app_rules ? app_rules->size() : 0;
+    };
+    attach_route();
+    auto policy = config.detection;
+    if (!route->second.rules.empty() || app_rules) {
+        // A global cache hit cannot replace a scan under a stricter policy.
+        policy.cache.reset();
+        auto append = [&](const Patterns& extra) {
+            policy.patterns.insert(policy.patterns.end(), extra.begin(), extra.end());
+        };
+        append(route->second.rules);
+        if (app_rules) append(*app_rules);
+    }
+    if (!gemini_suffix.empty() && Masking(policy.patterns).contains_secret(gemini_suffix))
+        return client.error(http::status::bad_request, "Invalid Gemini model", "invalid_request");
+    if (!query.empty() && !valid_model_query(std::string_view(query).substr(1), Masking(policy.patterns)))
+        return client.error(http::status::bad_request, "Invalid model query", "invalid_request");
+    const bool models = route->second.operation == Operation::models;
+    const bool websocket = target == "/v1/responses" && beast::websocket::is_upgrade(request) &&
+                           parser.is_done() && buffer.size() == 0;
+    if (!websocket && request.method() != (models ? http::verb::get : http::verb::post)) {
+        client.error(http::status::method_not_allowed, "Unsupported method for route", "method_not_allowed");
+        return;
+    }
+    if (request.version() != 11 || request.count(http::field::expect) != 0) {
+        client.error(http::status::bad_request, "Use HTTP/1.1 without Expect", "unsupported_http");
+        return;
+    }
+    std::string encoding(request[http::field::content_encoding]);
+    std::ranges::transform(encoding, encoding.begin(), [](unsigned char ch) { return std::tolower(ch); });
+    if (!models && !websocket) {
+        if (request.count(http::field::content_type) != 1 ||
+            !media_is(request[http::field::content_type], "application/json") ||
+            request.count(http::field::content_encoding) > 1 ||
+            (request.count(http::field::content_encoding) && encoding != "identity" && !supports_encoding(encoding))) {
+            client.error(http::status::unsupported_media_type, "Expected JSON with a supported content encoding", "unsupported_media_type");
+            return;
+        }
+
+        const auto read_body = client.run([&](auto done) {
+            http::async_read(client.stream, buffer, parser, done);
+        });
+        if (read_body) {
+            if (!client.stream.socket().is_open()) {
+                client.event.error_code = "client_read_failed";
+                return;
+            }
+            if (read_body == http::error::body_limit) {
+                client.error(http::status::payload_too_large, "Request body exceeds configured limit", "body_too_large");
+            } else {
+                client.error(http::status::bad_request, "Invalid request body", "invalid_body");
+            }
+            return;
+        }
+    }
+    struct RequestSlot {
+        std::atomic_uint& count;
+        ~RequestSlot() { --count; }
+    };
+    const auto previous = active.fetch_add(1);
+    RequestSlot slot{active};
+    if (previous >= config.server.max_concurrent_requests) {
+        client.error(http::status::service_unavailable, "Concurrent request limit reached", "overloaded");
+        return;
+    }
+    if (websocket) {
+        client.upgrade(request);
+        client.event.provider = nullptr;
+        for (;;) {
+            std::string payload;
+            bool warmup = false;
+            try {
+                if (!client.socket->read(payload, warmup)) return;
+            } catch (const std::exception&) {
+                client.event.provider = &route->second;
+                client.error(http::status::bad_request, "Invalid Responses event", "invalid_request");
+                return;
+            }
+            client.event = RequestEvent{};
+            attach_route();
+            client.event.websocket = true;
+            Masking turn(policy, config.pseudonym_key, route->second.pseudonym_scope);
+            auto prepared = prepare_request(payload, route->second, turn);
+            client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - client.event.start).count();
+            client.event.counts = std::move(turn.counts);
+            if (!prepared) {
+                const auto& error = prepared.error();
+                client.event.blocked = error.blocked;
+                client.error(error.status, error.message, error.code);
+            } else if (warmup) {
+                client.event.status = 200;
+                client.socket->warmup();
+            } else forward(curl, client, route->second, prepared->payload, turn, true, request.base());
+            management.record(client.event);
+            client.event = RequestEvent{};
+        }
+    }
+    camo::Masking masking(policy, config.pseudonym_key, route->second.pseudonym_scope);
+    if (models) {
+        auto provider = route->second;
+        provider.upstream_url += query;
+        forward(curl, client, provider, {}, masking, false, request.base());
+        return;
+    }
+    const auto start = Clock::now();
+    std::string decoded;
+    std::string_view body = request.body();
+    if (!encoding.empty() && encoding != "identity") {
+        try {
+            decoded = decompress(body, encoding, client.server.max_request_bytes);
+            body = decoded;
+        } catch (const std::length_error&) {
+            return client.error(http::status::payload_too_large, "Decoded request exceeds limit", "body_too_large");
+        } catch (const std::invalid_argument&) {
+            return client.error(http::status::bad_request, "Invalid compressed request", "invalid_compression");
+        }
+    }
+    auto prepared = prepare_request(body, route->second, masking);
+    client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    client.event.counts = std::move(masking.counts);
+    if (!prepared) {
+        const auto& error = prepared.error();
+        client.event.blocked = error.blocked;
+        client.error(error.status, error.message, error.code);
+        return;
+    }
+    if (!gemini_suffix.empty()) {
+        auto gemini = route->second;
+        gemini.upstream_url += gemini_suffix;
+        return forward(curl, client, gemini, prepared->payload, masking, gemini_stream, request.base());
+    }
+    forward(curl, client, route->second, prepared->payload, masking, prepared->streaming, request.base());
+}
+
+} // namespace
+
+void serve(Config& config) {
+    net::io_context listener;
+    tcp::acceptor acceptor(listener, {net::ip::make_address_v4(defaults::loopback_address), config.server.port});
+    const auto requested = config.server;
+    config.server.port = acceptor.local_endpoint().port();
+    const auto settings = config.server;
+    const auto admin = config.management;
+    const auto parallelism = config.parallelism;
+    auto scheduler = config.detection.workers;
+    Management management(admin);
+    std::shared_ptr<const Config> snapshot = std::make_shared<Config>(std::move(config));
+    net::signal_set reload(listener, SIGHUP);
+    std::function<void()> arm;
+    arm = [&] {
+        reload.async_wait([&](beast::error_code ec, int) {
+            if (ec) return;
+            arm();
+            try {
+                auto next = std::make_shared<Config>(config_from_env(scheduler));
+                if (next->server != requested || next->management != admin || next->parallelism != parallelism)
+                    throw std::invalid_argument("Restart required");
+                next->server = settings;
+                std::atomic_store(&snapshot, std::shared_ptr<const Config>(std::move(next)));
+                ++management.reloads;
+                std::cerr << "CamoAI configuration reloaded\n";
+            } catch (const std::exception&) {
+                ++management.reload_failures;
+                std::cerr << "CamoAI reload rejected, previous configuration retained\n";
+            }
+        });
+    };
+    arm();
+    std::atomic_uint active{0};
+    std::mutex startup;
+    bool ready = false;
+    std::vector<std::jthread> workers;
+    std::unique_lock starting(startup);
+    for (unsigned i = 0; i < settings.workers; ++i) {
+        workers.emplace_back([&](std::stop_token stop) {
+            {
+                const std::lock_guard lock(startup);
+                if (!ready) return;
+            }
+
+            const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+            if (!curl) return;
+            while (!stop.stop_requested()) {
+                auto client = std::make_shared<Client>(settings);
+                beast::error_code error;
+                if (!scheduler->acquire_accept()) return;
+                acceptor.accept(client->stream.socket(), error);
+                scheduler->release_accept();
+                if (error) return;
+                client->event.start = Clock::now();
+                client->stream.socket().set_option(tcp::no_delay(true), error);
+                auto current = std::atomic_load(&snapshot);
+                try {
+                    handle(client, curl.get(), *current, active, management);
+                } catch (const std::exception&) {
+                    // Never record exception text, which can carry request data.
+                    if (client->event.provider && client->event.error_code.empty())
+                        client->event.error_code = "internal_error";
+                }
+                management.record(client->event);
+            }
+        });
+    }
+    ready = true;
+    starting.unlock();
+    std::cout << "CamoAI listening on http://" << defaults::loopback_address << ":" << settings.port << std::endl;
+    listener.run();
+    for (auto& worker : workers) worker.join();
+}
+
+} // namespace camo
