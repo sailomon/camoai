@@ -1,7 +1,19 @@
 #include "discovery.hpp"
 #include "observation.hpp"
+#include "notifications.hpp"
 #include <thread>
 #include <boost/test/unit_test.hpp>
+
+BOOST_AUTO_TEST_CASE(notification_limits) {
+    camo::Notifications sink;
+    using Kind = camo::Notifications::Kind;
+    BOOST_CHECK(!sink.emit(Kind::blocked));
+    sink.enabled = true;
+    BOOST_CHECK(sink.emit(Kind::blocked));
+    BOOST_CHECK(!sink.emit(Kind::blocked));
+    BOOST_CHECK(sink.emit(Kind::detection));
+    BOOST_CHECK(!sink.emit(Kind::detection));
+}
 
 BOOST_AUTO_TEST_CASE(encoded_and_split_input) {
     using Json = nlohmann::json;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "protocol.hpp"
+#include "notifications.hpp"
 
 #include <chrono>
 #include <map>
@@ -47,6 +48,7 @@ struct ManagementSettings {
     bool timings = true;
     bool counts = true;
     bool warnings_only = false;
+    Notifications notifications;
 };
 
 struct Config {
