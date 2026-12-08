@@ -47,8 +47,9 @@ public:
         BOOST_REQUIRE(file.good());
 
         auto& suite = boost::unit_test::framework::master_test_suite();
-        BOOST_REQUIRE_EQUAL(suite.argc, 2);
-        char* args[] = {suite.argv[1], nullptr};
+        BOOST_REQUIRE_MESSAGE(suite.argc == 1 || suite.argc == 2, "Expected optional -- /path/to/camoai");
+        std::string executable = suite.argc == 2 ? suite.argv[1] : CAMO_TEST_PROXY;
+        char* args[] = {executable.data(), nullptr};
         std::vector<std::string> variables = {
             "CAMOAI_PORT=0", "CAMOAI_ADMIN_KEY=admin-key", std::string("CAMOAI_CONFIG=") + path_,
             "CAMOAI_UPSTREAM=" + root + "/v1/",
