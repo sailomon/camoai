@@ -113,6 +113,8 @@ if(BUILD_TESTING)
     target_link_libraries(camo_bench PRIVATE camo_core)
 
     add_executable(camo_integration_tests tests/integration.cpp tests/websocket.cpp)
+    add_dependencies(camo_integration_tests camoai)
+    target_compile_definitions(camo_integration_tests PRIVATE CAMO_TEST_PROXY="$<TARGET_FILE:camoai>")
     target_link_libraries(camo_integration_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
     target_include_directories(camo_integration_tests PRIVATE "${ZSTD_INCLUDE_DIR}")
     target_link_libraries(camo_integration_tests PRIVATE ZLIB::ZLIB "${ZSTD_LIBRARY}")

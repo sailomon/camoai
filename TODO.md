@@ -6,12 +6,12 @@ Open work is ordered by priority. Items marked **Decision** need a choice before
 
 ## P0 — Protect secrets and prepare for release
 
-- [ ] Control restoration separately for assistant text and tool arguments. Allow per-tool and per-field rules. Test `Read`, `Write`, `Bash` and `exec_command` with split JSON and streamed arguments. See [agent workflows](docs/coding-agents.md).
-- [ ] Discover secrets from explicitly selected project files (`.env`, YAML and application settings) and environment variables. Support minimum value lengths, file changes and removal of stale values. Keep raw values out of logs.
-- [ ] Add offline `camoai scan --file` and `--stdin` with a masked preview, rule explanations, JSON output and CI exit codes. Verify that scans make no network requests.
-- [ ] Add `camoai config validate` to check a configuration without starting the listener or contacting a provider.
-- [ ] Detect unfamiliar high-entropy credentials. Test false positives on hashes, lockfiles, generated code and public identifiers.
-- [ ] Publish a reproducible detection benchmark with labeled synthetic prompts, code, tool calls and outputs. Report precision, recall, leaks, incorrect restorations and latency by detector.
+- [x] Control restoration separately for assistant text and tool arguments. Allow per-tool and per-field rules. Test `Read`, `Write`, `Bash` and `exec_command` with split JSON and streamed arguments. See [agent workflows](docs/coding-agents.md).
+- [x] Discover secrets from explicitly selected project files (`.env`, YAML and application settings) and environment variables. Support minimum value lengths, file changes and removal of stale values. Keep raw values out of logs.
+- [x] Add offline `camoai scan --file` and `--stdin` with a masked preview, rule explanations, JSON output and CI exit codes. Verify that scans make no network requests.
+- [x] Add `camoai config validate` to check a configuration without starting the listener or contacting a provider.
+- [x] Detect unfamiliar high-entropy credentials. Test false positives on hashes, lockfiles, generated code and public identifiers.
+- [x] Publish a reproducible detection benchmark with labeled synthetic prompts, code, tool calls and outputs. Report precision, recall, leaks, incorrect restorations and latency by detector.
 - [ ] **Decision** — Select a license before publication. Review ownership, dependencies and model redistribution terms. Evaluate `AGPL-3.0-only` with an optional commercial license and record the selected terms in `LICENSE` and `NOTICE`.
 - [ ] Define contribution and disclosure procedures in `CONTRIBUTING.md` and `SECURITY.md`. Decide whether commercial relicensing requires a contributor agreement before accepting external patches.
 
