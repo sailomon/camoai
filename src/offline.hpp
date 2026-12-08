@@ -7,6 +7,26 @@
 namespace camo {
 inline int offline(int argc, char** argv) {
     using Json = nlohmann::json;
+    if (std::string_view(argv[1]) == "cursor-hook") {
+        bool allow = false;
+        try {
+            if (argc != 2) throw std::invalid_argument("Unexpected hook argument");
+            auto cfg = config_from_env();
+            std::string bytes(4 * 1024 * 1024 + 1,'\0');
+            std::cin.read(bytes.data(),bytes.size());
+            if (!std::cin.eof() || std::cin.bad()) throw std::invalid_argument("Invalid hook input");
+            bytes.resize(std::cin.gcount());
+            auto event = Json::parse(bytes);
+            auto& text = event.at("prompt").get_ref<const std::string&>();
+            Masking m(cfg.detection);
+            m.inspect_encoded(text);
+            allow = m.mask(text) == text;
+        } catch (...) { allow = false; }
+        Json reply = {{"continue",allow}};
+        if (!allow) reply["user_message"] = "CamoAI blocked this prompt. Check the input and local policy.";
+        std::cout << reply.dump() << '\n';
+        return 0;
+    }
     bool json = false;
     try {
         std::string_view command(argv[1]);
