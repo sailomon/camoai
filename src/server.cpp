@@ -491,7 +491,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         gemini_stream = operation == ":streamGenerateContent?alt=sse";
         if ((!gemini_stream && operation != ":generateContent" && operation != ":countTokens") ||
             model.empty() || model.find_first_not_of(characters::gemini_model) != model.npos ||
-            model == "." || model == ".." || Masking(config.detection.patterns).contains_secret(model))
+            model == "." || model == ".." || Masking(config.detection).contains_secret(model))
             return client.error(http::status::bad_request, "Invalid Gemini model or operation");
         gemini_suffix = target.substr(7);
         target = "/v1beta/models";

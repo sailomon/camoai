@@ -248,7 +248,8 @@ void SseResponse::native_event() {
                     fragment.chunk.at("type").get<std::string>().ends_with("_arguments.delta"))) {
                     const auto id = fragment.chunk.value(messages ? "index" : "output_index", 0u);
                     buffered_ -= fragment.pending.size();
-                    restore_arguments(messages ? part.at("partial_json") : part, masking_, names_.at(id), true);
+                    if (names_.contains(id))
+                        restore_arguments(messages ? part.at("partial_json") : part, masking_, names_.at(id), true);
                 }
                 send(fragment.chunk, fragment.event);
                 it = fragments_.erase(it);

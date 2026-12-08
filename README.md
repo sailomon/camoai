@@ -5,7 +5,9 @@ with temporary tokens before forwarding requests to a configured API.
 When the model repeats a token, CamoAI restores the original value in the JSON
 response or Server-Sent Events (SSE) stream.
 
-The proxy runs as a single executable with libcurl, zlib and zstd. RE2 and Abseil are
+See [offline scans, config validation, secret discovery and restoration](docs/offline.md).
+
+The proxy runs as a single executable with libcurl, libyaml, zlib and zstd. RE2 and Abseil are
 linked statically. Docker, Python, and Node.js are unnecessary at runtime.
 
 [Documentation and configuration guides](docs/README.md)
@@ -13,7 +15,7 @@ linked statically. Docker, Python, and Node.js are unnecessary at runtime.
 ## Build
 
 You need CMake 3.24+, a C++23 compiler and standard library with
-`std::expected`, Boost 1.74+, libcurl 7.63+, zlib, zstd 1.4+ and Git. CMake checks for
+`std::expected`, Boost 1.74+, libcurl 7.63+, zlib, zstd 1.4+, libyaml and Git. CMake checks for
 `std::expected` during configuration.
 During initial configuration, CMake fetches pinned versions of RE2 and Abseil.
 It also fetches nlohmann/json if a compatible installation is unavailable.
@@ -21,13 +23,13 @@ It also fetches nlohmann/json if a compatible installation is unavailable.
 On macOS with Xcode Command Line Tools installed, run
 
 ```sh
-brew install cmake boost zstd
+brew install cmake boost zstd libyaml
 ```
 
 On Debian or Ubuntu with CMake 3.24+ available, run
 
 ```sh
-sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev
+sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev
 ```
 
 Build the release executable from the project root.
