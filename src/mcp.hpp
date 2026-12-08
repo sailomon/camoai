@@ -5,6 +5,7 @@ namespace camo {
 // Stateless MCP over HTTP. Treat results as untrusted tool output, never restore
 // arguments into a result or forward client credentials to the tool server.
 inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned depth = 0) {
+    if (result && node.is_array()) check_tool_blocks(node, masking);
     if (depth > 64) throw std::invalid_argument("MCP nesting limit");
     if (node.is_string()) {
         auto& text = node.get_ref<std::string&>();

@@ -18,6 +18,17 @@ using Json = nlohmann::json;
 
 
 enum class Api { chat, responses, messages, gemini, mcp };
+inline void check_tool_blocks(const Json& blocks, const Masking& masking) {
+    if (!blocks.is_array() || blocks.size() < 2) return;
+    std::string joined;
+    auto flush = [&] { if (!joined.empty()) masking.check_tool(joined); joined.clear(); };
+    for (auto& block : blocks) {
+        const auto& text = block.contains("text") ? block.at("text") : block;
+        if (text.is_string()) joined += text.get_ref<const std::string&>();
+        else flush();
+    }
+    flush();
+}
 void mask_tool_fields(Json& value, Masking& masking);
 bool mask_native(Json& body, Masking& masking, Api api);
 void restore_arguments(Json& value, Masking& masking, const std::string& tool, bool encoded);
