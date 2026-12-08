@@ -57,6 +57,8 @@ struct Config {
     ManagementSettings management;
     std::map<std::string, Patterns> applications;
     Json parallelism;
+    std::shared_ptr<class Observation> observation;
+    std::map<std::string, Patterns> projects;
     Json codex_models = Json::array();
 };
 

@@ -71,6 +71,7 @@ void Management::record(const RequestEvent& e) {
     const auto api = e.provider->api;
     Json base{{"timestamp", timestamp}, {"provider", e.provider->name}, {"status", e.status},
               {"protocol", api == Api::chat ? "chat" : api == Api::messages ? "messages" : api == Api::gemini ? "gemini" : "responses"}};
+    if (!e.project.empty()) base["project"] = e.project;
     if (!e.application.empty()) base["application"] = e.application;
     base["transport"] = e.websocket ? "websocket" : "http";
     if (!e.error_code.empty()) base["error_code"] = e.error_code;

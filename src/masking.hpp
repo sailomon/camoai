@@ -81,6 +81,9 @@ public:
     DetectionCounts counts;
     RestoreRules restore_rules;
     std::vector<std::string> literals;
+    unsigned decode_depth = 0;
+    std::size_t decode_budget = 0;
+    void inspect_encoded(const nlohmann::json& body);
     double entropy_threshold = 0;
     std::size_t entropy_length = 24;
     bool scoped() const { return !restore_rules.tools.empty() || !restore_rules.fields.empty(); }

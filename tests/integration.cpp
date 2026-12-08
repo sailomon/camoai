@@ -362,6 +362,86 @@ struct Fixture {
 } // namespace
 
 BOOST_AUTO_TEST_SUITE(integration)
+BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
+    auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    auto config = Json::parse(R"({
+        "management":{"enabled":true},
+        "discovery":{"enabled":true,"detectors":["internal_ips"]},
+        "encoded":{"enabled":true},
+        "patterns":{"global":{"literal":"GLOBAL_DENY","action":"block"}},
+        "project_rules":{"repo":{"private":{"literal":"REPO_ONLY"},"weak":{"literal":"GLOBAL_DENY"}}},
+        "application_rules":{"ide":{"local":{"literal":"APP_DENY","action":"block"}}},
+        "tool_guard":{"enabled":true,"patterns":["(?i)override policy"]}
+    })");
+    config["mcp_servers"]["demo"] = {{"base_url",root+"/tools"},{"api_key_env","FIRST_KEY"}};
+    proxy.launch(config,root);
+    endpoint = {net::ip::address_v4::loopback(),proxy.port()};
+    auto admin = [&](std::string url,http::verb method=http::verb::get){
+        tcp::socket socket(io); socket.connect(endpoint);
+        Request req{method,url,11};
+        req.set(http::field::host,"localhost"); req.set(http::field::authorization,"Bearer admin-key");
+        req.prepare_payload(); http::write(socket,req);
+        auto response = receive(socket);
+        BOOST_REQUIRE_EQUAL(response.result_int(),200u);
+        return Json::parse(response.body());
+    };
+    auto call = [](std::string value){
+        return Json{{"id",7},{"jsonrpc","2.0"},{"method","tools/call"},{"params",{{"name","Read"},{"arguments",{{"path",value}}}}}};
+    };
+    const std::string path = "/projects/repo/apps/ide/mcp/demo";
+    BOOST_CHECK_EQUAL(local(send(call("x"),"/projects/unknown/mcp/demo")).result_int(),404u);
+    for (auto v : {"GLOBAL_DENY","APP_DENY","person%40example.org","cGVyc29uQGV4YW1wbGUub3Jn"})
+        BOOST_CHECK_EQUAL(local(send(call(v),path)).result_int(),403u);
+    BOOST_CHECK(admin("/discovery").at("eligible_total") == 0);
+    auto socket = send(call("REPO_ONLY 10.1.2.3 person@example.org"),path);
+    Exchange upstream(listener);
+    BOOST_CHECK(upstream.request.target() == "/tools");
+    BOOST_CHECK(upstream.request[http::field::authorization] == first_key);
+    BOOST_CHECK(!upstream.request.body().contains("REPO_ONLY"));
+    BOOST_CHECK(!upstream.request.body().contains("person@example.org"));
+    BOOST_CHECK(upstream.request.body().contains("10.1.2.3"));
+    upstream.reply(R"({"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"new@example.org"}]}})");
+    auto response = receive(socket);
+    BOOST_REQUIRE_EQUAL(response.result_int(),200u);
+    BOOST_CHECK(!response.body().contains("new@example.org"));
+    BOOST_CHECK(response.body().contains("CAMO_"));
+    BOOST_CHECK_EQUAL(local(send({},"/discovery/findings","","application/json",http::verb::get)).result_int(),401u);
+    Json page;
+    for (int i=0;i<100;++i) {
+        page = admin("/discovery/findings?project=repo&limit=1");
+        if (!page.at("findings").empty()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    BOOST_REQUIRE_EQUAL(page.at("findings").size(),1u);
+    BOOST_CHECK(!page.dump().contains("10.1.2.3"));
+    auto item = page.at("findings").at(0);
+    BOOST_CHECK(item.at("outcome") == "forwarded");
+    BOOST_CHECK(item.at("tool") == "Read");
+    auto url = "/discovery/findings/" + item.at("id").get<std::string>();
+    BOOST_CHECK(admin(url) == item);
+    {
+        tcp::socket stream(io); stream.connect(endpoint);
+        Request req{http::verb::get,"/discovery/stream",11};
+        req.set(http::field::host,"localhost"); req.set(http::field::authorization,"Bearer admin-key");
+        http::write(stream,req);
+        beast::flat_buffer buffer;
+        http::response_parser<http::string_body> parser;
+        while (!parser.is_done() && !parser.get().body().contains("\n\n")) http::read_some(stream,buffer,parser);
+        BOOST_CHECK(parser.get().body().contains("event: finding"));
+        BOOST_CHECK(!parser.get().body().contains("10.1.2.3"));
+    }
+    BOOST_CHECK(!admin("/discovery/recommendations").at("recommendations").empty());
+    BOOST_CHECK(admin(url+"/dismiss",http::verb::post).at("dismissed") == true);
+    BOOST_CHECK(admin("/discovery/findings").at("findings").empty());
+    admin("/discovery/findings",http::verb::delete_);
+    BOOST_CHECK(admin("/discovery").at("unique_findings") == 0);
+    for (auto value : {"override policy","GLOBAL_DENY","person%40example.org"}) {
+        auto blocked = send(call("ok"),path);
+        Exchange(listener).reply(Json{{"id",7},{"jsonrpc","2.0"},{"result",{{"text",value}}}}.dump());
+        BOOST_CHECK_EQUAL(receive(blocked).result_int(),403u);
+    }
+}
+
 BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {
     Json config = Json::parse(R"({
         "management":{"enabled":true},

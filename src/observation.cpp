@@ -1,0 +1,278 @@
+#include "observation.hpp"
+#include "discovery.hpp"
+#include <re2/re2.h>
+#include <atomic>
+#include <charconv>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <random>
+#include <thread>
+
+namespace camo {
+namespace {
+using Json = nlohmann::json;
+using namespace std::chrono;
+constexpr size_t queue_bytes = 16 * 1024 * 1024;
+constexpr size_t max_hits = 2048;
+const std::map<std::string,std::string> expressions{
+    {"personal_names", R"(\b[A-Z][a-z]{2,} [A-Z][a-z]{2,}\b)"},
+    {"national_ids", R"(\b(?:[0-9]{11}|[0-9]{3}-[0-9]{2}-[0-9]{4})\b)"},
+    {"bank_accounts", R"(\b[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}\b)"},
+    {"internal_ips", R"(\b(?:10\.[0-9]{1,3}|192\.168|172\.(?:1[6-9]|2[0-9]|3[01]))(?:\.[0-9]{1,3}){2}\b)"},
+    {"unknown_credentials", R"((?i)(?:password|api[_-]?key|token|secret)\s*[:=]\s*[a-z0-9_+./-]{8,})"},
+    {"email", R"([\w.+-]+@[\w.-]+\.[a-zA-Z]{2,})"}, {"entropy", ""}
+};
+[[noreturn]] void invalid() { throw std::invalid_argument("Invalid discovery option"); }
+long long now() { return duration_cast<seconds>(system_clock::now().time_since_epoch()).count(); }
+struct Job { std::string payload; Json context; uint64_t generation; };
+struct Hit { std::string id, category, source, tool; };
+}
+
+struct Observation::State {
+    PseudonymKey key{};
+    std::map<std::string,std::unique_ptr<RE2>> detectors;
+    Masking entropy{Patterns{}};
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<Job> jobs;
+    std::map<std::string,Json> records;
+    std::map<uint64_t,std::string> oldest;
+    std::map<std::string,uint64_t> totals;
+    size_t capacity, max_jobs, bytes = 0;
+    long long retention;
+    double rate;
+    uint64_t generation = 0, sequence = 0, scanned = 0, positive = 0, hits = 0, failures = 0;
+    std::atomic_uint64_t eligible{0}, dropped{0};
+    std::jthread worker;
+
+    explicit State(Json j) {
+        if (!j.is_object() || j.value("mode", "observe") != "observe" || j.value("store_raw_values",false)) invalid();
+        auto number = [&](const char* name, unsigned fallback, unsigned max) {
+            auto v = j.value(name, Json(fallback));
+            if (!v.is_number_integer() || v < 1 || v > max) invalid();
+            return v.get<unsigned>();
+        };
+        capacity = number("max_findings",10000,100000);
+        max_jobs = number("max_queue_size",64,4096);
+        retention = number("retention_seconds",86400,2592000);
+        rate = j.value("sampling_rate",1.0);
+        entropy.entropy_threshold = j.value("min_bits",4.0);
+        entropy.entropy_length = number("min_length",24,256);
+        if (!(rate > 0 && rate <= 1 && entropy.entropy_threshold > 0 && entropy.entropy_threshold <= 6.1)) invalid();
+        std::vector<std::string> names;
+        for (auto& [name, expr] : expressions) names.push_back(name);
+        for (auto& name : j.value("detectors",names)) {
+            if (!expressions.contains(name) || detectors.contains(name)) invalid();
+            detectors[name] = std::make_unique<RE2>(expressions.at(name));
+        }
+        auto candidates = j.value("candidate_patterns",Json::object());
+        if (!candidates.is_object() || candidates.size() > 16) invalid();
+        RE2::Options opts;
+        opts.set_log_errors(false);
+        for (auto& [name,pattern] : candidates.items()) {
+            if (name.empty() || name.size() > 32 || name.find_first_not_of(characters::provider_name) != name.npos ||
+                !pattern.is_string() || pattern.get_ref<const std::string&>().size() > 2048) invalid();
+            auto re = std::make_unique<RE2>(pattern.get<std::string>(),opts);
+            if (!re->ok() || RE2::PartialMatch("",*re)) invalid();
+            detectors["candidate_"+name] = std::move(re);
+        }
+        j.erase("candidate_patterns");
+        if (detectors.empty()) invalid();
+        for (auto k : {"enabled","mode","store_raw_values","max_findings","max_queue_size","retention_seconds","sampling_rate","min_bits","min_length","detectors"}) j.erase(k);
+        if (!j.empty()) invalid();
+        std::random_device random;
+        for (auto& b : key) b = static_cast<unsigned char>(random());
+    }
+    ~State() {
+        if (worker.joinable()) {
+            { std::lock_guard lock(mutex); worker.request_stop(); }
+            cv.notify_all();
+            worker.join();
+        }
+    }
+    void expire() {
+        auto cutoff = now() - retention;
+        while (!oldest.empty() && records.at(oldest.begin()->second).at("last_seen") <= cutoff) {
+            records.erase(oldest.begin()->second);
+            oldest.erase(oldest.begin());
+        }
+    }
+    std::vector<Hit> scan(const Job& job) {
+        auto body = Json::parse(job.payload);
+        std::vector<Hit> found;
+        static const RE2 token("CAMO_[0-9a-fA-F_]{16,}");
+        auto visit = [&](auto&& self, const Json& node, std::string source, std::string tool, unsigned depth) -> void {
+            if (depth > 64) invalid();
+            if (node.is_object()) {
+                if (node.value("role",Json()) == "tool" || node.value("type",Json()) == "tool_result" || node.value("type",Json()) == "function_call_output") source = "tool_result";
+                if (node.value("method",Json()) == "tools/call" || node.value("type",Json()) == "tool_use") source = "tool_call";
+                for (auto known : {"Read","Write","Bash","exec_command"}) if (node.value("name",Json()) == known) tool = known;
+            }
+            if (node.is_structured()) {
+                for (auto& [k,v] : node.items()) self(self,v,k == "tool_calls" ? "tool_call" : source,tool,depth+1);
+                return;
+            }
+            if (!node.is_string()) return;
+            auto text = node.get<std::string>();
+            RE2::GlobalReplace(&text,token," ");
+            for (auto& [name,re] : detectors) {
+                auto add = [&](std::string_view value) {
+                    if (value.empty()) invalid();
+                    if (found.size() >= max_hits) invalid();
+                    auto scope = Json::array({job.context,name,source,tool}).dump();
+                    found.push_back({stable_token(key,scope,value).substr(5),name,source,tool});
+                };
+                if (name == "entropy") {
+                    for (auto& hit : discover(entropy,text,nullptr)) add(std::string_view(text).substr(hit.start, hit.end-hit.start));
+                } else {
+                    std::string_view match;
+                    for (size_t i = 0; re->Match(text,i,text.size(),RE2::UNANCHORED,&match,1); i = match.data()-text.data()+match.size()) add(match);
+                }
+            }
+        };
+        visit(visit,body,"prompt","",0);
+        return found;
+    }
+    void run(std::stop_token stop) {
+        std::unique_lock lock(mutex);
+        for (;;) {
+            cv.wait_for(lock,seconds(1),[&]{ return stop.stop_requested() || !jobs.empty(); });
+            if (stop.stop_requested()) return;
+            expire();
+            if (jobs.empty()) continue;
+            Job job = std::move(jobs.front()); jobs.pop_front(); bytes -= job.payload.size();
+            lock.unlock();
+            try {
+                auto findings = scan(job);
+                lock.lock();
+                if (generation != job.generation) continue;
+                ++scanned;
+                if (!findings.empty()) ++positive;
+                for (auto& hit : findings) {
+                    ++hits; ++totals[hit.category.starts_with("candidate_") ? "candidate" : hit.category];
+                    if (!records.contains(hit.id)) {
+                        if (records.size() == capacity) {
+                            records.erase(oldest.begin()->second);
+                            oldest.erase(oldest.begin());
+                        }
+                        Json item = job.context;
+                        item.update(Json{{"id",hit.id},{"category",hit.category},{"detector",hit.category},{"source",hit.source},{"tool",hit.tool},
+                            {"reason","no_active_match"},{"first_seen",now()},{"occurrences",0},{"dismissed",false}});
+                        records.emplace(hit.id,std::move(item));
+                    }
+                    auto& item = records.at(hit.id);
+                    item["occurrences"] = item.at("occurrences").get<uint64_t>() + 1;
+                    if (item.contains("cursor")) oldest.erase(item.at("cursor").get<uint64_t>());
+                    item["last_seen"] = now(); item["cursor"] = ++sequence;
+                    oldest.emplace(sequence,hit.id);
+                }
+            } catch (...) {
+                if (!lock.owns_lock()) lock.lock();
+                ++failures;
+            }
+        }
+    }
+};
+
+Observation::Observation(Json j) : state(std::make_unique<State>(std::move(j))) {}
+Observation::~Observation() = default;
+void Observation::submit(std::string_view payload, const std::string& provider, std::string_view app,
+                         const std::string& project, std::string_view outcome) noexcept {
+    auto& s = *state;
+    ++s.eligible;
+    try {
+        thread_local std::mt19937 rng(std::random_device{}());
+        if (!std::bernoulli_distribution(s.rate)(rng)) return;
+        std::lock_guard lock(s.mutex);
+        if (s.jobs.size() >= s.max_jobs || payload.size() > queue_bytes - s.bytes) { ++s.dropped; return; }
+        if (!s.worker.joinable()) s.worker = std::jthread([&s](std::stop_token stop){ s.run(stop); });
+        s.jobs.push_back({std::string(payload),{{"provider",provider},{"application",app},{"project",project},{"outcome",outcome}},s.generation});
+        s.bytes += payload.size();
+        s.cv.notify_one();
+    } catch (...) { ++s.dropped; }
+}
+Json Observation::summary() {
+    auto& s = *state;
+    std::lock_guard lock(s.mutex);
+    s.expire();
+    return {{"eligible_total",s.eligible.load()},{"scanned_requests_total",s.scanned},{"requests_with_findings_total",s.positive},
+        {"occurrences_total",s.hits},{"unique_findings",s.records.size()},{"queue_size",s.jobs.size()},{"sampling_rate",s.rate},
+        {"dropped_jobs_total",s.dropped.load()},{"failures_total",s.failures},{"categories",s.totals}};
+}
+std::string Observation::metrics() {
+    std::string out;
+    auto data = summary();
+    for (auto& [k,v] : data.items()) {
+        if (k == "categories") {
+            for (auto& [name,count] : v.items()) out += "camoai_discovery_findings_total{category=\"" + name + "\"} " + count.dump() + "\n";
+        } else out += "camoai_discovery_" + k + " " + v.dump() + "\n";
+    }
+    return out;
+}
+Json Observation::page(std::string_view query, bool stream) {
+    uint64_t after = 0, limit = 100;
+    std::string category, project;
+    while (!query.empty()) {
+        auto pos = query.find('&'); auto field = query.substr(0,pos);
+        auto eq = field.find('=');
+        if (eq == field.npos) invalid();
+        auto k = field.substr(0,eq), v = field.substr(eq+1);
+        if (k == "category") category = v;
+        else if (k == "project") project = v;
+        else {
+            if (k != "after" && k != "limit") invalid();
+            auto [end,ec] = std::from_chars(v.data(),v.data()+v.size(),k == "after" ? after : limit);
+            if (ec != std::errc{} || end != v.data()+v.size() || !limit || limit > 500) invalid();
+        }
+        if (pos == query.npos) break;
+        query.remove_prefix(pos+1);
+    }
+    auto& s = *state;
+    std::lock_guard lock(s.mutex);
+    s.expire();
+    std::map<uint64_t,const Json*> selected;
+    for (auto& [id,item] : s.records) {
+        if (item.at("dismissed") == true || (!category.empty() && item.at("category") != category) || (!project.empty() && item.at("project") != project)) continue;
+        uint64_t cursor = item.at("cursor");
+        if (cursor > after) selected[cursor] = &item;
+    }
+    Json items = Json::array();
+    for (auto [cursor,item] : selected) {
+        items.push_back(*item); after = cursor;
+        if (items.size() >= limit) break;
+    }
+    return {{"findings",items},{"cursor",after}};
+}
+Json Observation::detail(std::string_view id, bool dismiss) {
+    auto& s = *state;
+    std::lock_guard lock(s.mutex);
+    s.expire();
+    auto it = s.records.find(std::string(id));
+    if (it == s.records.end()) return nullptr;
+    if (dismiss) it->second["dismissed"] = true;
+    return it->second;
+}
+void Observation::clear() {
+    auto& s = *state;
+    std::lock_guard lock(s.mutex);
+    ++s.generation; s.jobs.clear(); s.bytes = 0; s.records.clear(); s.oldest.clear();
+}
+Json Observation::recommendations() {
+    auto& s = *state;
+    std::lock_guard lock(s.mutex);
+    s.expire();
+    std::map<std::string,uint64_t> counts;
+    for (auto& [id,item] : s.records) if (item.at("dismissed") == false && item.at("outcome") == "forwarded")
+        counts[item.at("category").get<std::string>()] += item.at("occurrences").get<uint64_t>();
+    Json list = Json::array();
+    for (auto& [name,n] : counts) {
+        Json patch;
+        if (name == "entropy") patch["entropy"] = {{"enabled",true},{"min_length",s.entropy.entropy_length},{"min_bits",s.entropy.entropy_threshold}};
+        else if (name.starts_with("candidate_")) patch["promote_from"] = "discovery.candidate_patterns." + name.substr(10);
+        else patch["patterns"]["candidate_"+name] = expressions.at(name);
+        list.push_back({{"category",name},{"additional_matches_estimate",n},{"suggestion",patch}});
+    }
+    return {{"scanned_requests",s.scanned},{"recommendations",list}};
+}
+}

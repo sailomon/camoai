@@ -1,5 +1,53 @@
 #include "discovery.hpp"
+#include "observation.hpp"
+#include <thread>
 #include <boost/test/unit_test.hpp>
+
+BOOST_AUTO_TEST_CASE(encoded_and_split_input) {
+    using Json = nlohmann::json;
+    camo::Masking m;
+    m.decode_budget = 8192;
+    m.decode_depth = 3;
+    for (auto v : {"person%40example.org", "person%2540example.org", "cGVyc29uQGV4YW1wbGUub3Jn", R"({"address":"person\u0040example.org"})"})
+        BOOST_CHECK_THROW(m.inspect_encoded(v),camo::PolicyBlocked);
+    auto blocks = Json::parse(R"([{"text":"person@"},{"text":"example.org"}])");
+    BOOST_CHECK_THROW(m.inspect_encoded(blocks),camo::PolicyBlocked);
+    BOOST_CHECK_NO_THROW(m.inspect_encoded("hello%20world"));
+    m.decode_budget = 1;
+    BOOST_CHECK_THROW(m.inspect_encoded("hello%20world"),camo::PolicyBlocked);
+}
+
+BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
+    camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}});
+    auto submit = [&](auto project,auto outcome){o.submit(R"({"input":"10.2.3.4"})","test","ide",project,outcome);};
+    submit("a","failed"); submit("b","partial"); submit("a","failed"); submit("b","failed");
+    for (int i=0;i<100 && o.summary().at("scanned_requests_total") != 4;++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    BOOST_CHECK(o.summary().at("unique_findings") == 3);
+    BOOST_CHECK(o.page("project=a").at("findings").at(0).at("occurrences") == 2);
+    BOOST_CHECK(o.recommendations().at("recommendations").empty());
+    BOOST_CHECK(!o.metrics().contains("10.2.3.4"));
+    BOOST_CHECK_THROW(o.page("limit=0"),std::invalid_argument);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    BOOST_CHECK(o.page("").at("findings").empty());
+}
+BOOST_AUTO_TEST_CASE(candidate_preview_and_key_rotation) {
+    auto sample = [] {
+        camo::Observation o(nlohmann::json::parse(R"({"detectors":[],"candidate_patterns":{"order":"ORD-[0-9]{6}"}})"));
+        o.submit(R"({"input":"ORD-123456"})","test","ide","a","forwarded");
+        for (int i=0;i<100 && o.summary().at("scanned_requests_total") != 1;++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        auto item = o.page("").at("findings").at(0);
+        BOOST_CHECK(item.at("category") == "candidate_order");
+        BOOST_CHECK(!item.dump().contains("123456"));
+        BOOST_CHECK(!o.metrics().contains("candidate_order"));
+        BOOST_CHECK(o.recommendations().at("recommendations").at(0).at("additional_matches_estimate") == 1);
+        return item.at("id").get<std::string>();
+    };
+    auto id = sample();
+    BOOST_CHECK(id != sample());
+}
+
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <unistd.h>

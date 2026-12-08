@@ -1,5 +1,6 @@
 #include "config.hpp"
 #include "discovery.hpp"
+#include "observation.hpp"
 #include "detection_cache.hpp"
 #include "work_sharing.hpp"
 #include "constants.hpp"
@@ -298,6 +299,49 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         settings.erase(key);
         return result;
     };
+    if (settings.contains("mcp_servers")) {
+        const auto& endpoints = settings.at("mcp_servers");
+        if (!endpoints.is_object()) throw std::invalid_argument("Expected MCP server map");
+        for (auto& [name,entry] : endpoints.items()) {
+            if (name.empty() || name.find_first_not_of(characters::provider_name) != name.npos)
+                throw std::invalid_argument("Invalid MCP name");
+            auto provider = parse_provider(entry);
+            provider.api = Api::mcp;
+            provider.name = "mcp_" + name;
+            for (auto& [path,route] : config.routes) if (route.name == provider.name)
+                throw std::invalid_argument("MCP provider name collision");
+            provider.pseudonym_scope = provider.name + "/" + provider.upstream_url;
+            config.routes.emplace("/mcp/" + name,std::move(provider));
+        }
+        settings.erase("mcp_servers");
+    }
+    if (settings.contains("discovery")) {
+        auto options = settings.at("discovery");
+        auto observer = std::make_shared<Observation>(options);
+        if (options.value("enabled",false)) {
+            if (config.management.bearer.empty()) throw std::invalid_argument("Discovery requires management authentication");
+            config.observation = std::move(observer);
+        }
+        settings.erase("discovery");
+    }
+    if (settings.contains("encoded")) {
+        auto options = settings.at("encoded");
+        auto depth = options.value("max_depth",Json(3));
+        auto bytes = options.value("max_decoded_bytes",Json(1024*1024));
+        if (!depth.is_number_integer() || depth < 1 || depth > 6 || !bytes.is_number_integer() || bytes < 1 || bytes > 16*1024*1024)
+            throw std::invalid_argument("Invalid decoding limits");
+        if (options.value("enabled",false)) {
+            policy.initialize = [init=policy.initialize,depth,bytes](Masking& m){
+                init(m);
+                m.decode_depth = depth.get<unsigned>();
+                m.decode_budget = bytes.get<size_t>();
+            };
+        }
+        for (auto k : {"enabled","max_depth","max_decoded_bytes"}) options.erase(k);
+        if (!options.empty()) throw std::invalid_argument("Unknown encoded option");
+        settings.erase("encoded");
+    }
+    config.projects = scoped_rules("project_rules");
     const auto providers = scoped_rules("provider_rules");
     config.applications = scoped_rules("application_rules");
     for (const auto& [name, rules] : providers) {

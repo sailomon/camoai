@@ -21,6 +21,7 @@ struct RequestEvent {
     bool blocked = false;
     bool websocket = false;
     std::string application;
+    std::string project;
     std::size_t app_rules = 0;
     std::string_view error_code;
     double processing_ms = 0;
