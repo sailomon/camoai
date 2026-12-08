@@ -61,5 +61,6 @@ struct Config {
 };
 
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {});
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify);
 
 } // namespace camo

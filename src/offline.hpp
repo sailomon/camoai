@@ -1,0 +1,62 @@
+#pragma once
+#include "config.hpp"
+#include <fstream>
+#include <iostream>
+#include <nlohmann/json.hpp>
+
+namespace camo {
+inline int offline(int argc, char** argv) {
+    using Json = nlohmann::json;
+    bool json = false;
+    try {
+        std::string_view command(argv[1]);
+        bool validate = command == "config" && argc >= 3 && std::string_view(argv[2]) == "validate";
+        bool stdin_input = false;
+        const char* file = nullptr;
+        const char* config = nullptr;
+        auto usage = [] { throw std::invalid_argument("Invalid option"); };
+        if (!validate && command != "scan") usage();
+        for (int i = validate ? 3 : 2; i < argc; ++i) {
+            std::string_view arg(argv[i]);
+            if (arg == "--json") json = true;
+            else if (arg == "--config" && !config && i + 1 < argc) config = argv[++i];
+            else if (!validate && arg == "--file" && !file && i + 1 < argc) file = argv[++i];
+            else if (!validate && arg == "--stdin" && !stdin_input) stdin_input = true;
+            else usage();
+        }
+        if (config && (!*config || setenv("CAMOAI_CONFIG", config, 1))) usage();
+        if (!validate && stdin_input == bool(file)) usage();
+        auto cfg = config_from_env({}, true);
+        if (validate) {
+            std::cout << (json ? R"({"valid":true})" : "Configuration valid") << '\n';
+            return 0;
+        }
+        std::ifstream input;
+        if (file) input.open(file, std::ios::binary);
+        std::istream& stream = file ? input : std::cin;
+        constexpr size_t max_scan_bytes = 16 * 1024 * 1024;
+        std::string data(max_scan_bytes + 1, '\0');
+        stream.read(data.data(), data.size());
+        if (!stream.eof() || stream.bad() || stream.gcount() > max_scan_bytes) usage();
+        data.resize(stream.gcount());
+        Masking masking(cfg.detection);
+        bool blocked = false;
+        std::string preview;
+        try { preview = masking.mask(data); }
+        catch (const PolicyBlocked&) { blocked = true; }
+        const auto& c = masking.counts;
+        Json rules = c.types;
+        if (c.ner) rules["ner"] = c.ner;
+        Json report = {{"blocked",blocked},{"masked",c.masked},{"redacted",c.redacted},
+                       {"regex_matches",c.regex},{"rules",rules},{"preview",preview}};
+        if (json) std::cout << report.dump() << '\n';
+        else std::cout << (blocked ? "Blocked" : preview) << "\nRules: " << rules.dump()
+                       << "\nRegex matches: " << c.regex << ", masked: " << c.masked << ", redacted: " << c.redacted << '\n';
+        return blocked || c.masked || c.redacted ? 1 : 0;
+    } catch (...) {
+        if (json) std::cout << R"({"error":"Invalid arguments, configuration or input"})" << '\n';
+        else std::cerr << "Invalid arguments, configuration or input. See camoai --help.\n";
+        return 2;
+    }
+}
+}

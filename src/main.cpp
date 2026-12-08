@@ -1,5 +1,6 @@
 #include "config.hpp"
 #include "server.hpp"
+#include "offline.hpp"
 
 #include <curl/curl.h>
 
@@ -23,7 +24,10 @@ struct CurlRuntime {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) != "--help") return camo::offline(argc, argv);
     if (argc != 1) {
+        std::cout << "camoai scan (--stdin | --file PATH) [--config PATH] [--json]\n"
+                     "camoai config validate [--config PATH] [--json]\n";
         std::cout << "CamoAI - local text Chat Completions privacy proxy\n"
                      "Configuration: CAMOAI_PORT, CAMOAI_UPSTREAM, CAMOAI_API_KEY, CAMOAI_CONFIG\n";
         return std::string_view(argv[1]) == "--help" && argc == 2 ? 0 : 1;
