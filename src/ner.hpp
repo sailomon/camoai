@@ -1,0 +1,49 @@
+#pragma once
+
+#include <filesystem>
+#include <map>
+#include <string>
+#include <memory>
+#include <nlohmann/json_fwd.hpp>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+namespace camo {
+
+class WorkSharing;
+
+struct DetectionCounts {
+    std::map<std::string, std::size_t> types;
+    std::size_t hits{}, misses{}, waits{}, regex{}, ner{}, masked{}, redacted{};
+};
+
+struct Detection {
+    std::size_t start;
+    std::size_t end;
+    bool redact = false;
+    bool block = false;
+    unsigned group = 0;
+};
+
+struct PolicyBlocked : std::runtime_error {
+    PolicyBlocked() : std::runtime_error("Request blocked by local policy") {}
+};
+
+struct InferenceFailed : std::runtime_error {
+    InferenceFailed() : std::runtime_error("Local NER inference failed") {}
+};
+
+class EntityDetector {
+public:
+    virtual ~EntityDetector() = default;
+    virtual std::size_t active_rules() const { return 0; }
+    virtual std::size_t inferences() const { return 0; }
+    virtual void detect(std::string_view text, std::vector<Detection>& matches) const = 0;
+};
+
+using Detector = std::shared_ptr<const EntityDetector>;
+Detector load_ner(const nlohmann::json& options, const std::filesystem::path& directory,
+                  std::shared_ptr<WorkSharing> workers = {});
+
+} // namespace camo

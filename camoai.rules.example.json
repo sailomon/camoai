@@ -1,0 +1,13 @@
+{
+  "builtin_actions": {
+    "email": "mask",
+    "aws": "block",
+    "private_key": "block",
+    "jwt": "redact"
+  },
+  "patterns": {
+    "customer_id": "CUST-[0-9]{6}",
+    "employee_id": {"regex": "EMP-[0-9]{4}", "action": "redact"},
+    "project_name": {"literal": "Project [A]+", "action": "block"}
+  }
+}

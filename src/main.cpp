@@ -1,0 +1,40 @@
+#include "config.hpp"
+#include "server.hpp"
+
+#include <curl/curl.h>
+
+#include <csignal>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+
+struct CurlRuntime {
+    CurlRuntime() {
+        if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+            throw std::runtime_error("Cannot initialize libcurl");
+        }
+    }
+
+    ~CurlRuntime() { curl_global_cleanup(); }
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 1) {
+        std::cout << "CamoAI - local text Chat Completions privacy proxy\n"
+                     "Configuration: CAMOAI_PORT, CAMOAI_UPSTREAM, CAMOAI_API_KEY, CAMOAI_CONFIG\n";
+        return std::string_view(argv[1]) == "--help" && argc == 2 ? 0 : 1;
+    }
+    std::signal(SIGPIPE, SIG_IGN);
+    try {
+        const CurlRuntime runtime;
+        auto config = camo::config_from_env();
+        camo::serve(config);
+    } catch (const std::exception& error) {
+        std::cerr << "CamoAI: " << error.what() << '\n';
+        return 1;
+    }
+}

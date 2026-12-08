@@ -1,0 +1,63 @@
+#include "protocol.hpp"
+#include "detection_cache.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <vector>
+
+int main(int argc, char** argv) {
+    using Clock = std::chrono::steady_clock;
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    const bool with_model = argc == 2;
+    if (with_model) {
+        const std::filesystem::path file(argv[1]);
+        std::ifstream input(file);
+        auto settings = camo::Json::parse(input);
+        policy.detector = camo::load_ner(settings.at("ner"), file.parent_path());
+    }
+    const int iterations = with_model ? 5 : 2000;
+    for (bool cached : {false, true}) {
+        if (cached) policy.cache = std::make_shared<camo::DetectionCache>(camo::Json::object());
+        std::cout << (with_model ? "NER + RE2 " : "RE2 ") << (cached ? "warm cache" : "uncached") << '\n';
+        for (const auto size : {2048, 8192, 32768}) {
+            if (with_model && size > 2048) break;
+            std::string text = "Contact: ala@example.org; key: sk-proj-0123456789abcdefghijklmnop. ";
+            const std::string paragraph = "Summarize this report and list actions for next week. "
+                                          "Focus on the steps that need a review. ";
+            while (text.size() < static_cast<std::size_t>(size)) text += paragraph;
+            text.resize(size);
+            const auto payload = camo::Json{
+                {"model", "gpt-4.1-mini"},
+                {"messages", camo::Json::array({{{"role", "user"}, {"content", text}}})}
+            }.dump();
+
+            auto mask_payload = [&] {
+                auto body = camo::parse_json(payload);
+                camo::Masking masking(policy);
+                camo::mask_request(body, masking);
+                return body.dump().size();
+            };
+            std::size_t total_bytes = 0;
+            for (int i = 0; i < (with_model ? 1 : 100); ++i) total_bytes += mask_payload();
+
+            std::vector<double> samples;
+            samples.reserve(iterations);
+            for (int i = 0; i < iterations; ++i) {
+                const auto start = Clock::now();
+                total_bytes += mask_payload();
+                samples.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+            }
+            std::sort(samples.begin(), samples.end());
+            std::cout << size << " B prompt  p50 " << std::fixed << std::setprecision(1)
+                      << samples[(iterations - 1) / 2] << " us";
+            if (!with_model) {
+                std::cout << "  p95 " << samples[iterations * 95 / 100 - 1] << " us  p99 "
+                          << samples[iterations * 99 / 100 - 1] << " us";
+            }
+            std::cout << "  (" << total_bytes << " output bytes)\n";
+        }
+    }
+}

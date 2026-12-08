@@ -1,0 +1,185 @@
+# Privacy policy
+
+[Documentation](README.md) · [Server](server.md) · [Providers](providers.md) · [Privacy](privacy.md) · [Operations](operations.md)
+
+## Stable pseudonyms
+
+Add this top-level setting to use deterministic pseudonyms across requests.
+
+```json
+{
+  "pseudonyms": { "key_env": "CAMOAI_PSEUDONYM_KEY" }
+}
+```
+
+Generate a dedicated key once with `openssl rand -hex 32` and supply the same
+64 hex digits through the named environment variable on each restart. A missing
+or malformed key stops startup. The default without this section is a fresh
+random prefix for every request.
+
+The HMAC-SHA256 input includes the provider name and base URL, then the exact
+matched bytes. Changing the key or provider changes the pseudonym. Requests to
+the same provider with the same key can be correlated. Use different keys for
+different trust boundaries. Reversal uses only values seen in the current
+request. Include the relevant history in later turns when restoration is
+needed. A server-side conversation ID alone cannot recover prior values.
+
+## Local named entity recognition
+
+The optional [NER configuration](../camoai.ner.example.json) uses a local cased
+BERT WordPiece token classifier with BIO labels. Paths are relative to the
+configuration file. Add the `ner` object to any provider configuration. Omit it
+for regex-only processing. The model loads once during startup. The application
+does not fetch model files or send text to a remote detector.
+
+Run the following commands from the project root with curl and tar installed.
+The script selects ONNX Runtime 1.22.0 for macOS ARM64, Linux ARM64 or Linux x86_64.
+
+```sh
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) runtime=onnxruntime-osx-arm64-1.22.0 ;;
+  Linux-x86_64) runtime=onnxruntime-linux-x64-1.22.0 ;;
+  Linux-aarch64) runtime=onnxruntime-linux-aarch64-1.22.0 ;;
+  *) echo "Select a runtime for your platform" >&2; exit 1 ;;
+esac
+mkdir -p build-assets/bert
+curl -fL "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/$runtime.tgz" -o build-assets/ort.tgz
+tar -xzf build-assets/ort.tgz -C build-assets
+model_url=https://huggingface.co/Xenova/bert-base-NER/resolve/8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa
+for file in config.json vocab.txt onnx/model_quantized.onnx
+do
+  curl -fL "$model_url/$file" -o "build-assets/bert/${file##*/}"
+done
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCAMOAI_ONNXRUNTIME_ROOT="$PWD/build-assets/$runtime" \
+  -DCAMOAI_TEST_NER_DIR="$PWD/build-assets/bert"
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+CAMOAI_CONFIG=./camoai.ner.example.json ./build/camoai
+```
+
+The NER build requires the ONNX Runtime shared library at runtime. Select
+the distribution for your OS and CPU. The model needs int64 input IDs,
+attention mask and optionally token type IDs, with float logits shaped
+`[1, sequence, labels]`. The example uses an English model trained on CoNLL-2003.
+[Model card](https://huggingface.co/dslim/bert-base-NER) · [ONNX weights](https://huggingface.co/Xenova/bert-base-NER)
+
+| Setting | Meaning |
+|---|---|
+| `model`, `vocab`, `config` | ONNX file, WordPiece vocabulary and BERT metadata with `id2label`. |
+| `threshold` | Minimum per-token softmax score, 0 to 1. Default 0.85. |
+| `max_tokens` | Window size including special tokens, 8 to 512. Adjacent windows overlap. |
+| `default_action` | Action for unlisted entity classes. Defaults to `mask`. |
+| `actions` | Map label names without BIO prefixes to actions. Unknown labels stop startup. |
+
+`mask` replaces the entity with a reversible token. `redact` substitutes
+`[REDACTED]` and discards the original from the reversal map. `block` returns
+HTTP 403 before contacting the provider. `allow` skips the NER match while
+regex rules still apply. Redaction wins over overlapping reversible matches.
+Inference failures return HTTP 503. NER accuracy and latency depend on the
+chosen model, language and input. The default benchmark uses regex only.
+
+## Custom masking rules
+
+Copy [camoai.example.json](../camoai.example.json) to a local file, edit the
+patterns for your organization, and select the file when starting the proxy.
+
+```sh
+cp camoai.example.json camoai.local.json
+CAMOAI_CONFIG=./camoai.local.json ./build/camoai
+```
+
+```json
+{
+  "disabled": [],
+  "patterns": {
+    "customer_id": "\\bCUST-[0-9]{6}\\b",
+    "internal_host": "(?i)\\b[a-z0-9.-]+\\.corp\\.example\\b"
+  }
+}
+```
+
+The example masks customer IDs such as `CUST-123456` and internal hosts such as
+`git.corp.example`. Each entry in `patterns` names an RE2 expression. Escape
+backslashes twice in JSON. The entire match is replaced, including any capture
+groups. Overlapping matches from separate detectors are merged. Rules apply
+to message text and stop sequences. A matching model ID causes HTTP 400.
+
+To disable individual built-ins, set e.g. `"disabled": ["aws", "slack"]`.
+Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
+tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
+`google`, `stripe` and `connection_string`. These match selected formats such
+as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
+keys, Stripe secret and webhook keys, credential-bearing database URLs and
+password assignments. Detection depends on the text format. Custom names
+are independent of built-in names. Keep at least one detector enabled.
+
+Patterns compile once at startup. An unreadable file, invalid regex, unknown
+setting, or unknown detector stops startup. Use patterns that consume text.
+A zero-width match during masking causes HTTP 400. Each additional pattern
+adds a scan of the input.
+
+### Choose a rule action
+
+The [rule example](../camoai.rules.example.json) masks customer IDs, removes
+employee IDs and rejects private keys, AWS access key IDs and one internal
+project name. Add its top-level keys to the same file as your
+[provider routes](providers.md). These actions apply to scanned text across
+Chat Completions, Responses and Messages, including supported tool arguments
+and results.
+
+| Action | Behavior |
+|---|---|
+| `mask` (default) | Replace with a reversible token for this request. |
+| `redact` | Replace with `[REDACTED]` and omit the original from the reversal map. |
+| `block` | Reject the request locally with HTTP 403. Look for `policy_blocked` in the [audit log](operations.md#active-rules-and-processing-errors). |
+
+Use `builtin_actions` to override enabled built-ins by name. A custom
+`patterns` entry accepts a regex string or an object containing exactly one
+of `regex` and `literal`, plus an optional `action`. Literals match exact,
+case-sensitive substrings, including punctuation. A phrase must appear
+within one scanned field. Keep configuration files private if they contain
+internal terms. Only use non-sensitive rule names in configuration errors.
+
+Blocking takes precedence over redaction, which covers the entire union of
+overlapping matches. Built-ins with the same action share a scan. Disabling
+a built-in and assigning it an action at the same time fails startup.
+
+## Exact exceptions
+
+See [the agent configuration](../camoai.agents.example.json). `allowlist.builtin`
+and `allowlist.custom` map individual rule names to nonempty arrays of exact,
+case-sensitive matches. For example, allowing `public@example.org` under
+`email` leaves other addresses at that domain protected. Exceptions are valid
+only for reversible mask rules. A separate detector, NER action or scoped rule
+can still protect the same text. Exception lists are sensitive configuration.
+
+## Provider and application policies
+
+Use `provider_rules.<provider>` and `application_rules.<profile>` for additional
+named rules in the same format as `patterns`. Provider rules apply to all
+routes reaching that alias. Select an application profile by prepending
+`/apps/<profile>` to a local inference path. With the example, use
+`http://127.0.0.1:8080/apps/ide/v1` for Codex or
+`http://127.0.0.1:8080/apps/ide` for Claude Code. The proxy removes the
+prefix before forwarding. Unknown profiles return 404.
+
+Both layers add to the global policy. Anyone who can reach the proxy can
+select a different profile or omit the prefix. Keep mandatory restrictions
+global or provider-scoped. The application name is a routing hint and conveys
+no authenticated identity. Requests with scoped rules bypass the shared
+detection cache to prevent reuse across policies. Audit records include the
+selected application and the additional rule count.
+
+## Tool result guard
+
+`tool_guard.enabled` defaults to false. When enabled, matching tool results
+produce HTTP 403 and [audit code](operations.md) `tool_injection`. The built-in
+English expressions flag common instructions to disregard prior instructions
+or disclose system prompts and credentials. Use the optional `patterns` array
+to add RE2 expressions. This check covers text in recognized tool outputs
+for Responses, Messages, Chat Completions and Gemini function responses,
+including supported embedded JSON. It runs locally before forwarding.
+
+This is a heuristic. Quoted examples can be blocked and indirect, obfuscated
+or fragmented instructions can pass. Keep tool approval controls enabled.

@@ -1,0 +1,208 @@
+# CamoAI
+
+CamoAI is a local C++23 proxy for text prompts. It replaces recognized secrets
+with temporary tokens before forwarding requests to a configured API.
+When the model repeats a token, CamoAI restores the original value in the JSON
+response or Server-Sent Events (SSE) stream.
+
+The proxy runs as a single executable with libcurl, zlib and zstd. RE2 and Abseil are
+linked statically. Docker, Python, and Node.js are unnecessary at runtime.
+
+[Documentation and configuration guides](docs/README.md)
+
+## Build
+
+You need CMake 3.24+, a C++23 compiler and standard library with
+`std::expected`, Boost 1.74+, libcurl 7.63+, zlib, zstd 1.4+ and Git. CMake checks for
+`std::expected` during configuration.
+During initial configuration, CMake fetches pinned versions of RE2 and Abseil.
+It also fetches nlohmann/json if a compatible installation is unavailable.
+
+On macOS with Xcode Command Line Tools installed, run
+
+```sh
+brew install cmake boost zstd
+```
+
+On Debian or Ubuntu with CMake 3.24+ available, run
+
+```sh
+sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev
+```
+
+Build the release executable from the project root.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Both ARM64 and x86_64 builds passed the Ubuntu 24.04 test suite with GCC 13.3,
+CMake 3.28.3 and Boost 1.83, with and without [local NER](docs/privacy.md#local-named-entity-recognition).
+The x86_64 tests ran in a Linux amd64 container under Rosetta on an ARM64 Colima VM.
+Linux uses OpenSSL for HMAC. macOS uses CommonCrypto.
+
+## Quick start
+
+Set `OPENAI_API_KEY` in the proxy's environment and start CamoAI.
+
+```sh
+./build/camoai
+```
+
+In another terminal, check the local server and send a streaming request.
+Choose a model available to your account.
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+
+curl -fsSN http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "gpt-6-luna",
+    "messages": [
+      {"role": "user", "content": "Repeat my email address exactly: ala@example.org"}
+    ],
+    "stream": true
+  }'
+```
+
+Omit `stream` or set it to `false` for a single JSON response. In an OpenAI SDK,
+set `base_url` or `baseURL` to `http://127.0.0.1:8080/v1` and call
+`chat.completions.create`. If your SDK requires a client key, use a placeholder
+such as `camoai-local`. CamoAI reads the provider key from its own environment.
+
+## Configuration
+
+Restart CamoAI after changing environment variables.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CAMOAI_CONFIG` | Unset | Path to a JSON file with proxy settings. Defaults to all built-in detectors. |
+| `CAMOAI_PORT` | `8080` | Listen on this port at `127.0.0.1`. Set to `0` to select an available port. |
+| `CAMOAI_UPSTREAM` | `https://api.openai.com/v1` | Provider base URL. CamoAI appends `/chat/completions`. Use HTTPS or local HTTP on `127.0.0.1`. |
+| `CAMOAI_API_KEY` | `OPENAI_API_KEY` for the default OpenAI URL, otherwise empty | Provider bearer token. An empty value disables the authorization header. |
+
+For a local Ollama instance, start the proxy with
+
+```sh
+CAMOAI_PORT=8081 CAMOAI_UPSTREAM=http://127.0.0.1:11434/v1 CAMOAI_API_KEY= ./build/camoai
+```
+
+Point your client at `http://127.0.0.1:8081/v1` and select a model installed in Ollama.
+
+See the [configuration guides](docs/README.md) for examples and defaults.
+
+- [Server limits, detection cache and parallelism](docs/server.md)
+- [Codex CLI and Claude Code setup and tool calls](docs/coding-agents.md)
+- [Multiple providers, Claude Desktop and corporate gateways](docs/providers.md)
+- [Custom masking rules, stable pseudonyms and local NER](docs/privacy.md)
+- [Metrics, logs, audit events, live SSE, stats and version](docs/operations.md)
+
+## Compatibility
+
+| Provider or client | Support |
+|---|---|
+| [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) | Text Chat Completions with JSON or SSE responses. |
+| [Ollama](https://docs.ollama.com/api/openai-compatibility) and compatible servers | Text Chat Completions. Streaming requires a final `[DONE]` event. |
+| [Claude models](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) | Anthropic documents an OpenAI compatibility layer. Set `CAMOAI_UPSTREAM=https://api.anthropic.com/v1`, set `CAMOAI_API_KEY` to your Claude developer key, and select a Claude model. This configuration has only been checked against the documentation. |
+| [Codex](https://developers.openai.com/codex/config-reference) | HTTP and local WebSocket Responses at `/v1/responses`. |
+| [Claude Code](https://code.claude.com/docs/en/llm-gateway-protocol) | Messages route at `/v1/messages`. |
+| [Claude Desktop on 3P](https://claude.com/docs/third-party/claude-desktop/gateway) | Gateway mode with discovery or explicit models. Desktop verification pending. |
+
+Chat Completions requests must include a `model` and a nonempty `messages` array. Text messages accept a string or an array of text blocks. Supported roles include
+`system`, `developer`, `user`, `assistant` and `tool`. See [coding agents](docs/coding-agents.md)
+for Gemini CLI, Cline, Aider and OpenCode.
+
+Optional Chat Completions fields include `stream`, `stream_options`, `stop`, `n`, `seed`,
+`temperature`, `top_p`, `max_tokens`, `max_completion_tokens`,
+`frequency_penalty`, `presence_penalty`, `tools`, `tool_choice`, `parallel_tool_calls`
+and `response_format`. CamoAI rejects unsupported fields,
+including image blocks and attachments,
+with HTTP 400 before contacting the provider.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client["Client"] -->|"Text request"| Proxy["CamoAI"]
+    Proxy -->|"JSON with temporary tokens"| Provider["Provider API"]
+    Provider -->|"JSON or SSE events"| Proxy
+    Proxy -->|"Restored text"| Client
+```
+
+- [main.cpp](src/main.cpp) initializes the process and reports startup errors.
+- [config.cpp](src/config.cpp) validates settings and builds the routing table.
+- [server.cpp](src/server.cpp) runs the Boost.Beast HTTP/1.1 server and manages
+  upstream connections through libcurl. Request preparation returns
+  `std::expected<PreparedRequest, RequestError>` so the handler can report a
+  sanitized error or forward the masked payload. Eight worker threads handle concurrent
+  connections by default and forward SSE events as they arrive.
+- [responses_socket.cpp](src/responses_socket.cpp) handles Codex WebSocket
+  sessions and relays turns through the Responses HTTP endpoint.
+- [compression.cpp](src/compression.cpp) bounds decompression of incoming JSON.
+- [management.cpp](src/management.cpp) keeps bounded request logs and audit
+  events in memory. A dedicated pool serves live management streams.
+- [masking.cpp](src/masking.cpp) uses RE2 to detect common ASCII email addresses,
+  selected OpenAI, AWS, GitHub, GitLab, Azure, Google, Stripe and Slack credentials,
+  connection strings, JWTs and PEM private
+  key blocks. Each request gets a random prefix. Repeated values within a request
+  share a token.
+- [protocol.cpp](src/protocol.cpp) validates requests, masks message content and
+  stop sequences, and restores response text in `content` and `refusal`. The SSE
+  decoder tracks partial tokens separately for each choice and field.
+- [detection_cache.cpp](src/detection_cache.cpp) implements the shared LRU cache
+  and coordinates concurrent lookups. [work_sharing.cpp](src/work_sharing.cpp)
+  coordinates HTTP acceptance and parallel detection.
+- [tests/](tests/) contains core tests, an HTTP integration test with a local
+  mock provider, and a request processing benchmark.
+
+## Privacy limits
+
+CamoAI keeps the token map in memory for the duration of a request. It does
+not write prompts, responses, or token maps to disk. Restoration requires the
+model to reproduce each token exactly.
+
+Detection depends on enabled patterns and optional NER predictions. Names, Polish national
+identification numbers (PESEL), and passwords without a recognizable format
+may reach the provider. Other processes on the same computer can use the local
+proxy with the configured provider credentials.
+
+## Tests and performance
+
+```sh
+ctest --test-dir build --output-on-failure
+./build/camo_bench
+```
+
+The C++ tests use Boost.Test and require its unit_test_framework library.
+The integration suite starts the real proxy and a Boost.Beast mock provider
+on ephemeral loopback ports. It checks what the mock provider receives, verifies
+JSON and SSE restoration, and checks isolation between concurrent requests.
+All test traffic stays on the local machine.
+
+### Line coverage on macOS
+
+Use Apple Clang and LLVM continuous profiling so child processes terminated
+by the integration tests also contribute counters. Run from the project root.
+
+```sh
+cmake -S . -B build-cov -DCMAKE_BUILD_TYPE=Release -DCAMOAI_COVERAGE=ON
+cmake --build build-cov --parallel
+profiles=$(mktemp -d "$PWD/build-cov/run.XXXXXX")
+LLVM_PROFILE_FILE="$profiles/%p%c.profraw" ctest --test-dir build-cov --output-on-failure
+xcrun llvm-profdata merge -sparse "$profiles"/*.profraw -o "$profiles/coverage.profdata"
+xcrun llvm-cov report build-cov/camoai -instr-profile="$profiles/coverage.profdata" "$PWD/src"
+```
+
+The target is above 90% line coverage across production sources. The report
+uses the application binary's coverage map with counters from both test suites.
+
+The benchmark compares repeated identical prompts with and without a warm
+cache. Regex mode reports p50, p95 and p99 over 2,000 iterations per size.
+For an ONNX build, run `./build/camo_bench camoai.ner.example.json` for the
+median of five 2 KiB runs after warm-up with the configured model. Both modes
+measure JSON parsing, validation, masking and serialization on one worker.
+They exclude network latency, model startup and upstream generation time.
+Actual savings depend on how much text repeats exactly.

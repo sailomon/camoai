@@ -1,0 +1,43 @@
+{
+  "server": {
+    "port": 8080,
+    "workers": 8,
+    "max_concurrent_requests": 6,
+    "connect_timeout_seconds": 10,
+    "upstream_timeout_seconds": 180,
+    "client_timeout_seconds": 15,
+    "max_header_bytes": 16384,
+    "max_request_bytes": 1048576,
+    "max_response_bytes": 8388608,
+    "max_sse_event_bytes": 1048576
+  },
+  "cache": {
+    "enabled": true,
+    "strategy": "lru",
+    "max_memory_mb": 128,
+    "max_entries": 50000,
+    "ttl_seconds": 1800,
+    "min_fragment_bytes": 64,
+    "shards": 16,
+    "negative_caching": true,
+    "single_flight": true,
+    "detectors": {
+      "regex": true,
+      "ner": true
+    }
+  },
+  "parallelism": {
+    "mode": "adaptive",
+    "work_stealing": true,
+    "max_workers_per_request": 6,
+    "reserved_workers": 2,
+    "min_parallel_bytes": 4096,
+    "parallel_ner": true,
+    "parallel_regex": false
+  },
+  "disabled": [],
+  "patterns": {
+    "customer_id": "\\bCUST-[0-9]{6}\\b",
+    "internal_host": "(?i)\\b[a-z0-9.-]+\\.corp\\.example\\b"
+  }
+}

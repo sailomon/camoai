@@ -1,0 +1,223 @@
+#include "constants.hpp"
+#include "protocol.hpp"
+
+namespace camo {
+namespace {
+
+bool signed_block(const Json& value) {
+    return value.contains("type") &&
+        (value.at("type") == "redacted_thinking" ||
+         (value.at("type") == "thinking" && value.contains("signature")));
+}
+
+bool opaque_field(std::string_view key) {
+    return key == "encrypted_content" || key == "signature" || key == "thoughtSignature";
+}
+
+void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool inspect_entities = true,
+                 bool tool_data = false, bool tool_result = false) {
+    if (value.is_string()) {
+        if (tool_result) masking.check_tool(value.get_ref<const std::string&>());
+        value = masking.mask(value.get_ref<const std::string&>(), inspect_entities);
+    } else if (value.is_array()) {
+        for (auto& item : value) mask_values(item, masking, decode_tools, inspect_entities, tool_data, tool_result);
+    } else if (value.is_object()) {
+        auto type = value.find("type");
+        if (value.contains("inlineData") || value.contains("fileData") || value.contains("inline_data") ||
+            value.contains("file_data")) throw std::invalid_argument("Unsupported media");
+        tool_result = tool_result || value.contains("functionResponse") || value.contains("function_response") || (type != value.end() && (*type == "tool_result" ||
+            *type == "function_call_output" || *type == "custom_tool_call_output" ||
+            *type == "mcp_call_output")) || (value.contains("role") && value.at("role") == "tool");
+        if (type != value.end() && (*type == "image" || *type == "document" ||
+            *type == "input_image" || *type == "input_file" || *type == "input_audio")) {
+            throw std::invalid_argument("Unsupported media");
+        }
+        if (signed_block(value)) {
+            // Editing signed history invalidates the provider's signature.
+            for (const auto& [key, field] : value.items()) {
+                if (!field.is_string() || masking.contains_secret(key) ||
+                    masking.contains_secret(field.get_ref<const std::string&>())) {
+                    throw std::invalid_argument("Invalid or sensitive signed history");
+                }
+            }
+            return;
+        }
+        for (auto& [key, item] : value.items()) {
+            if (tool_result) masking.check_tool(key);
+            if (masking.contains_secret(key)) throw std::invalid_argument("Sensitive field name");
+            if (opaque_field(key) && item.is_string()) {
+                if (masking.contains_secret(item.get_ref<const std::string&>())) {
+                    throw std::invalid_argument("Sensitive opaque field");
+                }
+                continue;
+            }
+            // Tool input can itself be a serialized JSON document. Decode once so
+            // escaped characters cannot hide secrets from the detectors.
+            if (decode_tools && item.is_string() && (key == "arguments" || key == "output" ||
+                (key == "content" && tool_result))) {
+                const auto& text = item.get_ref<const std::string&>();
+                const auto first = text.find_first_not_of(" \t\n\r");
+                if (first != std::string::npos && (text[first] == '{' || text[first] == '[')) {
+                    Json embedded;
+                    try {
+                        embedded = parse_json(text);
+                    } catch (const Json::parse_error&) {
+                        // A tool may return ordinary text starting with punctuation.
+                        if (key == "arguments") throw;
+                    }
+                    if (embedded.is_structured()) {
+                        mask_values(embedded, masking, false, true, true, tool_result);
+                        item = embedded.dump();
+                        continue;
+                    }
+                }
+            }
+            const bool structural = key == "model" || key == "type" || key == "role" ||
+                key == "id" || key == "name" || key == "call_id" || key == "tool_use_id" ||
+                key == "status" || key == "previous_response_id";
+            const bool user_data = tool_data || key == "arguments" || key == "output" ||
+                (key == "input" && type != value.end() && *type == "tool_use") ||
+                (key == "content" && type != value.end() && *type == "tool_result");
+            mask_values(item, masking, decode_tools, user_data || !structural, user_data, tool_result);
+        }
+    }
+}
+
+} // namespace
+
+void mask_tool_fields(Json& value, Masking& masking) {
+    mask_values(value, masking);
+}
+
+bool mask_native(Json& body, Masking& masking, Api api) {
+    if (api == Api::gemini) {
+        if (!body.at("contents").is_array()) throw std::invalid_argument("Missing contents");
+        mask_values(body, masking);
+        return false;
+    }
+    if (!body.is_object() || !body.at("model").is_string() || body.at("model").get_ref<const std::string&>().empty() ||
+        masking.contains_secret(body.at("model").get_ref<const std::string&>())) {
+        throw std::invalid_argument("Invalid model");
+    }
+    const auto& input = body.at(api == Api::messages ? "messages" : "input");
+    if (!input.is_array() && !(api == Api::responses && input.is_string())) {
+        throw std::invalid_argument("Unsupported input");
+    }
+    mask_values(body, masking);
+    return body.value("stream", false);
+}
+
+void restore_native(Json& body, Masking& masking) {
+    if (body.is_string()) {
+        body = masking.restore(body.get_ref<const std::string&>());
+    } else if (body.is_structured()) {
+        if (signed_block(body)) return;
+        for (auto& [name, item] : body.items()) {
+            if (opaque_field(name)) continue;
+            if (name == "arguments" && item.is_string()) {
+                std::string pending;
+                item = masking.restore_fragment(item.get_ref<const std::string&>(), pending, true, true);
+            } else {
+                restore_native(item, masking);
+            }
+        }
+    }
+}
+
+void SseResponse::gemini_event() {
+    auto chunk = parse_json(data_);
+    if (!chunk.contains("candidates")) {
+        restore_native(chunk, masking_);
+        return emit_json(chunk);
+    }
+    for (auto& candidate : chunk.at("candidates")) {
+        const auto index = candidate.value("index", 0u);
+        if (index >= choice_limit) throw std::invalid_argument("Invalid candidate");
+        auto& pending = pending_[index].content;
+        if (candidate.contains("content")) {
+            for (auto& part : candidate.at("content").at("parts")) {
+                if (part.contains("text")) {
+                    auto& text = part.at("text").get_ref<std::string&>();
+                    text = masking_.restore_fragment(text, pending, false);
+                } else restore_native(part, masking_);
+            }
+        }
+        if (candidate.contains("finishReason") && !pending.empty()) {
+            auto& content = candidate["content"];
+            content["role"] = "model";
+            content["parts"].push_back({{"text",masking_.restore_fragment({}, pending, true)}});
+        }
+    }
+    emit_json(chunk);
+}
+
+void SseResponse::native_event() {
+    auto chunk = parse_json(data_);
+    const auto type = chunk.at("type").get<std::string>();
+    const bool messages = api_ == Api::messages;
+    const bool terminal = messages ? type == "message_stop" :
+        type == "response.completed" || type == "response.incomplete" || type == "response.failed";
+    const bool error = type == "error" || type == "response.failed";
+    const auto send = [&](const Json& value, const std::string& event) {
+        emit_((event.empty() ? "" : event + "\n") + "data: " + value.dump() + "\n\n");
+    };
+    if (error) {
+        send(chunk, event_);
+        done_ = true;
+        return;
+    }
+
+    const bool delta = messages ? type == "content_block_delta" : type.ends_with(".delta");
+    if (delta && chunk.contains("delta")) {
+        auto& payload = chunk.at("delta");
+        std::string field;
+        if (messages) {
+            for (auto name : {"text", "partial_json"}) {
+                if (payload.contains(name)) field = name;
+            }
+        }
+        if ((!messages && payload.is_string()) || !field.empty()) {
+            const auto key = messages ? chunk.at("index").dump() :
+                Json::array({type, chunk.value("output_index", 0), chunk.value("content_index", 0), chunk.value("summary_index", 0),
+                             chunk.value("item_id", "")}).dump();
+            auto& text = (messages ? payload.at(field) : payload).get_ref<std::string&>();
+            std::string pending;
+            if (auto previous = fragments_.find(key); previous != fragments_.end()) {
+                pending = std::move(previous->second.pending);
+                fragments_.erase(previous);
+            }
+            const bool escaped = field == "partial_json" || (type == "response.function_call_arguments.delta" || type == "response.mcp_call_arguments.delta");
+            text = masking_.restore_fragment(text, pending, false, escaped);
+            if (!pending.empty()) {
+                if (fragments_.size() >= limits::max_pending_deltas) throw std::length_error("Too many pending deltas");
+                auto copy = chunk;
+                if (messages) copy["delta"][field] = pending;
+                else copy["delta"] = pending;
+                fragments_.emplace(key, Fragment{std::move(pending), std::move(copy), event_});
+            }
+        }
+    } else {
+        for (auto it = fragments_.begin(); it != fragments_.end();) {
+            const auto& fragment = it->second;
+            const bool end_block = messages && type == "content_block_stop" &&
+                chunk.at("index") == fragment.chunk.at("index");
+            const bool end_output = !messages && type.ends_with(".done") &&
+                chunk.value("output_index", 0) == fragment.chunk.value("output_index", 0) &&
+                (type == "response.output_item.done" ||
+                 (fragment.chunk.at("type") == type.substr(0, type.size() - 5) + ".delta" &&
+                  chunk.value("content_index", 0) == fragment.chunk.value("content_index", 0) &&
+                  chunk.value("summary_index", 0) == fragment.chunk.value("summary_index", 0)));
+            if (terminal || end_block || end_output) {
+                send(fragment.chunk, fragment.event);
+                it = fragments_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        restore_native(chunk, masking_);
+    }
+    send(chunk, event_);
+    if (terminal) done_ = true;
+}
+
+} // namespace camo

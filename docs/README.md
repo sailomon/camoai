@@ -1,0 +1,24 @@
+# CamoAI documentation
+
+Start with the [build instructions](../README.md#build) and [first request](../README.md#quick-start).
+CamoAI accepts local HTTP requests, scans supported text fields, forwards masked
+JSON to the selected provider and restores matching tokens in JSON or SSE replies.
+Review [compatibility](../README.md#compatibility) and [privacy limits](../README.md#privacy-limits)
+before connecting an application.
+
+| Task | Guide | Example |
+|---|---|---|
+| Set the port, size limits, timeouts, worker pool and detection cache | [Server and performance](server.md) | [Server JSON](../camoai.example.json) |
+| Configure coding agents and tool calls | [Agent setup](coding-agents.md) | [Agent policies](../camoai.agents.example.json) |
+| Route Codex and Claude through one port | [Providers and clients](providers.md) | [Providers](../camoai.providers.example.json) or [gateway](../camoai.gateway.example.json) |
+| Mask custom identifiers, enable stable pseudonyms or use local NER | [Privacy policy](privacy.md) | [Rule actions](../camoai.rules.example.json) or [NER JSON](../camoai.ner.example.json) |
+| Inspect logs, audit decisions, live events and metrics | [Operations](operations.md) | [Management JSON](../camoai.management.example.json) |
+
+## Combine settings
+
+CamoAI reads one JSON object at startup. Copy the relevant top-level keys into
+one file. For example, add the entire `management` property to the providers
+example, set each referenced environment variable and start the process with
+`CAMOAI_CONFIG=./local.json ./build/camoai`. See [live reload](server.md#reload-without-a-restart) for settings you can update with SIGHUP. Example
+commands assume the repository root as the working directory.
+See [environment variables](../README.md#configuration) and [architecture](../README.md#architecture).

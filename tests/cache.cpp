@@ -1,0 +1,232 @@
+#include "detection_cache.hpp"
+#include "masking.hpp"
+#include "work_sharing.hpp"
+
+#include <boost/test/unit_test.hpp>
+#include <nlohmann/json.hpp>
+
+#include <future>
+#include <thread>
+
+namespace {
+using namespace std::chrono_literals;
+using camo::DetectionCache;
+using camo::Detections;
+using Json = nlohmann::json;
+
+const Json small_cache{{"min_fragment_bytes", 0}, {"shards", 1}, {"max_entries", 2}, {"ttl_seconds", 5}};
+
+bool has_metric(const DetectionCache& cache, const std::string& sample) {
+    return cache.metrics().find("camoai_cache_" + sample + "\n") != std::string::npos;
+}
+
+BOOST_AUTO_TEST_CASE(lru_expiry_and_negative_entries) {
+    auto now = DetectionCache::Clock::now();
+    DetectionCache cache(small_cache, [&] { return now; });
+    unsigned calls = 0;
+    auto scan = [&] { ++calls; return Detections{}; };
+    for (auto text : {"a", "b", "a", "c", "a", "b"}) cache.detect(text, false, scan);
+    BOOST_TEST(calls == 4u);
+    BOOST_CHECK(has_metric(cache, "hits_total 2"));
+    BOOST_CHECK(has_metric(cache, "entries 2"));
+    BOOST_CHECK(has_metric(cache, "evictions_total 2"));
+    now += 5s;
+    cache.detect("b", false, scan);
+    BOOST_TEST(calls == 5u);
+    BOOST_CHECK(has_metric(cache, "evictions_total 3"));
+    cache.detect("b", true, scan);
+    BOOST_TEST(calls == 6u);
+}
+
+BOOST_AUTO_TEST_CASE(cache_bypasses_and_memory_bound) {
+    for (auto overrides : std::vector<Json>{
+        {{"enabled",false}}, {{"negative_caching",false}}, {{"detectors",{{"regex",false}}}},
+        {{"min_fragment_bytes",100}}
+    }) {
+        auto options = small_cache;
+        options.update(overrides);
+        DetectionCache cache(options);
+        unsigned calls = 0;
+        for (int i = 0; i < 2; ++i) {
+            cache.detect("test", false, [&] { ++calls; return Detections{}; });
+        }
+        BOOST_TEST(calls == 2u);
+        BOOST_CHECK(has_metric(cache, "entries 0"));
+    }
+    DetectionCache cache({{"max_memory_mb",1},{"shards",1},{"min_fragment_bytes",0},{"single_flight",false}});
+    cache.detect("a", false, [] { return Detections(30000); });
+    cache.detect("b", false, [] { return Detections(30000); });
+    BOOST_CHECK(has_metric(cache, "evictions_total 1"));
+    cache.detect("huge", false, [] { return Detections(100000); });
+    BOOST_CHECK(has_metric(cache, "entries 1"));
+    BOOST_CHECK(cache.metrics().find("huge") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(reject_invalid_settings) {
+    for (const auto& options : std::vector<Json>{
+        {{"ttl_seconds",0}}, {{"strategy","other"}}, {{"detectors",{{"unknown",true}}}},
+        {{"max_entries",-1}}, {{"other",3}}, Json::array()
+    }) {
+        BOOST_CHECK_THROW(DetectionCache{options}, std::invalid_argument);
+    }
+    for (const auto& settings : std::vector<Json>{
+        {{"mode","unknown"}}, {{"max_workers_per_request",5}}, {{"reserved_workers",4}},
+        {{"parallel_regex",true},{"unknown",true}}, {{"min_parallel_bytes",-1}}
+    }) {
+        BOOST_CHECK_THROW(camo::WorkSharing(settings, 4), std::invalid_argument);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(single_flight_success_and_failure) {
+    for (bool fail : {false,true}) {
+        DetectionCache cache(small_cache);
+        std::promise<void> release;
+        auto gate = release.get_future().share();
+        std::atomic_uint calls = 0;
+        auto read = [&] {
+            return cache.detect("shared", true, [&] {
+                ++calls;
+                gate.wait();
+                if (fail) throw camo::PolicyBlocked();
+                return Detections{{1,4,true}};
+            });
+        };
+        std::vector<std::future<Detections>> readers;
+        for (int i = 0; i < 8; ++i) readers.push_back(std::async(std::launch::async, read));
+        const auto deadline = DetectionCache::Clock::now() + 3s;
+        while (!has_metric(cache, "singleflight_waits_total 7") && DetectionCache::Clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+        release.set_value();
+        BOOST_CHECK(has_metric(cache, "singleflight_waits_total 7"));
+        for (auto& reader : readers) {
+            if (fail) BOOST_CHECK_THROW(reader.get(), camo::PolicyBlocked);
+            else BOOST_CHECK(reader.get().at(0).redact);
+        }
+        BOOST_TEST(calls.load() == 1u);
+        if (fail) {
+            BOOST_CHECK_THROW(read(), camo::PolicyBlocked);
+            BOOST_TEST(calls.load() == 2u);
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(cache_keeps_masks_request_local) {
+    camo::DetectionPolicy policy{camo::default_patterns(), {}, std::make_shared<DetectionCache>(small_cache), {}};
+    camo::Masking first(policy);
+    camo::Masking second(policy);
+    const auto a = first.mask("test@example.org");
+    const auto b = second.mask("test@example.org");
+    BOOST_TEST(a != b);
+    BOOST_TEST(second.restore(a) == a);
+    BOOST_TEST(second.restore(b) == "test@example.org");
+    BOOST_CHECK(has_metric(*policy.cache, "hits_total 1"));
+}
+
+BOOST_AUTO_TEST_CASE(idle_worker_helps_and_propagates_errors) {
+    camo::WorkSharing pool({{"reserved_workers",1},{"min_parallel_bytes",10}}, 3);
+    BOOST_REQUIRE(pool.acquire_accept());
+    std::jthread helper([&] { pool.acquire_accept(); });
+    std::promise<void> claimed;
+    auto started = claimed.get_future();
+    bool helped = false;
+    pool.run(2, 20, true, [&](std::size_t i) {
+        if (i == 0) helped = started.wait_for(2s) == std::future_status::ready;
+        else claimed.set_value();
+    });
+    const auto launch = [&] {
+        pool.run(2, 20, true, [](std::size_t i) {
+            if (i == 1) throw camo::PolicyBlocked();
+        });
+    };
+    bool caught = false;
+    try { launch(); } catch (const camo::PolicyBlocked&) { caught = true; }
+    pool.stop();
+    helper.join();
+    BOOST_CHECK(caught);
+    BOOST_CHECK(helped);
+    BOOST_CHECK(pool.assisted() > 0);
+    pool.release_accept();
+}
+
+BOOST_AUTO_TEST_CASE(serial_paths_and_parallel_regex) {
+    camo::WorkSharing scheduler(Json::object(), 1);
+    int calls = 0;
+    scheduler.run(5, 8000, true, [&](std::size_t) { ++calls; });
+    BOOST_TEST(calls == 5);
+    auto workers = std::make_shared<camo::WorkSharing>(
+        Json{{"mode","fixed"},{"parallel_regex",true}}, 3);
+    auto patterns = camo::load_patterns({{"patterns",{{"customer","CUST-[0-9]+"}}}});
+    camo::DetectionPolicy policy{patterns, {}, {}, workers};
+    camo::Masking masking(policy);
+    const std::string text = "CUST-1234 mail@example.org";
+    const auto hidden = masking.mask(text);
+    BOOST_CHECK(hidden.find("CUST") == std::string::npos);
+    BOOST_TEST(masking.restore(hidden) == text);
+}
+} // namespace
+
+BOOST_AUTO_TEST_CASE(regex_policy_actions_survive_cache_and_overlaps) {
+    auto options = Json::parse(R"({
+        "builtin_actions":{"aws":"block","email":"redact"},
+        "patterns":{
+            "project":{"literal":"Project [A]+","action":"block"},
+            "domain":{"regex":"example[.]org","action":"mask"},
+            "code":{"regex":"CUST-[0-9]+","action":"redact"},
+            "exact":{"literal":"[X]"}
+        }
+    })");
+    for (bool classify : {false,true}) {
+        camo::DetectionPolicy policy{camo::load_patterns(options, classify), {},
+            std::make_shared<DetectionCache>(small_cache), {}};
+        for (int i = 0; i < 2; ++i) {
+            camo::Masking m(policy);
+            auto text = m.mask("name@example.org CUST-12 [X] Project AAA");
+            BOOST_CHECK(m.restore(text) == "[REDACTED] [REDACTED] [X] Project AAA");
+            BOOST_CHECK(m.counts.redacted == 2);
+            BOOST_CHECK(m.counts.masked == 1);
+            BOOST_CHECK_THROW(m.mask("AKIA0000000000000000@example.org"), camo::PolicyBlocked);
+            BOOST_CHECK(m.counts.hits == (i ? 2u : 0u));
+            if (classify) {
+                BOOST_CHECK(m.counts.types.at("email") == 2);
+                BOOST_CHECK(m.counts.types.at("aws") == 1);
+            }
+        }
+        camo::Masking m(policy);
+        BOOST_CHECK_THROW(m.mask("Project [A]+"), camo::PolicyBlocked);
+    }
+    for (auto data : {
+        R"({"builtin_actions":{"aws":"ignore"}})",
+        R"({"builtin_actions":{"unknown":"block"}})",
+        R"({"builtin_actions":false})",
+        R"({"disabled":["aws"],"builtin_actions":{"aws":"mask"}})",
+        R"({"patterns":{"bad":{"regex":"x","literal":"y"}}})",
+        R"({"patterns":{"bad":{"regex":"x","extra":1}}})",
+        R"({"patterns":{"bad":{"literal":1}}})",
+        R"({"patterns":{"bad":{"literal":""}}})",
+        R"({"patterns":{"bad":{"regex":"x","action":"ignore"}}})"
+    }) {
+        BOOST_CHECK_THROW(camo::load_patterns(Json::parse(data)), std::exception);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(allowlist_is_exact_and_rule_scoped) {
+    auto options = Json::parse(R"({
+        "patterns":{"customer":"CUST-[0-9]+","restricted":{"literal":"secret","action":"block"}},
+        "allowlist":{"builtin":{"email":["public@example.org","secret@example.org"]},"custom":{"customer":["CUST-10"]}}
+    })");
+    for (bool classify : {false,true}) {
+        camo::Masking m(camo::load_patterns(options, classify));
+        BOOST_CHECK(!m.contains_secret("public@example.org CUST-10"));
+        BOOST_CHECK(m.contains_secret("public@example.org CUST-100"));
+        BOOST_CHECK_EQUAL(m.mask("public@example.org CUST-10"), "public@example.org CUST-10");
+        BOOST_CHECK(m.mask("PUBLIC@example.org").starts_with("CAMO_"));
+        BOOST_CHECK_THROW(m.mask("secret@example.org"), camo::PolicyBlocked);
+    }
+    options["builtin_actions"]["email"] = "block";
+    BOOST_CHECK_THROW(camo::load_patterns(options), std::invalid_argument);
+    for (auto invalid : {R"({"unknown":[]})", R"({"builtin":[]})", R"({"custom":{"missing":["x"]}})",
+                         R"({"builtin":{"email":[""]}})", R"({"builtin":{"missing":["x"]}})"}) {
+        BOOST_CHECK_THROW(camo::load_patterns({{"allowlist",Json::parse(invalid)}}), std::invalid_argument);
+    }
+}

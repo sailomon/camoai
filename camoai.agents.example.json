@@ -1,0 +1,26 @@
+{
+  "server": {"workers": 8, "max_concurrent_requests": 6},
+  "management": {"enabled": true, "api_key_env": "CAMOAI_ADMIN_KEY"},
+  "providers": {
+    "openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "OPENAI_API_KEY"},
+    "anthropic": {"base_url": "https://api.anthropic.com/v1", "api_key_env": "ANTHROPIC_API_KEY"},
+    "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta", "api_key_env": "GEMINI_API_KEY"}
+  },
+  "default_provider": "openai",
+  "responses": "openai",
+  "messages": "anthropic",
+  "gemini": "google",
+  "builtin_actions": {"private_key": "block", "connection_string": "redact"},
+  "patterns": {"customer": "CUST-[0-9]{6}"},
+  "allowlist": {
+    "builtin": {"email": ["public@example.org"]},
+    "custom": {"customer": ["CUST-000000"]}
+  },
+  "provider_rules": {
+    "openai": {"internal_only": {"literal": "CONFIDENTIAL-LOCAL", "action": "block"}}
+  },
+  "application_rules": {
+    "ide": {"staff": {"regex": "EMP-[0-9]{4}", "action": "redact"}}
+  },
+  "tool_guard": {"enabled": true, "patterns": ["(?i)override corporate policy"]}
+}

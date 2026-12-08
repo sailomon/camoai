@@ -1,0 +1,121 @@
+# Server and performance
+
+[Documentation](README.md) · [Server](server.md) · [Providers](providers.md) · [Privacy](privacy.md) · [Operations](operations.md)
+
+## Server limits
+
+Add a top-level `server` object to any configuration file. All fields are optional.
+The [example configuration](../camoai.example.json) lists the defaults. Restart
+CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
+
+| Integer field | Default | Scope |
+|---|---:|---|
+| `port` | 8080 | 0–65535 on IPv4 loopback. `CAMOAI_PORT` takes precedence. |
+| `workers` | 8 | 1–256 worker threads. Each handles one connection at a time. |
+| `max_concurrent_requests` | 6 | Defaults to the smaller of 6 and the worker count. Explicit values must be between 1 and the worker count. Shared by all providers. |
+| `connect_timeout_seconds` | 10 | Upstream connection establishment. |
+| `upstream_timeout_seconds` | 180 | Entire upstream transfer including connection and streaming. |
+| `client_timeout_seconds` | 15 | Each local header read, body read, or write. |
+| `max_header_bytes` | 16384 | Local request headers, up to 1 MiB. |
+| `max_request_bytes` | 1048576 | Local request body before masking. |
+| `max_response_bytes` | 8388608 | Buffered upstream JSON before restoration. |
+| `max_sse_event_bytes` | 1048576 | Individual SSE lines and accumulated data per event. |
+
+Timeouts accept 1–86400 seconds. Byte limits start at 1 and go up to 256 MiB
+except for headers. The SSE limit applies per event across a stream of any length.
+
+With the defaults, six concurrent provider requests leave two of the eight
+workers available for other HTTP work. Slow clients can still occupy workers
+while sending headers or bodies before the concurrency check.
+
+For example, `"server": {"workers": 12, "max_concurrent_requests": 10}` allows
+ten simultaneous inference requests, including open SSE streams. A free worker
+can still serve `/healthz` or reject excess inference requests with HTTP 503.
+When all workers are occupied, connections wait in the OS accept queue.
+
+## Detection cache
+
+The [example configuration](../camoai.example.json) lists the cache and worker
+settings. The cache is enabled by default. To turn it off, add
+`"cache": {"enabled": false}` to the top-level configuration.
+
+Each text fragment is keyed by HMAC-SHA256 with separate ephemeral keys for
+regex and NER. A cache entry holds byte ranges and redaction flags. Prompt
+text, generated responses and pseudonym mappings stay outside the cache.
+The detectors share a single immutable configuration across providers.
+Restarting CamoAI creates a new cache and keys, including after any change
+to the model, tokenizer, patterns or policy. Stable pseudonym keys are separate.
+
+| Cache option | Default | Behavior |
+|---|---:|---|
+| `strategy` | `lru` | Evict the least recently used entry in each shard. |
+| `max_memory_mb` | 128 | Budget in MiB for retained entries, including estimated index overhead. |
+| `max_entries` | 50000 | Total entry budget divided across shards. |
+| `ttl_seconds` | 1800 | Expire after insertion. Expired entries are removed on lookup or eviction. |
+| `shards` | 16 | Independently locked partitions, capped at the entry count. |
+| `min_fragment_bytes` | 64 | Shorter text bypasses the cache. Use 0 to include short fields. |
+| `negative_caching` | true | Store successful scans with no matches. |
+| `single_flight` | true | Concurrent misses for one key share a computation and its outcome. |
+| `detectors.regex`, `detectors.ner` | true | Control caching independently. Detector selection is configured separately. |
+
+Errors and policy blocks are never stored. An entry larger than its shard
+budget is processed normally and skipped on insertion. The budget excludes
+in-flight computations, temporary copies and the model's memory.
+
+## Parallel detection
+
+Idle HTTP workers help process independent overlapping NER windows. The
+request owner also processes tasks, merges results in input order and assigns
+pseudonyms. One worker continues accepting connections whenever possible.
+A single window or single compiled regex stays on the calling thread.
+
+| Parallelism option | Default | Behavior |
+|---|---:|---|
+| `mode` | `adaptive` | Adaptive applies the byte threshold. Fixed skips it. Disabled runs serially. |
+| `work_stealing` | true | Set to false to prevent workers from taking another request's tasks. |
+| `max_workers_per_request` | 6 | Includes the owner. The implicit default is capped at the worker count. |
+| `reserved_workers` | 2 | Keep this many workers available for HTTP, counting the acceptor. The implicit default is capped at workers minus one. |
+| `min_parallel_bytes` | 4096 | Minimum bytes in one fragment for adaptive scheduling. |
+| `parallel_ner` | true | Distribute NER windows among available workers. |
+| `parallel_regex` | false | Distribute independent expressions. Built-ins use one combined expression. |
+
+Both parallel modes use available workers only. A worker waiting for an
+upstream transfer or single-flight result cannot take additional tasks.
+When changing the worker count, adjust explicit limits or omit them to
+use the automatic caps.
+
+
+## Compressed JSON requests
+
+The proxy accepts identity, gzip, zlib-wrapped deflate and zstd on HTTP JSON
+inference routes. It decodes the body locally before parsing or masking.
+The provider receives uncompressed JSON. The same `max_request_bytes` limit
+applies separately to wire bytes and expanded bytes. Zstd windows are capped
+at 8 MiB. Stacked encodings, concatenated frames and trailing bytes are
+unsupported. A size violation returns 413, an unknown encoding returns 415
+and a malformed compressed payload returns 400. WebSocket compression is
+disabled.
+
+## Reload without a restart
+
+Start CamoAI with `CAMOAI_CONFIG` set. After saving a complete replacement
+file at that path, send SIGHUP to the running process.
+
+```sh
+CAMOAI_CONFIG=./local.json ./build/camoai &
+proxy_pid=$!
+# Edit local.json and save it before the following command.
+kill -HUP "$proxy_pid"
+```
+
+CamoAI validates the replacement and loads new provider routes, model settings,
+rules, pseudonym settings and an empty detection cache before publishing the
+configuration. New connections use the new snapshot. In-flight requests and
+existing WebSockets retain their previous policy until disconnect. Reconnect
+agents after urgent policy changes. A failed reload keeps the last working
+configuration. Check `reloads` and `reload_failures` in [GET /stats](operations.md).
+
+Changing `server`, `management` or `parallelism` requires a restart. Changing
+environment variable values in another shell also requires restarting the
+process. Reloading a local NER model temporarily requires memory for both
+model instances.
