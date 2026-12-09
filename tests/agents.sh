@@ -12,7 +12,7 @@ mockpid=$!
 trap 'kill "$mockpid" ${proxypid:-} 2>/dev/null || true; rm -rf "$tmp"' EXIT
 for i in {1..100}; do test -s "$tmp/mock.log" && break; sleep 0.1; done
 port=$(head -1 "$tmp/mock.log")
-echo '{"management":{"enabled":true},"server":{"port":0},"providers":{"mock":{"base_url":"http://127.0.0.1:'"$port"'/v1"}},"default_provider":"mock","fallback_provider":"mock","gemini":"mock"}' > "$tmp/proxy.json"
+echo '{"patterns":{"deny":{"literal":"CAMO_DENY","action":"block"}},"management":{"enabled":true},"server":{"port":0},"providers":{"mock":{"base_url":"http://127.0.0.1:'"$port"'/v1"}},"default_provider":"mock","fallback_provider":"mock","gemini":"mock"}' > "$tmp/proxy.json"
 env -i CAMOAI_ADMIN_KEY=fixture CAMOAI_CONFIG="$tmp/proxy.json" "$proxy" > "$tmp/proxy.log" &
 proxypid=$!
 for i in {1..100}; do test -s "$tmp/proxy.log" && break; sleep 0.1; done
@@ -50,6 +50,23 @@ if [[ "${CAMOAI_EXTRA_AGENT_TESTS:-0}" == 1 ]]; then
         aider --openai-api-base "$base/v1" --no-git --no-check-update --no-show-model-warnings \
         --model openai/gpt-4o --chat-mode ask --message "$prompt" > "$tmp/aider.log"
     for name in cline gemini opencode aider; do grep -F 'Verified smoke@example.org' "$tmp/$name.log"; done
+    run_client() {
+        case "$1" in
+        gemini) "${isolated[@]}" GEMINI_API_KEY=local GOOGLE_GEMINI_BASE_URL="$base" GEMINI_CLI_TRUST_WORKSPACE=true GEMINI_CLI_NO_RELAUNCH=true gemini -m gemini-2.5-flash -p "$2" ;;
+        cline) "${isolated[@]}" CLINE_TRUST_WORKSPACE=1 cline --yolo -P openai-compatible -m mock -t 15 "$2" ;;
+        opencode) "${isolated[@]}" OPENCODE_CONFIG_CONTENT="$settings" OPENCODE_DISABLE_MODELS_FETCH=true OPENCODE_DISABLE_AUTOUPDATE=true opencode run -m local/local "$2" ;;
+        aider) printf '\n' | "${isolated[@]}" OPENAI_API_KEY=local AIDER_ANALYTICS=false LITELLM_LOCAL_MODEL_COST_MAP=True aider --openai-api-base "$base/v1" --no-git --no-check-update --no-show-model-warnings --model openai/gpt-4o --chat-mode ask --read smoke@example.org --message "$2" ;;
+        esac
+    }
+    for name in gemini cline opencode aider; do
+        echo "Checking $name file context and policy"
+        run_client "$name" 'CAMO_READ Read smoke@example.org' >"$tmp/$name.read" 2>&1 || { tail -8 "$tmp/$name.read"; tail -6 "$tmp/mock.log"; exit 1; }
+        grep -F 'Verified smoke@example.org' "$tmp/$name.read" || { tail -8 "$tmp/$name.read"; tail -6 "$tmp/mock.log"; exit 1; }
+        blocked_count() { curl -fsS --noproxy '*' -H 'Authorization: Bearer fixture' "$base/stats" | sed -E 's/.*"blocked":([0-9]+).*/\1/'; }
+        before=$(blocked_count)
+        run_client "$name" 'Test policy CAMO_DENY' >"$tmp/$name.deny" 2>&1 || true
+        test "$(blocked_count)" -gt "$before" || { tail -5 "$tmp/$name.deny"; tail -4 "$tmp/mock.log"; exit 1; }
+    done
 fi
 if grep -q 'leak=1' "$tmp/mock.log"; then exit 1; fi
 curl -fsS --noproxy '*' -H 'Authorization: Bearer fixture' "$base/audit" > "$tmp/audit"

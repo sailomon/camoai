@@ -65,7 +65,43 @@ int main() {
             std::string wire;
             if (req.target() == "/v1/chat/completions" || j.contains("contents")) {
                 const bool gemini = j.contains("contents");
-                for (int i = 0; i < 2; ++i) {
+                const bool read = txt.contains("CAMO_READ") && ok;
+                const bool returned = txt.contains("TEST_FILE_OK");
+                std::string tool;
+                for (const auto& entry : j["tools"]) {
+                    auto name = entry.value("function",J::object()).value("name","");
+                    if (read && name.find("ead") != std::string::npos) std::cout << "read schema: " << entry.at("function").value("parameters",J::object()).value("required",J::array()) << ' ' << name << std::endl;
+                    if (name == "read" || name == "read_file" || name == "read_files") tool = name;
+                }
+                if (gemini && txt.contains("read_file")) tool = "read_file";
+                std::cout << "read=" << read << " tool=" << tool << " returned=" << returned << std::endl;
+                if (read && returned && tool == "read_files") {
+                    J fn = {{"name","attempt_completion"},{"arguments",J{{"result",answer}}.dump()}};
+                    J call = {{"index",0},{"id","call_finish_fixture"},{"type","function"},{"function",fn}};
+                    J delta = {{"role","assistant"},{"tool_calls",J::array({call})}};
+                    J choice = {{"index",0},{"delta",delta},{"finish_reason","tool_calls"}};
+                    J frame = {{"id","chatcmpl-demo"},{"choices",J::array({choice})},{"model","mock"},{"created",1730000000},{"object","chat.completion.chunk"}};
+                    wire = "data: " + frame.dump() + "\n\n";
+                } else if (read && !returned && !tool.empty() && !txt.contains("call_read_fixture")) {
+                    J args = {{tool == "read" ? "filePath" : gemini ? "file_path" : "path",path}};
+                    J frame;
+                    if (tool == "read_files") args = {{"files",J::array({{{"path",path}}})}};
+                    if (gemini) {
+                        J part = {{"functionCall",{{"name",tool},{"args",args}}}};
+                        J candidate = {{"index",0},{"content",{{"role","model"},{"parts",J::array({part})}}},{"finishReason","STOP"}};
+                        frame = {{"candidates",J::array({candidate})},{"modelVersion","gemini-2.5-flash"}};
+                    } else {
+                        J call = {{"index",0},{"id","call_read_fixture"},{"type","function"},{"function",{{"name",tool},{"arguments",args.dump()}}}};
+                        J delta = {{"role","assistant"},{"tool_calls",J::array({call})}};
+                        J choice = {{"index",0},{"delta",delta},{"finish_reason","tool_calls"}};
+                        frame = {{"id","chatcmpl-demo"},{"choices",J::array({choice})},{"model","mock"},{"created",1730000000},{"object","chat.completion.chunk"}};
+                    }
+                    wire = "data: " + frame.dump() + "\n\n";
+                } else {
+                    if (read && !returned) answer = "file unavailable";
+                }
+                const bool tool_frame = !wire.empty();
+                for (int i = 0; !tool_frame && i < 2; ++i) {
                     const auto piece = i ? answer.substr(answer.size()/2) : answer.substr(0,answer.size()/2);
                     J frame;
                     if (gemini) {
