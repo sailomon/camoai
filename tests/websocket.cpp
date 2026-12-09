@@ -60,5 +60,30 @@ BOOST_AUTO_TEST_CASE(websocket) {
     request["previous_response_id"] = "unknown";
     send(request);
     BOOST_CHECK(read().at("status") == 400);
+    request.erase("previous_response_id");
+    request["stream_id"] = "left";
+    request["input"] = "test@example.org";
+    send(request);
+    auto held = upstream.accept();
+    http::request<http::string_body> waiting;
+    http::read(held,buffer,waiting);
+    BOOST_CHECK(!Json::parse(waiting.body()).contains("stream_id"));
+    request["stream_id"] = "right";
+    request["generate"] = false;
+    send(request);
+    auto right = read();
+    BOOST_CHECK(right.at("stream_id") == "right");
+    BOOST_CHECK(right.at("type") == "response.completed");
+    request["previous_response_id"] = right.at("response").at("id");
+    request["stream_id"] = "third";
+    send(request);
+    BOOST_CHECK(read().at("status") == 400);
+    send({{"type","response.cancel"},{"stream_id","left"}});
+    auto cancelled = read();
+    BOOST_CHECK(cancelled.at("type") == "response.cancelled");
+    BOOST_CHECK(cancelled.at("stream_id") == "left");
+    socket.binary(true);
+    send(request);
+    BOOST_CHECK(read().at("status") == 400);
 }
 } // namespace

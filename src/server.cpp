@@ -58,6 +58,8 @@ public:
 
     beast::tcp_stream stream;
     unsigned version = 11;
+    ResponsesSocket::Emit emit;
+    std::stop_token stop;
     std::unique_ptr<ResponsesSocket> socket;
     void upgrade(const http::request<http::string_body>& request) {
         socket = std::make_unique<ResponsesSocket>(stream, io_, server, request);
@@ -91,6 +93,10 @@ public:
 
     void error(http::status status, std::string_view message, std::string_view code = {}) {
         event.error_code = code;
+        if (emit) {
+            event.status = static_cast<unsigned>(status);
+            return emit({{"type","error"},{"status",event.status},{"error",{{"code",code},{"message",message},{"type","camoai_error"}}}});
+        }
         if (socket) {
             event.status = static_cast<unsigned>(status);
             return socket->fail(event.status, code, message);
@@ -100,7 +106,7 @@ public:
 
     void begin_sse() {
         event.status = 200;
-        if (socket) return;
+        if (emit || socket) return;
         http::response<http::empty_body> response{http::status::ok, version};
         response.keep_alive(false);
         response.chunked(true);
@@ -114,7 +120,11 @@ public:
     }
 
     void chunk(std::string_view bytes) {
-        if (socket) return socket->event(bytes);
+        if (emit) {
+            auto offset = bytes.starts_with("data: ") ? 0 : bytes.find("\ndata: ");
+            if (offset != bytes.npos) emit(parse_json(bytes.substr(offset + (offset ? 7 : 6))));
+            return;
+        }
         const auto chunk = http::make_chunk(net::buffer(bytes.data(), bytes.size()));
         if (run([&](auto done) { net::async_write(stream, chunk, done); })) {
             if (event.error_code.empty()) event.error_code = "client_write_failed";
@@ -123,7 +133,7 @@ public:
     }
 
     void end_sse() {
-        if (socket) return;
+        if (emit || socket) return;
         const auto last = http::make_chunk_last();
         if (run([&](auto done) { net::async_write(stream, last, done); }) && event.error_code.empty())
             event.error_code = "client_write_failed";
@@ -317,6 +327,13 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
     option(CURLOPT_ACCEPT_ENCODING, "");
     option(CURLOPT_WRITEFUNCTION, &Transfer::receive);
     option(CURLOPT_WRITEDATA, &transfer);
+    if (client.stop.stop_possible()) {
+        option(CURLOPT_NOPROGRESS,0L);
+        option(CURLOPT_XFERINFODATA,&client.stop);
+        option(CURLOPT_XFERINFOFUNCTION,+[](void* data,curl_off_t,curl_off_t,curl_off_t,curl_off_t) -> int {
+            return static_cast<std::stop_token*>(data)->stop_requested();
+        });
+    }
     const auto start = Clock::now();
     auto result = curl_easy_perform(curl);
     client.event.upstream_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -671,34 +688,35 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     if (websocket) {
         client.upgrade(request);
         client.event.provider = nullptr;
-        for (;;) {
-            std::string payload;
-            bool warmup = false;
-            try {
-                if (!client.socket->read(payload, warmup)) return;
-            } catch (const std::exception&) {
-                client.event.provider = &route->second;
-                client.error(http::status::bad_request, "Invalid Responses event", "invalid_request");
-                return;
-            }
-            client.event = RequestEvent{};
-            attach_route();
-            client.event.websocket = true;
-            Masking turn(policy, config.pseudonym_key, scope);
-            auto prepared = prepare_request(payload, route->second, turn);
-            client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - client.event.start).count();
-            client.event.counts = std::move(turn.counts);
+        return client.socket->serve([&](std::string payload,bool warmup,std::stop_token stop,ResponsesSocket::Emit emit){
+            Client channel(config.server);
+            channel.emit = std::move(emit);
+            channel.stop = stop;
+            channel.project = client.project;
+            channel.observer = config.observation;
+            channel.event = client.event;
+            channel.event.start = Clock::now();
+            channel.event.provider = &route->second;
+            channel.event.websocket = true;
+            Masking turn(policy,config.pseudonym_key,scope);
+            auto prepared = prepare_request(payload,route->second,turn);
+            channel.event.processing_ms = std::chrono::duration<double,std::milli>(Clock::now()-channel.event.start).count();
+            channel.event.counts = std::move(turn.counts);
             if (!prepared) {
                 const auto& error = prepared.error();
-                client.event.blocked = error.blocked;
-                client.error(error.status, error.message, error.code);
+                channel.event.blocked = error.blocked;
+                channel.error(error.status,error.message,error.code);
             } else if (warmup) {
-                client.event.status = 200;
-                client.socket->warmup();
-            } else forward(curl, client, route->second, prepared->payload, turn, true, request.base());
-            management.record(client.event);
-            client.event = RequestEvent{};
-        }
+                channel.event.status = 200;
+                channel.emit({{"type","camo.warmup"}});
+            } else if (!stop.stop_requested()) {
+                std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> upstream(curl_easy_init(),curl_easy_cleanup);
+                if (!upstream) throw std::runtime_error("Cannot create upstream");
+                forward(upstream.get(),channel,route->second,prepared->payload,turn,true,request.base());
+            }
+            if (stop.stop_requested()) channel.event.error_code = "cancelled";
+            management.record(channel.event);
+        },active);
     }
     camo::Masking masking(policy, config.pseudonym_key, scope);
     if (models) {
