@@ -1,6 +1,7 @@
 #include "server.hpp"
 #include "observation.hpp"
 #include "mcp.hpp"
+#include "jobs.hpp"
 #include "compression.hpp"
 #include "responses_socket.hpp"
 #include <boost/beast/websocket/rfc6455.hpp>
@@ -52,6 +53,8 @@ public:
     explicit Client(const ServerSettings& settings) : server(settings), stream(io_) {}
     RequestEvent event;
     std::shared_ptr<Observation> observer;
+    std::shared_ptr<Jobs> jobs;
+    Jobs::Handle job;
     std::string project;
 
     const ServerSettings& server;
@@ -204,6 +207,7 @@ public:
         Json response;
         try {
             response = camo::parse_json(body_);
+            if (client_.job) client_.jobs->protect(response,client_.job);
             if (api_ == Api::chat) camo::restore_response(response, masking_);
             else if (api_ == Api::mcp) {
                 protect_mcp_result(response,masking_,mcp_id);
@@ -608,6 +612,11 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     } else if (target == "/v1beta/models") {
         return client.error(http::status::not_found, "Missing Gemini model");
     }
+    std::string ticket;
+    if (config.jobs && target.starts_with("/v1/responses/job_")) {
+        ticket = target.substr(std::string_view("/v1/responses/").size());
+        target = "/v1/responses";
+    }
     const auto route = config.routes.find(target);
     if (route == config.routes.end()) {
         client.error(http::status::not_found, "Unknown route");
@@ -637,8 +646,9 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         return client.error(http::status::bad_request, "Invalid Gemini model", "invalid_request");
     if (!query.empty() && !valid_model_query(std::string_view(query).substr(1), Masking(policy)))
         return client.error(http::status::bad_request, "Invalid model query", "invalid_request");
-    const bool models = route->second.operation == Operation::models;
-    const bool websocket = target == "/v1/responses" && beast::websocket::is_upgrade(request) &&
+    const auto owner = Json::array({scope,application,client.project}).dump();
+    const bool models = route->second.operation == Operation::models || !ticket.empty();
+    const bool websocket = ticket.empty() && target == "/v1/responses" && beast::websocket::is_upgrade(request) &&
                            parser.is_done() && buffer.size() == 0;
     if (!websocket && request.method() != (models ? http::verb::get : http::verb::post)) {
         client.error(http::status::method_not_allowed, "Unsupported method for route", "method_not_allowed");
@@ -718,6 +728,20 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
             management.record(channel.event);
         },active);
     }
+    if (!ticket.empty()) {
+        client.jobs = config.jobs;
+        client.job = config.jobs->lookup(ticket,owner);
+        if (!client.job) return client.error(http::status::not_found,"Unknown job");
+        std::unique_lock lock(client.job->lock,std::try_to_lock);
+        if (!lock) return client.error(http::status::conflict,"Job already being polled");
+        if (client.job->upstream.empty() || !config.jobs->lookup(ticket,owner))
+            return client.error(http::status::not_found,"Unknown job");
+        auto provider = route->second;
+        provider.operation = Operation::models;
+        provider.upstream_url += "/" + client.job->upstream;
+        auto context = client.job->masking;
+        return forward(curl,client,provider,{},context,false,request.base());
+    }
     camo::Masking masking(policy, config.pseudonym_key, scope);
     if (models) {
         auto provider = route->second;
@@ -751,6 +775,16 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         auto gemini = route->second;
         gemini.upstream_url += gemini_suffix;
         return forward(curl, client, gemini, prepared->payload, masking, gemini_stream, request.base());
+    }
+    if (config.jobs && target == "/v1/responses" && parse_json(prepared->payload).value("background",Json(false)) == true) {
+        if (prepared->streaming) return client.error(http::status::bad_request,"Background streaming unsupported");
+        client.jobs = config.jobs;
+        client.job = config.jobs->reserve(owner,masking);
+        if (!client.job) return client.error(http::status::service_unavailable,"Job capacity reached");
+        std::lock_guard lock(client.job->lock);
+        forward(curl,client,route->second,prepared->payload,masking,false,request.base());
+        if (client.job->upstream.empty() || client.event.status != 200) config.jobs->remove(client.job);
+        return;
     }
     forward(curl, client, route->second, prepared->payload, masking, prepared->streaming, request.base());
 }

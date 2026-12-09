@@ -1,6 +1,7 @@
 #include "config.hpp"
 #include "discovery.hpp"
 #include "observation.hpp"
+#include "jobs.hpp"
 #include "detection_cache.hpp"
 #include "work_sharing.hpp"
 #include "constants.hpp"
@@ -314,6 +315,15 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
             config.routes.emplace("/mcp/" + name,std::move(provider));
         }
         settings.erase("mcp_servers");
+    }
+    if (settings.contains("jobs")) {
+        auto options = settings.at("jobs");
+        auto jobs = std::make_shared<Jobs>(options);
+        if (options.value("enabled",false)) {
+            if (!config.routes.contains("/v1/responses")) throw std::invalid_argument("Jobs require Responses routing");
+            config.jobs = std::move(jobs);
+        }
+        settings.erase("jobs");
     }
     if (settings.contains("notifications")) {
         auto options = settings.at("notifications");

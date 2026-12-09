@@ -60,6 +60,7 @@ struct Config {
     std::map<std::string, Patterns> applications;
     Json parallelism;
     std::shared_ptr<class Observation> observation;
+    std::shared_ptr<class Jobs> jobs;
     std::map<std::string, Patterns> projects;
     Json codex_models = Json::array();
 };

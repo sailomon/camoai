@@ -362,6 +362,43 @@ struct Fixture {
 } // namespace
 
 BOOST_AUTO_TEST_SUITE(integration)
+BOOST_FIXTURE_TEST_CASE(background_job_scope, Fixture) {
+    auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {{"jobs",{{"enabled",true},{"capacity",1},{"ttl_seconds",2}}},
+        {"providers",{{"mock",{{"base_url",root+"/v1"}}}}},{"default_provider","mock"},{"responses","mock"},
+        {"project_rules",{{"demo",{{"literal_id","ID[0-9]+"}}}}}};
+    proxy.launch(config,root);
+    endpoint = {net::ip::address_v4::loopback(),proxy.port()};
+    const std::string route = "/projects/demo/v1/responses";
+    Json input = {{"background",true},{"model","mock"},{"input","person@example.org"}};
+    auto start = [&]{
+        auto socket = send(input,route);
+        Exchange provider(listener);
+        auto token = provider.body.at("input").get<std::string>();
+        BOOST_REQUIRE(token.starts_with("CAMO_"));
+        provider.reply(R"({"id":"resp_abc","status":"queued"})");
+        auto response = receive(socket);
+        BOOST_REQUIRE_EQUAL(response.result_int(),200u);
+        auto ticket = Json::parse(response.body()).at("id").get<std::string>();
+        BOOST_REQUIRE(ticket.starts_with("job_"));
+        return std::pair{ticket,token};
+    };
+    auto get = [&](std::string url){return send({},url,"","application/json",http::verb::get);};
+    auto [id,token] = start();
+    BOOST_CHECK_EQUAL(local(send(input,route)).result_int(),503u);
+    BOOST_CHECK_EQUAL(local(get("/v1/responses/"+id)).result_int(),404u);
+    auto socket = get(route+"/"+id);
+    Exchange provider(listener,http::verb::get);
+    BOOST_CHECK(provider.request.target() == "/v1/responses/resp_abc");
+    provider.reply(Json{{"id","resp_abc"},{"status","completed"},{"output_text",token}}.dump());
+    auto response = receive(socket);
+    BOOST_CHECK(Json::parse(response.body()).at("output_text") == "person@example.org");
+    BOOST_CHECK_EQUAL(local(get(route+"/"+id)).result_int(),404u);
+    auto next = start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2050));
+    BOOST_CHECK_EQUAL(local(get(route+"/"+next.first)).result_int(),404u);
+}
+
 BOOST_FIXTURE_TEST_CASE(opt_in_gateway, Fixture) {
     const char* port = std::getenv("CAMOAI_TEST_GATEWAY_PORT");
     const char* model = std::getenv("CAMOAI_TEST_GATEWAY_MODEL");
