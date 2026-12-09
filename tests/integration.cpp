@@ -362,6 +362,41 @@ struct Fixture {
 } // namespace
 
 BOOST_AUTO_TEST_SUITE(integration)
+BOOST_FIXTURE_TEST_CASE(opt_in_gateway, Fixture) {
+    const char* port = std::getenv("CAMOAI_TEST_GATEWAY_PORT");
+    const char* model = std::getenv("CAMOAI_TEST_GATEWAY_MODEL");
+    if (!port || !model || !std::getenv("CAMOAI_TEST_GATEWAY_RUN") ||
+        std::string_view(std::getenv("CAMOAI_TEST_GATEWAY_RUN")) != "yes") {
+        BOOST_TEST_MESSAGE("Gateway probe not enabled");
+        return;
+    }
+    auto number = std::stoul(port);
+    BOOST_REQUIRE(number > 0 && number <= 65535);
+    endpoint = {net::ip::address_v4::loopback(),static_cast<unsigned short>(number)};
+    auto models = local(send({},"/v1/models","","application/json",http::verb::get));
+    BOOST_REQUIRE_EQUAL(models.result_int(),200u);
+    BOOST_REQUIRE(Json::parse(models.body()).at("data").is_array());
+    auto body = Json::parse(R"({"max_tokens":128,"messages":[{"role":"user","content":"Call lookup for person@example.org then reply OK."}],"tools":[{"name":"lookup","description":"Synthetic test","input_schema":{"type":"object","properties":{"address":{"type":"string"}},"required":["address"]}}],"tool_choice":{"type":"tool","name":"lookup"}})");
+    body["model"] = model;
+    auto first = local(send(body,"/v1/messages"));
+    BOOST_REQUIRE_EQUAL(first.result_int(),200u);
+    auto content = Json::parse(first.body()).at("content");
+    BOOST_REQUIRE(!content.empty());
+    auto& tool = content.back();
+    BOOST_REQUIRE(tool.at("type") == "tool_use" && tool.at("name") == "lookup");
+    BOOST_CHECK(tool.at("input").at("address") == "person@example.org");
+    body.erase("tool_choice");
+    body["messages"].push_back({{"role","assistant"},{"content",content}});
+    Json result = {{"type","tool_result"},{"tool_use_id",tool.at("id")},{"content","Synthetic success"}};
+    body["messages"].push_back({{"role","user"},{"content",Json::array({result})}});
+    auto next = local(send(body,"/v1/messages"));
+    BOOST_REQUIRE_EQUAL(next.result_int(),200u);
+    BOOST_CHECK(!Json::parse(next.body()).at("content").empty());
+    body["model"] = "camoai-invalid-test-model";
+    auto status = local(send(body,"/v1/messages")).result_int();
+    BOOST_CHECK(status >= 400 && status < 500);
+}
+
 BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     auto config = Json::parse(R"({
