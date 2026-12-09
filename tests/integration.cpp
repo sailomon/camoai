@@ -514,6 +514,30 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     }
 }
 
+BOOST_FIXTURE_TEST_CASE(local_dashboard, Fixture) {
+    proxy.launch(Json::parse(R"({"management":{"enabled":true,"dashboard":true}})"),
+                 "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto get = [&](const char* path, bool auth) {
+        tcp::socket s(io);
+        s.connect(endpoint);
+        Request req{http::verb::get,path,11};
+        req.set(http::field::host,"localhost");
+        if (auth) req.set(http::field::authorization,"Bearer admin-key");
+        http::write(s,req);
+        return receive(s);
+    };
+    auto page = get("/dashboard",false);
+    BOOST_REQUIRE_EQUAL(page.result_int(),200u);
+    BOOST_CHECK(page.body().contains("Dismiss false positive"));
+    BOOST_CHECK(!page.body().contains("admin-key"));
+    for (auto path : {"/stats","/metrics","/logs","/audit"}) {
+        BOOST_CHECK_EQUAL(get(path,false).result_int(),401u);
+        BOOST_CHECK_EQUAL(get(path,true).result_int(),200u);
+    }
+    BOOST_CHECK(get("/metrics",true).body().contains("camoai_log_errors_total"));
+}
+
 BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {
     Json config = Json::parse(R"({
         "management":{"enabled":true},

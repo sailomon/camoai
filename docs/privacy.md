@@ -2,6 +2,27 @@
 
 [Documentation](README.md) · [Server](server.md) · [Providers](providers.md) · [Privacy](privacy.md) · [Operations](operations.md)
 
+## Source anonymization
+
+Use a reversible `source` rule under `patterns` or within [project rules](discovery.md). Select trusted C++ headers or source files explicitly. Relative paths resolve from the process working directory. Either array may be omitted.
+
+```json
+{
+  "patterns": {
+    "internal_api": {
+      "source": {
+        "files": ["/work/payments/include/billing.hpp"],
+        "symbols": ["privateLedger", "computeBalance"]
+      }
+    }
+  }
+}
+```
+
+At configuration load, a lexical scanner recognizes common namespace, class, struct, enum, type alias and function declarations. It skips ordinary comments and quoted literals during indexing. The resulting rule masks whole ASCII identifiers everywhere in scanned text, including references in other files, comments and patch context. A request shares its replacement map across files. The response restores exact tokens according to the active restoration policy. For separate requests, enable stable pseudonyms below. Only values present in the current request are available for reverse mapping.
+
+This scanner does not resolve scopes or overloads. Shared names may also match public APIs. Macros, templates, raw literals, Unicode identifiers and complex declarations may produce misses or extra matches. List missing identifiers explicitly and verify representative patches with [offline scan](offline.md). Reload after changing the selected files. Each rule accepts up to 8 MiB of input and 4096 unique identifiers. Invalid files or an empty index reject the configuration.
+
 ## Stable pseudonyms
 
 Add this top-level setting to use deterministic pseudonyms across requests.

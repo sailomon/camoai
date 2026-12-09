@@ -1,4 +1,5 @@
 #pragma once
+#include "async_log.hpp"
 
 #include "config.hpp"
 
@@ -50,6 +51,7 @@ public:
     void record(const RequestEvent& event);
     Json stats(unsigned active);
     std::atomic_uint reloads{}, reload_failures{};
+    AsyncLog output;
     EventPage read(const EventQuery& query, std::optional<std::uint64_t> cursor = {});
     bool subscribe(std::function<void()> run);
 

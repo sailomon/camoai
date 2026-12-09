@@ -16,13 +16,14 @@ Open work is ordered by priority. Use the IDs below to select tasks. **Decision*
 
 ## P2 — Broaden coverage and improve operations
 
-- [ ] **P2.1 · Source anonymization** — Use syntax-aware detection for internal symbols, namespaces and APIs. Preserve cross-file references and restore generated patches consistently.
 - [ ] **P2.2 · Documents and OCR** — Scan documents, binary attachments and images locally. Define rejection behavior for unsupported or unreadable inputs.
-- [ ] **P2.3 · Local dashboard** — Authenticate access to [metrics, audit decisions and live logs](docs/operations.md). Add a [Discovery](docs/discovery.md) review panel for suspected exposures, false positives and recommendations.
-- [ ] **P2.4 · Structured logging** — Add optional asynchronous console and rotating file output. Configure queue limits, file size, retention and dropped-event reporting. Preserve metadata-only logging.
 - [ ] **P2.5 · Trademark decision** — Define trademark and logo usage in `TRADEMARK.md`. If dual licensing is selected, prepare commercial terms, support options and an SLA.
 
 ## Completed
+
+- [x] P2.1 — [C++ source anonymization](docs/privacy.md#source-anonymization) with lexical declaration indexing, explicit symbols, cross-file references and patch restoration.
+- [x] P2.3 — [Local dashboard](docs/operations.md#local-dashboard-and-json-logs) with authenticated metrics, audit, live logs and Discovery review.
+- [x] P2.4 — [Asynchronous metadata logging](docs/operations.md#local-dashboard-and-json-logs) with bounded queuing, rotation, retention and loss counters.
 
 See [runtime controls and verification](docs/runtime.md) and [coding agents](docs/coding-agents.md).
 

@@ -48,6 +48,12 @@ struct ManagementSettings {
     bool timings = true;
     bool counts = true;
     bool warnings_only = false;
+    bool dashboard = false;
+    bool log_console = false;
+    std::string log_file;
+    unsigned log_queue = 1024;
+    unsigned log_bytes = 10485760;
+    unsigned log_retention = 3;
     Notifications notifications;
 };
 

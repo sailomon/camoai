@@ -1,5 +1,6 @@
 #include "constants.hpp"
 #include "masking.hpp"
+#include "source_symbols.hpp"
 #include "discovery.hpp"
 #include "detection_cache.hpp"
 #include "work_sharing.hpp"
@@ -135,6 +136,12 @@ Patterns build_patterns(const Json& config, bool classify = false) {
             patterns.push_back({compile(name, rule.get_ref<const std::string&>()), {}});
             if (custom_allow.contains(name))
                 patterns.back().exceptions = exceptions(custom_allow.at(name), PatternAction::mask);
+            continue;
+        }
+        if (rule.contains("source")) {
+            if (rule.size() != 1) throw std::invalid_argument("Source rules only support reversible masking");
+            patterns.push_back({compile(name, source_expression(rule.at("source"))), {}});
+            if (custom_allow.contains(name)) patterns.back().exceptions = exceptions(custom_allow.at(name), PatternAction::mask);
             continue;
         }
         const bool literal = rule.contains("literal");

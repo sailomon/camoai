@@ -2,7 +2,33 @@
 
 [Documentation](README.md) · [Server](server.md) · [Providers](providers.md) · [Privacy](privacy.md) · [Operations](operations.md)
 
+## Local dashboard and JSON logs
+
+Merge these options into your [server configuration](server.md). Both outputs and the dashboard default to off. Set `CAMOAI_ADMIN_KEY` in the server environment and restart the process after changing management settings.
+
+```json
+{
+  "management": {
+    "enabled": true,
+    "dashboard": true,
+    "log_console": true,
+    "log_file": "/var/log/camoai/events.jsonl",
+    "log_queue": 1024,
+    "log_bytes": 10485760,
+    "log_retention": 3
+  }
+}
+```
+
+Open [the console](http://127.0.0.1:8080/dashboard) on the configured loopback port. The login page contains no event data. Enter the management key without the Bearer prefix. The page keeps the key in memory until disconnect or navigation. With `dashboard` enabled, **Prometheus must also send the management bearer token** to `/metrics`. All other management data already requires authentication. The console reads recent audit decisions, polls the latest logs every two seconds and shows raw Prometheus metrics. Use the SSE endpoint below to consume every available log event. Enable [Discovery](discovery.md) separately for findings, false-positive dismissal and recommendations. Dismissal hides a finding without changing active rules.
+
+`log_console` sends one JSON object per completed routed request to stderr. `log_file` independently enables the same output on disk. These outputs work even when management HTTP access is disabled. `level` and `include_timings` apply to both outputs. `logs` controls the in-memory HTTP view. Events include request ID, timestamp, routing metadata, decision, status and error code when available. They omit bodies, headers, credentials and matched values. Protect the directory because routing names and timing can still be sensitive.
+
+Use a dedicated absolute path in an existing private writable directory. Reserve the base file and numbered siblings for one process. New files use mode 0600. Rotation replaces `.1` through `.log_retention` (for example `.3`), newest first. Defaults are shown above. Positive limits control queued events, bytes per file and retained archives. On overflow the worker drops new events. `/stats` exposes `log_dropped` and `log_errors`. Prometheus exposes `camoai_log_dropped_total` and `camoai_log_errors_total`. An oversized record or failed sink increments the error counter. Shutdown by process termination may lose pending events.
+
 ## Metrics
+
+The example below assumes the dashboard is disabled. With it enabled, use `admin_get /metrics` as defined below.
 
 ```sh
 curl -fsS http://127.0.0.1:8080/metrics

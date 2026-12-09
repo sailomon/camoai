@@ -6,6 +6,7 @@
 #include "responses_socket.hpp"
 #include <boost/beast/websocket/rfc6455.hpp>
 #include "management.hpp"
+#include "dashboard.hpp"
 #include "detection_cache.hpp"
 #include "work_sharing.hpp"
 #include "config.hpp"
@@ -490,7 +491,10 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     const auto& request = parser.get();
     client.version = request.version();
     if (request.count(http::field::host) != 1 || !local_host(request[http::field::host], config.server.port) ||
-        request.count(http::field::origin) != 0) {
+        (request.count(http::field::origin) != 0 && !(config.management.dashboard &&
+         request.count(http::field::origin) == 1 && request.method() == http::verb::post &&
+         request.target().starts_with("/discovery/findings/") && request.target().ends_with("/dismiss") &&
+         request[http::field::origin] == "http://" + std::string(request[http::field::host])))) {
         client.error(http::status::forbidden, "Only direct local clients are allowed");
         return;
     }
@@ -498,9 +502,16 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         client.reply(http::status::ok, {{"status", "ok"}});
         return;
     }
+    if (config.management.dashboard && request.method() == http::verb::get && request.target() == "/dashboard")
+        return client.reply_body(http::status::ok, dashboard_html, "text/html; charset=utf-8");
     if (request.method() == http::verb::get && request.target() == "/metrics") {
+        if (config.management.dashboard && (request.count(http::field::authorization) != 1 ||
+            !management.authorized(request[http::field::authorization])))
+            return client.error(http::status::unauthorized, "Management credentials required");
         const auto& policy = config.detection;
         auto metrics = policy.cache->metrics();
+        metrics += "camoai_log_dropped_total " + std::to_string(management.output.dropped.load()) + "\n";
+        metrics += "camoai_log_errors_total " + std::to_string(management.output.errors.load()) + "\n";
         if (config.observation) metrics += config.observation->metrics();
         metrics += "camoai_ner_inferences_total " + std::to_string(policy.detector ? policy.detector->inferences() : 0) + "\n";
         metrics += "camoai_assisted_tasks_total " + std::to_string(policy.workers->assisted()) + "\n";
