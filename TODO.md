@@ -11,15 +11,8 @@ Open work is ordered by priority. Use the IDs below to select tasks. **Decision*
 
 ## P1 — Extend agent protection and compatibility
 
-- [ ] **P1.5 · Prompt injection** — Extend the [tool result guard](docs/privacy.md#tool-result-guard) to indirect, multilingual, obfuscated and fragmented attacks. Measure false positives on legitimate documentation.
-- [ ] **P1.6 · Local notifications** — Report blocked requests and detector failures with rate limits and no sensitive payloads.
-- [ ] **P1.7 · Cursor** — Investigate supported local routing. Verify the actual network path before claiming coverage. See [Cursor limitation](docs/coding-agents.md#cursor-limitation).
-- [ ] **P1.8 · Claude Desktop and live APIs** — Verify gateway mode and run opt-in provider tests with synthetic data. Cover model discovery, tools, errors and multi-turn sessions.
-- [ ] **P1.9 · CLI compatibility** — Extend Gemini CLI, Cline, Aider and OpenCode tests to tool calls, results and policy blocks.
-- [ ] **P1.10 · Codex WebSockets** — Add cancellation, multiplexed stream IDs and isolated continuation state to the [bridge](docs/coding-agents.md#codex-websocket-bridge). Evaluate native upstream WebSockets and binary frames.
-- [ ] **P1.11 · Asynchronous jobs** — Retrieve results with scoped restoration, expiration and cleanup of request mappings.
-- [ ] **P1.12 · Authentication decision** — Evaluate provider-supported subscription flows and credential isolation before adding credential forwarding.
-- [ ] **P1.13 · Diagnostics and performance** — Add `camoai doctor` and `camoai benchmark`. Validate on native Linux x86_64 hardware in addition to emulation.
+- [ ] **P1.8 · Desktop verification** — Confirm the network path from a managed Claude Desktop test profile to a local mock gateway. The synthetic HTTP probe is ready. Live calls are opt-in only.
+- [ ] **P1.13 · Native performance validation** — Run the [manual workflow](.github/workflows/linux-x86_64.yml) on an x64 runner. QEMU results are functional checks only.
 
 ## P2 — Broaden coverage and improve operations
 
@@ -30,6 +23,18 @@ Open work is ordered by priority. Use the IDs below to select tasks. **Decision*
 - [ ] **P2.5 · Trademark decision** — Define trademark and logo usage in `TRADEMARK.md`. If dual licensing is selected, prepare commercial terms, support options and an SLA.
 
 ## Completed
+
+See [runtime controls and verification](docs/runtime.md) and [coding agents](docs/coding-agents.md).
+
+- [x] P1.5 — Detect multilingual and fragmented prompt injection in tool output. The synthetic suite caught 8/8 attacks and allowed 8/8 benign samples.
+- [x] P1.6 — Add rate-limited local notifications for policy events and detector failures.
+- [x] P1.7 — Add a local Cursor prompt hook. The CLI endpoint probe encountered a proprietary authentication exchange. Full backend routing remains unverified.
+- [x] P1.8 — Exercise the opt-in Messages gateway scenario locally with synthetic tool calls, follow-up messages and error handling. No live provider calls were made.
+- [x] P1.9 — Test Gemini CLI, Cline, OpenCode and Aider against a local provider. Aider uses file context via `--read`.
+- [x] P1.10 — Support concurrent Responses WebSocket streams and cancellation with isolated history. Upstream transport uses HTTP/SSE.
+- [x] P1.11 — Add optional in-memory background Responses jobs with scoped tickets and expiry.
+- [x] P1.12 — Evaluate subscription authentication and document credential boundaries. Client subscription credentials stay with the client.
+- [x] P1.13 — Add offline diagnostics, a synthetic benchmark and a manual Linux workflow. Cross-compile with Clang and link on Ubuntu 24.04 x86_64 under QEMU. All 13 VM test suites passed, including integration.
 
 See [offline checks and local detection](docs/offline.md), [agent workflows](docs/coding-agents.md) and [Privacy Discovery Mode and agent policies](docs/discovery.md).
 
