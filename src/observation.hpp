@@ -1,5 +1,6 @@
 #pragma once
 #include "masking.hpp"
+#include "notifications.hpp"
 #include <nlohmann/json.hpp>
 
 namespace camo {
@@ -10,6 +11,7 @@ public:
     using Json = nlohmann::json;
     explicit Observation(Json settings);
     ~Observation();
+    void configure_notifications(Notifications settings);
     void submit(std::string_view payload, const std::string& provider, std::string_view application,
                 const std::string& project, std::string_view outcome) noexcept;
     Json summary();
