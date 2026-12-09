@@ -115,6 +115,16 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             {
                 std::lock_guard lock(turn.mutex);
                 batch.swap(turn.events); turn.queued = 0; finished = turn.finished;
+                // Do not advertise a terminal event until its ID can be reused.
+                if (!finished && !batch.empty()) {
+                    const auto type = batch.back().value("type", "");
+                    if (type == "response.completed" || type == "response.failed" || type == "response.incomplete" ||
+                        type == "error" || type == "camo.warmup") {
+                        turn.queued = batch.back().dump().size();
+                        turn.events.push_back(std::move(batch.back()));
+                        batch.pop_back();
+                    }
+                }
             }
             for (auto& event : batch) {
                 if (turn.cancelled) break;
