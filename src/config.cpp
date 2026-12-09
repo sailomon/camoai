@@ -137,6 +137,18 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         number("buffer_size", m.capacity, limits::event_capacity);
         number("retention_minutes", m.retention_minutes, limits::retention_minutes);
         number("max_streams", m.max_streams, limits::stream_workers);
+        m.dashboard = options.value("dashboard", false);
+        options.erase("dashboard");
+        if (m.dashboard && !options.value("enabled", false)) throw std::invalid_argument("Dashboard requires management authentication");
+        number("log_queue", m.log_queue, limits::event_capacity);
+        number("log_bytes", m.log_bytes, 1024u * 1024 * 1024);
+        number("log_retention", m.log_retention, 100);
+        m.log_console = options.value("log_console", false);
+        m.log_file = options.value("log_file", "");
+        if (options.contains("log_file") && (!m.log_file.starts_with('/') || m.log_file.contains('\0')))
+            throw std::invalid_argument("Expected absolute log_file path");
+        options.erase("log_console");
+        options.erase("log_file");
         m.logs = options.value("logs", true);
         m.audit = options.value("audit", true);
         m.timings = options.value("include_timings", true);

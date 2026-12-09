@@ -4,6 +4,47 @@
 #include <thread>
 #include <boost/test/unit_test.hpp>
 
+#include "async_log.hpp"
+#include <fstream>
+
+BOOST_AUTO_TEST_CASE(source_references_and_rotation) {
+    using Json = nlohmann::json;
+    char root[] = "/tmp/camo-source-XXXXXX";
+    BOOST_REQUIRE(mkdtemp(root));
+    auto header = std::string(root) + "/api.hpp";
+    std::ofstream(header) << "// class IgnoreMe {};\nnamespace Firm::Billing { struct Invoice { void settle(); }; }";
+    Json source{{"files",Json::array({header})},{"symbols",Json::array({"ledger"})}};
+    auto rules = camo::extra_patterns({{"internal",{{"source",source}}}});
+    camo::Masking m(rules);
+    auto ref = m.mask("Firm::Billing::Invoice");
+    for (auto name : {"Firm","Billing","Invoice"}) BOOST_CHECK(!ref.contains(name));
+    auto patch = m.mask("+Firm::Billing::Invoice ledger; ledger.settle();");
+    BOOST_CHECK(patch.starts_with("+" + ref));
+    BOOST_CHECK(!patch.contains("ledger") && !patch.contains("settle"));
+    BOOST_CHECK_EQUAL(m.restore(patch),"+Firm::Billing::Invoice ledger; ledger.settle();");
+    BOOST_CHECK_EQUAL(m.mask("IgnoreMe InvoiceCount"),"IgnoreMe InvoiceCount");
+    BOOST_CHECK_THROW(camo::extra_patterns({{"bad",{{"source",Json::object()}}}}),std::invalid_argument);
+    camo::ManagementSettings settings;
+    settings.log_file = std::string(root) + "/events";
+    settings.log_bytes = 12;
+    settings.log_retention = 2;
+    {
+        camo::AsyncLog log(settings);
+        for (int i=0; i<5; ++i) log.submit({{"id",i}});
+    }
+    for (int i=0; i<3; ++i) {
+        std::ifstream input(settings.log_file + (i ? "." + std::to_string(i) : ""));
+        BOOST_REQUIRE(input.good());
+        BOOST_CHECK(Json::parse(input).at("id") == 4-i);
+    }
+    BOOST_CHECK(!std::filesystem::exists(settings.log_file+".3"));
+    settings.log_queue = 0;
+    camo::AsyncLog full(settings);
+    full.submit(Json::object());
+    BOOST_CHECK_EQUAL(full.dropped.load(),1u);
+    std::filesystem::remove_all(root);
+}
+
 BOOST_AUTO_TEST_CASE(notification_limits) {
     camo::Notifications sink;
     using Kind = camo::Notifications::Kind;

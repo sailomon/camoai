@@ -39,7 +39,7 @@ EventQuery::EventQuery(std::string_view target) {
     filters.erase("limit");
 }
 
-Management::Management(const ManagementSettings& settings) : settings_(settings) {
+Management::Management(const ManagementSettings& settings) : output(settings), settings_(settings) {
     if (!settings.bearer.empty() && (settings.logs || settings.audit))
         pool_ = std::make_unique<boost::asio::thread_pool>(settings.max_streams);
 }
@@ -65,7 +65,7 @@ void Management::expire(Clock::time_point now) {
 void Management::record(const RequestEvent& e) {
     if (e.blocked) settings_.notifications.emit(Notifications::Kind::blocked);
     if (e.error_code == "ner_failed") settings_.notifications.emit(Notifications::Kind::detection);
-    if (!e.provider || settings_.bearer.empty()) return;
+    if (!e.provider || (settings_.bearer.empty() && !output.enabled())) return;
     const auto now = Clock::now();
     const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
@@ -80,6 +80,13 @@ void Management::record(const RequestEvent& e) {
     if (settings_.timings) base["duration_ms"] = std::chrono::duration<double, std::milli>(now - e.start).count();
     std::unique_lock lock(mutex_);
     base["request_id"] = std::to_string(++completed_);
+    if (output.enabled() && (failed || !settings_.warnings_only)) {
+        auto metadata = base;
+        metadata["level"] = failed ? "warn" : "info";
+        metadata["decision"] = e.blocked ? "blocked" : failed ? "failed" : e.counts.redacted ? "redacted" : e.counts.masked ? "masked" : "allowed";
+        output.submit(metadata);
+    }
+    if (settings_.bearer.empty()) return;
     if (e.blocked) ++blocked_;
     else if (failed) ++failed_;
     auto append = [&](History& history, Json data) {
@@ -120,7 +127,7 @@ void Management::record(const RequestEvent& e) {
 Json Management::stats(unsigned active) {
     std::lock_guard lock(mutex_);
     expire(Clock::now());
-    return {{"reloads",reloads.load()}, {"reload_failures",reload_failures.load()}, {"active", active}, {"completed", completed_}, {"failed", failed_}, {"blocked", blocked_},
+    return {{"log_dropped",output.dropped.load()}, {"log_errors",output.errors.load()}, {"reloads",reloads.load()}, {"reload_failures",reload_failures.load()}, {"active", active}, {"completed", completed_}, {"failed", failed_}, {"blocked", blocked_},
             {"streams", streams_}, {"logs", logs_.entries.size()}, {"audit", audit_.entries.size()}};
 }
 
