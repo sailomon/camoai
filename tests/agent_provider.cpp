@@ -17,7 +17,33 @@ int main() {
             boost::beast::flat_buffer b;
             h::request<h::string_body> req;
             h::read(s, b, req);
+            auto json_reply = [&](const J& data, h::status status = h::status::ok) {
+                h::response<h::string_body> result{status,11};
+                result.set(h::field::content_type,"application/json");
+                result.body() = data.dump();
+                result.prepare_payload();
+                h::write(s,result);
+            };
+            if (req.target() == "/v1/models") {
+                json_reply({{"data",J::array({{{"id","gateway-fixture"},{"type","model"}}})}});
+                continue;
+            }
             auto j = J::parse(req.body());
+            if (j.value("model","") == "camoai-invalid-test-model") {
+                json_reply(J::object(),h::status::bad_request);
+                continue;
+            }
+            if (j.value("model","") == "gateway-fixture") {
+                std::smatch token;
+                if (!std::regex_search(req.body(),token,std::regex("CAMO_[a-f0-9]{32}_[0-9a-f]{4}_")) || req.body().contains("person@example.org")) {
+                    json_reply(J::object(),h::status::forbidden);
+                    continue;
+                }
+                J item = {{"type","tool_use"},{"id","call-1"},{"name","lookup"},{"input",{{"address",token.str()}}}};
+                if (req.body().contains("Synthetic success")) item = {{"type","text"},{"text","OK"}};
+                json_reply({{"content",J::array({item})}});
+                continue;
+            }
             bool claude = j.contains("messages");
             std::smatch m;
             std::string txt = req.body();
