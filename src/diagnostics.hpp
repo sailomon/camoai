@@ -1,0 +1,74 @@
+#pragma once
+#include "config.hpp"
+#include <algorithm>
+#include <charconv>
+#include <iostream>
+#include <sys/utsname.h>
+
+namespace camo {
+inline int diagnostics(int argc,char** argv) {
+    const bool benchmark = std::string_view(argv[1]) == "benchmark";
+    bool json = false;
+    unsigned iterations = 1000;
+    const char* path = nullptr;
+    auto invalid = []{ throw std::invalid_argument("Invalid diagnostic arguments"); };
+    try {
+        for (int i=2;i<argc;++i) {
+            std::string_view arg(argv[i]);
+            if (arg == "--json") json = true;
+            else if (arg == "--config" && !path && i+1<argc) path = argv[++i];
+            else if (benchmark && arg == "--iterations" && i+1<argc) {
+                std::string_view number(argv[++i]);
+                auto [end,error] = std::from_chars(number.data(),number.data()+number.size(),iterations);
+                if (error != std::errc{} || end != number.data()+number.size() || iterations < 1 || iterations > 100000) invalid();
+            } else invalid();
+        }
+        if (path && (!*path || setenv("CAMOAI_CONFIG",path,1))) invalid();
+        auto cfg = config_from_env();
+        utsname platform{};
+        if (uname(&platform)) invalid();
+        Json report = {{"system",platform.sysname},{"architecture",platform.machine},{"configuration_valid",true},
+                       {"workers",cfg.server.workers},{"max_concurrent_requests",cfg.server.max_concurrent_requests},
+                       {"routes",cfg.routes.size()},{"projects",cfg.projects.size()},{"ner",bool(cfg.detection.detector)},
+                       {"management",!cfg.management.bearer.empty()},{"discovery",bool(cfg.observation)},
+                       {"background_jobs",bool(cfg.jobs)},{"stable_tokens",cfg.pseudonym_key.has_value()}};
+        constexpr std::string_view sample = "Please send the synthetic release report to person@example.org and confirm.";
+        if (!benchmark) {
+            report["port"] = cfg.server.port;
+            report["http_capacity_reserved"] = cfg.server.max_concurrent_requests < cfg.server.workers;
+            Masking test(cfg.detection);
+            report["selected_secrets"] = test.literals.size();
+            report["encoded_guard"] = test.decode_depth > 0;
+            try {
+                auto masked = test.mask(sample);
+                report["synthetic_email"] = masked == sample ? "unchanged" : test.restore(masked) == sample ? "reversible" : "redacted";
+            } catch (const PolicyBlocked&) { report["synthetic_email"] = "blocked"; }
+        } else {
+            using Clock = std::chrono::steady_clock;
+            std::vector<double> latency;
+            latency.reserve(iterations);
+            unsigned blocked = 0;
+            for (unsigned i=0;i<=iterations;++i) {
+                auto begin = Clock::now();
+                Masking context(cfg.detection,cfg.pseudonym_key,"synthetic-benchmark");
+                try {
+                    auto masked = context.mask(sample);
+                    if (context.decode_depth) context.inspect_encoded(masked);
+                    (void)context.restore(masked);
+                } catch (const PolicyBlocked&) { if (i) ++blocked; }
+                if (i) latency.push_back(std::chrono::duration<double,std::micro>(Clock::now()-begin).count());
+            }
+            std::sort(latency.begin(),latency.end());
+            auto percentile = [&](size_t p){return latency[(p*latency.size()+99)/100-1];};
+            report.update(Json{{"iterations",iterations},{"sample_bytes",sample.size()},{"blocked",blocked},
+                         {"p50_us",percentile(50)},{"p95_us",percentile(95)},{"p99_us",percentile(99)}});
+        }
+        std::cout << report.dump(json ? -1 : 2) << '\n';
+        return 0;
+    } catch (...) {
+        if (json) std::cout << R"({"error":"Invalid arguments, configuration or local detector failure"})" << '\n';
+        else std::cerr << "Check arguments, configuration, local model files and key references.\n";
+        return 2;
+    }
+}
+}

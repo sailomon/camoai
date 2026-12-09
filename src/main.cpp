@@ -1,6 +1,7 @@
 #include "config.hpp"
 #include "server.hpp"
 #include "offline.hpp"
+#include "diagnostics.hpp"
 
 #include <curl/curl.h>
 
@@ -24,7 +25,12 @@ struct CurlRuntime {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && (std::string_view(argv[1]) == "doctor" || std::string_view(argv[1]) == "benchmark"))
+        return camo::diagnostics(argc,argv);
     if (argc > 1 && std::string_view(argv[1]) != "--help") return camo::offline(argc, argv);
+    if (argc > 1) std::cout << "camoai doctor [--config PATH] [--json]\n"
+                               "camoai benchmark [--config PATH] [--iterations N] [--json]\n"
+                               "camoai cursor-hook < event.json\n";
     if (argc != 1) {
         std::cout << "camoai scan (--stdin | --file PATH) [--config PATH] [--json]\n"
                      "camoai config validate [--config PATH] [--json]\n";
