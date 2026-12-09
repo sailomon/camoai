@@ -1,5 +1,7 @@
 # CamoAI documentation
 
+[Diagnostics, notifications, WebSocket streams, jobs and authentication](runtime.md)
+
 [Privacy Discovery Mode, MCP, project rules and encoded data](discovery.md) · [Offline checks](offline.md)
 
 Start with the [build instructions](../README.md#build) and [first request](../README.md#quick-start).

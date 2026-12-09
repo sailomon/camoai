@@ -86,7 +86,7 @@ alias across both clients. Inspect `protocol` in that case.
 ## Codex WebSocket bridge
 
 With `supports_websockets = true`, Codex can upgrade the local Responses
-endpoint to `ws://127.0.0.1:8080/v1/responses`. CamoAI accepts serial
+endpoint to `ws://127.0.0.1:8080/v1/responses`. CamoAI accepts
 `response.create` text messages. It validates and masks each turn, sends
 an HTTP streaming request to the provider and converts the restored SSE
 events to WebSocket messages. A `generate: false` warm-up is completed locally.
@@ -100,8 +100,7 @@ An unknown ID or unsupported event returns an error. Reconnect with the full
 context after disconnecting. A replay must fit `max_request_bytes`. Replay
 can cost more input tokens than provider-side caching. Each open socket
 uses one worker and one concurrency slot. The [client timeout](server.md)
-applies between turns. Multiple stream IDs, binary frames, cancellation and
-upstream WebSocket connections are outside this bridge.
+applies between turns. See [parallel streams, cancellation and job retrieval](runtime.md). Each extra active stream takes another concurrency slot. The bridge accepts JSON text frames only and uses HTTP/SSE upstream.
 
 ## Gemini CLI
 
@@ -155,7 +154,14 @@ For OpenCode, merge this provider into your OpenCode configuration and run
 
 ### Cursor limitation
 
-The built-in Cursor agent was not verified. A provider request issued from
+Native Cursor inference through CamoAI remains unverified. A loopback probe of `cursor-agent --endpoint` with a synthetic credential first received `POST /auth/exchange_user_api_key`. This requires a Cursor service and is not an OpenAI route. The [Cursor team explains the remote inference path](https://forum.cursor.com/t/using-local-model-with-cursor/149366/3).
+
+For a local check, configure a [Cursor hook](https://cursor.com/docs/agent/hooks) with absolute trusted paths in the user profile. The hook checks only the submitted `prompt` with global policy and blocks on findings, invalid input or configuration errors. Test the JSON response before enabling it. Hook invocation by a particular Cursor installation is not guaranteed. Attachments, automatic context and subsequent requests are outside this check.
+
+```json
+{"version":1,"hooks":{"beforeSubmitPrompt":[{"command":"CAMOAI_CONFIG=/absolute/policy.json /absolute/camoai cursor-hook"}]}}
+```
+ A provider request issued from
 a remote backend cannot reach the local listener through its own loopback
 address. See the [provider key documentation](https://cursor.com/docs/settings/api-keys).
 Use a supported CLI in the integrated terminal if local routing is required.
@@ -181,6 +187,5 @@ CAMOAI_EXTRA_AGENT_TESTS=1 ctest --test-dir build -R '^agents$' --output-on-fail
 
 The extended test verified Cline 3.0.77, Gemini CLI 0.74.1, OpenCode 1.19.6
 and Aider 0.86.2 on macOS ARM64. It checks masking and split-token streaming
-against a local fixture. Codex and Claude Code also perform a two-turn file
-read. No live model account is required. The test does not assert that every
+against a local fixture. Gemini CLI, Cline and OpenCode receive synthetic read calls. Aider supplies read-only file context using `--read`. Each extra CLI must trigger a policy block. Cline runs with automated approvals only in the temporary fixture workspace against the local mock. Codex and Claude Code also perform a two-turn file read. No live model account is required. The test does not assert that every
 client feature or background service uses the proxy.
