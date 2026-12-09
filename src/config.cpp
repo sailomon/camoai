@@ -343,6 +343,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         auto observer = std::make_shared<Observation>(options);
         if (options.value("enabled",false)) {
             if (config.management.bearer.empty()) throw std::invalid_argument("Discovery requires management authentication");
+            observer->configure_notifications(config.management.notifications);
             config.observation = std::move(observer);
         }
         settings.erase("discovery");

@@ -31,6 +31,7 @@ struct Hit { std::string id, category, source, tool; };
 
 struct Observation::State {
     PseudonymKey key{};
+    Notifications notifications;
     std::map<std::string,std::unique_ptr<RE2>> detectors;
     Masking entropy{Patterns{}};
     std::mutex mutex;
@@ -170,6 +171,7 @@ struct Observation::State {
             } catch (...) {
                 if (!lock.owns_lock()) lock.lock();
                 ++failures;
+                notifications.emit(Notifications::Kind::detection);
             }
         }
     }
@@ -177,6 +179,10 @@ struct Observation::State {
 
 Observation::Observation(Json j) : state(std::make_unique<State>(std::move(j))) {}
 Observation::~Observation() = default;
+void Observation::configure_notifications(Notifications value) {
+    std::lock_guard lock(state->mutex);
+    state->notifications = value;
+}
 void Observation::submit(std::string_view payload, const std::string& provider, std::string_view app,
                          const std::string& project, std::string_view outcome) noexcept {
     auto& s = *state;
