@@ -1,4 +1,8 @@
 #include "config.hpp"
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cerrno>
+#include <set>
 #include "discovery.hpp"
 #include "observation.hpp"
 #include "jobs.hpp"
@@ -156,6 +160,24 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         m.log_file = options.value("log_file", "");
         if (options.contains("log_file") && (!m.log_file.starts_with('/') || m.log_file.contains('\0')))
             throw std::invalid_argument("Expected absolute log_file path");
+        if (!m.log_file.empty()) {
+            constexpr unsigned minimum_record_bytes = 1024;
+            const std::filesystem::path path(m.log_file);
+            if (m.log_bytes < minimum_record_bytes || !path.has_filename() ||
+                ::access(path.parent_path().c_str(), W_OK | X_OK) != 0)
+                throw std::invalid_argument("Require a writable log directory and log_bytes >= 1024");
+            // Validate without creating or truncating files during offline checks.
+            for (unsigned i = 0; i <= m.log_retention; ++i) {
+                auto name = i ? m.log_file + "." + std::to_string(i) : m.log_file;
+                struct stat st{};
+                if (::lstat(name.c_str(), &st) != 0) {
+                    if (errno == ENOENT) continue;
+                    throw std::invalid_argument("Cannot inspect log file");
+                }
+                if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || (st.st_mode & 0077) || ::access(name.c_str(), W_OK))
+                    throw std::invalid_argument("Expected a writable private log file");
+            }
+        }
         options.erase("log_console");
         options.erase("log_file");
         m.logs = options.value("logs", true);
