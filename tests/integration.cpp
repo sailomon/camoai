@@ -514,6 +514,21 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     }
 }
 
+BOOST_FIXTURE_TEST_CASE(discovery_only_stream, Fixture) {
+    proxy.launch(Json::parse(R"({"management":{"enabled":true,"logs":false,"audit":false},"discovery":{"enabled":true}})"),
+                 "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
+    tcp::socket s(io);
+    s.connect({net::ip::address_v4::loopback(),proxy.port()});
+    Request req{http::verb::get,"/discovery/stream",11};
+    req.set(http::field::host,"localhost");
+    req.set(http::field::authorization,"Bearer admin-key");
+    http::write(s,req);
+    boost::beast::flat_buffer buffer;
+    http::response_parser<http::empty_body> parser;
+    http::read_header(s,buffer,parser);
+    BOOST_CHECK_EQUAL(parser.get().result_int(),200u);
+}
+
 BOOST_FIXTURE_TEST_CASE(local_dashboard, Fixture) {
     proxy.launch(Json::parse(R"({"management":{"enabled":true,"dashboard":true}})"),
                  "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
