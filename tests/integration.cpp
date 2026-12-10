@@ -8,6 +8,7 @@
 #include <boost/beast/http.hpp>
 
 #include <regex>
+#include <poll.h>
 #include <thread>
 #include <zlib.h>
 #include <zstd.h>
@@ -645,6 +646,9 @@ BOOST_FIXTURE_TEST_CASE(compressed_requests, Fixture) {
     for (auto codec : {"gzip","deflate","zstd"}) {
         auto body = compress(prompt().dump(),codec);
         auto client = post(codec,body);
+        pollfd waiting[] = {{listener.native_handle(),POLLIN,0},{client.native_handle(),POLLIN,0}};
+        BOOST_REQUIRE_MESSAGE(::poll(waiting,2,5000) > 0 && (waiting[0].revents & POLLIN),
+                              "Expected a compressed request at the mock provider");
         Exchange up(listener);
         up.complete(up.token());
         BOOST_CHECK(receive(client).body().find(secret) != std::string::npos);

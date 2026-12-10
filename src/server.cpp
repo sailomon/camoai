@@ -53,6 +53,10 @@ class Client {
 public:
     explicit Client(const ServerSettings& settings) : server(settings), stream(io_) {}
     RequestEvent event;
+    std::atomic_uint* processing = nullptr;
+    void finish_processing() {
+        if (processing) { --*processing; processing = nullptr; }
+    }
     std::shared_ptr<Observation> observer;
     std::shared_ptr<Jobs> jobs;
     Jobs::Handle job;
@@ -87,6 +91,8 @@ public:
         response.set(http::field::cache_control, "no-store");
         response.body() = std::move(payload);
         response.prepare_payload();
+        // A sequential client can submit its next request before async_write returns.
+        finish_processing();
         if (run([&](auto done) { http::async_write(stream, response, done); }) && event.error_code.empty())
             event.error_code = "client_write_failed";
     }
@@ -697,15 +703,17 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         }
     }
     struct RequestSlot {
-        std::atomic_uint& count;
-        ~RequestSlot() { --count; }
+        Client& owner;
+        ~RequestSlot() { owner.finish_processing(); }
     };
-    const auto previous = active.fetch_add(1);
-    RequestSlot slot{active};
+    auto previous = active.load();
+    while (previous < config.server.max_concurrent_requests && !active.compare_exchange_weak(previous, previous + 1)) {}
     if (previous >= config.server.max_concurrent_requests) {
         client.error(http::status::service_unavailable, "Concurrent request limit reached", "overloaded");
         return;
     }
+    client.processing = &active;
+    RequestSlot slot{client};
     if (websocket) {
         client.upgrade(request);
         client.event.provider = nullptr;
