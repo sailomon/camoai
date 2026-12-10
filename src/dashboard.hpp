@@ -21,6 +21,7 @@ async function api(path,method='GET'){
  if(!r.ok)throw Error(r.status===401?'Invalid management key':`HTTP ${r.status} · Check whether this feature is enabled`);
  return path==='/metrics'?r.text():r.json();
 }
+function eventDate(row){return new Date(row.timestamp??(row.first_seen*1000))}
 function show(data,g){
  panel.replaceChildren();
  if(tab===2 || tab===4){node(panel,'pre',tab===2?data:JSON.stringify(data,null,2));return}
@@ -29,7 +30,7 @@ function show(data,g){
  if(data.events)rows.reverse();
  const table=node(panel,'table','');
  for(const row of rows){const tr=node(table,'tr','');
- node(tr,'td',new Date(row.timestamp??row.first_seen).toLocaleTimeString());
+ node(tr,'td',eventDate(row).toLocaleTimeString());
  node(tr,'td',row.decision||row.message||row.category);node(tr,'td',row.provider||'');
  const detail=node(node(tr,'td',''),'details','');node(detail,'summary','Metadata');node(detail,'pre',JSON.stringify(row,null,2));
  if(data.findings)node(node(tr,'td',''),'button','Dismiss false positive').onclick=async()=>{

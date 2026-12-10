@@ -1,0 +1,11 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const header = fs.readFileSync(`${__dirname}/../src/dashboard.hpp`, 'utf8');
+const source = header.split('<script>')[1].split('</script>')[0];
+const element = {};
+const document = {querySelector: () => element, querySelectorAll: () => []};
+const eventDate = vm.runInNewContext(source + '\neventDate', {document, window: {}});
+assert.equal(eventDate({first_seen: 1700000000}).getTime(), 1700000000000);
+assert.equal(eventDate({timestamp: 1700000000123}).getTime(), 1700000000123);
+assert.equal(eventDate({timestamp: 0}).getTime(), 0);
