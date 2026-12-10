@@ -40,7 +40,8 @@ EventQuery::EventQuery(std::string_view target) {
 }
 
 Management::Management(const ManagementSettings& settings) : output(settings), settings_(settings) {
-    if (!settings.bearer.empty() && (settings.logs || settings.audit))
+    // Discovery can be enabled on reload even when both histories are off.
+    if (!settings.bearer.empty())
         pool_ = std::make_unique<boost::asio::thread_pool>(settings.max_streams);
 }
 
@@ -159,7 +160,7 @@ EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t>
 
 bool Management::subscribe(std::function<void()> run) {
     std::lock_guard lock(mutex_);
-    if (streams_ >= settings_.max_streams) return false;
+    if (!pool_ || streams_ >= settings_.max_streams) return false;
     boost::asio::post(*pool_, [this, run = std::move(run)] {
         try { run(); } catch (const std::exception&) { /* Client disconnected. */ }
         std::lock_guard guard(mutex_);
