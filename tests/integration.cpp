@@ -769,6 +769,7 @@ BOOST_AUTO_TEST_CASE(reject_invalid_settings) {
         R"({"providers":{"a":{"base_url":"https://example.org","api_key_env":"MISSING"}},"default_provider":"a"})",
         R"({"providers":{"a":{}},"default_provider":"a"})",
         R"({"providers":{"bad/name":{}},"default_provider":"bad/name"})",
+        R"({"server":{"connect_timeout_seconds":10,"upstream_timeout_seconds":2}})",
         R"({"server":{"workers":0}})", R"({"server":{"workers":2,"max_concurrent_requests":3}})",
         R"({"server":{"max_request_bytes":0.5}})", R"({"server":{"upstream_timeout_seconds":-1}})",
         R"({"server":{"worker":4}})", R"({"disabled":["typo"]})",

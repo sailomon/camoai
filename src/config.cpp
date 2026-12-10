@@ -41,12 +41,13 @@ ServerSettings parse_server(Json options) {
         return number;
     };
     const auto workers = read("workers", defaults::workers, limits::max_workers);
+    const auto total_timeout = read("upstream_timeout_seconds", defaults::upstream_timeout_seconds, limits::max_timeout_seconds);
     ServerSettings server{
         static_cast<unsigned short>(read("port", defaults::port, limits::max_port, 0)),
         workers,
         read("max_concurrent_requests", std::min(workers, defaults::max_concurrent_requests), workers),
-        read("connect_timeout_seconds", defaults::connect_timeout_seconds, limits::max_timeout_seconds),
-        read("upstream_timeout_seconds", defaults::upstream_timeout_seconds, limits::max_timeout_seconds),
+        read("connect_timeout_seconds", std::min(defaults::connect_timeout_seconds, total_timeout), total_timeout),
+        total_timeout,
         std::chrono::seconds(read("client_timeout_seconds", defaults::client_timeout_seconds, limits::max_timeout_seconds)),
         read("max_header_bytes", defaults::header_bytes, limits::max_header_bytes),
         read("max_request_bytes", defaults::request_bytes, limits::max_payload_bytes),
