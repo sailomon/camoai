@@ -12,7 +12,7 @@ CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
 |---|---:|---|
 | `port` | 8080 | 0–65535 on IPv4 loopback. `CAMOAI_PORT` takes precedence. |
 | `workers` | 8 | 1–256 worker threads. Each handles one connection at a time. |
-| `max_concurrent_requests` | 6 | Defaults to the smaller of 6 and the worker count. Explicit values must be between 1 and the worker count. Shared by all providers. |
+| `max_concurrent_requests` | 6 | Defaults to the smaller of 6 and the worker count. Explicit values must be between 1 and the worker count. Shared by all providers. `camoai config validate` warns when no worker is reserved for new connections. Use `--strict` in CI to reject warnings with exit code 2, including intentional single-worker deployments. |
 | `connect_timeout_seconds` | 10 | Upstream connection establishment. |
 | `upstream_timeout_seconds` | 180 | Entire upstream transfer including connection and streaming. |
 | `client_timeout_seconds` | 15 | Each local header read, body read, or write. |
