@@ -53,6 +53,13 @@ public:
     Json stats(unsigned active);
     std::atomic_uint reloads{}, reload_failures{};
     AsyncLog output;
+    std::atomic_bool stopping{false};
+    void stop_streams() {
+        std::lock_guard lock(mutex_);
+        stopping = true;
+        changed_.notify_all();
+    }
+    void join_streams() { if (pool_) pool_->join(); }
     EventPage read(const EventQuery& query, std::optional<std::uint64_t> cursor = {});
     bool subscribe(std::function<void()> run);
 

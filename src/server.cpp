@@ -6,6 +6,9 @@
 #include "responses_socket.hpp"
 #include <boost/beast/websocket/rfc6455.hpp>
 #include "management.hpp"
+#include <poll.h>
+#include <unistd.h>
+#include <csignal>
 #include "dashboard.hpp"
 #include "detection_cache.hpp"
 #include "work_sharing.hpp"
@@ -384,8 +387,9 @@ bool valid_model_query(std::string_view query, const Masking& masking) {
 void stream_events(Client& client, Management& management, const EventQuery& query) {
     client.begin_sse();
     std::optional<std::uint64_t> cursor;
-    for (;;) {
+    while (!management.stopping) {
         auto page = management.read(query, cursor);
+        if (management.stopping) break;
         if (page.gap) client.chunk("event: gap\ndata: {}\n\n");
         if (page.events.empty()) client.chunk(": keep-alive\n\n");
         for (auto& event : page.events) {
@@ -542,10 +546,10 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
                 if (url == "/discovery/recommendations") return client.reply(http::status::ok,observer->recommendations());
                 if (path == "/discovery/findings") return client.reply(http::status::ok,observer->page(query));
                 if (url == "/discovery/stream") {
-                    if (!management.subscribe([connection,observer]{
+                    if (!management.subscribe([connection,observer,&management]{
                         connection->begin_sse();
                         uint64_t cursor = 0;
-                        for (;;) {
+                        while (!management.stopping) {
                             auto page = observer->page("after=" + std::to_string(cursor));
                             for (auto& item : page.at("findings")) connection->chunk("event: finding\ndata: " + item.dump() + "\n\n");
                             cursor = page.at("cursor").get<uint64_t>();
@@ -826,6 +830,16 @@ void serve(Config& config) {
     Management management(admin);
     std::shared_ptr<const Config> snapshot = std::make_shared<Config>(std::move(config));
     net::signal_set reload(listener, SIGHUP);
+    net::signal_set shutdown_signals(listener, SIGINT, SIGTERM);
+    std::stop_source shutdown;
+    shutdown_signals.async_wait([&](beast::error_code ec, int) {
+        if (ec) return;
+        scheduler->stop();
+        management.stop_streams();
+        shutdown.request_stop();
+        listener.stop();
+    });
+    acceptor.non_blocking(true);
     std::function<void()> arm;
     arm = [&] {
         reload.async_wait([&](beast::error_code ec, int) {
@@ -864,9 +878,22 @@ void serve(Config& config) {
                 auto client = std::make_shared<Client>(settings);
                 beast::error_code error;
                 if (!scheduler->acquire_accept()) return;
+                pollfd pending{acceptor.native_handle(), POLLIN, 0};
+                while (!shutdown.stop_requested() && ::poll(&pending,1,100) <= 0) {}
+                if (shutdown.stop_requested()) { scheduler->release_accept(); return; }
                 acceptor.accept(client->stream.socket(), error);
                 scheduler->release_accept();
+                if (error == net::error::would_block || error == net::error::try_again ||
+                    error == net::error::interrupted || error == net::error::connection_aborted) continue;
                 if (error) return;
+                // Pin the descriptor while interrupting reads. Completed HTTP requests can still write their replies.
+                struct ReadHandle {
+                    int fd;
+                    ~ReadHandle() { if (fd >= 0) ::close(fd); }
+                } handle_fd{::dup(client->stream.socket().native_handle())};
+                std::stop_callback interrupt(shutdown.get_token(), [&] {
+                    if (handle_fd.fd >= 0) ::shutdown(handle_fd.fd, SHUT_RD);
+                });
                 client->event.start = Clock::now();
                 client->stream.socket().set_option(tcp::no_delay(true), error);
                 auto current = std::atomic_load(&snapshot);
@@ -886,6 +913,8 @@ void serve(Config& config) {
     std::cout << "CamoAI listening on http://" << defaults::loopback_address << ":" << settings.port << std::endl;
     listener.run();
     for (auto& worker : workers) worker.join();
+    management.join_streams();
+    // Management destruction now drains AsyncLog after the final producer exits.
 }
 
 } // namespace camo

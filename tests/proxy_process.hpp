@@ -97,6 +97,23 @@ public:
         BOOST_TEST(WEXITSTATUS(status) == 1);
     }
 
+    void terminate_cleanly() {
+        BOOST_REQUIRE(pid_ > 0);
+        BOOST_REQUIRE_EQUAL(kill(pid_, SIGTERM), 0);
+        int status = 0;
+        for (int attempt = 0; attempt < 500; ++attempt) {
+            if (waitpid(pid_, &status, WNOHANG) == pid_) {
+                pid_ = -1;
+                BOOST_REQUIRE(WIFEXITED(status));
+                BOOST_CHECK_EQUAL(WEXITSTATUS(status), 0);
+                return;
+            }
+            usleep(20000);
+        }
+        kill(pid_, SIGKILL);
+        BOOST_FAIL("Graceful shutdown timed out");
+    }
+
     unsigned short port() const {
         std::string line;
         char byte;

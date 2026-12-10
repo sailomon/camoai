@@ -135,7 +135,7 @@ Json Management::stats(unsigned active) {
 EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t> cursor) {
     std::unique_lock lock(mutex_);
     if (cursor) changed_.wait_for(lock, std::chrono::seconds(defaults::heartbeat_seconds),
-                                  [&] { return completed_ > *cursor; });
+                                  [&] { return stopping || completed_ > *cursor; });
     expire(Clock::now());
     auto& history = query.audit ? audit_ : logs_;
     EventPage page;
@@ -160,7 +160,7 @@ EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t>
 
 bool Management::subscribe(std::function<void()> run) {
     std::lock_guard lock(mutex_);
-    if (!pool_ || streams_ >= settings_.max_streams) return false;
+    if (stopping || !pool_ || streams_ >= settings_.max_streams) return false;
     boost::asio::post(*pool_, [this, run = std::move(run)] {
         try { run(); } catch (const std::exception&) { /* Client disconnected. */ }
         std::lock_guard guard(mutex_);
