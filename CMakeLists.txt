@@ -117,6 +117,11 @@ if(BUILD_TESTING)
     add_test(NAME help COMMAND camoai --help)
     set_tests_properties(help PROPERTIES PASS_REGULAR_EXPRESSION "CAMOAI_CONFIG")
 
+    find_program(CAMOAI_NODE node)
+    if(CAMOAI_NODE)
+        add_test(NAME dashboard_time COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_time.cjs)
+    endif()
+
     add_executable(camo_bench tests/benchmark.cpp)
     target_link_libraries(camo_bench PRIVATE camo_core)
 
