@@ -487,8 +487,10 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     });
     if (read_header) {
         if (read_header == http::error::header_limit) {
+            client.event.ingress = true;
             client.error(http::status::request_header_fields_too_large, "Request headers exceed configured limit");
         } else if (read_header == http::error::body_limit) {
+            client.event.ingress = true;
             client.error(http::status::payload_too_large, "Request body exceeds configured limit", "body_too_large");
         }
         return;
@@ -575,6 +577,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         }
     }
     if (manage(connection, management, config.management, request, active.load())) return;
+    client.event.ingress = true;
     auto target = std::string(request.target());
     client.observer = config.observation;
     const Patterns* project_rules = nullptr;
@@ -636,10 +639,11 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     }
     const auto route = config.routes.find(target);
     if (route == config.routes.end()) {
-        client.error(http::status::not_found, "Unknown route");
+        client.error(http::status::not_found, "Unknown route", "unknown_route");
         return;
     }
     const auto attach_route = [&] {
+        client.event.ingress = false;
         client.event.provider = &route->second;
         client.event.application = application;
         client.event.project = client.project;
