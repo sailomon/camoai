@@ -66,14 +66,14 @@ void Management::expire(Clock::time_point now) {
 void Management::record(const RequestEvent& e) {
     if (e.blocked) settings_.notifications.emit(Notifications::Kind::blocked);
     if (e.error_code == "ner_failed") settings_.notifications.emit(Notifications::Kind::detection);
-    if (!e.provider || (settings_.bearer.empty() && !output.enabled())) return;
+    if ((!e.provider && !e.ingress) || (settings_.bearer.empty() && !output.enabled())) return;
     const auto now = Clock::now();
     const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     const bool failed = !e.status || e.status >= 400 || !e.error_code.empty();
-    const auto api = e.provider->api;
-    Json base{{"timestamp", timestamp}, {"provider", e.provider->name}, {"status", e.status},
-              {"protocol", api == Api::chat ? "chat" : api == Api::messages ? "messages" : api == Api::gemini ? "gemini" : "responses"}};
+    const auto api = e.provider ? e.provider->api : Api::chat;
+    Json base{{"timestamp", timestamp}, {"provider", e.provider ? e.provider->name : "ingress"}, {"status", e.status},
+              {"protocol", e.ingress ? "http" : api == Api::chat ? "chat" : api == Api::messages ? "messages" : api == Api::gemini ? "gemini" : "responses"}};
     if (!e.project.empty()) base["project"] = e.project;
     if (!e.application.empty()) base["application"] = e.application;
     base["transport"] = e.websocket ? "websocket" : "http";
@@ -101,7 +101,7 @@ void Management::record(const RequestEvent& e) {
     }
     if (settings_.audit) {
         auto& c = e.counts;
-        auto rules = e.provider->rule_counts;
+        auto rules = e.provider ? e.provider->rule_counts : Json{{"builtin",0},{"custom",0},{"ner",0},{"total",0}};
         for (auto key : {"custom","total"}) rules[key] = rules.at(key).get<std::size_t>() + e.app_rules;
         Json data{{"rules", rules}, {"decision", e.blocked ? "blocked" : failed ? "failed" :
                                c.redacted ? "redacted" : c.masked ? "masked" : "allowed"},

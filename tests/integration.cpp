@@ -552,6 +552,14 @@ BOOST_FIXTURE_TEST_CASE(local_dashboard, Fixture) {
         BOOST_CHECK_EQUAL(get(path,true).result_int(),200u);
     }
     BOOST_CHECK(get("/metrics",true).body().contains("camoai_log_errors_total"));
+    BOOST_CHECK_EQUAL(get("/unknown-private-route",false).result_int(),404u);
+    for (int i=0; i<100; ++i) {
+        auto audit = get("/audit",true).body();
+        BOOST_CHECK(!audit.contains("unknown-private-route"));
+        if (audit.contains("unknown_route") && audit.contains("ingress")) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    BOOST_FAIL("Missing ingress audit entry");
 }
 
 BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {

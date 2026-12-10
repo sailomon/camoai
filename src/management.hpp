@@ -21,6 +21,7 @@ struct RequestEvent {
     unsigned status = 0;
     bool blocked = false;
     bool websocket = false;
+    bool ingress = false;
     std::string application;
     std::string project;
     std::size_t app_rules = 0;
