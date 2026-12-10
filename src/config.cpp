@@ -117,7 +117,16 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     if (!path.empty()) {
         std::ifstream file(path);
         if (!file) throw std::runtime_error("Cannot open CAMOAI_CONFIG");
-        settings = Json::parse(file, nullptr, false);
+        std::vector<std::set<std::string>> keys;
+        auto unique_keys = [&](int, Json::parse_event_t event, Json& value) {
+            using Event = Json::parse_event_t;
+            if (event == Event::object_start) keys.emplace_back();
+            if (event == Event::object_end) keys.pop_back();
+            if (event == Event::key && !keys.back().insert(value.get<std::string>()).second)
+                throw std::invalid_argument("Duplicate configuration key");
+            return true;
+        };
+        settings = Json::parse(file, unique_keys, false);
         if (!settings.is_object()) throw std::runtime_error("Invalid CAMOAI_CONFIG JSON object");
     }
     Config config{parse_server(settings.value("server", Json::object())), {}, {}};

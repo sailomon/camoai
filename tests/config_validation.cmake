@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.24)
+function(validate text expected)
+    set(path "${CMAKE_CURRENT_BINARY_DIR}/validation-case.json")
+    file(WRITE "${path}" "${text}")
+    execute_process(COMMAND "${PROXY}" config validate --config "${path}" --json ${ARGN}
+        RESULT_VARIABLE code OUTPUT_VARIABLE result TIMEOUT 20)
+    file(REMOVE "${path}")
+    if(NOT "${code}" STREQUAL "${expected}")
+        message(FATAL_ERROR "Expected exit ${expected}, got ${code} for ${text}: ${result}")
+    endif()
+    set(report "${result}" PARENT_SCOPE)
+endfunction()
+
+validate([[{"patterns":{},"patterns":{}}]] 2)
+validate([[{"server":{"workers":3,"work\u0065rs":4}}]] 2)
+validate([[{"patterns":{"x":{"literal":"Alpha"},"y":{"literal":"Beta"}}}]] 0)
