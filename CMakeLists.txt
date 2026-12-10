@@ -106,6 +106,8 @@ if(BUILD_TESTING)
     set_tests_properties(benchmark_bounds PROPERTIES WILL_FAIL TRUE)
     add_test(NAME validate COMMAND camoai config validate --json)
     set_tests_properties(validate PROPERTIES PASS_REGULAR_EXPRESSION "\"valid\":true")
+    add_test(NAME config_regressions COMMAND ${CMAKE_COMMAND} -DPROXY=$<TARGET_FILE:camoai>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/config_validation.cmake)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scan.txt" "person@example.org")
     add_test(NAME offline COMMAND camoai scan --file scan.txt --json)
     set_tests_properties(offline PROPERTIES PASS_REGULAR_EXPRESSION "\"email\":1" FAIL_REGULAR_EXPRESSION "person@example.org")
