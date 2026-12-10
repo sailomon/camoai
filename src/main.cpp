@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
                                "camoai cursor-hook < event.json\n";
     if (argc != 1) {
         std::cout << "camoai scan (--stdin | --file PATH) [--config PATH] [--json]\n"
-                     "camoai config validate [--config PATH] [--json]\n";
+                     "camoai config validate [--config PATH] [--json] [--strict]\n";
         std::cout << "CamoAI - local text Chat Completions privacy proxy\n"
                      "Configuration: CAMOAI_PORT, CAMOAI_UPSTREAM, CAMOAI_API_KEY, CAMOAI_CONFIG\n";
         return std::string_view(argv[1]) == "--help" && argc == 2 ? 0 : 1;

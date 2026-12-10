@@ -31,6 +31,7 @@ inline int offline(int argc, char** argv) {
     try {
         std::string_view command(argv[1]);
         bool validate = command == "config" && argc >= 3 && std::string_view(argv[2]) == "validate";
+        bool strict = false;
         bool stdin_input = false;
         const char* file = nullptr;
         const char* config = nullptr;
@@ -39,6 +40,7 @@ inline int offline(int argc, char** argv) {
         for (int i = validate ? 3 : 2; i < argc; ++i) {
             std::string_view arg(argv[i]);
             if (arg == "--json") json = true;
+            else if (validate && arg == "--strict") strict = true;
             else if (arg == "--config" && !config && i + 1 < argc) config = argv[++i];
             else if (!validate && arg == "--file" && !file && i + 1 < argc) file = argv[++i];
             else if (!validate && arg == "--stdin" && !stdin_input) stdin_input = true;
@@ -48,8 +50,19 @@ inline int offline(int argc, char** argv) {
         if (!validate && stdin_input == bool(file)) usage();
         auto cfg = config_from_env({}, true);
         if (validate) {
-            std::cout << (json ? R"({"valid":true})" : "Configuration valid") << '\n';
-            return 0;
+            std::vector<std::string> warnings;
+            if (cfg.server.max_concurrent_requests == cfg.server.workers)
+                warnings.emplace_back("No spare worker for new connections at the request limit");
+            const bool valid = !strict || warnings.empty();
+            if (json) {
+                Json result{{"valid",valid}};
+                if (!warnings.empty()) result["warnings"] = warnings;
+                std::cout << result.dump() << '\n';
+            } else {
+                for (auto& warning : warnings) std::cerr << "Warning: " << warning << '\n';
+                std::cout << (valid ? "Configuration valid" : "Strict validation failed") << '\n';
+            }
+            return valid ? 0 : 2;
         }
         std::ifstream input;
         if (file) input.open(file, std::ios::binary);
