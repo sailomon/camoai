@@ -515,6 +515,25 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     }
 }
 
+BOOST_FIXTURE_TEST_CASE(shutdown_drains_logs, Fixture) {
+    char path[] = "/tmp/camo-log-test-XXXXXX";
+    int fd = mkstemp(path);
+    BOOST_REQUIRE(fd >= 0);
+    close(fd);
+    proxy.launch({{"management",{{"log_file",std::string(path)}}}},
+                 "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    tcp::socket idle(io);
+    idle.connect(endpoint);
+    BOOST_REQUIRE_EQUAL(local(send({},"/unknown-private-route")).result_int(),404u);
+    proxy.terminate_cleanly();
+    std::ifstream input(path);
+    std::remove(path);
+    auto record = Json::parse(input);
+    BOOST_CHECK(record.at("status") == 404);
+    BOOST_CHECK(!record.dump().contains("unknown-private-route"));
+}
+
 BOOST_FIXTURE_TEST_CASE(discovery_only_stream, Fixture) {
     proxy.launch(Json::parse(R"({"management":{"enabled":true,"logs":false,"audit":false},"discovery":{"enabled":true}})"),
                  "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
@@ -528,6 +547,7 @@ BOOST_FIXTURE_TEST_CASE(discovery_only_stream, Fixture) {
     http::response_parser<http::empty_body> parser;
     http::read_header(s,buffer,parser);
     BOOST_CHECK_EQUAL(parser.get().result_int(),200u);
+    proxy.terminate_cleanly();
 }
 
 BOOST_FIXTURE_TEST_CASE(local_dashboard, Fixture) {
