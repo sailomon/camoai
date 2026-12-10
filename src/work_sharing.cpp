@@ -38,6 +38,8 @@ WorkSharing::WorkSharing(const nlohmann::json& options, unsigned workers) {
     parallel_ner_ = read("parallel_ner", true);
     parallel_regex_ = read("parallel_regex", false);
     const auto enabled = read("work_stealing", true);
+    if (mode == "fixed" && !enabled)
+        throw std::invalid_argument("Fixed parallelism requires work_stealing");
     if (!settings.empty() || !limit || limit > workers || reserved_ >= workers ||
         (mode != "adaptive" && mode != "disabled" && mode != "fixed")) {
         throw std::invalid_argument("Invalid parallelism settings");
