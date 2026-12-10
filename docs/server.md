@@ -72,7 +72,7 @@ A single window or single compiled regex stays on the calling thread.
 | Parallelism option | Default | Behavior |
 |---|---:|---|
 | `mode` | `adaptive` | Adaptive applies the byte threshold. Fixed skips it. Disabled runs serially. |
-| `work_stealing` | true | Set to false to prevent workers from taking another request's tasks. |
+| `work_stealing` | true | Set to false to prevent workers from taking another request's tasks. `fixed` mode requires this setting to be true. |
 | `max_workers_per_request` | 6 | Includes the owner. The implicit default is capped at the worker count. |
 | `reserved_workers` | 2 | Keep this many workers available for HTTP, counting the acceptor. The implicit default is capped at workers minus one. |
 | `min_parallel_bytes` | 4096 | Minimum bytes in one fragment for adaptive scheduling. |
