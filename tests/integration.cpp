@@ -972,7 +972,10 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     body["messages"][0]["content"] = long_prompt + "I live in London.";
     BOOST_CHECK_EQUAL(local(send(body)).result_int(), 403u);
 
-    BOOST_CHECK(metrics().find("camoai_assisted_tasks_total 0\n") == std::string::npos);
+    const auto report = metrics();
+    std::smatch assisted;
+    BOOST_REQUIRE(std::regex_search(report,assisted,std::regex(R"((?:^|\n)camoai_assisted_tasks_total ([0-9]+)\n)")));
+    BOOST_CHECK_GT(std::stoull(assisted[1].str()),0u);
     policy["actions"]["LOC"] = "allow";
     test::ProxyProcess allowed;
     allowed.launch({{"ner", policy}}, root);
