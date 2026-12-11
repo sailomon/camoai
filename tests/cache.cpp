@@ -155,12 +155,20 @@ BOOST_AUTO_TEST_CASE(serial_paths_and_parallel_regex) {
     scheduler.run(5, 8000, true, [&](std::size_t) { ++calls; });
     BOOST_TEST(calls == 5);
     auto workers = std::make_shared<camo::WorkSharing>(
-        Json{{"mode","fixed"},{"parallel_regex",true}}, 3);
+        Json{{"mode","fixed"},{"reserved_workers",1},{"parallel_regex",true}}, 3);
     auto patterns = camo::load_patterns({{"patterns",{{"customer","CUST-[0-9]+"}}}});
     camo::DetectionPolicy policy{patterns, {}, {}, workers};
     camo::Masking masking(policy);
-    const std::string text = "CUST-1234 mail@example.org";
-    const auto hidden = masking.mask(text);
+    const auto text = std::string(65536,' ') + "CUST-1234 mail@example.org";
+    BOOST_REQUIRE(workers->acquire_accept());
+    std::jthread helper([&]{ workers->acquire_accept(); });
+    struct Stop { camo::WorkSharing& pool; ~Stop(){ pool.stop(); } } stop{*workers};
+    std::string hidden;
+    auto deadline = std::chrono::steady_clock::now() + 3s;
+    do { hidden = masking.mask(text); }
+    while (!workers->assisted() && std::chrono::steady_clock::now() < deadline);
+    BOOST_REQUIRE_GT(workers->assisted(),0u);
+    BOOST_CHECK(!hidden.contains("mail@example.org"));
     BOOST_CHECK(hidden.find("CUST") == std::string::npos);
     BOOST_TEST(masking.restore(hidden) == text);
 }
