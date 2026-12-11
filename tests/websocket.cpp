@@ -1,4 +1,5 @@
 #include "proxy_process.hpp"
+#include <poll.h>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <boost/beast/websocket.hpp>
@@ -82,6 +83,23 @@ BOOST_AUTO_TEST_CASE(websocket) {
     auto cancelled = read();
     BOOST_CHECK(cancelled.at("type") == "response.cancelled");
     BOOST_CHECK(cancelled.at("stream_id") == "left");
+    pollfd closed{held.native_handle(),POLLIN,0};
+    BOOST_REQUIRE_GT(::poll(&closed,1,5000),0);
+    char byte{};
+    beast::error_code ec;
+    held.read_some(net::buffer(&byte,1),ec);
+    BOOST_REQUIRE(ec == net::error::eof || ec == net::error::connection_reset);
+    request["stream_id"] = "right";
+    send(request);
+    auto resumed = read();
+    BOOST_CHECK(resumed.at("stream_id") == "right");
+    BOOST_CHECK(resumed.at("type") == "response.completed");
+    request.erase("previous_response_id");
+    request["stream_id"] = "left";
+    send(request);
+    auto reused = read();
+    BOOST_CHECK(reused.at("stream_id") == "left");
+    BOOST_CHECK(reused.at("type") == "response.completed");
     socket.binary(true);
     send(request);
     BOOST_CHECK(read().at("status") == 400);
