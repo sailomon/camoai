@@ -163,20 +163,26 @@ struct Fixture {
 
     void check_chat() {
         auto first = send();
-        auto second = send();
         Exchange a(listener);
+        const std::string distinct = "second@example.org";
+        auto input = prompt();
+        input["messages"][0]["content"] = "Contact " + distinct + ", again " + distinct;
+        auto second = send(input);
         Exchange b(listener);
+        BOOST_CHECK(!b.request.body().contains(distinct));
         const auto id = a.token();
         const auto other = b.token();
         BOOST_TEST(id != other);
-        a.complete(id);
-        b.complete(other);
-        for (auto* socket : {&first, &second}) {
-            const auto response = receive(*socket);
+        auto check = [&](auto& socket, const auto& expected) {
+            const auto response = receive(socket);
             BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
             const auto json = Json::parse(response.body());
-            BOOST_CHECK(json.at("choices")[0]["message"]["content"] == "Result: " + secret + " and " + secret + ".");
-        }
+            BOOST_CHECK(json.at("choices")[0]["message"]["content"] == "Result: " + expected + " and " + expected + ".");
+        };
+        b.complete(other);
+        check(second,distinct);
+        a.complete(id);
+        check(first,secret);
     }
 
     static std::string frame(std::string text, Json finish = nullptr) {
