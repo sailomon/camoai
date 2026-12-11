@@ -400,12 +400,40 @@ BOOST_FIXTURE_TEST_CASE(background_job_scope, Fixture) {
     BOOST_CHECK_EQUAL(local(get(route+"/"+next.first)).result_int(),404u);
 }
 
+BOOST_FIXTURE_TEST_CASE(local_messages_gateway, Fixture) {
+    start(true,true);
+    auto catalog = send({},"/v1/models","","",http::verb::get);
+    Exchange models(listener,http::verb::get);
+    models.reply(R"({"data":[{"id":"gateway-fixture"}]})");
+    BOOST_REQUIRE(Json::parse(receive(catalog).body()).at("data")[0].at("id") == "gateway-fixture");
+    Json body = Json::parse(R"({"model":"gateway-fixture","max_tokens":128,"messages":[{"role":"user","content":"person@example.org"}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}]})");
+    auto client = send(body,"/v1/messages");
+    Exchange first(listener);
+    const auto token = first.body.at("messages")[0].at("content").get<std::string>();
+    BOOST_REQUIRE(token.starts_with("CAMO_"));
+    Json tool = {{"type","tool_use"},{"id","call-1"},{"name","lookup"},{"input",{{"address",token}}}};
+    first.reply(Json{{"content",Json::array({tool})}}.dump());
+    auto content = Json::parse(receive(client).body()).at("content");
+    BOOST_REQUIRE(content[0].at("input").at("address") == "person@example.org");
+    body["messages"].push_back({{"role","assistant"},{"content",content}});
+    body["messages"].push_back(Json::parse(R"({"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"Synthetic success"}]})"));
+    auto follow = send(body,"/v1/messages");
+    Exchange next(listener);
+    BOOST_CHECK(!next.request.body().contains("person@example.org"));
+    BOOST_CHECK(next.body.at("messages")[2].at("content")[0].at("tool_use_id") == "call-1");
+    next.reply(R"({"content":[{"type":"text","text":"OK"}]})");
+    BOOST_CHECK(Json::parse(receive(follow).body()).at("content")[0].at("text") == "OK");
+    auto bad = send(body,"/v1/messages");
+    Exchange(listener).reply("{}",400);
+    BOOST_CHECK_EQUAL(receive(bad).result_int(),400u);
+}
+
 BOOST_FIXTURE_TEST_CASE(opt_in_gateway, Fixture) {
     const char* port = std::getenv("CAMOAI_TEST_GATEWAY_PORT");
     const char* model = std::getenv("CAMOAI_TEST_GATEWAY_MODEL");
     if (!port || !model || !std::getenv("CAMOAI_TEST_GATEWAY_RUN") ||
         std::string_view(std::getenv("CAMOAI_TEST_GATEWAY_RUN")) != "yes") {
-        BOOST_TEST_MESSAGE("Gateway probe not enabled");
+        std::cout << "SKIP: gateway probe not enabled\n";
         return;
     }
     auto number = std::stoul(port);
