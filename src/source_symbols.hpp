@@ -34,14 +34,17 @@ inline std::string source_expression(const nlohmann::json& options) {
         if (!input.seekg(0).read(source.data(), size)) throw std::invalid_argument("Source read failed");
         std::string_view rest(source), previous, current, next;
         bool qualified_namespace = false;
+        unsigned template_depth = 0;
         while (RE2::FindAndConsume(&rest, lexer, &next)) {
             if (next.starts_with("//") || next.starts_with("/*")) continue;
+            if (current == "<" && (template_depth || previous == "template")) ++template_depth;
+            if (current == ">" && template_depth) --template_depth;
             const bool scope = previous == "namespace" || qualified_namespace;
             const bool type = previous == "class" || previous == "struct" || previous == "enum" || previous == "union";
             const bool alias = previous == "using" && next == "=";
             const bool function = next == "(" && (previous == "*" || previous == "&" || previous == ">" ||
                 (RE2::FullMatch(previous, identifier) && previous != "return" && previous != "new" && previous != "throw"));
-            if ((scope || type || alias || function) && RE2::FullMatch(current, identifier) && !reserved.contains(current)) add(current);
+            if (!template_depth && (scope || type || alias || function) && RE2::FullMatch(current, identifier) && !reserved.contains(current)) add(current);
             qualified_namespace = scope && (next == "::" || current == "::");
             previous = current;
             current = next;
