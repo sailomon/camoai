@@ -38,7 +38,9 @@ struct Observation::State {
     std::condition_variable cv;
     std::deque<Job> jobs;
     std::map<std::string,Json> records;
-    std::map<uint64_t,std::string> oldest;
+    std::function<Clock::time_point()> clock = Clock::now;
+    struct Expiry { std::string id; Clock::time_point deadline; };
+    std::map<uint64_t,Expiry> oldest;
     std::map<std::string,uint64_t> totals;
     size_t capacity, max_jobs, bytes = 0;
     long long retention;
@@ -93,9 +95,9 @@ struct Observation::State {
         }
     }
     void expire() {
-        auto cutoff = now() - retention;
-        while (!oldest.empty() && records.at(oldest.begin()->second).at("last_seen") <= cutoff) {
-            records.erase(oldest.begin()->second);
+        const auto instant = clock();
+        while (!oldest.empty() && oldest.begin()->second.deadline <= instant) {
+            records.erase(oldest.begin()->second.id);
             oldest.erase(oldest.begin());
         }
     }
@@ -154,7 +156,7 @@ struct Observation::State {
                     ++hits; ++totals[hit.category.starts_with("candidate_") ? "candidate" : hit.category];
                     if (!records.contains(hit.id)) {
                         if (records.size() == capacity) {
-                            records.erase(oldest.begin()->second);
+                            records.erase(oldest.begin()->second.id);
                             oldest.erase(oldest.begin());
                         }
                         Json item = job.context;
@@ -166,7 +168,7 @@ struct Observation::State {
                     item["occurrences"] = item.at("occurrences").get<uint64_t>() + 1;
                     if (item.contains("cursor")) oldest.erase(item.at("cursor").get<uint64_t>());
                     item["last_seen"] = now(); item["cursor"] = ++sequence;
-                    oldest.emplace(sequence,hit.id);
+                    oldest.emplace(sequence,Expiry{hit.id, clock() + seconds(retention)});
                 }
             } catch (...) {
                 if (!lock.owns_lock()) lock.lock();
@@ -178,6 +180,9 @@ struct Observation::State {
 };
 
 Observation::Observation(Json j) : state(std::make_unique<State>(std::move(j))) {}
+Observation::Observation(Json j, std::function<Clock::time_point()> clock) : Observation(std::move(j)) {
+    state->clock = std::move(clock);
+}
 Observation::~Observation() = default;
 void Observation::configure_notifications(Notifications value) {
     std::lock_guard lock(state->mutex);

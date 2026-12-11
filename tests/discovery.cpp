@@ -71,7 +71,10 @@ BOOST_AUTO_TEST_CASE(encoded_and_split_input) {
 }
 
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
-    camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}});
+    std::atomic_int elapsed{0};
+    camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}}, [&]{
+        return camo::Observation::Clock::time_point{} + std::chrono::milliseconds(elapsed.load());
+    });
     auto submit = [&](auto project,auto outcome){o.submit(R"({"input":"10.2.3.4"})","test","ide",project,outcome);};
     submit("a","failed"); submit("b","partial"); submit("a","failed"); submit("b","failed");
     for (int i=0;i<100 && o.summary().at("scanned_requests_total") != 4;++i)
@@ -81,7 +84,9 @@ BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
     BOOST_CHECK(o.recommendations().at("recommendations").empty());
     BOOST_CHECK(!o.metrics().contains("10.2.3.4"));
     BOOST_CHECK_THROW(o.page("limit=0"),std::invalid_argument);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    elapsed = 999;
+    BOOST_REQUIRE_EQUAL(o.page("").at("findings").size(),3u);
+    elapsed = 1000;
     BOOST_CHECK(o.page("").at("findings").empty());
 }
 BOOST_AUTO_TEST_CASE(candidate_preview_and_key_rotation) {

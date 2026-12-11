@@ -1,5 +1,7 @@
 #pragma once
 #include "masking.hpp"
+#include <chrono>
+#include <functional>
 #include "notifications.hpp"
 #include <nlohmann/json.hpp>
 
@@ -9,7 +11,9 @@ class Observation {
     std::unique_ptr<State> state;
 public:
     using Json = nlohmann::json;
+    using Clock = std::chrono::steady_clock;
     explicit Observation(Json settings);
+    Observation(Json settings, std::function<Clock::time_point()> clock);
     ~Observation();
     void configure_notifications(Notifications settings);
     void submit(std::string_view payload, const std::string& provider, std::string_view application,
