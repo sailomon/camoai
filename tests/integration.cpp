@@ -760,10 +760,21 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
         BOOST_REQUIRE_EQUAL(receive(socket).result_int(), 200u);
     }
     for (auto* socket : {&logs, &audit}) {
-        std::string bytes;
-        net::read_until(*socket, net::dynamic_buffer(bytes), "data: ");
-        BOOST_CHECK(bytes.find("text/event-stream") != std::string::npos);
-        BOOST_CHECK(bytes.find(secret) == std::string::npos);
+        beast::flat_buffer buffer;
+        http::response_parser<http::string_body> parser;
+        const auto& bytes = parser.get().body();
+        std::size_t offset, end;
+        do {
+            http::read_some(*socket,buffer,parser);
+            offset = bytes.find("data: ");
+            end = bytes.find("\n\n",offset);
+        } while (!parser.is_done() && end == std::string::npos);
+        BOOST_REQUIRE(end != std::string::npos);
+        BOOST_CHECK(parser.get()[http::field::content_type].starts_with("text/event-stream"));
+        const auto data = Json::parse(bytes.substr(offset+6,end-offset-6));
+        BOOST_CHECK(data.at(socket == &logs ? "level" : "decision") == (socket == &logs ? "info" : "masked"));
+        for (auto value : {secret, first_key, std::string("admin-key"), std::string("CAMO_")})
+            BOOST_CHECK(!data.dump().contains(value));
     }
     BOOST_CHECK(json("/audit?since=9999999999999").at("events").empty());
     auto events = json("/audit?provider=default&since=0&limit=1").at("events");
