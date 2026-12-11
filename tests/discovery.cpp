@@ -14,8 +14,13 @@ BOOST_AUTO_TEST_CASE(source_references_and_rotation) {
     auto header = std::string(root) + "/api.hpp";
     std::ofstream(header) << "// class IgnoreMe {};\nnamespace Firm::Billing { struct Invoice { void settle(); }; }";
     Json source{{"files",Json::array({header})},{"symbols",Json::array({"ledger"})}};
+    std::ofstream(header,std::ios::app) << "\ntemplate<class T, class U = T> struct Envelope { T value; void verify(); };";
     auto rules = camo::extra_patterns({{"internal",{{"source",source}}}});
     camo::Masking m(rules);
+    BOOST_CHECK_EQUAL(m.mask("T and U"),"T and U");
+    auto instance = m.mask("Envelope<int> v; v.verify();");
+    BOOST_CHECK(!instance.contains("Envelope") && !instance.contains("verify"));
+    BOOST_CHECK_EQUAL(m.restore(instance),"Envelope<int> v; v.verify();");
     auto ref = m.mask("Firm::Billing::Invoice");
     for (auto name : {"Firm","Billing","Invoice"}) BOOST_CHECK(!ref.contains(name));
     auto patch = m.mask("+Firm::Billing::Invoice ledger; ledger.settle();");
