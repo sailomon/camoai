@@ -5,7 +5,7 @@ with temporary tokens before forwarding requests to a configured API.
 When the model repeats a token, CamoAI restores the original value in the JSON
 response or Server-Sent Events (SSE) stream.
 
-See [offline scans, config validation, secret discovery and restoration](docs/offline.md).
+See [offline scans, config validation, secret discovery and restoration](docs/offline.md) and [memory and concurrency tests](docs/sanitizers.md).
 
 The proxy runs as a single executable with libcurl, libyaml, zlib and zstd. RE2 and Abseil are
 linked statically. Docker, Python, and Node.js are unnecessary at runtime.
