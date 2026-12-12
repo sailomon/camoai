@@ -94,7 +94,7 @@ BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
     elapsed = 1000;
     BOOST_CHECK(o.page("").at("findings").empty());
 }
-BOOST_AUTO_TEST_CASE(candidate_preview_and_key_rotation) {
+BOOST_AUTO_TEST_CASE(candidate_preview_and_instance_isolation) {
     auto sample = [] {
         camo::Observation o(nlohmann::json::parse(R"({"detectors":[],"candidate_patterns":{"order":"ORD-[0-9]{6}"}})"));
         o.submit(R"({"input":"ORD-123456"})","test","ide","a","forwarded");
