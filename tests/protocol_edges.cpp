@@ -100,6 +100,31 @@ BOOST_AUTO_TEST_CASE(reject_invalid_choices_and_stream_indices) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(interleaved_tool_argument_fragments) {
+    Stream stream(Api::chat);
+    const std::string values[]{"first@example.org","second@example.org"};
+    std::string encoded[2],result[2];
+    for (int i:{0,1}) encoded[i]=Json{{"path",stream.masking.mask(values[i])}}.dump();
+    for (int i:{0,1,1,0}) {
+        auto bytes=encoded[i].substr(0,encoded[i].size()>30 ? 28 : std::string::npos);
+        encoded[i].erase(0,bytes.size());
+        Json call={{"index",i},{"function",{{"arguments",bytes}}}};
+        Json choice={{"index",0},{"delta",{{"tool_calls",Json::array({call})}}}};
+        stream.send({{"choices",Json::array({choice})}});
+    }
+    stream.decoder.feed("data: [DONE]\n\n");
+    for (auto& frame:stream.events) for (auto& choice:frame.at("choices")) {
+        auto delta=choice.at("delta");
+        if (!delta.contains("tool_calls")) continue;
+        for (auto& call:delta.at("tool_calls")) {
+            auto index=call.at("index").get<unsigned>();
+            BOOST_REQUIRE_LT(index,2u);
+            result[index]+=call.at("function").value("arguments","");
+        }
+    }
+    for (int i:{0,1}) BOOST_CHECK(Json::parse(result[i]).at("path") == values[i]);
+}
+
 BOOST_AUTO_TEST_CASE(malformed_final_frame_is_not_completion) {
     Stream stream(Api::chat);
     stream.send(Json::parse(R"({"choices":[{"index":0,"delta":{"content":"ok"}}]})"));
