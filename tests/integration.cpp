@@ -245,7 +245,20 @@ struct Fixture {
         BOOST_CHECK(last.at("usage").at("total_tokens") == 12);
     }
 
+    void check_truncated_event() {
+        auto client = send(prompt("partial",true));
+        Exchange provider(listener);
+        auto id = provider.token();
+        provider.reply(frame("before "+id.substr(0,12))+"data: {\"choices\":[",200,"text/event-stream");
+        auto response = receive(client);
+        BOOST_CHECK(response.body().contains("Upstream stream interrupted"));
+        BOOST_CHECK(!response.body().contains("[DONE]"));
+        BOOST_CHECK(!response.body().contains("CAMO_"));
+        BOOST_CHECK(recorded("stream_interrupted").at("decision") == "failed");
+    }
+
     void check_errors() {
+        check_truncated_event();
         auto limited = send(prompt("rate-limited"));
         Exchange(listener).reply(R"({"error":{"message":"provider detail"}})", 429);
         const auto error = receive(limited);
