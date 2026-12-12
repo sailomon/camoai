@@ -1018,6 +1018,16 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     BOOST_CHECK(stats.find("camoai_cache_hits_total 2\n") != std::string::npos);
     BOOST_CHECK(stats.find("camoai_ner_inferences_total 2\n") != std::string::npos);
     BOOST_CHECK(stats.find("Wolfgang") == std::string::npos);
+    body["messages"][0]["content"] = "🙂 — My name is Wolfgang and I work for Microsoft.";
+    auto unicode_client = send(body);
+    Exchange unicode_upstream(listener);
+    const auto unicode = unicode_upstream.body.at("messages")[0].at("content").get<std::string>();
+    BOOST_CHECK(!unicode.contains("Wolfgang"));
+    BOOST_CHECK(unicode.contains("🙂"));
+    unicode_upstream.complete(unicode);
+    const auto restored = receive(unicode_client);
+    BOOST_CHECK(restored.body().contains("Wolfgang"));
+    BOOST_CHECK(!restored.body().contains("Microsoft"));
     std::string long_prompt;
     for (int i = 0; i < 50; ++i) long_prompt += "Hello. ";
     body["messages"][0]["content"] = long_prompt + "I live in London.";
