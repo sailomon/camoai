@@ -5,6 +5,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include "async_log.hpp"
+#include "jobs.hpp"
 #include <future>
 #include <fstream>
 
@@ -118,6 +119,28 @@ BOOST_AUTO_TEST_CASE(encoded_and_split_input) {
     BOOST_CHECK_THROW(m.inspect_encoded("hello%20world"),camo::PolicyBlocked);
 }
 
+BOOST_AUTO_TEST_CASE(job_expiry_boundary) {
+    std::atomic_int elapsed{0};
+    camo::Jobs jobs({{"capacity",1},{"ttl_seconds",2}},[&]{
+        return std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(elapsed.load());
+    });
+    auto job = jobs.reserve("project",camo::Masking{});
+    BOOST_REQUIRE(job);
+    elapsed = 1999;
+    BOOST_CHECK(jobs.lookup(job->ticket,"project") == job);
+    elapsed = 2000;
+    BOOST_CHECK(!jobs.lookup(job->ticket,"project"));
+    BOOST_CHECK(jobs.reserve("project",camo::Masking{}));
+}
+
+static void await_scans(camo::Observation& observer,unsigned count) {
+    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (observer.summary().at("scanned_requests_total") != count) {
+        BOOST_REQUIRE(std::chrono::steady_clock::now() < end);
+        std::this_thread::yield();
+    }
+}
+
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
     std::atomic_int elapsed{0};
     camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}}, [&]{
@@ -125,8 +148,7 @@ BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
     });
     auto submit = [&](auto project,auto outcome){o.submit(R"({"input":"10.2.3.4"})","test","ide",project,outcome);};
     submit("a","failed"); submit("b","partial"); submit("a","failed"); submit("b","failed");
-    for (int i=0;i<100 && o.summary().at("scanned_requests_total") != 4;++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    await_scans(o,4);
     BOOST_CHECK(o.summary().at("unique_findings") == 3);
     BOOST_CHECK(o.page("project=a").at("findings").at(0).at("occurrences") == 2);
     BOOST_CHECK(o.recommendations().at("recommendations").empty());
@@ -141,8 +163,7 @@ BOOST_AUTO_TEST_CASE(candidate_preview_and_instance_isolation) {
     auto sample = [] {
         camo::Observation o(nlohmann::json::parse(R"({"detectors":[],"candidate_patterns":{"order":"ORD-[0-9]{6}"}})"));
         o.submit(R"({"input":"ORD-123456"})","test","ide","a","forwarded");
-        for (int i=0;i<100 && o.summary().at("scanned_requests_total") != 1;++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        await_scans(o,1);
         auto item = o.page("").at("findings").at(0);
         BOOST_CHECK(item.at("category") == "candidate_order");
         BOOST_CHECK(!item.dump().contains("123456"));
