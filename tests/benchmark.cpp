@@ -34,21 +34,28 @@ int main(int argc, char** argv) {
                 {"messages", camo::Json::array({{{"role", "user"}, {"content", text}}})}
             }.dump();
 
+            std::size_t cache_hits = 0;
             auto mask_payload = [&] {
                 auto body = camo::parse_json(payload);
                 camo::Masking masking(policy);
                 camo::mask_request(body, masking);
+                cache_hits += masking.counts.hits;
                 return body.dump().size();
             };
             std::size_t total_bytes = 0;
             for (int i = 0; i < (with_model ? 1 : 100); ++i) total_bytes += mask_payload();
 
+            cache_hits = 0;
             std::vector<double> samples;
             samples.reserve(iterations);
             for (int i = 0; i < iterations; ++i) {
                 const auto start = Clock::now();
                 total_bytes += mask_payload();
                 samples.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
+            }
+            if (cached ? cache_hits < static_cast<std::size_t>(iterations) : cache_hits != 0) {
+                std::cerr << "Cache state did not match benchmark mode for " << size << " bytes\n";
+                return 1;
             }
             std::sort(samples.begin(), samples.end());
             std::cout << size << " B prompt  p50 " << std::fixed << std::setprecision(1)
