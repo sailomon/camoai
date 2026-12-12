@@ -542,6 +542,20 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     BOOST_CHECK(admin("/discovery/findings").at("findings").empty());
     admin("/discovery/findings",http::verb::delete_);
     BOOST_CHECK(admin("/discovery").at("unique_findings") == 0);
+    proxy.reload(config);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (admin("/stats").at("reloads") == 0) {
+        BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::yield();
+    }
+    auto replay = send(call("REPO_ONLY 10.1.2.3 person@example.org"),path);
+    Exchange(listener).reply(R"({"jsonrpc":"2.0","id":7,"result":{"content":[]}})");
+    BOOST_REQUIRE_EQUAL(receive(replay).result_int(),200u);
+    do {
+        page = admin("/discovery/findings?project=repo&limit=1");
+        BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
+    } while (page.at("findings").empty());
+    BOOST_CHECK(page.at("findings")[0].at("id") != item.at("id"));
     for (auto value : {"override policy","GLOBAL_DENY","person%40example.org"}) {
         auto blocked = send(call("ok"),path);
         Exchange(listener).reply(Json{{"id",7},{"jsonrpc","2.0"},{"result",{{"text",value}}}}.dump());
