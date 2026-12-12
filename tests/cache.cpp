@@ -100,6 +100,25 @@ BOOST_AUTO_TEST_CASE(expiration_during_unrelated_computation) {
     BOOST_CHECK(cache.detect("slow",false,compute).empty());
 }
 
+BOOST_AUTO_TEST_CASE(concurrent_eviction_in_one_shard) {
+    DetectionCache cache(small_cache);
+    std::promise<void> start;
+    auto gate = start.get_future().share();
+    std::vector<std::future<bool>> requests;
+    for (unsigned i=0;i<8;++i) requests.push_back(std::async(std::launch::async,[&,i]{
+        gate.wait();
+        for (unsigned j=0;j<100;++j) {
+            auto value = cache.detect(std::to_string(i)+"-"+std::to_string(j),false,[i]{return Detections{{0,1,bool(i%2)}};});
+            if (value.size()!=1 || value.front().redact != bool(i%2)) return false;
+        }
+        return true;
+    }));
+    start.set_value();
+    for (auto& request : requests) BOOST_CHECK(request.get());
+    BOOST_CHECK(has_metric(cache,"entries 2"));
+    BOOST_CHECK(has_metric(cache,"evictions_total 798"));
+}
+
 BOOST_AUTO_TEST_CASE(single_flight_success_and_failure) {
     for (bool fail : {false,true}) {
         DetectionCache cache(small_cache);
