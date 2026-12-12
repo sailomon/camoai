@@ -1028,6 +1028,12 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     const auto restored = receive(unicode_client);
     BOOST_CHECK(restored.body().contains("Wolfgang"));
     BOOST_CHECK(!restored.body().contains("Microsoft"));
+    for (int words : {25,26,27}) {
+        std::string prefix;
+        for (int i=0;i<words;++i) prefix += "hello ";
+        body["messages"][0]["content"] = prefix + "I live in London.";
+        BOOST_CHECK_EQUAL(local(send(body)).result_int(),403u);
+    }
     std::string long_prompt;
     for (int i = 0; i < 50; ++i) long_prompt += "Hello. ";
     body["messages"][0]["content"] = long_prompt + "I live in London.";
