@@ -3,9 +3,29 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const header = fs.readFileSync(`${__dirname}/../src/dashboard.hpp`, 'utf8');
 const source = header.split('<script>')[1].split('</script>')[0];
-const element = {};
-const document = {querySelector: () => element, querySelectorAll: () => []};
-const eventDate = vm.runInNewContext(source + '\neventDate', {document, window: {}});
+function element(tag) {
+  return {tag, children: [], append(child) {this.children.push(child)}, replaceChildren() {this.children = []}};
+}
+const panel = element('section');
+const document = {
+  createElement: element,
+  querySelector: name => name === 'section' ? panel : element(name),
+  querySelectorAll: () => []
+};
+const {eventDate,render} = vm.runInNewContext(source + '\n({eventDate,render:(index,data)=>{tab=index;show(data,0)}})', {document, window: {}});
+for (const [tab,data,label] of [
+  [3,{findings:[{first_seen:1700000000,provider:'internal',category:'email'}]},'email'],
+  [0,{events:[{timestamp:1700000000000,provider:'internal',decision:'masked'}]},'masked']
+]) {
+  render(tab,data);
+  const table = panel.children.find(child => child.tag === 'table');
+  assert.equal(table.children.length,1);
+  const cells = table.children[0].children;
+  assert.equal(cells[0].textContent,new Date(1700000000000).toLocaleTimeString());
+  assert.equal(cells[1].textContent,label);
+  assert.equal(cells[2].textContent,'internal');
+  if (tab === 3) assert.equal(cells[4].children[0].textContent,'Dismiss false positive');
+}
 assert.equal(eventDate({first_seen: 1700000000}).getTime(), 1700000000000);
 assert.equal(eventDate({timestamp: 1700000000123}).getTime(), 1700000000123);
 assert.equal(eventDate({timestamp: 0}).getTime(), 0);
