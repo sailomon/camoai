@@ -4,6 +4,12 @@
 #include <nlohmann/json.hpp>
 
 #include <cerrno>
+#include <poll.h>
+#include <sys/socket.h>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +21,30 @@
 #include <unistd.h>
 
 namespace test {
+
+template<class Listener> auto accept(Listener& listener) {
+    pollfd pending{listener.native_handle(),POLLIN,0};
+    BOOST_REQUIRE_MESSAGE(::poll(&pending,1,10000) > 0 && (pending.revents & POLLIN), "Mock accept timed out");
+    return listener.accept();
+}
+
+// A socket timeout alone does not bound a composed Beast read with a partial frame.
+class ReadDeadline {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    std::jthread timer;
+public:
+    explicit ReadDeadline(int fd) : timer([this,fd] {
+        std::unique_lock lock(mutex);
+        if (!cv.wait_for(lock,std::chrono::seconds(12),[&]{return done;})) ::shutdown(fd,SHUT_RD);
+    }) {}
+    ~ReadDeadline() {
+        std::lock_guard lock(mutex);
+        done = true;
+        cv.notify_one();
+    }
+};
 
 class ProxyProcess {
     std::string path_ = "/tmp/camoai-test-XXXXXX";
@@ -117,7 +147,8 @@ public:
     unsigned short port() const {
         std::string line;
         char byte;
-        while (read(output_, &byte, 1) == 1 && byte != '\n') line += byte;
+        pollfd pipe{output_,POLLIN,0};
+        while (::poll(&pipe,1,15000) > 0 && read(output_, &byte, 1) == 1 && byte != '\n') line += byte;
         BOOST_REQUIRE_MESSAGE(line.starts_with("CamoAI listening on http://127.0.0.1:"), line);
         return static_cast<unsigned short>(std::stoul(line.substr(line.rfind(':') + 1)));
     }

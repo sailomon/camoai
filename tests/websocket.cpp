@@ -25,6 +25,7 @@ BOOST_AUTO_TEST_CASE(websocket) {
     auto send = [&](const Json& data) { socket.write(net::buffer(data.dump())); };
     auto read = [&] {
         beast::flat_buffer data;
+        test::ReadDeadline deadline(socket.next_layer().native_handle());
         socket.read(data);
         return Json::parse(beast::buffers_to_string(data.data()));
     };
@@ -35,10 +36,10 @@ BOOST_AUTO_TEST_CASE(websocket) {
     request["previous_response_id"] = warm;
     request["input"] = Json::array();
     send(request);
-    auto provider = upstream.accept();
+    auto provider = test::accept(upstream);
     beast::flat_buffer buffer;
     http::request<http::string_body> post;
-    http::read(provider,buffer,post);
+    { test::ReadDeadline deadline(provider.native_handle()); http::read(provider,buffer,post); }
     BOOST_CHECK(post.target() == "/v1/responses");
     BOOST_CHECK(post.body().find("test@example.org") == std::string::npos);
     auto body = Json::parse(post.body());
@@ -65,9 +66,9 @@ BOOST_AUTO_TEST_CASE(websocket) {
     request["stream_id"] = "left";
     request["input"] = "test@example.org";
     send(request);
-    auto held = upstream.accept();
+    auto held = test::accept(upstream);
     http::request<http::string_body> waiting;
-    http::read(held,buffer,waiting);
+    { test::ReadDeadline deadline(held.native_handle()); http::read(held,buffer,waiting); }
     BOOST_CHECK(!Json::parse(waiting.body()).contains("stream_id"));
     request["stream_id"] = "right";
     request["generate"] = false;

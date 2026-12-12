@@ -39,7 +39,8 @@ struct Exchange {
     Request request;
     Json body;
 
-    explicit Exchange(tcp::acceptor& listener, http::verb method = http::verb::post) : socket(listener.accept()) {
+    explicit Exchange(tcp::acceptor& listener, http::verb method = http::verb::post) : socket(test::accept(listener)) {
+        test::ReadDeadline deadline(socket.native_handle());
         beast::flat_buffer buffer;
         http::read(socket, buffer, request);
         BOOST_REQUIRE(request.method() == method);
@@ -83,6 +84,7 @@ struct Exchange {
 };
 
 Response receive(tcp::socket& socket) {
+    test::ReadDeadline deadline(socket.native_handle());
     beast::flat_buffer buffer;
     Response result;
     http::read(socket, buffer, result);
@@ -200,6 +202,7 @@ struct Fixture {
         provider.write(headers + frame("Result: " + id.substr(0, 15)));
         beast::flat_buffer buffer;
         http::response_parser<http::string_body> parser;
+        test::ReadDeadline read_deadline(socket.native_handle());
         const auto& response = parser.get();
         while (!parser.is_done() && response.body().find("\n\n") == std::string::npos) {
             http::read_some(socket, buffer, parser);
@@ -536,6 +539,7 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
         http::write(stream,req);
         beast::flat_buffer buffer;
         http::response_parser<http::string_body> parser;
+        test::ReadDeadline read_deadline(stream.native_handle());
         while (!parser.is_done() && !parser.get().body().contains("\n\n")) http::read_some(stream,buffer,parser);
         BOOST_CHECK(parser.get().body().contains("event: finding"));
         BOOST_CHECK(!parser.get().body().contains("10.1.2.3"));
@@ -596,6 +600,7 @@ BOOST_FIXTURE_TEST_CASE(discovery_only_stream, Fixture) {
     http::write(s,req);
     boost::beast::flat_buffer buffer;
     http::response_parser<http::empty_body> parser;
+    test::ReadDeadline read_deadline(s.native_handle());
     http::read_header(s,buffer,parser);
     BOOST_CHECK_EQUAL(parser.get().result_int(),200u);
     proxy.terminate_cleanly();
@@ -785,6 +790,7 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     for (auto* socket : {&logs, &audit}) {
         beast::flat_buffer buffer;
         http::response_parser<http::string_body> parser;
+        test::ReadDeadline read_deadline(socket->native_handle());
         const auto& bytes = parser.get().body();
         std::size_t offset, end;
         do {
