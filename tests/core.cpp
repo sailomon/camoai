@@ -300,4 +300,14 @@ BOOST_AUTO_TEST_CASE(restore_rules_separate_text_and_tool_arguments) {
     BOOST_TEST(masking.restore_rules.allows("Write", "path", true));
     masking.restore_rules.fields["Bash"]["command"] = false;
     BOOST_TEST(!masking.restore_rules.allows("Bash", "command", true));
+    for (std::string name : {"Read","Write","Bash"}) {
+        auto& function = response["choices"][0]["message"]["tool_calls"][0]["function"];
+        function["name"] = name;
+        function["arguments"] = Json{{"path",token},{"command",token}}.dump();
+        camo::restore_response(response,masking);
+        const auto result = Json::parse(response.at("choices")[0].at("message").at("tool_calls")[0].at("function").at("arguments").get<std::string>());
+        BOOST_CHECK(result.at("path") == (name == "Read" ? token : secret));
+        BOOST_CHECK(result.at("command") == (name == "Write" ? secret : token));
+        BOOST_CHECK(response.at("choices")[0].at("message").at("content") == token);
+    }
 }
