@@ -11,6 +11,47 @@ namespace net = boost::asio;
 using tcp = net::ip::tcp;
 using Json = nlohmann::json;
 
+BOOST_AUTO_TEST_CASE(websocket_shutdown) {
+    net::io_context io;
+    tcp::acceptor upstream(io,{net::ip::address_v4::loopback(),0});
+    const std::string url = "http://127.0.0.1:"+std::to_string(upstream.local_endpoint().port())+"/v1";
+    Json config={{"default_provider","mock"},{"responses","mock"},{"providers",{{"mock",{{"base_url",url}}}}},
+                 {"management",{{"enabled",true}}}};
+    test::ProxyProcess process;
+    process.launch(config);
+    beast::websocket::stream<tcp::socket> socket(io);
+    tcp::endpoint endpoint{net::ip::address_v4::loopback(),process.port()};
+    socket.next_layer().connect(endpoint);
+    socket.handshake("localhost","/v1/responses");
+    std::vector<tcp::socket> pending;
+    for (int i=0;i<3;++i) {
+        Json request={{"type","response.create"},{"model","mock"},{"input","demo"},{"stream_id",std::to_string(i)}};
+        socket.write(net::buffer(request.dump()));
+        pending.push_back(test::accept(upstream));
+    }
+    config["patterns"]={{"example","CODE-[0-9]+"}};
+    process.reload(config);
+    for (int i=0;;++i) {
+        BOOST_REQUIRE_LT(i,100);
+        tcp::socket stats(io);
+        stats.connect(endpoint);
+        http::request<http::empty_body> req{http::verb::get,"/stats",11};
+        req.set(http::field::host,"localhost"); req.set(http::field::authorization,"Bearer admin-key");
+        http::write(stats,req);
+        beast::flat_buffer data;
+        http::response<http::string_body> result;
+        test::ReadDeadline deadline(stats.native_handle());
+        http::read(stats,data,result);
+        if (Json::parse(result.body()).at("reloads")==1) break;
+    }
+    socket.write(net::buffer(Json{{"type","response.cancel"},{"stream_id","1"}}.dump()));
+    beast::flat_buffer reply;
+    test::ReadDeadline deadline(socket.next_layer().native_handle());
+    socket.read(reply);
+    BOOST_REQUIRE(Json::parse(beast::buffers_to_string(reply.data())).at("type")=="response.cancelled");
+    process.terminate_cleanly();
+}
+
 BOOST_AUTO_TEST_CASE(websocket) {
     net::io_context io;
     tcp::acceptor upstream(io, {net::ip::address_v4::loopback(), 0});
