@@ -8,7 +8,8 @@ struct Sample { std::string kind, text, secret; };
 constexpr auto random_key = "Tr9Xa62jLp8Vuk4Fm0yGcN7WbQs5";
 constexpr auto literal = "private_fixture_value";
 constexpr auto email = "person@example.org";
-const std::vector<Sample> corpus = {
+std::vector<Sample> reference_samples() {
+    std::vector<Sample> corpus = {
     {"prompt", "Email person@example.org today", email},
     {"code", "auto owner = \"person@example.org\";", email},
     {"tool_call", R"({"name":"Write","content":"private_fixture_value"})", literal},
@@ -20,11 +21,26 @@ const std::vector<Sample> corpus = {
     {"code", std::string("generated_") + random_key, ""},
     {"tool_output", std::string("public_id=") + random_key, ""},
     {"prompt", "Explain recursion", ""}
-};
+    };
+    for (std::string value : {"first.last+tag@corp.example.org", "a@b.co", "support_17@sub.example.net",
+                              "git-user@team.example.com", "person@example.org", "DEV@EXAMPLE.ORG",
+                              "postgres://demo:fixture@localhost/db", "Password=fixture-only",
+                              "ghp_0123456789abcdefghijklmnop", "AKIA0123456789ABCDEF"}) {
+        for (std::string prefix : {"", "Contact: ", "\n", "\t", "日本語 ", "📂 ", "item = "})
+            corpus.push_back({"regex", prefix + value, value});
+    }
+    for (std::string value : {"plain text", "mail@localhost", "@example.org", "v1.2.3", "team@example.c",
+                              "127.0.0.1", "import module", "AKIA1234", "request-id=123", "🌍", ""})
+        for (std::string prefix : {"", "// ", "π "}) corpus.push_back({"control",prefix+value,""});
+    for (std::string prefix : {"secret: ", "\n", "\t", "value = ", "🧪 "})
+        corpus.push_back({"project_secret",prefix+literal+" / "+literal,literal});
+    return corpus;
+}
 }
 
 int main() {
     using Clock = std::chrono::steady_clock;
+    const auto corpus = reference_samples();
     constexpr int repeats = 100;
     bool failed = false;
     for (std::string mode : {"regex", "project_secret", "entropy", "combined"}) {
@@ -32,7 +48,8 @@ int main() {
         int tp = 0, fp = 0, fn = 0, wrong = 0, samples = 0;
         Clock::duration elapsed{};
         for (auto& sample : corpus) {
-            if (!all && !sample.secret.empty() && sample.secret !=
+            if (sample.kind == "regex" && !all && mode != "regex") continue;
+            if (sample.kind != "regex" && !all && !sample.secret.empty() && sample.secret !=
                 (mode == "regex" ? email : mode == "entropy" ? random_key : literal)) continue;
             ++samples;
             for (int i = 0; i < repeats; ++i) {
