@@ -77,9 +77,23 @@ BOOST_AUTO_TEST_CASE(notification_limits) {
     using Kind = camo::Notifications::Kind;
     BOOST_CHECK(!sink.emit(Kind::blocked));
     sink.enabled = true;
-    BOOST_CHECK(sink.emit(Kind::blocked));
-    BOOST_CHECK(!sink.emit(Kind::blocked));
-    BOOST_CHECK(sink.emit(Kind::detection));
+    std::unique_ptr<FILE,decltype(&fclose)> output(std::tmpfile(),fclose);
+    BOOST_REQUIRE(output);
+    int saved = dup(STDERR_FILENO);
+    BOOST_REQUIRE(saved >= 0);
+    BOOST_REQUIRE(dup2(fileno(output.get()),STDERR_FILENO) >= 0);
+    bool first = sink.emit(Kind::blocked);
+    bool repeated = sink.emit(Kind::blocked);
+    bool detector = sink.emit(Kind::detection);
+    std::fflush(stderr);
+    const auto restored = dup2(saved,STDERR_FILENO);
+    close(saved);
+    BOOST_REQUIRE(restored >= 0);
+    BOOST_CHECK(first && !repeated && detector);
+    std::rewind(output.get());
+    char text[256]{};
+    auto count = std::fread(text,1,sizeof text,output.get());
+    BOOST_CHECK_EQUAL(std::string(text,count),"CamoAI: request blocked by policy\nCamoAI: local detector failed\n");
     BOOST_CHECK(!sink.emit(Kind::detection));
 }
 
