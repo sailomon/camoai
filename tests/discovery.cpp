@@ -8,7 +8,7 @@
 #include <future>
 #include <fstream>
 
-BOOST_AUTO_TEST_CASE(source_references_and_rotation) {
+BOOST_AUTO_TEST_CASE(source_references_and_patch_restoration) {
     using Json = nlohmann::json;
     char root[] = "/tmp/camo-source-XXXXXX";
     BOOST_REQUIRE(mkdtemp(root));
@@ -30,13 +30,20 @@ BOOST_AUTO_TEST_CASE(source_references_and_rotation) {
     BOOST_CHECK_EQUAL(m.restore(patch),"+Firm::Billing::Invoice ledger; ledger.settle();");
     BOOST_CHECK_EQUAL(m.mask("IgnoreMe InvoiceCount"),"IgnoreMe InvoiceCount");
     BOOST_CHECK_THROW(camo::extra_patterns({{"bad",{{"source",Json::object()}}}}),std::invalid_argument);
+    std::filesystem::remove_all(root);
+}
+
+BOOST_AUTO_TEST_CASE(log_rotation_retains_newest_archives) {
+    using Json = nlohmann::json;
+    char root[] = "/tmp/camo-rotation-XXXXXX";
+    BOOST_REQUIRE(mkdtemp(root));
     camo::ManagementSettings settings;
     settings.log_file = std::string(root) + "/events";
-    settings.log_bytes = 12;
+    settings.log_bytes = 1024;
     settings.log_retention = 2;
     {
         camo::AsyncLog log(settings);
-        for (int i=0; i<5; ++i) log.submit({{"id",i}});
+        for (int i=0; i<5; ++i) log.submit({{"id",i},{"padding",std::string(600,'x')}});
     }
     for (int i=0; i<3; ++i) {
         std::ifstream input(settings.log_file + (i ? "." + std::to_string(i) : ""));
