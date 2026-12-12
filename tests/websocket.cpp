@@ -84,6 +84,10 @@ BOOST_AUTO_TEST_CASE(websocket) {
     auto cancelled = read();
     BOOST_CHECK(cancelled.at("type") == "response.cancelled");
     BOOST_CHECK(cancelled.at("stream_id") == "left");
+    send({{"type","response.cancel"},{"stream_id","left"}});
+    const auto duplicate = read();
+    BOOST_CHECK(duplicate.at("status") == 400);
+    BOOST_CHECK(duplicate.at("stream_id") == "left");
     pollfd closed{held.native_handle(),POLLIN,0};
     BOOST_REQUIRE_GT(::poll(&closed,1,5000),0);
     char byte{};
