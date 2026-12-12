@@ -413,6 +413,9 @@ BOOST_FIXTURE_TEST_CASE(background_job_scope, Fixture) {
     auto socket = get(route+"/"+id);
     Exchange provider(listener,http::verb::get);
     BOOST_CHECK(provider.request.target() == "/v1/responses/resp_abc");
+    BOOST_CHECK_EQUAL(local(get(route+"/"+id)).result_int(),409u);
+    pollfd duplicate{listener.native_handle(),POLLIN,0};
+    BOOST_CHECK_EQUAL(::poll(&duplicate,1,0),0);
     provider.reply(Json{{"id","resp_abc"},{"status","completed"},{"output_text",token}}.dump());
     auto response = receive(socket);
     BOOST_CHECK(Json::parse(response.body()).at("output_text") == "person@example.org");
