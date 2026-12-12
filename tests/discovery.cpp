@@ -183,7 +183,11 @@ BOOST_AUTO_TEST_CASE(job_expiry_boundary) {
     BOOST_REQUIRE(job);
     elapsed = 1999;
     BOOST_CHECK(jobs.lookup(job->ticket,"project") == job);
+    auto in_flight = jobs.lookup(job->ticket,"project");
+    nlohmann::json result = {{"id","resp_123"},{"status","completed"}};
     elapsed = 2000;
+    BOOST_CHECK_THROW(jobs.protect(result,in_flight),std::invalid_argument);
+    BOOST_CHECK(result.at("id")=="resp_123");
     BOOST_CHECK(!jobs.lookup(job->ticket,"project"));
     BOOST_CHECK(jobs.reserve("project",camo::Masking{}));
 }
