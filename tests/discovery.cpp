@@ -196,6 +196,23 @@ static void await_scans(camo::Observation& observer,unsigned count) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(discovery_clear_during_processing) {
+    camo::Observation o({{"detectors",{"internal_ips"}},{"max_queue_size",64}});
+    auto submit = [&](const char* project){o.submit(R"({"input":"10.2.3.4"})","test","ide",project,"forwarded");};
+    std::jthread producer([&]{for (int i=0;i<500;++i) submit("old");});
+    for (int i=0;i<20;++i) o.clear();
+    producer.join();
+    o.clear();
+    submit("new");
+    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while (o.page("project=new").at("findings").empty()) {
+        BOOST_REQUIRE(std::chrono::steady_clock::now()<deadline);
+        std::this_thread::yield();
+    }
+    BOOST_CHECK(o.page("project=old").at("findings").empty());
+    BOOST_CHECK(o.summary().at("unique_findings") == 1);
+}
+
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
     std::atomic_int elapsed{0};
     camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}}, [&]{
