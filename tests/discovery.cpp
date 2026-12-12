@@ -213,6 +213,24 @@ BOOST_AUTO_TEST_CASE(discovery_clear_during_processing) {
     BOOST_CHECK(o.summary().at("unique_findings") == 1);
 }
 
+BOOST_AUTO_TEST_CASE(discovery_expiration_between_pages) {
+    std::atomic_int ms{0};
+    camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}},[&]{
+        return camo::Observation::Clock::time_point{} + std::chrono::milliseconds(ms.load());
+    });
+    auto submit=[&](auto project){o.submit(R"({"input":"10.2.3.4"})","test","ide",project,"forwarded");};
+    submit("first"); submit("expires"); await_scans(o,2);
+    ms=500; submit("last"); await_scans(o,3);
+    auto page=o.page("limit=1");
+    auto first=page.at("findings").at(0);
+    BOOST_REQUIRE(first.at("project")=="first");
+    ms=1000;
+    auto next=o.page("after="+page.at("cursor").dump());
+    BOOST_REQUIRE_EQUAL(next.at("findings").size(),1u);
+    BOOST_CHECK(next.at("findings")[0].at("project")=="last");
+    BOOST_CHECK(o.detail(first.at("id").get<std::string>(),false).is_null());
+}
+
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
     std::atomic_int elapsed{0};
     camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}}, [&]{
