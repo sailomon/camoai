@@ -77,6 +77,29 @@ BOOST_AUTO_TEST_CASE(reject_invalid_settings) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(expiration_during_unrelated_computation) {
+    std::atomic_int seconds{0};
+    DetectionCache cache(small_cache,[&]{return DetectionCache::Clock::time_point{} + std::chrono::seconds(seconds.load());});
+    unsigned scans = 0;
+    auto compute = [&]{ ++scans; return Detections{}; };
+    cache.detect("existing",false,compute);
+    std::promise<void> start,finish;
+    auto gate = finish.get_future();
+    auto slow = std::async(std::launch::async,[&]{
+        return cache.detect("slow",false,[&]{ start.set_value(); gate.wait(); return Detections{{0,1,true}}; });
+    });
+    start.get_future().wait();
+    seconds = 5;
+    cache.detect("existing",false,compute);
+    finish.set_value();
+    BOOST_REQUIRE(slow.get().front().redact);
+    seconds = 9;
+    BOOST_CHECK_EQUAL(cache.detect("slow",false,compute).size(),1u);
+    BOOST_CHECK_EQUAL(scans,2u);
+    seconds = 10;
+    BOOST_CHECK(cache.detect("slow",false,compute).empty());
+}
+
 BOOST_AUTO_TEST_CASE(single_flight_success_and_failure) {
     for (bool fail : {false,true}) {
         DetectionCache cache(small_cache);
