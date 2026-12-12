@@ -8,7 +8,9 @@
 namespace camo {
 class Jobs {
     using Clock = std::chrono::steady_clock;
+    std::function<Clock::time_point()> now = Clock::now;
 public:
+    Jobs(Json options, std::function<Clock::time_point()> clock) : Jobs(std::move(options)) { now = std::move(clock); }
     struct Entry {
         std::string ticket, scope, upstream;
         Clock::time_point expiry;
@@ -47,7 +49,7 @@ public:
         std::string id = "job_";
         std::random_device rng;
         for (unsigned i=0;i<48;++i) id += characters::lowercase_hex[rng() & 15];
-        auto job = std::make_shared<Entry>(id,scope,Clock::now()+retention,masking);
+        auto job = std::make_shared<Entry>(id,scope,now()+retention,masking);
         if (!entries.emplace(id,job).second) return {};
         return job;
     }
@@ -65,7 +67,7 @@ public:
     bool protect(Json& response,const Handle& entry) {
         const auto id = response.at("id").get<std::string>();
         if (id.empty() || id.size() > 256 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != id.npos ||
-            (!entry->upstream.empty() && id != entry->upstream) || Clock::now() >= entry->expiry)
+            (!entry->upstream.empty() && id != entry->upstream) || now() >= entry->expiry)
             throw std::invalid_argument("Invalid response identifier");
         auto status = response.at("status").get<std::string>();
         response["id"] = entry->ticket;
@@ -74,7 +76,7 @@ public:
         return true;
     }
 private:
-    void expire() { std::erase_if(entries,[](auto& p){return p.second->expiry <= Clock::now();}); }
+    void expire() { const auto instant = now(); std::erase_if(entries,[instant](auto& p){return p.second->expiry <= instant;}); }
     std::mutex mutex;
     std::condition_variable cv;
     std::chrono::seconds retention{};

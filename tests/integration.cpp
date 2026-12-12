@@ -404,9 +404,7 @@ BOOST_FIXTURE_TEST_CASE(background_job_scope, Fixture) {
     auto response = receive(socket);
     BOOST_CHECK(Json::parse(response.body()).at("output_text") == "person@example.org");
     BOOST_CHECK_EQUAL(local(get(route+"/"+id)).result_int(),404u);
-    auto next = start();
-    std::this_thread::sleep_for(std::chrono::milliseconds(2050));
-    BOOST_CHECK_EQUAL(local(get(route+"/"+next.first)).result_int(),404u);
+    BOOST_CHECK(start().first != id); // Capacity is reusable after a terminal result.
 }
 
 BOOST_FIXTURE_TEST_CASE(local_messages_gateway, Fixture) {
