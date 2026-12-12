@@ -108,5 +108,16 @@ BOOST_AUTO_TEST_CASE(websocket) {
     socket.binary(true);
     send(request);
     BOOST_CHECK(read().at("status") == 400);
+    socket.text(true);
+    request.erase("generate");
+    send(request);
+    auto abandoned = test::accept(upstream);
+    http::request<http::string_body> last;
+    { test::ReadDeadline deadline(abandoned.native_handle()); http::read(abandoned,buffer,last); }
+    socket.next_layer().close();
+    pollfd released{abandoned.native_handle(),POLLIN,0};
+    BOOST_REQUIRE_GT(::poll(&released,1,5000),0);
+    abandoned.read_some(net::buffer(&byte,1),ec);
+    BOOST_CHECK(ec == net::error::eof || ec == net::error::connection_reset);
 }
 } // namespace
