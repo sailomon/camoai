@@ -5,6 +5,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include "async_log.hpp"
+#include <future>
 #include <fstream>
 
 BOOST_AUTO_TEST_CASE(source_references_and_rotation) {
@@ -43,11 +44,32 @@ BOOST_AUTO_TEST_CASE(source_references_and_rotation) {
         BOOST_CHECK(Json::parse(input).at("id") == 4-i);
     }
     BOOST_CHECK(!std::filesystem::exists(settings.log_file+".3"));
-    settings.log_queue = 0;
-    camo::AsyncLog full(settings);
-    full.submit(Json::object());
-    BOOST_CHECK_EQUAL(full.dropped.load(),1u);
     std::filesystem::remove_all(root);
+}
+
+BOOST_AUTO_TEST_CASE(full_log_queue_drops_new_events) {
+    camo::ManagementSettings settings;
+    settings.log_queue = 1;
+    settings.log_console = true;
+    std::promise<void> entered, resume;
+    auto ready = entered.get_future();
+    auto gate = resume.get_future();
+    std::vector<int> delivered;
+    {
+        camo::AsyncLog full(settings,[&](std::string_view line){
+            if (delivered.empty()) { entered.set_value(); gate.wait(); }
+            delivered.push_back(nlohmann::json::parse(line).at("id").get<int>());
+            return true;
+        });
+        full.submit({{"id",1}});
+        auto status = ready.wait_for(std::chrono::seconds(5));
+        full.submit({{"id",2}});
+        full.submit({{"id",3}});
+        resume.set_value();
+        BOOST_REQUIRE(status == std::future_status::ready);
+        BOOST_CHECK_EQUAL(full.dropped.load(),1u);
+    }
+    BOOST_CHECK(delivered == std::vector<int>({1,2}));
 }
 
 BOOST_AUTO_TEST_CASE(notification_limits) {
