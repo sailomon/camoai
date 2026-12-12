@@ -407,7 +407,15 @@ BOOST_FIXTURE_TEST_CASE(background_job_scope, Fixture) {
         return std::pair{ticket,token};
     };
     auto get = [&](std::string url){return send({},url,"","application/json",http::verb::get);};
+    auto failed = send(input,route);
+    Exchange(listener).reply(R"({"error":"fixture detail"})",503);
+    const auto unavailable = receive(failed);
+    BOOST_REQUIRE_EQUAL(unavailable.result_int(),503u);
+    BOOST_CHECK(!unavailable.body().contains("fixture detail"));
     auto [id,token] = start();
+    auto retryable = get(route+"/"+id);
+    Exchange(listener,http::verb::get).reply("{}",429);
+    BOOST_CHECK_EQUAL(receive(retryable).result_int(),429u);
     BOOST_CHECK_EQUAL(local(send(input,route)).result_int(),503u);
     BOOST_CHECK_EQUAL(local(get("/v1/responses/"+id)).result_int(),404u);
     auto socket = get(route+"/"+id);
