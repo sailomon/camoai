@@ -62,6 +62,22 @@ static void await_write_error(camo::AsyncLog& sink) {
     BOOST_CHECK_EQUAL(sink.dropped.load(),0u);
 }
 
+BOOST_AUTO_TEST_CASE(rotation_failure_preserves_active_file) {
+    char dir[]="/tmp/camo-rotate-XXXXXX";
+    BOOST_REQUIRE(mkdtemp(dir));
+    camo::ManagementSettings settings;
+    settings.log_file=std::string(dir)+"/events";
+    settings.log_bytes=1024;
+    settings.log_retention=1;
+    camo::AsyncLog sink(settings);
+    BOOST_REQUIRE(std::filesystem::create_directory(settings.log_file+".1"));
+    for (int id:{1,2}) sink.submit({{"id",id},{"padding",std::string(600,'x')}});
+    await_write_error(sink);
+    std::ifstream input(settings.log_file);
+    BOOST_CHECK(nlohmann::json::parse(input).at("id") == 1);
+    std::filesystem::remove_all(dir);
+}
+
 BOOST_AUTO_TEST_CASE(log_destination_disappears) {
     char dir[]="/tmp/camo-volume-XXXXXX";
     BOOST_REQUIRE(mkdtemp(dir));
