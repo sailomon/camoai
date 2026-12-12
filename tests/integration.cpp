@@ -695,9 +695,15 @@ BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {
         }
         BOOST_FAIL("Reload timed out");
     };
+    auto in_flight = send(input("NEW RULE before@example.org"),"/v1/responses");
+    Exchange original(listener);
+    const auto masked = original.body.at("input").get<std::string>();
+    BOOST_REQUIRE(masked.starts_with("NEW RULE CAMO_"));
     config["patterns"] = {{"updated",{{"literal","NEW RULE"},{"action","block"}}}};
     proxy.reload(config);
     wait_for("reloads");
+    original.reply(Json{{"output_text",masked}}.dump());
+    BOOST_CHECK(Json::parse(receive(in_flight).body()).at("output_text") == "NEW RULE before@example.org");
     BOOST_CHECK_EQUAL(local(send(input("NEW RULE"),"/v1/responses")).result_int(),403u);
     config["patterns"]["updated"] = "(";
     proxy.reload(config);
