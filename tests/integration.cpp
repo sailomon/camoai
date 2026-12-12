@@ -463,7 +463,10 @@ BOOST_FIXTURE_TEST_CASE(opt_in_gateway, Fixture) {
     body["messages"].push_back({{"role","user"},{"content",Json::array({result})}});
     auto next = local(send(body,"/v1/messages"));
     BOOST_REQUIRE_EQUAL(next.result_int(),200u);
-    BOOST_CHECK(!Json::parse(next.body()).at("content").empty());
+    const auto answer = Json::parse(next.body()).at("content");
+    BOOST_REQUIRE(answer.is_array() && !answer.empty());
+    BOOST_CHECK(answer.back().at("type") == "text");
+    BOOST_CHECK(answer.back().at("text") == "OK");
     body["model"] = "camoai-invalid-test-model";
     auto status = local(send(body,"/v1/messages")).result_int();
     BOOST_CHECK(status >= 400 && status < 500);
