@@ -55,6 +55,24 @@ BOOST_AUTO_TEST_CASE(log_rotation_retains_newest_archives) {
     std::filesystem::remove_all(root);
 }
 
+static void await_write_error(camo::AsyncLog& sink) {
+    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+    while (!sink.errors.load() && std::chrono::steady_clock::now()<deadline) std::this_thread::yield();
+    BOOST_REQUIRE_EQUAL(sink.errors.load(),1u);
+    BOOST_CHECK_EQUAL(sink.dropped.load(),0u);
+}
+
+BOOST_AUTO_TEST_CASE(log_destination_disappears) {
+    char dir[]="/tmp/camo-volume-XXXXXX";
+    BOOST_REQUIRE(mkdtemp(dir));
+    camo::ManagementSettings settings;
+    settings.log_file=std::string(dir)+"/events";
+    camo::AsyncLog sink(settings);
+    BOOST_REQUIRE(std::filesystem::remove(dir));
+    sink.submit({{"status",200}});
+    await_write_error(sink);
+}
+
 BOOST_AUTO_TEST_CASE(full_log_queue_drops_new_events) {
     camo::ManagementSettings settings;
     settings.log_queue = 1;
