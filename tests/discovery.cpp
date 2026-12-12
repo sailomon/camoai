@@ -78,6 +78,27 @@ BOOST_AUTO_TEST_CASE(rotation_failure_preserves_active_file) {
     std::filesystem::remove_all(dir);
 }
 
+BOOST_AUTO_TEST_CASE(log_permissions_change_while_running) {
+    char path[]="/tmp/camo-mode-XXXXXX";
+    int fd = mkstemp(path);
+    BOOST_REQUIRE(fd >= 0);
+    close(fd);
+    camo::ManagementSettings settings;
+    settings.log_file=path;
+    {
+        camo::AsyncLog sink(settings);
+        BOOST_REQUIRE_EQUAL(chmod(path,0644),0);
+        sink.submit({{"id",1}});
+        await_write_error(sink);
+        BOOST_CHECK_EQUAL(std::filesystem::file_size(path),0u);
+        BOOST_REQUIRE_EQUAL(chmod(path,0600),0);
+        sink.submit({{"id",2}});
+    }
+    std::ifstream input(path);
+    std::remove(path);
+    BOOST_CHECK(nlohmann::json::parse(input).at("id") == 2);
+}
+
 BOOST_AUTO_TEST_CASE(log_destination_disappears) {
     char dir[]="/tmp/camo-volume-XXXXXX";
     BOOST_REQUIRE(mkdtemp(dir));
