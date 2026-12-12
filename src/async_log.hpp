@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <fcntl.h>
@@ -14,6 +15,7 @@
 namespace camo {
 class AsyncLog {
     const ManagementSettings settings;
+    const std::function<bool(std::string_view)> console;
     std::mutex mutex;
     std::condition_variable ready;
     std::deque<std::string> pending;
@@ -62,7 +64,7 @@ class AsyncLog {
             pending.pop_front();
             lock.unlock();
             try {
-                bool ok = !settings.log_console || write_all(STDERR_FILENO, line);
+                bool ok = !settings.log_console || console(line);
                 if (!settings.log_file.empty()) ok = append(line) && ok;
                 if (!ok) ++errors;
             } catch (...) { ++errors; }
@@ -70,7 +72,10 @@ class AsyncLog {
     }
 public:
     std::atomic_uint64_t dropped{}, errors{};
-    explicit AsyncLog(const ManagementSettings& options) : settings(options) {
+    explicit AsyncLog(const ManagementSettings& options)
+        : AsyncLog(options, [](std::string_view line){ return write_all(STDERR_FILENO,line); }) {}
+    AsyncLog(const ManagementSettings& options, std::function<bool(std::string_view)> sink)
+        : settings(options), console(std::move(sink)) {
         if (options.log_console || !options.log_file.empty()) worker = std::thread([this]{ run(); });
     }
     ~AsyncLog() {
