@@ -788,6 +788,8 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
     };
     auto drained = [&] {
         for (int i=0;i<150;++i) {
+            // Wake management readers without waiting for the heartbeat.
+            (void)local(get("/unknown-route"));
             auto response = local(get("/stats"));
             if (response.result_int()==200 && Json::parse(response.body()).at("streams")==0) return true;
             usleep(20000);
@@ -799,6 +801,20 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
         socket.set_option(tcp::socket::linger(true,0));
         socket.close();
     }
+    BOOST_REQUIRE(drained());
+    std::vector<tcp::socket> streams;
+    for (auto path : {"/logs/stream","/audit/stream","/discovery/stream"}) {
+        auto& socket = streams.emplace_back(get(path));
+        test::ReadDeadline deadline(socket.native_handle());
+        beast::flat_buffer buffer;
+        http::response_parser<http::string_body> parser;
+        http::read_header(socket,buffer,parser);
+        BOOST_REQUIRE_EQUAL(parser.get().result_int(),200u);
+        http::read_some(socket,buffer,parser);
+        socket.set_option(tcp::socket::linger(true,0));
+    }
+    BOOST_REQUIRE(Json::parse(local(get("/stats")).body()).at("streams")==3);
+    streams.clear();
     BOOST_REQUIRE(drained());
     proxy.terminate_cleanly();
 }
