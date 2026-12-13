@@ -36,6 +36,7 @@ struct Piece {
     int64_t id;
     std::size_t start;
     std::size_t end;
+    std::string_view word;
 };
 
 class WordPiece {
@@ -74,13 +75,13 @@ public:
                     const auto spelling = (pos == start ? "" : "##") + std::string(text.substr(pos, end - pos));
                     auto found = vocabulary_.find(spelling);
                     if (found != vocabulary_.end()) {
-                        pieces.push_back({found->second, start, cursor});
+                        pieces.push_back({found->second, start, cursor, word});
                         break;
                     }
                 }
                 if (end == pos) {
                     pieces.resize(before);
-                    pieces.push_back({vocabulary_.at("[UNK]"), start, cursor});
+                    pieces.push_back({vocabulary_.at("[UNK]"), start, cursor, word});
                     break;
                 }
                 pos = end;
@@ -94,6 +95,7 @@ struct Label {
     std::string tag;
     Action action;
     double threshold = 0;
+    std::set<std::string,std::less<>> exceptions{};
 };
 
 class BertDetector final : public EntityDetector {
@@ -141,7 +143,8 @@ class BertDetector final : public EntityDetector {
             for (std::size_t j = 0; j < labels_.size(); ++j) sum += std::exp(scores[j] - *best);
             if (!std::isfinite(sum)) throw InferenceFailed();
             const auto& label = labels_[best - scores];
-            if (label.action == Action::allow || 1.0 / sum < label.threshold) {
+            if (label.action == Action::allow || 1.0 / sum < label.threshold ||
+                label.exceptions.contains(pieces[i].word)) {
                 previous.clear();
                 continue;
             }
@@ -176,6 +179,8 @@ public:
         }
         auto thresholds = options.value("thresholds", Json::object());
         if (!thresholds.is_object()) throw std::invalid_argument("Expected ner.thresholds object");
+        auto exceptions = options.value("exceptions", Json::object());
+        if (!exceptions.is_object()) throw std::invalid_argument("Expected ner.exceptions object");
         auto unused = actions;
         for (std::size_t i = 0; i < tags.size(); ++i) {
             const auto tag = tags.at(std::to_string(i)).get<std::string>();
@@ -197,7 +202,22 @@ public:
             unused.erase(category);
             labels_.push_back({tag, actions.contains(category) ?
                 parse_action(actions.at(category).get<std::string>()) : fallback, cutoff});
+            if (options.contains("exceptions") && options.at("exceptions").contains(category)) {
+                const auto& words = options.at("exceptions").at(category);
+                if (!words.is_array() || words.empty() || words.size() > 1024 || labels_.back().action == Action::allow)
+                    throw std::invalid_argument("Expected 1-1024 exceptions for an active NER category");
+                for (const auto& entry : words) {
+                    const auto& word = entry.get_ref<const std::string&>();
+                    if (word.empty() || word.size() > 256 || !labels_.back().exceptions.insert(word).second)
+                        throw std::invalid_argument("Invalid or duplicate NER exception");
+                    const auto pieces = tokenizer_.tokenize(word);
+                    if (pieces.empty() || pieces.front().word != word)
+                        throw std::invalid_argument("NER exceptions must be single words");
+                }
+                exceptions.erase(category);
+            }
         }
+        if (!exceptions.empty()) throw std::invalid_argument("Unknown NER exception category");
         if (!thresholds.empty()) throw std::invalid_argument("Unknown NER threshold category");
         if (!unused.empty()) throw std::invalid_argument("Unknown NER label: " + unused.begin().key());
         Ort::SessionOptions settings;
@@ -259,7 +279,7 @@ Detector load_ner(const Json& options, const std::filesystem::path& directory,
     if (!options.is_object()) throw std::invalid_argument("Expected a ner object");
     for (const auto& [key, value] : options.items()) {
         if (key != "model" && key != "vocab" && key != "config" && key != "threshold" &&
-            key != "thresholds" && key != "max_tokens" && key != "actions" && key != "default_action") {
+            key != "exceptions" && key != "thresholds" && key != "max_tokens" && key != "actions" && key != "default_action") {
             throw std::invalid_argument("Unknown ner option: " + key);
         }
     }

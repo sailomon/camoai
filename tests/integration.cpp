@@ -1045,6 +1045,9 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     for (const auto& change : std::vector<Json>{
         {{"actions", {{"PER","invalid"}}}}, {{"actions", {{"UNKNOWN","mask"}}}},
+        {{"exceptions",{{"UNKNOWN",Json::array({"a"})}}}}, {{"exceptions",{{"LOC","a"}}}},
+        {{"exceptions",{{"LOC",Json::array({"a b"})}}}}, {{"exceptions",{{"LOC",Json::array({"a","a"})}}}},
+        {{"exceptions",{{"MISC",Json::array({"a"})}}}},
         {{"thresholds",{{"LOC",-0.1}}}}, {{"thresholds",{{"ORG",1.01}}}},
         {{"thresholds",{{"UNKNOWN",0.8}}}}, {{"thresholds",{{"LOC",true}}}}, {{"thresholds",Json::array()}},
         {{"max_tokens", 4}}, {{"max_tokens", 1.5}}, {{"threshold", 1.1}},
@@ -1156,6 +1159,9 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     };
     auto tuned = policy;
     tuned["thresholds"] = {{"LOC",0.9}};
+    verify_override(tuned);
+    tuned = policy;
+    tuned["exceptions"] = {{"LOC",Json::array({"dzień","Wolfgang","Lon"})}};
     verify_override(tuned);
     policy["actions"]["LOC"] = "allow";
     test::ProxyProcess allowed;
