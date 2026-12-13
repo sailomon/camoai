@@ -186,6 +186,7 @@ void SseResponse::native_event() {
     const auto slot = chunk.value(messages ? "index" : "output_index", 0u);
     if (masking_.scoped() && (type == "content_block_start" || type == "response.output_item.added")) {
         const auto block = messages ? "content_block" : "item";
+        if (names_.contains(slot)) throw std::invalid_argument("Duplicate active output slot");
         if (names_.size() >= limits::max_pending_deltas) throw std::length_error("Too many tools");
         names_[slot] = chunk.value(block, Json::object()).value("name", "");
         if ((buffered_ += names_[slot].size()) > event_limit_) throw std::length_error("Tool names too large");
@@ -254,7 +255,12 @@ void SseResponse::native_event() {
         if (masking_.scoped() && chunk.contains("arguments") && names_.contains(slot))
             restore_arguments(chunk.at("arguments"), masking_, names_.at(slot), true);
         else restore_native(chunk, masking_);
-        if (type == "content_block_stop" || type == "response.output_item.done") names_.erase(slot);
+        if (type == "content_block_stop" || type == "response.output_item.done") {
+            if (auto name = names_.find(slot); name != names_.end()) {
+                buffered_ -= name->second.size();
+                names_.erase(name);
+            }
+        }
     }
     send(chunk, event_);
     if (terminal) done_ = true;
