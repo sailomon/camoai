@@ -128,6 +128,10 @@ BOOST_AUTO_TEST_CASE(stream_errors_and_limits) {
     native.feed("event: error\ndata: {\"type\":\"error\"}\n\n");
     BOOST_CHECK(native.done());
     BOOST_CHECK(output.starts_with("event: error"));
+    camo::SseResponse fragmented(masking, emit, camo::Api::chat, 10);
+    BOOST_CHECK_NO_THROW(fragmented.feed("data: abc"));
+    BOOST_CHECK_NO_THROW(fragmented.feed("d"));
+    BOOST_CHECK_THROW(fragmented.feed("e"),std::length_error);
     camo::SseResponse lines(masking, emit, camo::Api::chat, 10);
     BOOST_CHECK_THROW(lines.feed("data: abcde"), std::length_error);
     camo::SseResponse events(masking, emit, camo::Api::chat, 10);
