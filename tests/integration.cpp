@@ -1043,6 +1043,25 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     std::smatch assisted;
     BOOST_REQUIRE(std::regex_search(report,assisted,std::regex(R"((?:^|\n)camoai_assisted_tasks_total ([0-9]+)\n)")));
     BOOST_CHECK_GT(std::stoull(assisted[1].str()),0u);
+    auto missing = policy;
+    missing["model"] = folder + "/missing-model-fixture.onnx";
+    proxy.reload({{"management",{{"enabled",true}}},{"ner",missing},
+                  {"parallelism",{{"min_parallel_bytes",0},{"max_workers_per_request",3}}}});
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (;;) {
+        tcp::socket stats(io);
+        stats.connect(endpoint);
+        Request req{http::verb::get,"/stats",11};
+        req.set(http::field::host,"localhost");
+        req.set(http::field::authorization,"Bearer admin-key");
+        http::write(stats,req);
+        const auto report = Json::parse(receive(stats).body());
+        BOOST_REQUIRE(report.at("reloads")==0);
+        if (report.at("reload_failures")==1) break;
+        BOOST_REQUIRE(std::chrono::steady_clock::now()<deadline);
+    }
+    body["messages"][0]["content"] = "I live in London.";
+    BOOST_REQUIRE_EQUAL(local(send(body)).result_int(),403u);
     policy["actions"]["LOC"] = "allow";
     test::ProxyProcess allowed;
     allowed.launch({{"ner", policy}}, root);
