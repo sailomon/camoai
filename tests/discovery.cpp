@@ -17,8 +17,12 @@ BOOST_AUTO_TEST_CASE(source_references_and_patch_restoration) {
     std::ofstream(header) << "// class IgnoreMe {};\nnamespace Firm::Billing { struct Invoice { void settle(); }; }";
     Json source{{"files",Json::array({header})},{"symbols",Json::array({"ledger"})}};
     std::ofstream(header,std::ios::app) << "\ntemplate<class T, class U = T> struct Envelope { T value; void verify(); };";
+    std::ofstream(header,std::ios::app) << "\nusing LedgerId = int; typedef unsigned long InvoiceId; int untouched;";
     auto rules = camo::extra_patterns({{"internal",{{"source",source}}}});
     camo::Masking m(rules);
+    auto aliases = m.mask("LedgerId InvoiceId untouched");
+    BOOST_CHECK(!aliases.contains("LedgerId") && !aliases.contains("InvoiceId") && aliases.ends_with(" untouched"));
+    BOOST_CHECK_EQUAL(m.restore(aliases),"LedgerId InvoiceId untouched");
     BOOST_CHECK_EQUAL(m.mask("T and U"),"T and U");
     auto instance = m.mask("Envelope<int> v; v.verify();");
     BOOST_CHECK(!instance.contains("Envelope") && !instance.contains("verify"));
