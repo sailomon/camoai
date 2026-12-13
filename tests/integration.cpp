@@ -1141,6 +1141,22 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     body["messages"][0]["content"] = "I live in London.";
     BOOST_REQUIRE_EQUAL(local(send(body)).result_int(),403u);
     const std::string multilingual = "🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.";
+    {
+        const auto original = endpoint;
+        auto masking = policy;
+        masking["actions"]["LOC"] = "mask";
+        test::ProxyProcess masked_words;
+        masked_words.launch({{"ner",masking}},root);
+        endpoint = {net::ip::address_v4::loopback(), masked_words.port()};
+        body["messages"][0]["content"] = multilingual;
+        auto request = send(body);
+        Exchange upstream(listener);
+        const auto text = upstream.body.at("messages")[0].at("content").get<std::string>();
+        BOOST_CHECK(std::regex_match(text,std::regex(R"(🙂 Café — CAMO_[A-Za-z0-9_]+ dobry\. My name is CAMO_[A-Za-z0-9_]+ and I work for \[REDACTED\]\.)")));
+        upstream.complete(text);
+        BOOST_CHECK(receive(request).body().contains("🙂 Café — dzień dobry. My name is Wolfgang and I work for [REDACTED]."));
+        endpoint = original;
+    }
     const Json reviewed = Json::array({
         {{"text",multilingual},{"word","dzień"},{"category","LOC"},{"expected",false}},
         {{"text","I live in London."},{"word","London"},{"category","LOC"},{"expected",true}},
