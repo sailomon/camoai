@@ -918,6 +918,14 @@ BOOST_FIXTURE_TEST_CASE(local_routes_and_limits, Fixture) {
         if (bytes <= 1024) Exchange(listener).complete("ok");
         BOOST_CHECK_EQUAL(receive(request).result_int(),bytes <= 1024 ? 200u : 413u);
     }
+    for (unsigned bytes : {1023u,1024u,1025u}) {
+        Json reply = {{"choices",Json::array({{{"message",{{"content","ok"}}}}})},{"extra",""}};
+        reply["extra"] = std::string(bytes - reply.dump().size(),'x');
+        BOOST_REQUIRE_EQUAL(reply.dump().size(),bytes);
+        auto request = send();
+        Exchange(listener).reply(reply.dump());
+        BOOST_CHECK_EQUAL(receive(request).result_int(),bytes <= 1024 ? 200u : 502u);
+    }
     auto large = send(prompt("oversized"));
     Exchange(listener).reply(Json{{"choices", Json::array()}, {"extra", std::string(2048, 'x')}}.dump());
     BOOST_CHECK_EQUAL(receive(large).result_int(), 502u);
