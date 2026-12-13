@@ -19,8 +19,19 @@ BOOST_AUTO_TEST_CASE(source_references_and_patch_restoration) {
     std::ofstream(header,std::ios::app) << "\ntemplate<class T, class U = T> struct Envelope { T value; void verify(); };";
     std::ofstream(header,std::ios::app) << "\nusing LedgerId = int; typedef unsigned long InvoiceId; int untouched;";
     std::ofstream(header,std::ios::app) << "\n#define POST(x) x\n// #define IgnoreMacro\n#define COMPANY_CODE 42\n#define FEATURE_ENABLED";
+    auto second = std::string(root) + "/batch.hpp";
+    std::ofstream(second) << "struct Batch { Invoice item; };";
+    source["files"].push_back(second);
     auto rules = camo::extra_patterns({{"internal",{{"source",source}}}});
     camo::Masking m(rules);
+    const std::string diff = "--- a/api.hpp\n+++ b/api.hpp\n@@ -0,0 +1 @@\n+Batch build(Invoice);\n"
+                             "--- a/batch.hpp\n+++ b/batch.hpp\n@@ -0,0 +1 @@\n+Invoice first(Batch);\n";
+    auto hidden = m.mask(diff);
+    for (auto name : {"Invoice","Batch"}) {
+        BOOST_CHECK(!hidden.contains(name));
+        BOOST_CHECK(hidden.find(m.mask(name)) != hidden.rfind(m.mask(name)));
+    }
+    BOOST_CHECK_EQUAL(m.restore(hidden),diff);
     auto macros = m.mask("POST(COMPANY_CODE) FEATURE_ENABLED IgnoreMacro");
     for (auto name : {"POST","COMPANY_CODE","FEATURE_ENABLED"}) BOOST_CHECK(!macros.contains(name));
     BOOST_CHECK(macros.ends_with(" IgnoreMacro"));
