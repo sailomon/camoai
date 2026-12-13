@@ -88,7 +88,10 @@ struct Inspector {
                 blocks = 0; joined.clear();
             };
             for (auto& [key,child] : j.items()) {
-                if (depth && j.is_object()) check(key);
+                if (j.is_object()) {
+                    check(key);
+                    inspect(key,depth);
+                }
                 if (j.is_array()) {
                     const auto& text = child.contains("text") ? child.at("text") : child;
                     if (text.is_string()) { joined += text.get_ref<const std::string&>(); ++blocks; }
