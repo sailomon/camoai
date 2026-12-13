@@ -528,6 +528,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         metrics += "camoai_log_dropped_total " + std::to_string(management.output.dropped.load()) + "\n";
         metrics += "camoai_log_errors_total " + std::to_string(management.output.errors.load()) + "\n";
         if (config.observation) metrics += config.observation->metrics();
+        if (policy.detector) metrics += policy.detector->quality_metrics();
         metrics += "camoai_ner_inferences_total " + std::to_string(policy.detector ? policy.detector->inferences() : 0) + "\n";
         metrics += "camoai_assisted_tasks_total " + std::to_string(policy.workers->assisted()) + "\n";
         client.reply_body(http::status::ok, std::move(metrics), "text/plain; version=0.0.4");

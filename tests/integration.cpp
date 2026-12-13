@@ -1141,10 +1141,36 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     body["messages"][0]["content"] = "I live in London.";
     BOOST_REQUIRE_EQUAL(local(send(body)).result_int(),403u);
     const std::string multilingual = "🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.";
+    const Json reviewed = Json::array({
+        {{"text",multilingual},{"word","dzień"},{"category","LOC"},{"expected",false}},
+        {{"text","I live in London."},{"word","London"},{"category","LOC"},{"expected",true}},
+        {{"text","I live in London."},{"word","live"},{"category","LOC"},{"expected",false}},
+        {{"text",multilingual},{"word","Wolfgang"},{"category","PER"},{"expected",true}}
+    });
+    BOOST_CHECK(!metrics().contains("camoai_ner_verified_"));
+    {
+        auto baseline = policy;
+        baseline["verified_samples"] = reviewed;
+        test::ProxyProcess measured;
+        measured.launch({{"ner",baseline}},root);
+        endpoint = {net::ip::address_v4::loopback(), measured.port()};
+        const auto result = metrics();
+        BOOST_CHECK(result.contains("camoai_ner_verified_samples 4\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_false_positives 1\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_true_negatives 1\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_false_positive_ratio 0.500000\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_true_positives 2\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_false_negatives 0\n"));
+        BOOST_CHECK(result.contains("camoai_ner_inferences_total 0\n"));
+        BOOST_CHECK(!result.contains("dzień") && !result.contains("Wolfgang"));
+    }
     auto verify_override = [&](Json options) {
+        options["verified_samples"] = reviewed;
         test::ProxyProcess tuned;
         tuned.launch({{"ner",options}},root);
         endpoint = {net::ip::address_v4::loopback(), tuned.port()};
+        BOOST_CHECK(metrics().contains("camoai_ner_verified_false_positives 0\n"));
+        BOOST_CHECK(metrics().contains("camoai_ner_verified_true_positives 2\n"));
         body["messages"][0]["content"] = multilingual;
         auto request = send(body);
         Exchange upstream(listener);

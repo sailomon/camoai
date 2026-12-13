@@ -112,6 +112,17 @@ class BertDetector final : public EntityDetector {
 
     void classify(const std::vector<Piece>& pieces, std::size_t begin, std::size_t end,
                   std::vector<Detection>& matches) const {
+        infer(pieces, begin, end, matches, nullptr);
+    }
+
+    struct Probe {
+        std::string_view word, category;
+        bool detected = false;
+    };
+    std::string quality_;
+
+    void infer(const std::vector<Piece>& pieces, std::size_t begin, std::size_t end,
+               std::vector<Detection>& matches, Probe* probe) const {
         const auto count = end - begin + 2;
         std::vector<int64_t> ids{tokenizer_.cls()};
         for (auto i = begin; i < end; ++i) ids.push_back(pieces[i].id);
@@ -148,6 +159,11 @@ class BertDetector final : public EntityDetector {
                 previous.clear();
                 continue;
             }
+            if (probe) {
+                if (pieces[i].word == probe->word && std::string_view(label.tag).substr(2) == probe->category)
+                    probe->detected = true;
+                continue;
+            }
             if (label.action == Action::block) throw PolicyBlocked();
             const auto category = label.tag.substr(2);
             if (label.tag.starts_with("I-") && previous == category) {
@@ -159,7 +175,44 @@ class BertDetector final : public EntityDetector {
         }
     }
 
+    // Evaluate one reviewed word/category pair per sample, outside live traffic.
+    void evaluate(const Json& samples) {
+        if (!samples.is_array() || samples.empty() || samples.size() > 128)
+            throw std::invalid_argument("Expected 1-128 verified NER samples");
+        std::size_t tp = 0, fp = 0, tn = 0, fn = 0;
+        std::set<std::array<std::string,3>> seen;
+        for (const auto& sample : samples) {
+            const auto text = sample.at("text").get<std::string>();
+            const auto word = sample.at("word").get<std::string>();
+            const auto category = sample.at("category").get<std::string>();
+            if (sample.size()!=4 || !sample.at("expected").is_boolean() || text.size()>2048 || word.empty() ||
+                !seen.insert({text,word,category}).second ||
+                std::none_of(labels_.begin(),labels_.end(),[&](const auto& label) {
+                    return label.action != Action::allow && label.tag.substr(2)==category;
+                })) throw std::invalid_argument("Invalid or duplicate verified NER sample");
+            const auto pieces = tokenizer_.tokenize(text);
+            std::set<std::size_t> offsets;
+            for (const auto& piece : pieces) if (piece.word==word) offsets.insert(piece.start);
+            if (offsets.size()!=1 || pieces.size()>window_-2)
+                throw std::invalid_argument("Expected one unique review word in a single NER window");
+            Probe probe{word,category};
+            std::vector<Detection> unused;
+            infer(pieces,0,pieces.size(),unused,&probe);
+            if (sample.at("expected").get<bool>()) probe.detected ? ++tp : ++fn;
+            else probe.detected ? ++fp : ++tn;
+        }
+        quality_ = "camoai_ner_verified_samples " + std::to_string(samples.size()) + "\n" +
+            "camoai_ner_verified_false_positives " + std::to_string(fp) + "\n" +
+            "camoai_ner_verified_true_negatives " + std::to_string(tn) + "\n" +
+            "camoai_ner_verified_true_positives " + std::to_string(tp) + "\n" +
+            "camoai_ner_verified_false_negatives " + std::to_string(fn) + "\n";
+        if (fp+tn) quality_ += "camoai_ner_verified_false_positive_ratio " +
+            std::to_string(static_cast<double>(fp)/(fp+tn)) + "\n";
+    }
+
 public:
+    std::string quality_metrics() const override { return quality_; }
+
     BertDetector(const Json& options, const std::filesystem::path& directory,
                  std::shared_ptr<WorkSharing> workers)
         : tokenizer_(directory / options.at("vocab").get<std::string>()),
@@ -236,6 +289,7 @@ public:
         output_name_ = session_.GetOutputNameAllocated(0, allocator).get();
         std::vector<Detection> warmup;
         classify({}, 0, 0, warmup);
+        if (options.contains("verified_samples")) evaluate(options.at("verified_samples"));
     }
 
     std::size_t active_rules() const override {
@@ -279,7 +333,7 @@ Detector load_ner(const Json& options, const std::filesystem::path& directory,
     if (!options.is_object()) throw std::invalid_argument("Expected a ner object");
     for (const auto& [key, value] : options.items()) {
         if (key != "model" && key != "vocab" && key != "config" && key != "threshold" &&
-            key != "exceptions" && key != "thresholds" && key != "max_tokens" && key != "actions" && key != "default_action") {
+            key != "verified_samples" && key != "exceptions" && key != "thresholds" && key != "max_tokens" && key != "actions" && key != "default_action") {
             throw std::invalid_argument("Unknown ner option: " + key);
         }
     }
