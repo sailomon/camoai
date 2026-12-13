@@ -816,6 +816,13 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
     BOOST_REQUIRE(Json::parse(local(get("/stats")).body()).at("streams")==3);
     streams.clear();
     BOOST_REQUIRE(drained());
+    auto active_stream = get("/logs/stream");
+    test::ReadDeadline deadline(active_stream.native_handle());
+    beast::flat_buffer buffer;
+    http::response_parser<http::string_body> parser;
+    http::read_header(active_stream,buffer,parser);
+    BOOST_REQUIRE_EQUAL(parser.get().result_int(),200u);
+    auto starting_stream = get("/discovery/stream");
     proxy.terminate_cleanly();
 }
 
