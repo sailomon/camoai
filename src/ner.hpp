@@ -37,6 +37,7 @@ struct InferenceFailed : std::runtime_error {
 class EntityDetector {
 public:
     virtual ~EntityDetector() = default;
+    virtual std::string quality_metrics() const { return {}; }
     virtual std::size_t active_rules() const { return 0; }
     virtual std::size_t inferences() const { return 0; }
     virtual void detect(std::string_view text, std::vector<Detection>& matches) const = 0;
