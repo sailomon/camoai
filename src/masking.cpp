@@ -222,6 +222,12 @@ void Masking::check_tool(std::string_view text) const {
 }
 
 bool Masking::contains_secret(std::string_view text) const {
+    // Keys, signed history and opaque values cannot safely be rewritten.
+    if (detector_) {
+        Detections entities;
+        detector_->detect(text, entities);
+        if (!entities.empty()) throw PolicyBlocked();
+    }
     if (!discover(*this, text, nullptr).empty()) return true;
     for (const auto& pattern : patterns_) {
         std::string_view match;
