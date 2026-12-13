@@ -1045,6 +1045,8 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     for (const auto& change : std::vector<Json>{
         {{"actions", {{"PER","invalid"}}}}, {{"actions", {{"UNKNOWN","mask"}}}},
+        {{"thresholds",{{"LOC",-0.1}}}}, {{"thresholds",{{"ORG",1.01}}}},
+        {{"thresholds",{{"UNKNOWN",0.8}}}}, {{"thresholds",{{"LOC",true}}}}, {{"thresholds",Json::array()}},
         {{"max_tokens", 4}}, {{"max_tokens", 1.5}}, {{"threshold", 1.1}},
         {{"vocab", "missing.txt"}}, {{"unknown", true}}
     }) {
@@ -1135,6 +1137,26 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     }
     body["messages"][0]["content"] = "I live in London.";
     BOOST_REQUIRE_EQUAL(local(send(body)).result_int(),403u);
+    const std::string multilingual = "🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.";
+    auto verify_override = [&](Json options) {
+        test::ProxyProcess tuned;
+        tuned.launch({{"ner",options}},root);
+        endpoint = {net::ip::address_v4::loopback(), tuned.port()};
+        body["messages"][0]["content"] = multilingual;
+        auto request = send(body);
+        Exchange upstream(listener);
+        const auto text = upstream.body.at("messages")[0].at("content").get<std::string>();
+        BOOST_CHECK(text.starts_with("🙂 Café — dzień dobry. My name is CAMO_"));
+        BOOST_CHECK(!text.contains("Wolfgang"));
+        BOOST_CHECK(text.ends_with("and I work for [REDACTED]."));
+        upstream.complete(text);
+        BOOST_CHECK(receive(request).body().contains("dzień dobry. My name is Wolfgang"));
+        body["messages"][0]["content"] = "I live in London.";
+        BOOST_CHECK_EQUAL(local(send(body)).result_int(),403u);
+    };
+    auto tuned = policy;
+    tuned["thresholds"] = {{"LOC",0.9}};
+    verify_override(tuned);
     policy["actions"]["LOC"] = "allow";
     test::ProxyProcess allowed;
     allowed.launch({{"ner", policy}}, root);

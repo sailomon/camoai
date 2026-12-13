@@ -93,6 +93,7 @@ public:
 struct Label {
     std::string tag;
     Action action;
+    double threshold = 0;
 };
 
 class BertDetector final : public EntityDetector {
@@ -140,7 +141,7 @@ class BertDetector final : public EntityDetector {
             for (std::size_t j = 0; j < labels_.size(); ++j) sum += std::exp(scores[j] - *best);
             if (!std::isfinite(sum)) throw InferenceFailed();
             const auto& label = labels_[best - scores];
-            if (label.action == Action::allow || 1.0 / sum < threshold_) {
+            if (label.action == Action::allow || 1.0 / sum < label.threshold) {
                 previous.clear();
                 continue;
             }
@@ -173,6 +174,8 @@ public:
             window_ > config.at("max_position_embeddings").get<std::size_t>()) {
             throw std::invalid_argument("Expected BERT token classification metadata");
         }
+        auto thresholds = options.value("thresholds", Json::object());
+        if (!thresholds.is_object()) throw std::invalid_argument("Expected ner.thresholds object");
         auto unused = actions;
         for (std::size_t i = 0; i < tags.size(); ++i) {
             const auto tag = tags.at(std::to_string(i)).get<std::string>();
@@ -182,10 +185,20 @@ public:
             }
             if (!tag.starts_with("B-") && !tag.starts_with("I-")) throw std::invalid_argument("Expected BIO labels");
             const auto category = tag.substr(2);
+            const auto overrides = options.find("thresholds");
+            double cutoff = threshold_;
+            if (overrides != options.end() && overrides->contains(category)) {
+                const auto& value = overrides->at(category);
+                if (!value.is_number() || !(value >= 0 && value <= 1))
+                    throw std::invalid_argument("Expected NER threshold between 0 and 1");
+                cutoff = value.get<double>();
+                thresholds.erase(category);
+            }
             unused.erase(category);
             labels_.push_back({tag, actions.contains(category) ?
-                parse_action(actions.at(category).get<std::string>()) : fallback});
+                parse_action(actions.at(category).get<std::string>()) : fallback, cutoff});
         }
+        if (!thresholds.empty()) throw std::invalid_argument("Unknown NER threshold category");
         if (!unused.empty()) throw std::invalid_argument("Unknown NER label: " + unused.begin().key());
         Ort::SessionOptions settings;
         settings.SetIntraOpNumThreads(1);
@@ -246,7 +259,7 @@ Detector load_ner(const Json& options, const std::filesystem::path& directory,
     if (!options.is_object()) throw std::invalid_argument("Expected a ner object");
     for (const auto& [key, value] : options.items()) {
         if (key != "model" && key != "vocab" && key != "config" && key != "threshold" &&
-            key != "max_tokens" && key != "actions" && key != "default_action") {
+            key != "thresholds" && key != "max_tokens" && key != "actions" && key != "default_action") {
             throw std::invalid_argument("Unknown ner option: " + key);
         }
     }
