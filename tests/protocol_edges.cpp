@@ -154,6 +154,39 @@ BOOST_AUTO_TEST_CASE(stream_finalization_preserves_metadata_and_partial_text) {
     BOOST_CHECK(stream.events.back().at("choices")[0].at("delta").at("content") == "CAMO");
 }
 
+BOOST_AUTO_TEST_CASE(ner_covers_metadata_and_immutable_fields) {
+    struct Detector final : camo::EntityDetector {
+        void detect(std::string_view text, std::vector<camo::Detection>& hits) const override {
+            if (text == "London") throw camo::PolicyBlocked();
+            if (text == "Wolfgang" || text == "John Smith" || text == "Microsoft")
+                hits.push_back({0,text.size(),text == "Microsoft"});
+        }
+    };
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    policy.detector = std::make_shared<Detector>();
+    Masking masking(policy);
+    for (auto key : {"type","role","id","name","call_id","tool_use_id","status","previous_response_id"}) {
+        Json body = Json::parse(R"({"model":"mock","input":[{"content":"hello"}]})");
+        body["input"][0][key] = "London";
+        BOOST_CHECK_THROW(camo::mask_native(body,masking,Api::responses),camo::PolicyBlocked);
+        body["input"][0][key] = "Wolfgang";
+        camo::mask_native(body,masking,Api::responses);
+        BOOST_CHECK(body["input"][0][key] == masking.mask("Wolfgang"));
+        BOOST_CHECK(!body.dump().contains("Wolfgang"));
+    }
+    for (auto item : Json::parse(R"([{"signature":"London"},{"thoughtSignature":"Wolfgang"},
+        {"encrypted_content":"Microsoft"},{"John Smith":"x"},{"type":"thinking","thinking":"Wolfgang","signature":"opaque"},
+        {"type":"redacted_thinking","data":"Wolfgang"}])")) {
+        Json body{{"model","mock"},{"messages",Json::array({item})}};
+        BOOST_CHECK_THROW(camo::mask_native(body,masking,Api::messages),camo::PolicyBlocked);
+    }
+    auto chat = Json::parse(R"({"model":"mock","messages":[{"role":"user","content":"hello"}],"tools":[{"type":"function","function":{"name":"Wolfgang"}}]})");
+    camo::mask_request(chat,masking);
+    BOOST_CHECK(chat["tools"][0]["function"]["name"] == masking.mask("Wolfgang"));
+    chat["model"] = "London";
+    BOOST_CHECK_THROW(camo::mask_request(chat,masking),camo::PolicyBlocked);
+}
+
 BOOST_AUTO_TEST_CASE(native_rejects_invalid_shapes_and_protected_fields) {
     Masking masking;
     for (auto body : Json::parse(R"([null,{"model":1},{"model":""},{"model":"m","messages":"text"}])"))

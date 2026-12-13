@@ -14,14 +14,13 @@ bool opaque_field(std::string_view key) {
     return key == "encrypted_content" || key == "signature" || key == "thoughtSignature";
 }
 
-void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool inspect_entities = true,
-                 bool tool_data = false, bool tool_result = false) {
+void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool tool_result = false) {
     if (value.is_string()) {
         if (tool_result) masking.check_tool(value.get_ref<const std::string&>());
-        value = masking.mask(value.get_ref<const std::string&>(), inspect_entities);
+        value = masking.mask(value.get_ref<const std::string&>());
     } else if (value.is_array()) {
         if (tool_result) check_tool_blocks(value, masking);
-        for (auto& item : value) mask_values(item, masking, decode_tools, inspect_entities, tool_data, tool_result);
+        for (auto& item : value) mask_values(item, masking, decode_tools, tool_result);
     } else if (value.is_object()) {
         auto type = value.find("type");
         if (value.contains("inlineData") || value.contains("fileData") || value.contains("inline_data") ||
@@ -67,19 +66,13 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool i
                         if (key == "arguments") throw;
                     }
                     if (embedded.is_structured()) {
-                        mask_values(embedded, masking, false, true, true, tool_result);
+                        mask_values(embedded, masking, false, tool_result);
                         item = embedded.dump();
                         continue;
                     }
                 }
             }
-            const bool structural = key == "model" || key == "type" || key == "role" ||
-                key == "id" || key == "name" || key == "call_id" || key == "tool_use_id" ||
-                key == "status" || key == "previous_response_id";
-            const bool user_data = tool_data || key == "arguments" || key == "output" ||
-                (key == "input" && type != value.end() && *type == "tool_use") ||
-                (key == "content" && type != value.end() && *type == "tool_result");
-            mask_values(item, masking, decode_tools, user_data || !structural, user_data, tool_result);
+            mask_values(item, masking, decode_tools, tool_result);
         }
     }
 }
