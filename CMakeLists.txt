@@ -1,4 +1,22 @@
 cmake_minimum_required(VERSION 3.24)
+
+# Local Homebrew libraries can target a newer macOS major release than the SDK.
+# Keep explicit deployment targets and cross-compilation settings intact.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_SYSTEM_NAME
+   AND NOT CMAKE_TOOLCHAIN_FILE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET
+   AND "$ENV{MACOSX_DEPLOYMENT_TARGET}" STREQUAL "")
+    execute_process(COMMAND /usr/bin/sw_vers -productVersion
+        OUTPUT_VARIABLE camo_host_version OUTPUT_STRIP_TRAILING_WHITESPACE)
+    execute_process(COMMAND xcrun --sdk macosx --show-sdk-version
+        OUTPUT_VARIABLE camo_sdk_version OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(camo_host_version MATCHES "^([0-9]+)[.]" AND camo_sdk_version)
+        set(camo_host_floor "${CMAKE_MATCH_1}.0")
+        if(camo_sdk_version VERSION_LESS camo_host_floor)
+            set(CMAKE_OSX_DEPLOYMENT_TARGET "${camo_host_floor}")
+        endif()
+    endif()
+endif()
+
 project(CamoAI VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
