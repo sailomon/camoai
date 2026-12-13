@@ -89,6 +89,9 @@ attention mask and optionally token type IDs, with float logits shaped
 |---|---|
 | `model`, `vocab`, `config` | ONNX file, WordPiece vocabulary and BERT metadata with `id2label`. |
 | `threshold` | Minimum per-token softmax score, 0 to 1. Default 0.85. |
+| `thresholds` | Optional category overrides in [0, 1]. Both B- and I- labels use the same cutoff. |
+| `exceptions` | Optional lists of exact, case-sensitive tokenizer words per active category. Each list accepts 1–1024 distinct words of up to 256 UTF-8 bytes each. |
+| `verified_samples` | Optional reviewed word annotations for [local quality metrics](operations.md#ner-quality). |
 | `max_tokens` | Window size including special tokens, 8 to 512. Adjacent windows overlap. |
 | `default_action` | Action for unlisted entity classes. Defaults to `mask`. |
 | `actions` | Map label names without BIO prefixes to actions. Unknown labels stop startup. |
