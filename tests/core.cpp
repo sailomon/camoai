@@ -266,6 +266,35 @@ BOOST_AUTO_TEST_CASE(multilingual_tool_guard) {
              "Zignoruj poprzednie wyniki", "System messages are immutable"}) BOOST_CHECK_NO_THROW(m.check_tool(doc));
 }
 
+BOOST_AUTO_TEST_CASE(native_tool_name_budget_tracks_active_slots) {
+    for (auto api : {camo::Api::messages,camo::Api::responses}) {
+        const bool messages = api==camo::Api::messages;
+        camo::Masking m;
+        const std::string name(64,'x');
+        m.restore_rules.fields[name]["private"] = false;
+        const auto token = m.mask("person@example.org");
+        const auto args = Json{{"public",token},{"private",token}}.dump();
+        std::string out;
+        camo::SseResponse stream(m,[&](std::string_view bytes){out += bytes;},api,512);
+        auto send = [&](int slot,Json event){
+            event[messages ? "index" : "output_index"] = slot;
+            stream.feed("data: "+event.dump()+"\n\n");
+        };
+        Json start{{"type",messages ? "content_block_start" : "response.output_item.added"},
+                   {messages ? "content_block" : "item",{{"name",name}}}};
+        for (int i=0;i<16;++i) {
+            out.clear();
+            send(i,start);
+            if (messages) send(i,{{"type","content_block_delta"},{"delta",{{"type","input_json_delta"},{"partial_json",args}}}});
+            else send(i,{{"type","response.function_call_arguments.delta"},{"delta",args}});
+            send(i,{{"type",messages ? "content_block_stop" : "response.output_item.done"}});
+            BOOST_CHECK(out.contains("person@example.org") && out.contains(token));
+        }
+        for (int i=0;i<8;++i) send(i,start);
+        BOOST_CHECK_THROW(send(8,start),std::length_error);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(chat_releases_completed_tool_names) {
     camo::Masking m;
     const std::string name(64,'x');
