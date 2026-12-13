@@ -909,6 +909,15 @@ BOOST_FIXTURE_TEST_CASE(local_routes_and_limits, Fixture) {
     BOOST_CHECK_EQUAL(local(send(unsupported)).result_int(), 400u);
     BOOST_CHECK_EQUAL(local(send(prompt(), "/v1/responses")).result_int(), 404u);
     BOOST_CHECK_EQUAL(local(send(prompt(std::string(1200, 'x')))).result_int(), 413u);
+    for (unsigned bytes : {1023u,1024u,1025u}) {
+        auto input = prompt();
+        input["messages"] = Json::array({{{"role","user"},{"content",""}}});
+        input["messages"][0]["content"] = std::string(bytes - input.dump().size(),'x');
+        BOOST_REQUIRE_EQUAL(input.dump().size(),bytes);
+        auto request = send(input);
+        if (bytes <= 1024) Exchange(listener).complete("ok");
+        BOOST_CHECK_EQUAL(receive(request).result_int(),bytes <= 1024 ? 200u : 413u);
+    }
     auto large = send(prompt("oversized"));
     Exchange(listener).reply(Json{{"choices", Json::array()}, {"extra", std::string(2048, 'x')}}.dump());
     BOOST_CHECK_EQUAL(receive(large).result_int(), 502u);
