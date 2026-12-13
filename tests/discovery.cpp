@@ -18,8 +18,13 @@ BOOST_AUTO_TEST_CASE(source_references_and_patch_restoration) {
     Json source{{"files",Json::array({header})},{"symbols",Json::array({"ledger"})}};
     std::ofstream(header,std::ios::app) << "\ntemplate<class T, class U = T> struct Envelope { T value; void verify(); };";
     std::ofstream(header,std::ios::app) << "\nusing LedgerId = int; typedef unsigned long InvoiceId; int untouched;";
+    std::ofstream(header,std::ios::app) << "\n#define POST(x) x\n// #define IgnoreMacro\n#define COMPANY_CODE 42\n#define FEATURE_ENABLED";
     auto rules = camo::extra_patterns({{"internal",{{"source",source}}}});
     camo::Masking m(rules);
+    auto macros = m.mask("POST(COMPANY_CODE) FEATURE_ENABLED IgnoreMacro");
+    for (auto name : {"POST","COMPANY_CODE","FEATURE_ENABLED"}) BOOST_CHECK(!macros.contains(name));
+    BOOST_CHECK(macros.ends_with(" IgnoreMacro"));
+    BOOST_CHECK_EQUAL(m.restore(macros),"POST(COMPANY_CODE) FEATURE_ENABLED IgnoreMacro");
     auto aliases = m.mask("LedgerId InvoiceId untouched");
     BOOST_CHECK(!aliases.contains("LedgerId") && !aliases.contains("InvoiceId") && aliases.ends_with(" untouched"));
     BOOST_CHECK_EQUAL(m.restore(aliases),"LedgerId InvoiceId untouched");

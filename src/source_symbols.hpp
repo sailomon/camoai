@@ -33,7 +33,7 @@ inline std::string source_expression(const nlohmann::json& options) {
         std::string source(size, '\0');
         if (!input.seekg(0).read(source.data(), size)) throw std::invalid_argument("Source read failed");
         std::string_view rest(source), previous, current, next;
-        bool qualified_namespace = false;
+        bool qualified_namespace = false, macro_name = false;
         unsigned template_depth = 0;
         bool in_typedef = false;
         while (RE2::FindAndConsume(&rest, lexer, &next)) {
@@ -47,12 +47,13 @@ inline std::string source_expression(const nlohmann::json& options) {
             const bool alias = (previous == "using" && next == "=") || (in_typedef && next == ";");
             const bool function = next == "(" && (previous == "*" || previous == "&" || previous == ">" ||
                 (RE2::FullMatch(previous, identifier) && previous != "return" && previous != "new" && previous != "throw"));
-            if (!template_depth && (scope || type || alias || function) && RE2::FullMatch(current, identifier) && !reserved.contains(current)) add(current);
+            if (!template_depth && (scope || type || alias || function || macro_name) && RE2::FullMatch(current, identifier) && !reserved.contains(current)) add(current);
             qualified_namespace = scope && (next == "::" || current == "::");
+            macro_name = previous == "#" && current == "define";
             previous = current;
             current = next;
         }
-        if (previous == "namespace" && !reserved.contains(current)) add(current);
+        if ((previous == "namespace" || macro_name) && !reserved.contains(current)) add(current);
     }
     if (symbols.empty()) throw std::invalid_argument("No source symbols found");
     std::string result = R"(\b(?:)";
