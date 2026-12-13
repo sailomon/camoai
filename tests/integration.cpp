@@ -1148,6 +1148,16 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
         {{"text",multilingual},{"word","Wolfgang"},{"category","PER"},{"expected",true}}
     });
     BOOST_CHECK(!metrics().contains("camoai_ner_verified_"));
+    for (const auto& samples : std::vector<Json>{Json::array(), Json::array({reviewed[0],reviewed[0]}),
+            Json::array({{{"text","London London"},{"word","London"},{"category","LOC"},{"expected",true}}}),
+            Json::array({{{"text","London"},{"word","Lon"},{"category","LOC"},{"expected",false}}}),
+            Json::array({{{"text","London"},{"word","London"},{"category","BAD"},{"expected",true}}})}) {
+        auto invalid = policy;
+        invalid["verified_samples"] = samples;
+        test::ProxyProcess rejected;
+        rejected.launch({{"ner",invalid}},root);
+        rejected.expect_failure();
+    }
     {
         auto baseline = policy;
         baseline["verified_samples"] = reviewed;
