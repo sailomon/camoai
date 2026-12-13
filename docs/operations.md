@@ -39,8 +39,39 @@ hits divided by hits plus misses. Bypasses and single-flight waiters are
 excluded. `camoai_cache_memory_bytes` reports charged entry bytes.
 `camoai_cache_evictions_total` counts expiry and capacity removals.
 `camoai_cache_singleflight_waits_total` counts coalesced requests.
-`camoai_ner_inferences_total` counts model windows excluding startup warm-up.
+`camoai_ner_inferences_total` counts model windows excluding startup warm-up and local quality checks.
 `camoai_assisted_tasks_total` counts tasks executed by helpers.
+
+## NER quality
+
+Merge these fields into the `ner` object of the [NER example](../camoai.ner.example.json). Use synthetic examples reviewed by a person. The configuration file stores them in plain text.
+
+```json
+{
+  "threshold": 0.8,
+  "thresholds": {"LOC": 0.9},
+  "exceptions": {"LOC": ["dzień"]},
+  "verified_samples": [
+    {"text":"🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.","word":"dzień","category":"LOC","expected":false},
+    {"text":"I live in London.","word":"London","category":"LOC","expected":true}
+  ]
+}
+```
+
+Try one adjustment at a time. Raising a threshold can miss real entities. An exception suppresses every subtoken of that exact word for the selected category in every context. Other categories and independent rules still run. The [privacy guide](privacy.md) describes the model and defaults.
+
+Each sample asks whether the effective policy detects a specific word in a specific active category. The word must occur exactly once as a tokenizer word. Use 1–128 distinct annotations, each within one model window and 2048 bytes. Omit `verified_samples` to disable evaluation. CamoAI evaluates the examples locally when loading the model, including on reload. This adds startup time. No sample is forwarded to a provider.
+
+`/metrics` exposes aggregate gauges for the loaded configuration. They describe only the supplied annotations. Live traffic never contributes labels. No sample text appears in these gauges.
+
+| Gauge | Meaning |
+|---|---|
+| `camoai_ner_verified_samples` | Number of reviewed word/category pairs |
+| `camoai_ner_verified_false_positives` | Unexpected detections |
+| `camoai_ner_verified_true_negatives` | Correctly ignored words |
+| `camoai_ner_verified_true_positives` | Expected detections |
+| `camoai_ner_verified_false_negatives` | Missed detections |
+| `camoai_ner_verified_false_positive_ratio` | FP / (FP + TN), omitted without reviewed negatives |
 
 ## Enable management
 
