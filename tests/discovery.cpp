@@ -216,6 +216,23 @@ BOOST_AUTO_TEST_CASE(notification_limits) {
     BOOST_CHECK(!sink.emit(Kind::detection));
 }
 
+BOOST_AUTO_TEST_CASE(encoded_object_keys) {
+    using Json = nlohmann::json;
+    camo::Masking m;
+    m.decode_budget = 8192;
+    m.decode_depth = 3;
+    for (auto key : {"person@example.org","person%40example.org","person%2540example.org","cGVyc29uQGV4YW1wbGUub3Jn"}) {
+        Json field{{key,"x"}};
+        Json nested{{"input",Json::array({field})}};
+        BOOST_CHECK_THROW(m.inspect_encoded(field),camo::PolicyBlocked);
+        BOOST_CHECK_THROW(m.inspect_encoded(nested),camo::PolicyBlocked);
+        BOOST_CHECK_THROW(m.inspect_encoded(nested.dump()),camo::PolicyBlocked);
+    }
+    BOOST_CHECK_NO_THROW(m.inspect_encoded(Json({{"hello%20world",1}})));
+    m.decode_budget = 1;
+    BOOST_CHECK_THROW(m.inspect_encoded(Json({{"hello%20world",1}})),camo::PolicyBlocked);
+}
+
 BOOST_AUTO_TEST_CASE(encoded_and_split_input) {
     using Json = nlohmann::json;
     camo::Masking m;
