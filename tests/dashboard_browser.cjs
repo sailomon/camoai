@@ -34,6 +34,13 @@ async function run() {
     assert.equal(await page.isVisible('main'),false);
     await login('local-fixture');
     await page.getByText('No entries on this page.').waitFor();
+    await page.getByRole('button',{name:'Live logs'}).click();
+    await page.getByText(/Refreshing every/).waitFor();
+    const response = await fetch(base+'/unknown-route');
+    assert.equal(response.status,404);
+    await page.getByRole('cell',{name:'Request failed'}).waitFor();
+    assert.equal(await page.locator('section tr:has(td)').count(),1);
+    assert.equal(await page.textContent('section').then(text=>text.includes('unknown-route')),false);
     await page.click('#logout');
     assert.equal(await page.isVisible('main'),false);
     assert.equal(await page.inputValue('input'),'');
