@@ -41,6 +41,10 @@ async function run() {
     await page.getByRole('cell',{name:'Request failed'}).waitFor();
     assert.equal(await page.locator('section tr:has(td)').count(),1);
     assert.equal(await page.textContent('section').then(text=>text.includes('unknown-route')),false);
+    await page.context().setOffline(true);
+    await page.getByText(/Failed to fetch/).waitFor();
+    await page.context().setOffline(false);
+    await page.getByRole('cell',{name:'Request failed'}).waitFor();
     await page.click('#logout');
     assert.equal(await page.isVisible('main'),false);
     assert.equal(await page.inputValue('input'),'');
