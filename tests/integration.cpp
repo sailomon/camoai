@@ -1164,6 +1164,29 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
         BOOST_CHECK(result.contains("camoai_ner_inferences_total 0\n"));
         BOOST_CHECK(!result.contains("dzień") && !result.contains("Wolfgang"));
     }
+    {
+        auto corpus = policy;
+        Json locations = Json::array();
+        auto positive = [&](const char* text, const char* word) {
+            locations.push_back({{"text",text},{"word",word},{"category","LOC"},{"expected",true}});
+        };
+        positive("Mieszkam w Warszawie.","Warszawie");
+        positive("Ich wohne in Berlin.","Berlin");
+        positive("Je vis à Paris.","Paris");
+        positive("Vivo en Madrid.","Madrid");
+        positive("Vivo a Roma.","Roma");
+        positive("Я живу в Москве.","Москве");
+        corpus["verified_samples"] = locations;
+        test::ProxyProcess languages;
+        languages.launch({{"ner",corpus}},root);
+        endpoint = {net::ip::address_v4::loopback(), languages.port()};
+        const auto result = metrics();
+        // Maintain the pinned English model's baseline while allowing improvements.
+        BOOST_CHECK(result.contains("camoai_ner_verified_samples 6\n"));
+        BOOST_CHECK(std::regex_search(result,std::regex("camoai_ner_verified_true_positives [456]\\n")));
+        BOOST_CHECK(std::regex_search(result,std::regex("camoai_ner_verified_false_negatives [012]\\n")));
+        BOOST_CHECK(!result.contains("camoai_ner_verified_false_positive_ratio"));
+    }
     auto verify_override = [&](Json options) {
         options["verified_samples"] = reviewed;
         test::ProxyProcess tuned;
