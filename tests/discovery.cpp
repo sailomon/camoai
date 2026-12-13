@@ -14,7 +14,7 @@ BOOST_AUTO_TEST_CASE(source_references_and_patch_restoration) {
     char root[] = "/tmp/camo-source-XXXXXX";
     BOOST_REQUIRE(mkdtemp(root));
     auto header = std::string(root) + "/api.hpp";
-    std::ofstream(header) << "// class IgnoreMe {};\nnamespace Firm::Billing { struct Invoice { void settle(); }; }";
+    std::ofstream(header) << "// class IgnoreMe {};\nnamespace Firm::Billing { struct Invoice { Invoice(); void submit(int); void submit(double); void settle(); }; }";
     Json source{{"files",Json::array({header})},{"symbols",Json::array({"ledger"})}};
     std::ofstream(header,std::ios::app) << "\ntemplate<class T, class U = T> struct Envelope { T value; void verify(); };";
     std::ofstream(header,std::ios::app) << "\nusing LedgerId = int; typedef unsigned long InvoiceId; int untouched;";
@@ -32,6 +32,11 @@ BOOST_AUTO_TEST_CASE(source_references_and_patch_restoration) {
     auto instance = m.mask("Envelope<int> v; v.verify();");
     BOOST_CHECK(!instance.contains("Envelope") && !instance.contains("verify"));
     BOOST_CHECK_EQUAL(m.restore(instance),"Envelope<int> v; v.verify();");
+    const std::string calls = "Invoice::Invoice() { submit(1); submit(1.0); }";
+    auto overloads = m.mask(calls);
+    BOOST_CHECK_EQUAL(overloads,m.mask("Invoice")+"::"+m.mask("Invoice")+"() { "+m.mask("submit")+"(1); "+m.mask("submit")+"(1.0); }");
+    BOOST_CHECK(!overloads.contains("Invoice") && !overloads.contains("submit"));
+    BOOST_CHECK_EQUAL(m.restore(overloads),calls);
     auto ref = m.mask("Firm::Billing::Invoice");
     for (auto name : {"Firm","Billing","Invoice"}) BOOST_CHECK(!ref.contains(name));
     auto patch = m.mask("+Firm::Billing::Invoice ledger; ledger.settle();");
