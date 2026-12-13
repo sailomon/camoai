@@ -1035,6 +1035,8 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     BOOST_CHECK(stats.find("camoai_cache_hits_total 2\n") != std::string::npos);
     BOOST_CHECK(stats.find("camoai_ner_inferences_total 2\n") != std::string::npos);
     BOOST_CHECK(stats.find("Wolfgang") == std::string::npos);
+    body["messages"][0]["content"] = "🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.";
+    BOOST_REQUIRE_EQUAL(local(send(body)).result_int(),403u);
     body["messages"][0]["content"] = "🙂 — My name is Wolfgang and I work for Microsoft.";
     auto unicode_client = send(body);
     Exchange unicode_upstream(listener);
