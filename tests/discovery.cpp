@@ -9,6 +9,18 @@
 #include <future>
 #include <fstream>
 
+BOOST_AUTO_TEST_CASE(notification_expiry) {
+    using namespace std::chrono_literals;
+    using Kind = camo::Notifications::Kind;
+    camo::Notifications::Limiter limiter;
+    const auto now = std::chrono::steady_clock::now();
+    BOOST_REQUIRE(limiter.acquire(Kind::blocked,1,now));
+    BOOST_CHECK(!limiter.acquire(Kind::blocked,1,now+999ms));
+    BOOST_CHECK(limiter.acquire(Kind::detection,1,now+999ms));
+    BOOST_CHECK(limiter.acquire(Kind::blocked,1,now+1s));
+    BOOST_CHECK(!limiter.acquire(Kind::detection,1,now+1s));
+}
+
 BOOST_AUTO_TEST_CASE(source_references_and_patch_restoration) {
     using Json = nlohmann::json;
     char root[] = "/tmp/camo-source-XXXXXX";

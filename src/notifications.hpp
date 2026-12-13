@@ -12,18 +12,22 @@ struct Notifications {
     unsigned interval_seconds = 60;
     bool operator==(const Notifications&) const = default;
 
-    bool emit(Kind kind) const {
-        if (!enabled) return false;
+    struct Limiter {
         using Clock = std::chrono::steady_clock;
-        static std::mutex mutex;
-        static Clock::time_point blocked{}, detector{};
-        auto& next = kind == Kind::blocked ? blocked : detector;
-        {
+        std::mutex mutex;
+        Clock::time_point blocked{}, detector{};
+        bool acquire(Kind kind, unsigned seconds, Clock::time_point now = Clock::now()) {
             std::lock_guard lock(mutex);
-            auto now = Clock::now();
+            auto& next = kind == Kind::blocked ? blocked : detector;
             if (now < next) return false;
-            next = now + std::chrono::seconds(interval_seconds);
+            next = now + std::chrono::seconds(seconds);
+            return true;
         }
+    };
+
+    bool emit(Kind kind) const {
+        static Limiter limiter;
+        if (!enabled || !limiter.acquire(kind, interval_seconds)) return false;
         const char* message = kind == Kind::blocked ? "CamoAI: request blocked by policy" : "CamoAI: local detector failed";
         if (system_log) syslog(LOG_WARNING,"%s",message);
         else std::fprintf(stderr,"%s\n",message);
