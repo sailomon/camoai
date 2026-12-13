@@ -56,6 +56,8 @@ class Client {
 public:
     explicit Client(const ServerSettings& settings) : server(settings), stream(io_) {}
     RequestEvent event;
+    // Only the request worker accesses this flag. After handoff the stream owns event.
+    bool handed_off = false;
     std::atomic_uint* processing = nullptr;
     void finish_processing() {
         if (processing) { --*processing; processing = nullptr; }
@@ -426,6 +428,7 @@ bool manage(const std::shared_ptr<Client>& client, Management& management,
             if (query.stream) {
                 if (!management.subscribe([client, &management, query] { stream_events(*client, management, query); }))
                     client->error(http::status::service_unavailable, "Stream limit reached");
+                else client->handed_off = true;
             } else {
                 Json events = Json::array();
                 for (auto& event : management.read(query).events) events.push_back(*event);
@@ -559,6 +562,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
                             }
                         }
                     })) client.error(http::status::service_unavailable,"Stream limit reached");
+                    else client.handed_off = true;
                     return;
                 }
             }
@@ -901,10 +905,10 @@ void serve(Config& config) {
                     handle(client, curl.get(), *current, active, management);
                 } catch (const std::exception&) {
                     // Never record exception text, which can carry request data.
-                    if (client->event.provider && client->event.error_code.empty())
+                    if (!client->handed_off && client->event.provider && client->event.error_code.empty())
                         client->event.error_code = "internal_error";
                 }
-                management.record(client->event);
+                if (!client->handed_off) management.record(client->event);
             }
         });
     }

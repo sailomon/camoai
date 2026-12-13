@@ -772,6 +772,37 @@ BOOST_FIXTURE_TEST_CASE(compressed_requests, Fixture) {
 }
 
 
+BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
+    proxy.launch({{"management",{{"enabled",true},{"max_streams",4}}},
+                  {"discovery",{{"enabled",true}}}},
+                 "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto get = [&](const char* path) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get,path,11};
+        request.set(http::field::host,"localhost");
+        request.set(http::field::authorization,"Bearer admin-key");
+        http::write(socket,request);
+        return socket;
+    };
+    auto drained = [&] {
+        for (int i=0;i<150;++i) {
+            auto response = local(get("/stats"));
+            if (response.result_int()==200 && Json::parse(response.body()).at("streams")==0) return true;
+            usleep(20000);
+        }
+        return false;
+    };
+    for (auto path : {"/logs/stream","/audit/stream","/discovery/stream"}) {
+        auto socket = get(path);
+        socket.set_option(tcp::socket::linger(true,0));
+        socket.close();
+    }
+    BOOST_REQUIRE(drained());
+    proxy.terminate_cleanly();
+}
+
 BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     Json config = {{"management", {{"enabled", true}, {"buffer_size", 2}, {"max_streams", 2},
                                    {"retention_minutes", 1}}},
