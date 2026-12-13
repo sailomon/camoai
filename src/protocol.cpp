@@ -214,6 +214,7 @@ void SseResponse::flush_arguments(Pending& pending, Json& delta) {
         delta["tool_calls"].push_back({{"index",i},{"function",{{"arguments",value}}}});
     }
     pending.arguments.clear();
+    for (const auto& [index,name] : pending.names) buffered_ -= name.size();
     pending.names.clear();
 }
 

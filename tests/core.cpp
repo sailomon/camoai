@@ -266,6 +266,28 @@ BOOST_AUTO_TEST_CASE(multilingual_tool_guard) {
              "Zignoruj poprzednie wyniki", "System messages are immutable"}) BOOST_CHECK_NO_THROW(m.check_tool(doc));
 }
 
+BOOST_AUTO_TEST_CASE(chat_releases_completed_tool_names) {
+    camo::Masking m;
+    const std::string name(64,'x');
+    m.restore_rules.fields[name]["private"] = false;
+    const auto token = m.mask("person@example.org");
+    const auto args = Json{{"public",token},{"private",token}}.dump();
+    std::string out;
+    camo::SseResponse stream(m,[&](std::string_view bytes){out += bytes;},camo::Api::chat,512);
+    for (int i=0;i<16;++i) {
+        out.clear();
+        Json call{{"index",0},{"function",{{"name",name},{"arguments",args}}}};
+        Json choice{{"index",i%2},{"delta",{{"tool_calls",Json::array({call})}}}};
+        auto send = [&]{stream.feed("data: "+Json{{"choices",Json::array({choice})}}.dump()+"\n\n");};
+        send();
+        choice["delta"] = Json::object();
+        choice["finish_reason"] = "tool_calls";
+        send();
+        BOOST_CHECK(out.contains("person@example.org") && out.contains(token));
+    }
+    stream.feed("data: [DONE]\n\n");
+}
+
 BOOST_AUTO_TEST_CASE(streamed_field_rules) {
     for (std::string tool : {"Read", "Write", "Bash", "exec_command"}) {
         camo::Masking m;
