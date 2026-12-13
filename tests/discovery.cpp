@@ -9,6 +9,25 @@
 #include <future>
 #include <fstream>
 
+#include <barrier>
+
+BOOST_AUTO_TEST_CASE(notification_contention) {
+    using Kind = camo::Notifications::Kind;
+    camo::Notifications::Limiter limiter;
+    std::barrier start(8);
+    const auto now = std::chrono::steady_clock::now();
+    std::atomic<int> blocked{}, detected{};
+    std::vector<std::jthread> workers;
+    for (int i=0;i<8;++i) workers.emplace_back([&] {
+        start.arrive_and_wait();
+        if (limiter.acquire(Kind::blocked,1,now)) ++blocked;
+        if (limiter.acquire(Kind::detection,1,now)) ++detected;
+    });
+    workers.clear();
+    BOOST_CHECK_EQUAL(blocked.load(),1);
+    BOOST_CHECK_EQUAL(detected.load(),1);
+}
+
 BOOST_AUTO_TEST_CASE(notification_expiry) {
     using namespace std::chrono_literals;
     using Kind = camo::Notifications::Kind;
