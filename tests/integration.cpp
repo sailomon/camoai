@@ -798,10 +798,16 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
     };
     for (auto path : {"/logs/stream","/audit/stream","/discovery/stream"}) {
         auto socket = get(path);
+        // Observe registration on a separate connection before resetting the unread stream.
+        const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        while (Json::parse(local(get("/stats")).body()).at("streams") != 1) {
+            BOOST_REQUIRE(std::chrono::steady_clock::now()<deadline);
+            usleep(10000);
+        }
         socket.set_option(tcp::socket::linger(true,0));
         socket.close();
+        BOOST_REQUIRE(drained());
     }
-    BOOST_REQUIRE(drained());
     std::vector<tcp::socket> streams;
     for (auto path : {"/logs/stream","/audit/stream","/discovery/stream"}) {
         auto& socket = streams.emplace_back(get(path));
@@ -823,6 +829,12 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
     http::read_header(active_stream,buffer,parser);
     BOOST_REQUIRE_EQUAL(parser.get().result_int(),200u);
     auto starting_stream = get("/discovery/stream");
+    test::ReadDeadline discovery_deadline(starting_stream.native_handle());
+    beast::flat_buffer discovery_buffer;
+    http::response_parser<http::string_body> discovery_parser;
+    http::read_header(starting_stream,discovery_buffer,discovery_parser);
+    BOOST_REQUIRE_EQUAL(discovery_parser.get().result_int(),200u);
+    BOOST_REQUIRE(Json::parse(local(get("/stats")).body()).at("streams")==2);
     proxy.terminate_cleanly();
 }
 
