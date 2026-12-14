@@ -1,4 +1,5 @@
 #include "management.hpp"
+#include "errors.hpp"
 
 #include <boost/asio/post.hpp>
 #include <algorithm>
@@ -65,8 +66,13 @@ void Management::expire(Clock::time_point now) {
 
 void Management::record(const RequestEvent& e) {
     if (e.blocked) settings_.notifications.emit(Notifications::Kind::blocked);
-    if (e.error_code == "ner_failed") settings_.notifications.emit(Notifications::Kind::detection);
-    if ((!e.provider && !e.ingress) || (settings_.bearer.empty() && !output.enabled())) return;
+    if (e.error_code == errors::detector.code) settings_.notifications.emit(Notifications::Kind::detection);
+    if (!e.provider && !e.ingress) return;
+    if (!e.error_code.empty()) {
+        std::lock_guard lock(mutex_);
+        ++errors_[std::string(e.error_code)];
+    }
+    if (settings_.bearer.empty() && !output.enabled()) return;
     const auto now = Clock::now();
     const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
@@ -96,7 +102,7 @@ void Management::record(const RequestEvent& e) {
     };
     if (settings_.logs && (failed || !settings_.warnings_only)) {
         append(logs_, {{"level", failed ? "warn" : "info"}, {"component", "proxy"},
-                       {"message", e.blocked ? "Request blocked" : e.error_code == "stream_interrupted" ? "Stream interrupted" :
+                       {"message", e.blocked ? "Request blocked" : e.error_code == errors::stream_interrupted ? "Stream interrupted" :
                                    failed ? "Request failed" : "Request completed"}});
     }
     if (settings_.audit) {
@@ -123,6 +129,14 @@ void Management::record(const RequestEvent& e) {
     expire(Clock::now());
     lock.unlock();
     changed_.notify_all();
+}
+
+std::string Management::error_metrics() {
+    std::lock_guard lock(mutex_);
+    std::string metrics;
+    for (const auto& [code,count] : errors_)
+        metrics += "camoai_request_errors_total{code=\"" + code + "\"} " + std::to_string(count) + "\n";
+    return metrics;
 }
 
 Json Management::stats(unsigned active) {

@@ -202,7 +202,11 @@ BOOST_AUTO_TEST_CASE(native_rejects_invalid_shapes_and_protected_fields) {
     ])")) {
         Json body{{"model", "m"}, {"input", Json::array({item})}};
         BOOST_TEST_CONTEXT(item.dump()) {
-            BOOST_CHECK_THROW(camo::mask_native(body, masking, Api::responses), std::invalid_argument);
+            if (item.contains("signature") || item.contains("thoughtSignature") || item.contains("encrypted_content") || item.contains("a@example.org")) {
+                BOOST_CHECK_THROW(camo::mask_native(body, masking, Api::responses), camo::ProtectedField);
+            } else {
+                BOOST_CHECK_THROW(camo::mask_native(body, masking, Api::responses), std::invalid_argument);
+            }
         }
     }
 }

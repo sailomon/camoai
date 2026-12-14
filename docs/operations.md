@@ -41,6 +41,9 @@ excluded. `camoai_cache_memory_bytes` reports charged entry bytes.
 `camoai_cache_singleflight_waits_total` counts coalesced requests.
 `camoai_ner_inferences_total` counts model windows excluding startup warm-up and local quality checks.
 `camoai_assisted_tasks_total` counts tasks executed by helpers.
+`camoai_request_errors_total{code="..."}` counts routed and ingress requests whose stable
+error code matches the label. It includes policy blocks and matches the `error_code`
+field in audit and log records.
 
 ## NER quality
 
@@ -201,6 +204,7 @@ status alongside the code to distinguish the following outcomes.
 | Code | Typical status | Meaning |
 |---|---:|---|
 | `overloaded` | 503 | Local [concurrency limit](server.md#server-limits) reached |
+| `stream_limit`, `job_capacity` | 503 | Management stream pool or background job capacity reached |
 | `ner_failed` | 503 | Local entity inference failed |
 | `upstream_http` | 400–599 | Provider returned this status, including 429 or 503 |
 | `upstream_timeout` | 504 | Upstream timeout before streaming started |
@@ -208,13 +212,21 @@ status alongside the code to distinguish the following outcomes.
 | `invalid_upstream_response` | 502 | Invalid status, content type, size or payload |
 | `stream_interrupted` | 200 | SSE started but ended without a valid completion |
 | `tool_injection` | 403 | Tool output matched the [tool guard](privacy.md#tool-result-guard) |
+| `policy_blocked` | 403 | Local policy rejected scanned content, counted as blocked |
+| `sensitive_object_key` | 403 | JSON key matched policy and cannot be rewritten |
+| `sensitive_signed_content` | 403 | Signed history matched policy and cannot be rewritten |
+| `sensitive_opaque_content` | 403 | Opaque value matched policy and cannot be rewritten |
+| `encoded_policy_blocked` | 403 | Encoded or nested content matched policy |
+| `sensitive_identifier` | 403 | Validated model or identifier matched policy |
 | `invalid_compression` | 400 | Malformed compressed request |
-| `policy_blocked` | 403 | Local policy rejected the content, counted as blocked |
 | `invalid_request`, `invalid_body`, `unsupported_http` | 400 | Request validation failed |
-| `method_not_allowed`, `body_too_large`, `unsupported_media_type` | 405, 413, 415 | Method, body size or format rejected after routing |
+| `method_not_allowed`, `body_too_large`, `headers_too_large`, `unsupported_media_type` | 405, 413, 431, 415 | Method, size or format rejected |
+| `authentication_failed`, `access_denied`, `not_found`, `conflict`, `stream_busy` | 401, 403, 404, 409 | Local authentication, routing or job state failure |
 | `client_read_failed`, `client_write_failed` | 0 or started status | Local connection failed during request or response |
 | `internal_error` | 0 or started status | Unexpected exception during a routed request |
 
+Response bodies use the same stable code and a fixed safe message. Policy blocks are
+distinguished from invalid requests: protected fields return 403 rather than 400.
 The separate management stream limit can also return 503. Monitoring requests
 do not create audit records. When all HTTP workers are busy, additional
 connections may wait for a worker before CamoAI can check concurrency.

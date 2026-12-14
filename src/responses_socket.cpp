@@ -160,7 +160,7 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
                 continue;
             }
             if (body.at("type") != "response.create") throw std::invalid_argument("Unsupported event");
-            if (found != turns.end()) { fail(409,"stream_busy","Stream already active"); continue; }
+            if (found != turns.end()) { fail(errors::stream_busy); continue; }
             bool warmup = !body.value("generate",true);
             for (auto k : {"type","generate","client_metadata"}) body.erase(k);
             body["stream"] = true;
@@ -180,7 +180,7 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             turn->input = std::move(input);
             bool extra = !turns.empty();
             if (extra && active.fetch_add(1) >= s.settings.max_concurrent_requests) {
-                --active; fail(503,"overloaded","Concurrent request limit reached"); continue;
+                --active; fail(errors::overloaded); continue;
             }
             try {
                 auto* t = turn.get();
@@ -201,10 +201,11 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
                 turns.emplace(s.stream_id,std::move(turn));
             } catch (...) { if (extra) --active; throw; }
         } catch (const beast::system_error&) { throw; }
-        catch (const std::exception&) { fail(400,"invalid_request","Invalid Responses event"); }
+        catch (const std::exception&) { fail(errors::invalid_event); }
     }
 }
-void ResponsesSocket::fail(unsigned status, std::string_view code, std::string_view message) {
-    state_->write({{"type","error"},{"status",status},{"error",{{"code",code},{"message",message},{"type","camoai_error"}}}});
+void ResponsesSocket::fail(const RequestError& error) {
+    state_->write({{"type","error"},{"status",static_cast<unsigned>(error.status)},
+                   {"error",{{"code",error.code},{"message",error.message},{"type","camoai_error"}}}});
 }
 } // namespace camo

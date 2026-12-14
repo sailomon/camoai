@@ -1,6 +1,7 @@
 #include "server.hpp"
 #include "observation.hpp"
 #include "mcp.hpp"
+#include "errors.hpp"
 #include "jobs.hpp"
 #include "compression.hpp"
 #include "responses_socket.hpp"
@@ -99,24 +100,24 @@ public:
         // A sequential client can submit its next request before async_write returns.
         finish_processing();
         if (run([&](auto done) { http::async_write(stream, response, done); }) && event.error_code.empty())
-            event.error_code = "client_write_failed";
+            event.error_code = errors::client_write_failed;
     }
 
     void reply(http::status status, const Json& payload) {
         reply_body(status, payload.dump(), "application/json");
     }
 
-    void error(http::status status, std::string_view message, std::string_view code = {}) {
-        event.error_code = code;
+    void error(const RequestError& failure) {
+        event.error_code = failure.code;
+        event.blocked = event.blocked || failure.blocked;
+        event.status = static_cast<unsigned>(failure.status);
         if (emit) {
-            event.status = static_cast<unsigned>(status);
-            return emit({{"type","error"},{"status",event.status},{"error",{{"code",code},{"message",message},{"type","camoai_error"}}}});
+            return emit({{"type","error"},{"status",event.status},{"error",{{"code",failure.code},{"message",failure.message},{"type","camoai_error"}}}});
         }
         if (socket) {
-            event.status = static_cast<unsigned>(status);
-            return socket->fail(event.status, code, message);
+            return socket->fail(failure);
         }
-        reply(status, {{"error", {{"message", message}, {"type", "camoai_error"}}}});
+        reply(failure.status, {{"error", {{"code",failure.code},{"message",failure.message},{"type","camoai_error"}}}});
     }
 
     void begin_sse() {
@@ -129,7 +130,7 @@ public:
         response.set(http::field::cache_control, "no-store");
         http::response_serializer<http::empty_body> serializer{response};
         if (run([&](auto done) { http::async_write_header(stream, serializer, done); })) {
-            if (event.error_code.empty()) event.error_code = "client_write_failed";
+            if (event.error_code.empty()) event.error_code = errors::client_write_failed;
             throw std::runtime_error("Client disconnected");
         }
     }
@@ -142,7 +143,7 @@ public:
         }
         const auto chunk = http::make_chunk(net::buffer(bytes.data(), bytes.size()));
         if (run([&](auto done) { net::async_write(stream, chunk, done); })) {
-            if (event.error_code.empty()) event.error_code = "client_write_failed";
+            if (event.error_code.empty()) event.error_code = errors::client_write_failed;
             throw std::runtime_error("Client disconnected");
         }
     }
@@ -151,7 +152,7 @@ public:
         if (emit || socket) return;
         const auto last = http::make_chunk_last();
         if (run([&](auto done) { net::async_write(stream, last, done); }) && event.error_code.empty())
-            event.error_code = "client_write_failed";
+            event.error_code = errors::client_write_failed;
     }
 
 
@@ -178,9 +179,9 @@ public:
         if (started_) {
             if (sse_.done()) return;
             if (api_ == Api::gemini && result == CURLE_OK) return client_.end_sse();
-            if (client_.event.error_code.empty()) client_.event.error_code = "stream_interrupted";
+            if (client_.event.error_code.empty()) client_.event.error_code = errors::stream_interrupted;
             try {
-                Json error{{"message", "Upstream stream interrupted"}, {"type", "camoai_error"}};
+                Json error{{"message", errors::stream_interrupted_message}, {"type", "camoai_error"}};
                 Json frame{{"error", error}};
                 if (api_ == Api::messages) frame["type"] = "error";
                 if (api_ == Api::responses) {
@@ -198,21 +199,21 @@ public:
         long status = 0;
         curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &status);
         if (status >= 400 && status <= 599) {
-            client_.error(static_cast<http::status>(status), "Upstream rejected the request", "upstream_http");
+            client_.error(errors::upstream_http(static_cast<http::status>(status)));
             return;
         }
         if (result == CURLE_OPERATION_TIMEDOUT) {
-            client_.error(http::status::gateway_timeout, "Upstream timed out", "upstream_timeout");
+            client_.error(errors::upstream_timeout);
             return;
         }
         if (result != CURLE_OK && result != CURLE_WRITE_ERROR) {
-            client_.error(http::status::bad_gateway, "Invalid upstream response", "upstream_transport");
+            client_.error(errors::upstream_transport);
             return;
         }
         if (api_ == Api::mcp && mcp_id.is_null() && result == CURLE_OK && status == 202)
             return client_.reply_body(http::status::accepted,"","application/json");
         if (result != CURLE_OK || status != 200 || streaming_ || !has_media("application/json")) {
-            client_.error(http::status::bad_gateway, "Invalid upstream response", "invalid_upstream_response");
+            client_.error(errors::invalid_upstream_response);
             return;
         }
 
@@ -226,10 +227,9 @@ public:
                 client_.event.counts = masking_.counts;
             } else camo::restore_native(response, masking_);
         } catch (const PolicyBlocked&) {
-            client_.event.blocked = true;
-            return client_.error(http::status::forbidden,"MCP result blocked by policy","policy_blocked");
+            return client_.error(errors::mcp_policy);
         } catch (const std::exception&) {
-            client_.error(http::status::bad_gateway, "Invalid upstream response", "invalid_upstream_response");
+            client_.error(errors::invalid_upstream_response);
             return;
         }
         client_.reply(http::status::ok, response);
@@ -311,7 +311,7 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
         if (fields.count("MCP-Protocol-Version")) {
             std::string version(fields["MCP-Protocol-Version"]);
             if (version.size() != 10 || version.find_first_not_of("0123456789-") != version.npos)
-                return client.error(http::status::bad_request,"Invalid MCP version");
+                return client.error(errors::invalid);
             header(("MCP-Protocol-Version: " + version).c_str());
         }
     }
@@ -378,8 +378,9 @@ bool valid_model_query(std::string_view query, const Masking& masking) {
         const auto name = pair.substr(0, equal);
         const auto value = pair.substr(equal + 1);
         if (name != "limit" && name != "before_id" && name != "after_id" && name != "beta") return false;
-        if (value.empty() || value.find_first_not_of(characters::model_query_value) != std::string_view::npos ||
-            masking.contains_secret(value)) return false;
+        if (value.empty() || value.find_first_not_of(characters::model_query_value) != std::string_view::npos)
+            return false;
+        masking.protect_field(value, ProtectedField::Kind::identifier);
         if (separator == std::string_view::npos) break;
         query.remove_prefix(separator + 1);
     }
@@ -414,9 +415,9 @@ bool manage(const std::shared_ptr<Client>& client, Management& management,
         return false;
     if (request.count(http::field::authorization) != 1 ||
         !management.authorized(request[http::field::authorization])) {
-        client->error(http::status::unauthorized, "Management credentials required");
+        client->error(errors::unauthorized);
     } else if (request.method() != http::verb::get || request.version() != 11) {
-        client->error(http::status::method_not_allowed, "Use HTTP/1.1 GET");
+        client->error(errors::method_not_allowed);
     } else if (target == "/stats") {
         client->reply(http::status::ok, management.stats(active));
     } else if (target == "/version") {
@@ -427,7 +428,7 @@ bool manage(const std::shared_ptr<Client>& client, Management& management,
             EventQuery query(target);
             if (query.stream) {
                 if (!management.subscribe([client, &management, query] { stream_events(*client, management, query); }))
-                    client->error(http::status::service_unavailable, "Stream limit reached");
+                    client->error(errors::stream_limit);
                 else client->handed_off = true;
             } else {
                 Json events = Json::array();
@@ -435,7 +436,7 @@ bool manage(const std::shared_ptr<Client>& client, Management& management,
                 client->reply(http::status::ok, {{"events", std::move(events)}});
             }
         } catch (const std::invalid_argument&) {
-            client->error(http::status::bad_request, "Invalid management query");
+            client->error(errors::invalid);
         }
     }
     return true;
@@ -446,16 +447,9 @@ struct PreparedRequest {
     bool streaming;
 };
 
-struct RequestError {
-    http::status status;
-    std::string_view message;
-    std::string_view code;
-    bool blocked = false;
-};
-
 std::expected<PreparedRequest, RequestError>
 prepare_request(std::string_view input, const Provider& provider, Masking& masking) {
-    constexpr RequestError invalid{http::status::bad_request, "Unsupported text request", "invalid_request"};
+    using errors::invalid;
     try {
         auto body = parse_json(input);
         const bool streaming = provider.api == Api::mcp ? prepare_mcp(body,masking) :
@@ -465,14 +459,13 @@ prepare_request(std::string_view input, const Provider& provider, Masking& maski
         masking.inspect_encoded(body);
         return PreparedRequest{body.dump(), streaming};
     } catch (const ToolInjection&) {
-        return std::unexpected(RequestError{http::status::forbidden, "Tool result blocked by local policy",
-                                            "tool_injection", true});
+        return std::unexpected(errors::injection);
+    } catch (const ProtectedField& field) {
+        return std::unexpected(errors::field(field.kind));
     } catch (const PolicyBlocked&) {
-        return std::unexpected(RequestError{http::status::forbidden, "Request blocked by local privacy policy",
-                                            "policy_blocked", true});
+        return std::unexpected(errors::policy);
     } catch (const InferenceFailed&) {
-        return std::unexpected(RequestError{http::status::service_unavailable, "Local entity detection failed",
-                                            "ner_failed"});
+        return std::unexpected(errors::detector);
     } catch (const Json::exception&) {
         return std::unexpected(invalid);
     } catch (const std::invalid_argument&) {
@@ -495,10 +488,10 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     if (read_header) {
         if (read_header == http::error::header_limit) {
             client.event.ingress = true;
-            client.error(http::status::request_header_fields_too_large, "Request headers exceed configured limit");
+            client.error(errors::headers_too_large);
         } else if (read_header == http::error::body_limit) {
             client.event.ingress = true;
-            client.error(http::status::payload_too_large, "Request body exceeds configured limit", "body_too_large");
+            client.error(errors::body_too_large);
         }
         return;
     }
@@ -510,7 +503,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
          request.count(http::field::origin) == 1 && request.method() == http::verb::post &&
          request.target().starts_with("/discovery/findings/") && request.target().ends_with("/dismiss") &&
          request[http::field::origin] == "http://" + std::string(request[http::field::host])))) {
-        client.error(http::status::forbidden, "Only direct local clients are allowed");
+        client.error(errors::access_denied);
         return;
     }
     if (request.method() == http::verb::get && request.target() == "/healthz") {
@@ -522,12 +515,13 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     if (request.method() == http::verb::get && request.target() == "/metrics") {
         if (config.management.dashboard && (request.count(http::field::authorization) != 1 ||
             !management.authorized(request[http::field::authorization])))
-            return client.error(http::status::unauthorized, "Management credentials required");
+            return client.error(errors::unauthorized);
         const auto& policy = config.detection;
         auto metrics = policy.cache->metrics();
         metrics += "camoai_log_dropped_total " + std::to_string(management.output.dropped.load()) + "\n";
         metrics += "camoai_log_errors_total " + std::to_string(management.output.errors.load()) + "\n";
         if (config.observation) metrics += config.observation->metrics();
+        metrics += management.error_metrics();
         if (policy.detector) metrics += policy.detector->quality_metrics();
         metrics += "camoai_ner_inferences_total " + std::to_string(policy.detector ? policy.detector->inferences() : 0) + "\n";
         metrics += "camoai_assisted_tasks_total " + std::to_string(policy.workers->assisted()) + "\n";
@@ -537,7 +531,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     if (config.observation && request.target().starts_with("/discovery")) {
         auto observer = config.observation;
         if (request.count(http::field::authorization) != 1 || !management.authorized(request[http::field::authorization]))
-            return client.error(http::status::unauthorized, "Management credentials required");
+            return client.error(errors::unauthorized);
         std::string url(request.target());
         auto delimiter = url.find('?');
         auto path = url.substr(0,delimiter);
@@ -562,7 +556,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
                                 std::this_thread::sleep_for(std::chrono::seconds(1));
                             }
                         }
-                    })) client.error(http::status::service_unavailable,"Stream limit reached");
+                    })) client.error(errors::stream_limit);
                     else client.handed_off = true;
                     return;
                 }
@@ -580,9 +574,9 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
                     if (!item.is_null()) return client.reply(http::status::ok,item);
                 }
             }
-            return client.error(http::status::not_found,"Unknown discovery route");
+            return client.error(errors::not_found);
         } catch (const std::invalid_argument&) {
-            return client.error(http::status::bad_request,"Invalid discovery query");
+            return client.error(errors::invalid);
         }
     }
     if (manage(connection, management, config.management, request, active.load())) return;
@@ -595,7 +589,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         client.project = target.substr(10,slash-10);
         auto project = config.projects.find(client.project);
         if (slash == target.npos || project == config.projects.end())
-            return client.error(http::status::not_found,"Unknown project");
+            return client.error(errors::not_found);
         project_rules = &project->second;
         target.erase(0,slash);
     }
@@ -606,7 +600,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         application = target.substr(6, slash - 6);
         const auto app = config.applications.find(application);
         if (slash == target.npos || app == config.applications.end())
-            return client.error(http::status::not_found, "Unknown application route");
+            return client.error(errors::not_found);
         app_rules = &app->second;
         target.erase(0, slash);
     }
@@ -634,12 +628,19 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         gemini_stream = operation == ":streamGenerateContent?alt=sse";
         if ((!gemini_stream && operation != ":generateContent" && operation != ":countTokens") ||
             model.empty() || model.find_first_not_of(characters::gemini_model) != model.npos ||
-            model == "." || model == ".." || Masking(config.detection).contains_secret(model))
-            return client.error(http::status::bad_request, "Invalid Gemini model or operation");
+            model == "." || model == "..")
+            return client.error(errors::invalid);
+        try {
+            Masking(config.detection).protect_field(model, ProtectedField::Kind::identifier);
+        } catch (const ProtectedField& field) {
+            return client.error(errors::field(field.kind));
+        } catch (const InferenceFailed&) {
+            return client.error(errors::detector);
+        }
         gemini_suffix = target.substr(7);
         target = "/v1beta/models";
     } else if (target == "/v1beta/models") {
-        return client.error(http::status::not_found, "Missing Gemini model");
+        return client.error(errors::not_found);
     }
     std::string ticket;
     if (config.jobs && target.starts_with("/v1/responses/job_")) {
@@ -648,7 +649,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     }
     const auto route = config.routes.find(target);
     if (route == config.routes.end()) {
-        client.error(http::status::not_found, "Unknown route", "unknown_route");
+        client.error(errors::unknown_route);
         return;
     }
     const auto attach_route = [&] {
@@ -672,20 +673,26 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         if (app_rules) append(*app_rules);
         if (project_rules) append(*project_rules);
     }
-    if (!gemini_suffix.empty() && Masking(policy).contains_secret(gemini_suffix))
-        return client.error(http::status::bad_request, "Invalid Gemini model", "invalid_request");
-    if (!query.empty() && !valid_model_query(std::string_view(query).substr(1), Masking(policy)))
-        return client.error(http::status::bad_request, "Invalid model query", "invalid_request");
+    try {
+        Masking guard(policy);
+        if (!gemini_suffix.empty()) guard.protect_field(gemini_suffix, ProtectedField::Kind::identifier);
+        if (!query.empty() && !valid_model_query(std::string_view(query).substr(1), guard))
+            return client.error(errors::invalid);
+    } catch (const ProtectedField& field) {
+        return client.error(errors::field(field.kind));
+    } catch (const InferenceFailed&) {
+        return client.error(errors::detector);
+    }
     const auto owner = Json::array({scope,application,client.project}).dump();
     const bool models = route->second.operation == Operation::models || !ticket.empty();
     const bool websocket = ticket.empty() && target == "/v1/responses" && beast::websocket::is_upgrade(request) &&
                            parser.is_done() && buffer.size() == 0;
     if (!websocket && request.method() != (models ? http::verb::get : http::verb::post)) {
-        client.error(http::status::method_not_allowed, "Unsupported method for route", "method_not_allowed");
+        client.error(errors::method_not_allowed);
         return;
     }
     if (request.version() != 11 || request.count(http::field::expect) != 0) {
-        client.error(http::status::bad_request, "Use HTTP/1.1 without Expect", "unsupported_http");
+        client.error(errors::unsupported_http);
         return;
     }
     std::string encoding(request[http::field::content_encoding]);
@@ -695,7 +702,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
             !media_is(request[http::field::content_type], "application/json") ||
             request.count(http::field::content_encoding) > 1 ||
             (request.count(http::field::content_encoding) && encoding != "identity" && !supports_encoding(encoding))) {
-            client.error(http::status::unsupported_media_type, "Expected JSON with a supported content encoding", "unsupported_media_type");
+            client.error(errors::unsupported_media_type);
             return;
         }
 
@@ -704,13 +711,13 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         });
         if (read_body) {
             if (!client.stream.socket().is_open()) {
-                client.event.error_code = "client_read_failed";
+                client.event.error_code = errors::client_read_failed;
                 return;
             }
             if (read_body == http::error::body_limit) {
-                client.error(http::status::payload_too_large, "Request body exceeds configured limit", "body_too_large");
+                client.error(errors::body_too_large);
             } else {
-                client.error(http::status::bad_request, "Invalid request body", "invalid_body");
+                client.error(errors::invalid_body);
             }
             return;
         }
@@ -722,7 +729,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
     auto previous = active.load();
     while (previous < config.server.max_concurrent_requests && !active.compare_exchange_weak(previous, previous + 1)) {}
     if (previous >= config.server.max_concurrent_requests) {
-        client.error(http::status::service_unavailable, "Concurrent request limit reached", "overloaded");
+        client.error(errors::overloaded);
         return;
     }
     client.processing = &active;
@@ -745,9 +752,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
             channel.event.processing_ms = std::chrono::duration<double,std::milli>(Clock::now()-channel.event.start).count();
             channel.event.counts = std::move(turn.counts);
             if (!prepared) {
-                const auto& error = prepared.error();
-                channel.event.blocked = error.blocked;
-                channel.error(error.status,error.message,error.code);
+                channel.error(prepared.error());
             } else if (warmup) {
                 channel.event.status = 200;
                 channel.emit({{"type","camo.warmup"}});
@@ -756,18 +761,18 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
                 if (!upstream) throw std::runtime_error("Cannot create upstream");
                 forward(upstream.get(),channel,route->second,prepared->payload,turn,true,request.base());
             }
-            if (stop.stop_requested()) channel.event.error_code = "cancelled";
+            if (stop.stop_requested()) channel.event.error_code = errors::cancelled;
             management.record(channel.event);
         },active);
     }
     if (!ticket.empty()) {
         client.jobs = config.jobs;
         client.job = config.jobs->lookup(ticket,owner);
-        if (!client.job) return client.error(http::status::not_found,"Unknown job");
+        if (!client.job) return client.error(errors::not_found);
         std::unique_lock lock(client.job->lock,std::try_to_lock);
-        if (!lock) return client.error(http::status::conflict,"Job already being polled");
+        if (!lock) return client.error(errors::conflict);
         if (client.job->upstream.empty() || !config.jobs->lookup(ticket,owner))
-            return client.error(http::status::not_found,"Unknown job");
+            return client.error(errors::not_found);
         auto provider = route->second;
         provider.operation = Operation::models;
         provider.upstream_url += "/" + client.job->upstream;
@@ -789,18 +794,16 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
             decoded = decompress(body, encoding, client.server.max_request_bytes);
             body = decoded;
         } catch (const std::length_error&) {
-            return client.error(http::status::payload_too_large, "Decoded request exceeds limit", "body_too_large");
+            return client.error(errors::body_too_large);
         } catch (const std::invalid_argument&) {
-            return client.error(http::status::bad_request, "Invalid compressed request", "invalid_compression");
+            return client.error(errors::invalid_compression);
         }
     }
     auto prepared = prepare_request(body, route->second, masking);
     client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     client.event.counts = masking.counts;
     if (!prepared) {
-        const auto& error = prepared.error();
-        client.event.blocked = error.blocked;
-        client.error(error.status, error.message, error.code);
+        client.error(prepared.error());
         return;
     }
     if (!gemini_suffix.empty()) {
@@ -809,10 +812,10 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
         return forward(curl, client, gemini, prepared->payload, masking, gemini_stream, request.base());
     }
     if (config.jobs && target == "/v1/responses" && parse_json(prepared->payload).value("background",Json(false)) == true) {
-        if (prepared->streaming) return client.error(http::status::bad_request,"Background streaming unsupported");
+        if (prepared->streaming) return client.error(errors::invalid);
         client.jobs = config.jobs;
         client.job = config.jobs->reserve(owner,masking);
-        if (!client.job) return client.error(http::status::service_unavailable,"Job capacity reached");
+        if (!client.job) return client.error(errors::job_capacity);
         std::lock_guard lock(client.job->lock);
         forward(curl,client,route->second,prepared->payload,masking,false,request.base());
         if (client.job->upstream.empty() || client.event.status != 200) config.jobs->remove(client.job);
@@ -907,7 +910,7 @@ void serve(Config& config) {
                 } catch (const std::exception&) {
                     // Never record exception text, which can carry request data.
                     if (!client->handed_off && client->event.provider && client->event.error_code.empty())
-                        client->event.error_code = "internal_error";
+                        client->event.error_code = errors::internal_error;
                 }
                 if (!client->handed_off) management.record(client->event);
             }

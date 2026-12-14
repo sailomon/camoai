@@ -136,10 +136,13 @@ flowchart LR
 
 - [main.cpp](src/main.cpp) initializes the process and reports startup errors.
 - [config.cpp](src/config.cpp) validates settings and builds the routing table.
+- [errors.hpp](src/errors.hpp) is the single catalog of stable error codes,
+  HTTP statuses, safe messages and blocked flags shared by HTTP, WebSocket,
+  audit, logs and Prometheus counters.
 - [server.cpp](src/server.cpp) runs the Boost.Beast HTTP/1.1 server and manages
   upstream connections through libcurl. Request preparation returns
   `std::expected<PreparedRequest, RequestError>` so the handler can report a
-  sanitized error or forward the masked payload. Eight worker threads handle concurrent
+  catalogued error or forward the masked payload. Eight worker threads handle concurrent
   connections by default and forward SSE events as they arrive.
 - [responses_socket.cpp](src/responses_socket.cpp) handles Codex WebSocket
   sessions and relays turns through the Responses HTTP endpoint.
