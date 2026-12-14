@@ -1,0 +1,188 @@
+#define BOOST_TEST_MODULE CamoAI_Properties
+#include "protocol.hpp"
+#include "mcp.hpp"
+
+#include <boost/test/unit_test.hpp>
+
+#include <algorithm>
+#include <random>
+#include <regex>
+#include <string>
+#include <vector>
+
+namespace {
+using camo::Api;
+using camo::Json;
+using camo::Masking;
+
+std::string random_text(std::mt19937& rng, std::size_t pieces) {
+    static const std::vector<std::string> alphabet{
+        "a", "b", " ", "\n", "John", "Cafe", "🙂", "ż", "123", "mail@example.org",
+        "CUST-123456", "AKIA0000000000000000", "normal text"
+    };
+    std::string text;
+    for (std::size_t i = 0; i < pieces; ++i) text += alphabet[rng() % alphabet.size()];
+    return text;
+}
+
+std::string build_frames(Api api, const std::string& token) {
+    auto event = [](const Json& value) { return "data: " + value.dump() + "\n\n"; };
+    const std::string first = token.substr(0, 17);
+    const std::string rest = token.substr(17) + "!";
+    if (api == Api::chat) {
+        return event({{"choices", Json::array({{{"index", 0}, {"delta", {{"content", first}}}}})}}) +
+               event({{"choices", Json::array({{{"index", 0}, {"delta", {{"content", rest}}}, {"finish_reason", "stop"}}})}}) +
+               "data: [DONE]\n\n";
+    }
+    if (api == Api::messages) {
+        auto native = [&](const char* type, Json data = Json::object()) {
+            data["type"] = type;
+            return "event: " + std::string(type) + "\ndata: " + data.dump() + "\n\n";
+        };
+        return native("content_block_start", {{"index", 0}, {"content_block", {{"type", "text"}}}}) +
+               native("content_block_delta", {{"index", 0}, {"delta", {{"type", "text_delta"}, {"text", first}}}}) +
+               native("content_block_delta", {{"index", 0}, {"delta", {{"type", "text_delta"}, {"text", rest}}}}) +
+               native("content_block_stop", {{"index", 0}}) +
+               native("message_stop");
+    }
+    if (api == Api::responses) {
+        auto native = [](const char* type, Json data = Json::object()) {
+            data["type"] = type;
+            return "event: " + std::string(type) + "\ndata: " + data.dump() + "\n\n";
+        };
+        return native("response.output_text.delta", {{"output_index", 0}, {"content_index", 0}, {"delta", first}}) +
+               native("response.output_text.delta", {{"output_index", 0}, {"content_index", 0}, {"delta", rest}}) +
+               native("response.completed", {{"response", {{"id", "resp_prop"}, {"output", Json::array()}}}});
+    }
+    return event({{"candidates", Json::array({{{"index", 0}, {"content", {{"parts", Json::array({{{"text", first}}})}}}}})}}) +
+           event({{"candidates", Json::array({{{"index", 0},
+                                               {"content", {{"parts", Json::array({{{"text", rest}}})}}},
+                                               {"finishReason", "STOP"}}})}});
+}
+
+BOOST_AUTO_TEST_CASE(masking_and_redaction_properties) {
+    std::mt19937 rng(20261220);
+    for (int i = 0; i < 120; ++i) {
+        const auto text = random_text(rng, 1 + rng() % 12);
+        Masking masking;
+        const auto masked = masking.mask(text);
+        BOOST_TEST_CONTEXT(text) BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    const auto redact = camo::load_patterns(Json{
+        {"builtin_actions", {{"email", "redact"}}},
+        {"patterns", {{"secret", {{"literal", "secret"}, {"action", "redact"}}}}}
+    });
+    Masking masking(redact);
+    const auto redacted = masking.mask("send mail@example.org and secret secret");
+    BOOST_CHECK_EQUAL(masking.restore(redacted), redacted);
+    BOOST_CHECK(!redacted.contains("mail@example.org"));
+    BOOST_CHECK(!redacted.contains("secret"));
+    BOOST_CHECK_EQUAL(redacted, "send [REDACTED] and [REDACTED] [REDACTED]");
+}
+
+BOOST_AUTO_TEST_CASE(arbitrary_sse_boundaries) {
+    std::mt19937 rng(7);
+    const std::string secret = "contract@example.org";
+    for (auto api : {Api::chat, Api::messages, Api::responses, Api::gemini}) {
+        Masking baseline_masking;
+        const auto token = baseline_masking.mask(secret);
+        const auto wire = build_frames(api, token);
+        std::string baseline;
+        camo::SseResponse baseline_stream(baseline_masking, [&](std::string_view bytes) { baseline += bytes; }, api);
+        baseline_stream.feed(wire);
+        BOOST_TEST_CONTEXT("api=" << static_cast<int>(api)) {
+            BOOST_CHECK(baseline.find(secret) != std::string::npos);
+            BOOST_CHECK(baseline.find("CAMO_") == std::string::npos);
+        }
+        const auto run_token = baseline_masking.mask(secret);
+        for (int run = 0; run < 12; ++run) {
+            const auto run_wire = build_frames(api, run_token);
+            std::string output;
+            camo::SseResponse stream(baseline_masking, [&](std::string_view bytes) { output += bytes; }, api);
+            for (std::size_t offset = 0; offset < run_wire.size();) {
+                const auto take = std::min<std::size_t>(run_wire.size() - offset, 1 + rng() % 7);
+                stream.feed(std::string_view(run_wire).substr(offset, take));
+                offset += take;
+            }
+            BOOST_TEST_CONTEXT("api=" << static_cast<int>(api) << " run=" << run) {
+                BOOST_CHECK_EQUAL(output, baseline);
+            }
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(stream_budget_release_properties) {
+    for (auto api : {Api::messages, Api::responses}) {
+        const bool messages = api == Api::messages;
+        Masking masking;
+        const std::string name(64, 'n');
+        masking.restore_rules.fields[name]["private"] = false;
+        const auto token = masking.mask("person@example.org");
+        const auto args = Json{{"public", token}, {"private", token}}.dump();
+        std::string output;
+        camo::SseResponse stream(masking, [&](std::string_view bytes) { output += bytes; }, api, 512);
+        auto send = [&](int slot, Json event) {
+            event[messages ? "index" : "output_index"] = slot;
+            stream.feed("data: " + event.dump() + "\n\n");
+        };
+        Json start{{"type", messages ? "content_block_start" : "response.output_item.added"},
+                   {messages ? "content_block" : "item", {{"name", name}}}};
+        for (int i = 0; i < 16; ++i) {
+            output.clear();
+            send(i, start);
+            if (messages)
+                send(i, {{"type", "content_block_delta"}, {"delta", {{"type", "input_json_delta"}, {"partial_json", args}}}});
+            else
+                send(i, {{"type", "response.function_call_arguments.delta"}, {"delta", args}});
+            send(i, {{"type", messages ? "content_block_stop" : "response.output_item.done"}});
+            BOOST_CHECK(output.contains("person@example.org"));
+            BOOST_CHECK(output.contains(token));
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(encoded_and_protected_keys) {
+    const std::string email = "contract@example.org";
+    const std::string percent = "contract%40example.org";
+    const std::string base64 = "Y29udHJhY3RAZXhhbXBsZS5vcmc=";
+    for (auto key : {email, percent, base64.substr(0, base64.size() - 1)}) {
+        Json nested = "x";
+        for (int depth = 0; depth < 4; ++depth) nested = Json{{"container", std::move(nested)}};
+        Json body{{"model", "mock"}, {"input", Json::array({{{"type", "message"}, {"role", "user"},
+                                                           {"content", "hello"}, {"nested", nested}, {key, "value"}}})}};
+        Masking masking;
+        masking.decode_depth = 3;
+        masking.decode_budget = 8192;
+        BOOST_TEST_CONTEXT(key) {
+            BOOST_CHECK_THROW(([&] {
+                camo::mask_native(body, masking, Api::responses);
+                masking.inspect_encoded(body);
+            })(), camo::PolicyBlocked);
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(blocked_and_invalid_inputs_never_escape) {
+    std::mt19937 rng(99);
+    for (int i = 0; i < 200; ++i) {
+        const auto text = random_text(rng, rng() % 20);
+        try {
+            auto parsed = camo::parse_json(text);
+            Masking masking;
+            if (parsed.is_object()) {
+                try { camo::mask_request(parsed, masking); } catch (const std::exception&) {}
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    struct Blocking final : camo::EntityDetector {
+        void detect(std::string_view, std::vector<camo::Detection>&) const override {
+            throw camo::PolicyBlocked();
+        }
+    };
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    policy.detector = std::make_shared<Blocking>();
+    Masking blocking(policy);
+    BOOST_CHECK_THROW(blocking.mask("anything"), camo::PolicyBlocked);
+}
+} // namespace

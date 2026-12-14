@@ -14,6 +14,21 @@ ctest --preset tsan
 
 AddressSanitizer checks memory access. UndefinedBehaviorSanitizer detects invalid operations. ThreadSanitizer checks data races in a separate build. A clean run only covers the schedules and inputs exercised. HTTP suites get a 300-second timeout under instrumentation. Inspect the first diagnostic and `Testing/Temporary/LastTest.log` in the relevant build directory if a run fails. Optional NER and agent fixtures require their usual configuration flags on the preset configure command.
 
+## Properties and fuzzing
+
+The deterministic `properties` CTest checks masking/restoration round trips, irreversible redaction, arbitrary SSE chunk boundaries, stream budget release, encoded keys and bounded random inputs. Enable libFuzzer with ASan/UBSan explicitly:
+
+```sh
+cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCAMOAI_FUZZING=ON
+cmake --build build-fuzz --parallel
+./build-fuzz/camo_fuzz_masking -max_total_time=30 corpus/masking
+./build-fuzz/camo_fuzz_stream -max_total_time=30 corpus/stream
+```
+
+The fuzz targets accept arbitrary bytes, bound input to 64 KiB and catch policy
+exceptions; crashes or sanitizer findings are failures. They are not part of
+the default build or test run.
+
 On macOS, when `leaks` is available, the regular uninstrumented suite also checks the core test process and the offline scanner at exit. Run those checks separately with `ctest --test-dir build -L memory --output-on-failure`. These checks do not inspect spawned proxy processes. On supported Linux toolchains, ASan can run LeakSanitizer at exit.
 
 The [configuration guide](README.md) lists runtime settings. Production builds default to `CAMOAI_SANITIZER=none`.

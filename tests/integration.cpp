@@ -281,6 +281,8 @@ struct Fixture {
             Json input{{"model", "mock"}, {claude ? "messages" : "input", messages}};
             BOOST_CHECK_EQUAL(local(send(input, claude ? "/v1/messages" : "/v1/responses")).result_int(), 403u);
         }
+        pollfd blocked_connection{listener.native_handle(),POLLIN,0};
+        BOOST_CHECK_EQUAL(::poll(&blocked_connection,1,100),0);
         BOOST_CHECK(recorded("policy_blocked").at("decision") == "blocked");
         const auto catalog = local(send({}, "/v1/models?client_version=0.178.0", "", "", http::verb::get));
         BOOST_CHECK(Json::parse(catalog.body()).at("models").is_array());
