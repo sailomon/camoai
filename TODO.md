@@ -4,6 +4,22 @@
 
 Open work is ordered by priority. Use the IDs below to select tasks. **Decision** marks a choice that needs owner input.
 
+## Architecture roadmap — execution order
+
+Follow A01–A11 in order, even when priorities differ. Keep existing API behavior covered by regression tests and record deliberate changes in the [guides](docs/README.md).
+
+- [ ] **A01 · P0 · Unified errors** — Centralize stable internal codes, HTTP status and safe messages for validation, authentication, policy, limits, detector, overload and upstream failures. Align audit, logs and metrics. Distinguish invalid requests from protected keys, signed content, opaque values and encoded secrets.
+- [ ] **A02 · P1 · Provider contracts** — Add synthetic request, response and streaming fixtures for Chat Completions, Responses, Messages, Gemini, Codex, Claude Code and MCP. Verify actual outbound payloads and restoration.
+- [ ] **A03 · P0 · Properties and fuzzing** — Run deterministic Boost.Test properties and opt-in libFuzzer with ASan/UBSan for JSON, encoded keys, masking, irreversible redaction, ordering, arbitrary SSE boundaries, budget release and blocked requests never reaching the provider.
+- [ ] **A04 · P0 · Shared JSON policy** — Classify text, tools, results, protocol identifiers, keys, signed and opaque data. Apply consistent detector and encoding checks, with `privacy.unknown_fields` supporting `inspect` by default and optional `reject`.
+- [ ] **A05 · P0 · Protocol adapters** — Isolate request validation, field classification and response restoration per API. Share policy decisions across HTTP, WebSocket, MCP and offline paths.
+- [ ] **A06 · P0 · Streaming** — Separate SSE framing, per-API decoders, fragment restoration and a shared RAII byte budget. Verify long streams, interleaving, cancellation and error cleanup.
+- [ ] **A07 · P1 · Server boundaries** — Extract listener, client, typed routing and authorization, handlers, compression, upstream transport, lifecycle and management/discovery/WebSocket routes. Document concurrency and handoff ownership.
+- [ ] **A08 · P1 · Configuration** — Separate parsing, typed settings, cross-section validation and runtime initialization. Aggregate errors and classify restart-only settings. Preserve atomic reload and offline parity.
+- [ ] **A09 · P1 · JSON Schema** — Publish a versioned schema, validate examples, generate parameter documentation and test consistency with runtime validation.
+- [ ] **A10 · P2 · Secret source cache** — Benchmark file and environment reads. Add configurable rotation-aware refresh, safe failure handling, immediate refresh mode and tests for replacement, deletion and stale data.
+- [ ] **A11 · P2 · Asynchronous transport** — Measure long-lived streams. Separate CPU and I/O using Asio coroutines and curl multi, implement backpressure, cancellation and distinct connection/request limits. Verify worker reservations, reload and shutdown under load.
+
 ## P0 — Prepare for release
 
 - [ ] **P0.7 · License decision** — Review ownership, dependencies and model redistribution terms. Evaluate `AGPL-3.0-only` with an optional commercial license. Record the selected terms in `LICENSE` and `NOTICE` before publication.
