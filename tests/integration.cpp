@@ -1152,6 +1152,30 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     }
     body["messages"][0]["content"] = "I live in London.";
     BOOST_REQUIRE_EQUAL(local(send(body)).result_int(),403u);
+    {
+        const auto original = endpoint;
+        test::ProxyProcess native;
+        native.launch({{"ner",policy},{"providers",{{"mock",{{"base_url",root+"/v1"}}}}},
+                       {"default_provider","mock"},{"fallback_provider","mock"},{"messages","mock"}},root);
+        endpoint = {net::ip::address_v4::loopback(), native.port()};
+        auto input = Json::parse(R"({"model":"mock","input":[{"type":"message","role":"user","name":"London","content":"hello"}]})");
+        BOOST_CHECK_EQUAL(local(send(input,"/v1/responses")).result_int(),403u);
+        input["input"][0].erase("name");
+        input["input"][0]["John Smith"] = "x";
+        BOOST_CHECK_EQUAL(local(send(input,"/v1/responses")).result_int(),403u);
+        auto history = Json::parse(R"({"model":"mock","max_tokens":10,"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"Wolfgang","signature":"opaque"}]}]})");
+        BOOST_CHECK_EQUAL(local(send(history,"/v1/messages")).result_int(),403u);
+        history["messages"][0]["content"][0] = {{"type","thinking"},{"thinking","hello"},{"signature","London"}};
+        BOOST_CHECK_EQUAL(local(send(history,"/v1/messages")).result_int(),403u);
+        auto tools = Json::parse(R"({"model":"mock","messages":[{"role":"user","content":"hello"}],"tools":[{"type":"function","function":{"name":"Wolfgang"}}]})");
+        auto request = send(tools);
+        Exchange upstream(listener);
+        BOOST_CHECK(upstream.body.at("tools")[0].at("function").at("name").get<std::string>().starts_with("CAMO_"));
+        BOOST_CHECK(!upstream.body.dump().contains("Wolfgang"));
+        upstream.complete("ok");
+        BOOST_CHECK_EQUAL(receive(request).result_int(),200u);
+        endpoint = original;
+    }
     const std::string multilingual = "🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.";
     {
         const auto original = endpoint;
