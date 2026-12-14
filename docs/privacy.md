@@ -100,6 +100,14 @@ attention mask and optionally token type IDs, with float logits shaped
 `[REDACTED]` and discards the original from the reversal map. `block` returns
 HTTP 403 before contacting the provider. `allow` skips the NER match while
 regex rules still apply. Redaction wins over overlapping reversible matches.
+NER also inspects tool names, identifiers and other string metadata in native
+payloads. For JSON keys, validated model names, signed history and opaque
+strings such as signatures, a NER match requiring masking or redaction
+blocks the request with HTTP 403. Rewriting these fields could break the
+protocol or invalidate a signature. Only the supplied representation is
+inspected. CamoAI cannot decrypt provider ciphertext. When encoded inspection
+is enabled, JSON keys share the decoding limits and budget with values.
+
 Inference failures return HTTP 503. NER accuracy and latency depend on the
 chosen model, language and input. The default benchmark uses regex only.
 
