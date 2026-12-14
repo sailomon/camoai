@@ -98,3 +98,13 @@ It preserves signed thinking and encrypted fields and rejects matching sensitive
 values in protected history. Regular expressions matching protocol identifiers
 can disrupt requests. Numeric values and encoded data can pass through unchanged.
 
+## Provider contract fixtures
+
+[The contract fixture](../tests/fixtures/provider_contracts.json) defines synthetic
+request, JSON response and streaming SSE examples for Chat Completions, Responses,
+Messages, Gemini, Codex, Claude Code and MCP. The `provider_contracts` CTest
+starts the real proxy and verifies the upstream payload is masked, the upstream
+target path is correct, and JSON or SSE restoration matches each protocol. MCP
+results remain masked and are never restored into tool output. Extend the fixture
+when adding a provider route or changing a wire event shape.
+
