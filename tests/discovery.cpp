@@ -13,17 +13,35 @@
 
 BOOST_AUTO_TEST_CASE(notification_contention) {
     using Kind = camo::Notifications::Kind;
-    camo::Notifications::Limiter limiter;
+    camo::Notifications sink;
+    sink.enabled = true;
+    std::unique_ptr<FILE,decltype(&fclose)> output(std::tmpfile(),fclose);
+    BOOST_REQUIRE(output);
+    std::fflush(stderr);
+    int saved = dup(STDERR_FILENO);
+    BOOST_REQUIRE(saved >= 0);
+    BOOST_REQUIRE(dup2(fileno(output.get()),STDERR_FILENO) >= 0);
     std::barrier start(8);
-    const auto now = std::chrono::steady_clock::now();
     std::atomic<int> blocked{}, detected{};
     std::vector<std::jthread> workers;
     for (int i=0;i<8;++i) workers.emplace_back([&] {
         start.arrive_and_wait();
-        if (limiter.acquire(Kind::blocked,1,now)) ++blocked;
-        if (limiter.acquire(Kind::detection,1,now)) ++detected;
+        if (sink.emit(Kind::blocked)) ++blocked;
+        if (sink.emit(Kind::detection)) ++detected;
     });
     workers.clear();
+    const bool repeated = sink.emit(Kind::blocked);
+    const bool detector = sink.emit(Kind::detection);
+    std::fflush(stderr);
+    const auto restored = dup2(saved,STDERR_FILENO);
+    close(saved);
+    BOOST_REQUIRE(restored >= 0);
+    BOOST_CHECK(!repeated && !detector);
+    std::rewind(output.get());
+    char text[256]{};
+    const std::string lines(text,std::fread(text,1,sizeof text,output.get()));
+    const std::string a = "CamoAI: request blocked by policy\n", b = "CamoAI: local detector failed\n";
+    BOOST_CHECK(lines == a+b || lines == b+a);
     BOOST_CHECK_EQUAL(blocked.load(),1);
     BOOST_CHECK_EQUAL(detected.load(),1);
 }
@@ -195,24 +213,6 @@ BOOST_AUTO_TEST_CASE(notification_limits) {
     camo::Notifications sink;
     using Kind = camo::Notifications::Kind;
     BOOST_CHECK(!sink.emit(Kind::blocked));
-    sink.enabled = true;
-    std::unique_ptr<FILE,decltype(&fclose)> output(std::tmpfile(),fclose);
-    BOOST_REQUIRE(output);
-    int saved = dup(STDERR_FILENO);
-    BOOST_REQUIRE(saved >= 0);
-    BOOST_REQUIRE(dup2(fileno(output.get()),STDERR_FILENO) >= 0);
-    bool first = sink.emit(Kind::blocked);
-    bool repeated = sink.emit(Kind::blocked);
-    bool detector = sink.emit(Kind::detection);
-    std::fflush(stderr);
-    const auto restored = dup2(saved,STDERR_FILENO);
-    close(saved);
-    BOOST_REQUIRE(restored >= 0);
-    BOOST_CHECK(first && !repeated && detector);
-    std::rewind(output.get());
-    char text[256]{};
-    auto count = std::fread(text,1,sizeof text,output.get());
-    BOOST_CHECK_EQUAL(std::string(text,count),"CamoAI: request blocked by policy\nCamoAI: local detector failed\n");
     BOOST_CHECK(!sink.emit(Kind::detection));
 }
 
