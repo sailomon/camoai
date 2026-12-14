@@ -772,6 +772,24 @@ BOOST_FIXTURE_TEST_CASE(compressed_requests, Fixture) {
 }
 
 
+BOOST_FIXTURE_TEST_CASE(encoded_response_keys, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"encoded",{{"enabled",true}}},{"providers",{{"mock",{{"base_url",root+"/v1"}}}}},
+                  {"default_provider","mock"},{"fallback_provider","mock"}},root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto body = Json::parse(R"({"model":"mock","input":[{"type":"message","role":"user","content":"hello"}]})");
+    for (auto key : {"person%40example.org","cGVyc29uQGV4YW1wbGUub3Jn"}) {
+        auto sensitive = body;
+        sensitive["input"][0][key] = "x";
+        BOOST_REQUIRE_EQUAL(local(send(sensitive,"/v1/responses")).result_int(),403u);
+    }
+    auto request = send(body,"/v1/responses");
+    Exchange upstream(listener);
+    BOOST_CHECK(upstream.body == body);
+    upstream.reply(R"({"output":[]})");
+    BOOST_CHECK_EQUAL(receive(request).result_int(),200u);
+}
+
 BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
     proxy.launch({{"management",{{"enabled",true},{"max_streams",4}}},
                   {"discovery",{{"enabled",true}}}},
