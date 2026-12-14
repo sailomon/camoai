@@ -35,20 +35,17 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool t
         if (signed_block(value)) {
             // Editing signed history invalidates the provider's signature.
             for (const auto& [key, field] : value.items()) {
-                if (!field.is_string() || masking.contains_secret(key) ||
-                    masking.contains_secret(field.get_ref<const std::string&>())) {
-                    throw std::invalid_argument("Invalid or sensitive signed history");
-                }
+                if (!field.is_string()) throw std::invalid_argument("Invalid signed history");
+                masking.protect_field(key,ProtectedField::Kind::key);
+                masking.protect_field(field.get_ref<const std::string&>(),ProtectedField::Kind::signed_history);
             }
             return;
         }
         for (auto& [key, item] : value.items()) {
             if (tool_result) masking.check_tool(key);
-            if (masking.contains_secret(key)) throw std::invalid_argument("Sensitive field name");
+            masking.protect_field(key,ProtectedField::Kind::key);
             if (opaque_field(key) && item.is_string()) {
-                if (masking.contains_secret(item.get_ref<const std::string&>())) {
-                    throw std::invalid_argument("Sensitive opaque field");
-                }
+                masking.protect_field(item.get_ref<const std::string&>(),ProtectedField::Kind::opaque);
                 continue;
             }
             // Tool input can itself be a serialized JSON document. Decode once so
@@ -89,10 +86,10 @@ bool mask_native(Json& body, Masking& masking, Api api) {
         mask_values(body, masking);
         return false;
     }
-    if (!body.is_object() || !body.at("model").is_string() || body.at("model").get_ref<const std::string&>().empty() ||
-        masking.contains_secret(body.at("model").get_ref<const std::string&>())) {
+    if (!body.is_object() || !body.at("model").is_string() || body.at("model").get_ref<const std::string&>().empty()) {
         throw std::invalid_argument("Invalid model");
     }
+    masking.protect_field(body.at("model").get_ref<const std::string&>(),ProtectedField::Kind::identifier);
     const auto& input = body.at(api == Api::messages ? "messages" : "input");
     if (!input.is_array() && !(api == Api::responses && input.is_string())) {
         throw std::invalid_argument("Unsupported input");

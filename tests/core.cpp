@@ -57,13 +57,15 @@ BOOST_AUTO_TEST_CASE(requests) {
     for (const auto* body : {
              R"({"model":"example","messages":[{"role":"user","content":[{"type":"image","text":"hello"}]}]})",
              R"({"model":"example","messages":[{"role":"user","content":"hello"}],"tools":[]})",
-             R"({"model":"sk-proj-0123456789abcdefghijklmnop","messages":[{"role":"user","content":"hello"}]})",
              R"({"model":"example","messages":[{"role":"user","content":"hello","name":"unknown"}]})",
              R"({"model":"example","messages":[{"role":"user","content":"hello"}],"n":18446744073709551615})",
          }) {
         auto unsupported = camo::parse_json(body);
         BOOST_CHECK_THROW(camo::mask_request(unsupported, masking), std::invalid_argument);
     }
+    auto sensitive_model = camo::parse_json(
+        R"({"model":"sk-proj-0123456789abcdefghijklmnop","messages":[{"role":"user","content":"hello"}]})");
+    BOOST_CHECK_THROW(camo::mask_request(sensitive_model, masking), camo::ProtectedField);
     BOOST_CHECK_THROW(camo::parse_json(std::string(40, '[') + "0" + std::string(40, ']')),
                       std::invalid_argument);
 }
@@ -103,13 +105,18 @@ BOOST_AUTO_TEST_CASE(sse) {
 BOOST_AUTO_TEST_CASE(native_validation_and_serialized_arguments) {
     camo::Masking masking;
     for (const auto* invalid : {
-        R"({"model":"alice@example.org","input":"hello"})",
         R"({"model":"mock","input":42})",
-        R"({"model":"mock","input":[{"type":"input_image"}]})",
-        R"({"model":"mock","input":[{"alice@example.org":"value"}]})"
+        R"({"model":"mock","input":[{"type":"input_image"}]})"
     }) {
         auto body = Json::parse(invalid);
         BOOST_CHECK_THROW(camo::mask_native(body, masking, camo::Api::responses), std::invalid_argument);
+    }
+    for (const auto* protected_input : {
+        R"({"model":"alice@example.org","input":"hello"})",
+        R"({"model":"mock","input":[{"alice@example.org":"value"}]})"
+    }) {
+        auto body = Json::parse(protected_input);
+        BOOST_CHECK_THROW(camo::mask_native(body, masking, camo::Api::responses), camo::ProtectedField);
     }
 
     const std::string pem = "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----";
@@ -172,7 +179,7 @@ BOOST_AUTO_TEST_CASE(agent_tool_history_and_signed_blocks) {
     BOOST_CHECK(!camo::mask_native(history, masking, camo::Api::messages));
     BOOST_CHECK(history["messages"][0] == original);
     history["messages"][0]["thinking"] = "alice@example.org";
-    BOOST_CHECK_THROW(camo::mask_native(history, masking, camo::Api::messages), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::mask_native(history, masking, camo::Api::messages), camo::ProtectedField);
 }
 
 BOOST_AUTO_TEST_CASE(streamed_tool_arguments_are_valid_json) {

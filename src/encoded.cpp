@@ -105,6 +105,10 @@ struct Inspector {
 };
 }
 void Masking::inspect_encoded(const Json& body) {
-    if (decode_depth) Inspector{*this}.walk(body,0,0);
+    try {
+        if (decode_depth) Inspector{*this}.walk(body,0,0);
+    } catch (const PolicyBlocked&) {
+        throw ProtectedField(ProtectedField::Kind::encoded);
+    }
 }
 }

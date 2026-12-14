@@ -774,15 +774,31 @@ BOOST_FIXTURE_TEST_CASE(compressed_requests, Fixture) {
 
 BOOST_FIXTURE_TEST_CASE(encoded_response_keys, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
-    proxy.launch({{"encoded",{{"enabled",true}}},{"providers",{{"mock",{{"base_url",root+"/v1"}}}}},
+    proxy.launch({{"management",{{"enabled",true}}},{"encoded",{{"enabled",true}}},{"providers",{{"mock",{{"base_url",root+"/v1"}}}}},
                   {"default_provider","mock"},{"fallback_provider","mock"}},root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     auto body = Json::parse(R"({"model":"mock","input":[{"type":"message","role":"user","content":"hello"}]})");
     for (auto key : {"person%40example.org","cGVyc29uQGV4YW1wbGUub3Jn"}) {
         auto sensitive = body;
         sensitive["input"][0][key] = "x";
-        BOOST_REQUIRE_EQUAL(local(send(sensitive,"/v1/responses")).result_int(),403u);
+        auto rejected = local(send(sensitive,"/v1/responses"));
+        BOOST_REQUIRE_EQUAL(rejected.result_int(),403u);
+        BOOST_CHECK(Json::parse(rejected.body()).at("error").at("code")=="encoded_policy_blocked");
     }
+    auto check = [&](Json item, const char* code) {
+        Json input{{"model","mock"},{"input",Json::array({item})}};
+        auto response = local(send(input,"/v1/responses"));
+        BOOST_REQUIRE_EQUAL(response.result_int(),403u);
+        BOOST_CHECK(!response.body().contains("example.org"));
+        BOOST_CHECK(Json::parse(response.body()).at("error").at("code")==code);
+        BOOST_CHECK(recorded(code).at("decision")=="blocked");
+        BOOST_CHECK(recorded(code,"/logs").at("status")==403);
+        auto metrics = local(send({},"/metrics","","application/json",http::verb::get));
+        BOOST_CHECK(metrics.body().contains(std::string("camoai_request_errors_total{code=\"")+code+"\"} 1\n"));
+    };
+    check({{"person@example.org","x"}},"sensitive_object_key");
+    check({{"signature","person@example.org"}},"sensitive_opaque_content");
+    check({{"type","thinking"},{"thinking","person@example.org"},{"signature","sig"}},"sensitive_signed_content");
     auto request = send(body,"/v1/responses");
     Exchange upstream(listener);
     BOOST_CHECK(upstream.body == body);

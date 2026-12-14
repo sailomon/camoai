@@ -16,7 +16,7 @@ inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned dept
             (node.value("type",Json()) == "image" || node.value("type",Json()) == "audio")))
             throw std::invalid_argument("Unsupported MCP binary content");
         for (auto& [key,value] : node.items()) {
-            if (node.is_object() && masking.contains_secret(key)) throw PolicyBlocked();
+            if (node.is_object()) masking.protect_field(key,ProtectedField::Kind::key);
             inspect_mcp(value,masking,result,depth+1);
         }
     }
@@ -32,13 +32,13 @@ inline bool prepare_mcp(Json& body, Masking& masking) {
     } else {
         auto& id = body.at("id");
         if (!id.is_number_integer() && !id.is_string()) throw std::invalid_argument("Invalid MCP id");
-        if (masking.contains_secret(id.dump())) throw PolicyBlocked();
+        masking.protect_field(id.dump(),ProtectedField::Kind::identifier);
     }
     if (method == "tools/call") {
         auto& p = body.at("params");
         if (!p.at("name").is_string() || p.at("name").empty() || (p.contains("arguments") && !p.at("arguments").is_object()))
             throw std::invalid_argument("Invalid tool call");
-        if (masking.contains_secret(p.at("name").get<std::string>())) throw PolicyBlocked();
+        masking.protect_field(p.at("name").get<std::string>(),ProtectedField::Kind::identifier);
     }
     if (body.contains("params")) {
         if (!body.at("params").is_object()) throw std::invalid_argument("Invalid MCP params");

@@ -30,6 +30,12 @@ struct PolicyBlocked : std::runtime_error {
     PolicyBlocked() : std::runtime_error("Request blocked by local policy") {}
 };
 
+struct ProtectedField : PolicyBlocked {
+    enum class Kind { key, signed_history, opaque, encoded, identifier };
+    Kind kind;
+    explicit ProtectedField(Kind reason) : kind(reason) {}
+};
+
 struct InferenceFailed : std::runtime_error {
     InferenceFailed() : std::runtime_error("Local NER inference failed") {}
 };

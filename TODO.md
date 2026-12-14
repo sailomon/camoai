@@ -8,7 +8,7 @@ Open work is ordered by priority. Use the IDs below to select tasks. **Decision*
 
 Follow A01–A11 in order, even when priorities differ. Keep existing API behavior covered by regression tests and record deliberate changes in the [guides](docs/README.md).
 
-- [ ] **A01 · P0 · Unified errors** — Centralize stable internal codes, HTTP status and safe messages for validation, authentication, policy, limits, detector, overload and upstream failures. Align audit, logs and metrics. Distinguish invalid requests from protected keys, signed content, opaque values and encoded secrets.
+- [x] **A01 · P0 · Unified errors** — Centralize stable internal codes, HTTP status and safe messages for validation, authentication, policy, limits, detector, overload and upstream failures. Align audit, logs and metrics. Distinguish invalid requests from protected keys, signed content, opaque values and encoded secrets.
 - [ ] **A02 · P1 · Provider contracts** — Add synthetic request, response and streaming fixtures for Chat Completions, Responses, Messages, Gemini, Codex, Claude Code and MCP. Verify actual outbound payloads and restoration.
 - [ ] **A03 · P0 · Properties and fuzzing** — Run deterministic Boost.Test properties and opt-in libFuzzer with ASan/UBSan for JSON, encoded keys, masking, irreversible redaction, ordering, arbitrary SSE boundaries, budget release and blocked requests never reaching the provider.
 - [ ] **A04 · P0 · Shared JSON policy** — Classify text, tools, results, protocol identifiers, keys, signed and opaque data. Apply consistent detector and encoding checks, with `privacy.unknown_fields` supporting `inspect` by default and optional `reject`.

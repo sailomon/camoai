@@ -64,8 +64,8 @@ bool mask_request(Json& request, Masking& masking) {
     require(request.is_object());
     const auto& model = request.at("model").get_ref<const std::string&>();
     require(!model.empty() && model.size() <= limits::max_model_name_bytes &&
-            model.find_first_not_of(camo::characters::model_name) == std::string::npos &&
-            !masking.contains_secret(model));
+            model.find_first_not_of(camo::characters::model_name) == std::string::npos);
+    masking.protect_field(model,ProtectedField::Kind::identifier);
 
     auto& messages = request.at("messages");
     require(messages.is_array() && !messages.empty());

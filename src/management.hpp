@@ -51,6 +51,7 @@ public:
     bool authorized(std::string_view header) const;
     void record(const RequestEvent& event);
     Json stats(unsigned active);
+    std::string error_metrics();
     std::atomic_uint reloads{}, reload_failures{};
     AsyncLog output;
     std::atomic_bool stopping{false};
@@ -78,6 +79,7 @@ private:
     std::mutex mutex_;
     std::condition_variable changed_;
     History logs_, audit_;
+    std::map<std::string,std::uint64_t> errors_;
     std::uint64_t completed_{}, failed_{}, blocked_{};
     unsigned streams_{};
     std::unique_ptr<boost::asio::thread_pool> pool_;

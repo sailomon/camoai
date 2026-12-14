@@ -89,6 +89,12 @@ public:
     bool scoped() const { return !restore_rules.tools.empty() || !restore_rules.fields.empty(); }
     void check_tool(std::string_view text) const;
     bool contains_secret(std::string_view text) const;
+    void protect_field(std::string_view text, ProtectedField::Kind kind) const {
+        bool sensitive;
+        try { sensitive = contains_secret(text); }
+        catch (const PolicyBlocked&) { throw ProtectedField(kind); }
+        if (sensitive) throw ProtectedField(kind);
+    }
     std::string mask(std::string_view text, bool inspect_entities = true);
     std::string restore(std::string_view text);
     std::string restore_fragment(std::string_view text, std::string& pending, bool final, bool json_string = false);

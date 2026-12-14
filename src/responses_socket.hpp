@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config.hpp"
+#include "errors.hpp"
 #include <atomic>
 #include <stop_token>
 #include <boost/beast/core.hpp>
@@ -18,7 +19,7 @@ public:
     using Emit = std::function<void(Json)>;
     using Process = std::function<void(std::string, bool, std::stop_token, Emit)>;
     void serve(const Process& process, std::atomic_uint& active);
-    void fail(unsigned status, std::string_view code, std::string_view message);
+    void fail(const RequestError& error);
 private:
     struct State;
     std::unique_ptr<State> state_;
