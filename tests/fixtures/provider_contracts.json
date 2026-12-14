@@ -1,0 +1,194 @@
+{
+  "secret": "contract@example.org",
+  "fixtures": [
+    {
+      "name": "chat_completions",
+      "path": "/v1/chat/completions",
+      "upstream": "/openai/v1/chat/completions",
+      "cases": [
+        {
+          "mode": "json",
+          "request": {
+            "model": "mock",
+            "messages": [{"role": "user", "content": "Contact contract@example.org"}]
+          },
+          "response": {
+            "choices": [{"message": {"role": "assistant", "content": "Reply {{TOKEN}}"}}]
+          }
+        },
+        {
+          "mode": "sse",
+          "request": {
+            "model": "mock",
+            "stream": true,
+            "messages": [{"role": "user", "content": "Contact contract@example.org"}]
+          },
+          "response": "data: {\"id\":\"chatcmpl-1\",\"model\":\"mock\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Reply {{TOKEN:0:12}}\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{{TOKEN:12}}!\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+        }
+      ]
+    },
+    {
+      "name": "responses",
+      "path": "/v1/responses",
+      "upstream": "/openai/v1/responses",
+      "cases": [
+        {
+          "mode": "json",
+          "request": {
+            "model": "mock",
+            "input": [{"type": "message", "role": "user", "content": "Contact contract@example.org"}]
+          },
+          "response": {
+            "id": "resp_1",
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "Reply {{TOKEN}}"}]}]
+          }
+        },
+        {
+          "mode": "sse",
+          "request": {
+            "model": "mock",
+            "stream": true,
+            "input": [{"type": "message", "role": "user", "content": "Contact contract@example.org"}]
+          },
+          "response": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"Reply {{TOKEN:0:12}}\"}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"{{TOKEN:12}}!\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[]}}\n\n"
+        }
+      ]
+    },
+    {
+      "name": "messages",
+      "path": "/v1/messages",
+      "upstream": "/anthropic/v1/messages",
+      "cases": [
+        {
+          "mode": "json",
+          "request": {
+            "model": "mock",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "Contact contract@example.org"}]
+          },
+          "response": {
+            "content": [{"type": "text", "text": "Reply {{TOKEN}}"}]
+          }
+        },
+        {
+          "mode": "sse",
+          "request": {
+            "model": "mock",
+            "max_tokens": 64,
+            "stream": true,
+            "messages": [{"role": "user", "content": "Contact contract@example.org"}]
+          },
+          "response": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"type\":\"message\",\"content\":[]}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Reply {{TOKEN:0:12}}\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"{{TOKEN:12}}!\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+        }
+      ]
+    },
+    {
+      "name": "gemini",
+      "path": "/v1beta/models/gemini-fixture:generateContent",
+      "upstream": "/google/v1beta/models/gemini-fixture:generateContent",
+      "cases": [
+        {
+          "mode": "json",
+          "request": {
+            "contents": [{"role": "user", "parts": [{"text": "Contact contract@example.org"}]}]
+          },
+          "response": {
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "Reply {{TOKEN}}"}]}, "finishReason": "STOP"}]
+          }
+        },
+        {
+          "mode": "sse",
+          "path": "/v1beta/models/gemini-fixture:streamGenerateContent?alt=sse",
+          "upstream": "/google/v1beta/models/gemini-fixture:streamGenerateContent?alt=sse",
+          "request": {
+            "contents": [{"role": "user", "parts": [{"text": "Contact contract@example.org"}]}]
+          },
+          "response": "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Reply {{TOKEN:0:12}}\"}]}}]}\n\ndata: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"{{TOKEN:12}}!\"}]},\"finishReason\":\"STOP\"}]}\n\n"
+        }
+      ]
+    },
+    {
+      "name": "codex",
+      "path": "/v1/responses",
+      "upstream": "/openai/v1/responses",
+      "cases": [
+        {
+          "mode": "json",
+          "request": {
+            "model": "mock",
+            "instructions": "You are Codex",
+            "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Contact contract@example.org"}]}]
+          },
+          "response": {
+            "id": "resp_codex",
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "Reply {{TOKEN}}"}]}]
+          }
+        },
+        {
+          "mode": "sse",
+          "request": {
+            "model": "mock",
+            "stream": true,
+            "instructions": "You are Codex",
+            "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Contact contract@example.org"}]}]
+          },
+          "response": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_codex\",\"status\":\"in_progress\",\"output\":[]}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"Reply {{TOKEN:0:12}}\"}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"{{TOKEN:12}}!\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_codex\",\"output\":[]}}\n\n"
+        }
+      ]
+    },
+    {
+      "name": "claude_code",
+      "path": "/v1/messages",
+      "upstream": "/anthropic/v1/messages",
+      "cases": [
+        {
+          "mode": "json",
+          "request": {
+            "model": "mock",
+            "max_tokens": 64,
+            "system": "You are Claude Code",
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "Read contract@example.org"}]}]
+          },
+          "response": {
+            "content": [{"type": "text", "text": "Reply {{TOKEN}}"}]
+          }
+        },
+        {
+          "mode": "sse",
+          "request": {
+            "model": "mock",
+            "max_tokens": 64,
+            "stream": true,
+            "system": "You are Claude Code",
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "Read contract@example.org"}]}]
+          },
+          "response": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_claude\",\"role\":\"assistant\",\"type\":\"message\",\"content\":[]}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Reply {{TOKEN:0:12}}\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"{{TOKEN:12}}!\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+        }
+      ]
+    },
+    {
+      "name": "mcp",
+      "path": "/mcp/tools",
+      "upstream": "/tools",
+      "cases": [
+        {
+          "mode": "json",
+          "restored": false,
+          "request": {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "Read", "arguments": {"path": "contract@example.org"}}
+          },
+          "response": {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "result": {"content": [{"type": "text", "text": "Tool saw contract@example.org"}]}
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -150,6 +150,16 @@ if(BUILD_TESTING)
     add_executable(camo_core_tests tests/discovery.cpp tests/core.cpp tests/cache.cpp tests/protocol_edges.cpp)
     target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework)
     add_test(NAME core COMMAND camo_core_tests)
+
+    add_executable(camo_provider_contract_tests tests/provider_contracts.cpp)
+    add_dependencies(camo_provider_contract_tests camoai)
+    target_compile_definitions(camo_provider_contract_tests PRIVATE
+        CAMO_TEST_PROXY="$<TARGET_FILE:camoai>"
+        CAMO_TEST_CONTRACTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    target_link_libraries(camo_provider_contract_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
+    add_test(NAME provider_contracts COMMAND camo_provider_contract_tests)
+    set_tests_properties(provider_contracts PROPERTIES TIMEOUT ${http_timeout}
+        FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     if(APPLE AND CAMOAI_SANITIZER STREQUAL "none")
         find_program(CAMOAI_LEAKS leaks)
         if(CAMOAI_LEAKS)
