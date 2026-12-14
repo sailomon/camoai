@@ -1214,16 +1214,20 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
         positive("Vivo en Madrid.","Madrid");
         positive("Vivo a Roma.","Roma");
         positive("Я живу в Москве.","Москве");
+        locations.push_back(reviewed[0]); // Polish greeting, a known false positive.
+        locations.push_back(reviewed[2]); // English verb, a true negative.
         corpus["verified_samples"] = locations;
         test::ProxyProcess languages;
         languages.launch({{"ner",corpus}},root);
         endpoint = {net::ip::address_v4::loopback(), languages.port()};
         const auto result = metrics();
-        // Maintain the pinned English model's baseline while allowing improvements.
-        BOOST_CHECK(result.contains("camoai_ner_verified_samples 6\n"));
-        BOOST_CHECK(std::regex_search(result,std::regex("camoai_ner_verified_true_positives [456]\\n")));
-        BOOST_CHECK(std::regex_search(result,std::regex("camoai_ner_verified_false_negatives [012]\\n")));
-        BOOST_CHECK(!result.contains("camoai_ner_verified_false_positive_ratio"));
+        // Review changes to the pinned model's confusion matrix explicitly.
+        BOOST_CHECK(result.contains("camoai_ner_verified_samples 8\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_true_positives 4\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_false_negatives 2\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_false_positives 1\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_true_negatives 1\n"));
+        BOOST_CHECK(result.contains("camoai_ner_verified_false_positive_ratio 0.500000\n"));
     }
     auto verify_override = [&](Json options) {
         options["verified_samples"] = reviewed;
