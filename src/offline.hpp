@@ -29,6 +29,8 @@ inline int offline(int argc, char** argv) {
         return 0;
     }
     bool json = false;
+    const bool validate_command = argc >= 3 && std::string_view(argv[1]) == "config" &&
+                                  std::string_view(argv[2]) == "validate";
     try {
         std::string_view command(argv[1]);
         bool validate = command == "config" && argc >= 3 && std::string_view(argv[2]) == "validate";
@@ -86,6 +88,16 @@ inline int offline(int argc, char** argv) {
         else std::cout << (blocked ? "Blocked" : preview) << "\nRules: " << rules.dump()
                        << "\nRegex matches: " << c.regex << ", masked: " << c.masked << ", redacted: " << c.redacted << '\n';
         return blocked || c.masked || c.redacted ? 1 : 0;
+    } catch (const ConfigErrors& error) {
+        if (json) {
+            if (validate_command)
+                std::cout << Json{{"valid", false}, {"errors", error.issues()}}.dump() << '\n';
+            else
+                std::cout << R"({"error":"Invalid arguments, configuration or input"})" << '\n';
+        } else {
+            for (const auto& issue : error.issues()) std::cerr << "Error: " << issue << '\n';
+        }
+        return 2;
     } catch (...) {
         if (json) std::cout << R"({"error":"Invalid arguments, configuration or input"})" << '\n';
         else std::cerr << "Invalid arguments, configuration or input. See camoai --help.\n";

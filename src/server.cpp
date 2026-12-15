@@ -65,8 +65,11 @@ void serve(Config& config) {
             arm();
             try {
                 auto next = std::make_shared<Config>(config_from_env(scheduler));
-                if (next->server != requested || next->management != admin || next->parallelism != parallelism)
-                    throw std::invalid_argument("Restart required");
+                if (const auto changes = restart_required_changes(requested, admin, parallelism, *next); !changes.empty()) {
+                    std::string fields;
+                    for (const auto& field : changes) fields += (fields.empty() ? "" : ", ") + field;
+                    throw std::invalid_argument("Restart required: " + fields);
+                }
                 next->server = settings;
                 std::atomic_store(&snapshot, std::shared_ptr<const Config>(std::move(next)));
                 ++management.reloads;

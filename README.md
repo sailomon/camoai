@@ -135,7 +135,11 @@ flowchart LR
 ```
 
 - [main.cpp](src/main.cpp) initializes the process and reports startup errors.
-- [config.cpp](src/config.cpp) validates settings and builds the routing table.
+- [config.cpp](src/config.cpp) orchestrates cross-section validation, runtime
+  initialization and the routing table. [config_parse.cpp](src/config_parse.cpp)
+  owns duplicate-key JSON loading, typed server/management/privacy settings,
+  provider URL parsing and aggregated validation issues. Restart-only settings
+  are classified for atomic reload diagnostics.
 - [errors.hpp](src/errors.hpp) is the single catalog of stable error codes,
   HTTP statuses, safe messages and blocked flags shared by HTTP, WebSocket,
   audit, logs and Prometheus counters.
