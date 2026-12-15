@@ -111,6 +111,29 @@ is enabled, JSON keys share the decoding limits and budget with values.
 Inference failures return HTTP 503. NER accuracy and latency depend on the
 chosen model, language and input. The default benchmark uses regex only.
 
+## Unknown JSON fields
+
+Native Responses, Messages, Gemini and MCP requests share the field policy in
+[`json_policy.hpp`](../src/json_policy.hpp). Protocol identifiers, text, tool
+arguments, tool results, signed blocks and opaque fields are classified
+consistently; tool argument and schema property objects are treated as data.
+Keys, validated model identifiers, signed history and opaque values cannot be
+rewritten and reject sensitive matches with HTTP 403. Encoded inspection applies
+the same decoding and budget checks to keys and values.
+
+Set `privacy.unknown_fields` to `inspect` (default) or `reject`:
+
+```json
+{
+  "privacy": {"unknown_fields": "reject"}
+}
+```
+
+`inspect` recursively masks and checks unknown fields. `reject` returns HTTP 400
+for protocol fields outside the known adapter set before forwarding. Free-form
+tool arguments, outputs and JSON Schema properties remain valid data objects in
+both modes.
+
 ## Custom masking rules
 
 Copy [camoai.example.json](../camoai.example.json) to a local file, edit the

@@ -972,7 +972,9 @@ BOOST_AUTO_TEST_CASE(reject_invalid_settings) {
         R"({"server":{"workers":0}})", R"({"server":{"workers":2,"max_concurrent_requests":3}})",
         R"({"server":{"max_request_bytes":0.5}})", R"({"server":{"upstream_timeout_seconds":-1}})",
         R"({"server":{"worker":4}})", R"({"disabled":["typo"]})",
-        R"({"patterns":{"id":"("}})", R"({"patterns":{"id":".*"}})"
+        R"({"patterns":{"id":"("}})", R"({"patterns":{"id":".*"}})",
+        R"({"privacy":{"unknown_fields":"skip"}})", R"({"privacy":{"unknown_fields":true}})",
+        R"({"privacy":{"other":true}})", R"({"privacy":true})"
     }) {
         BOOST_TEST_CONTEXT(data) {
             test::ProxyProcess process;

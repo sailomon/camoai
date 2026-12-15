@@ -1,0 +1,74 @@
+#pragma once
+
+#include <nlohmann/json.hpp>
+#include <string_view>
+#include <unordered_set>
+
+namespace camo {
+
+struct PrivacySettings {
+    enum class UnknownFields { inspect, reject };
+    UnknownFields unknown_fields = UnknownFields::inspect;
+    bool operator==(const PrivacySettings&) const = default;
+};
+
+namespace json_policy {
+
+// Protocol fields understood by the HTTP, WebSocket, MCP and Gemini adapters.
+// Free-form tool arguments, outputs and schema properties are handled as data.
+inline bool known_field(std::string_view key) {
+    static const std::unordered_set<std::string_view> names{
+        "model", "messages", "input", "contents", "stream", "stream_options",
+        "include_usage", "include_obfuscation", "stop", "temperature", "top_p",
+        "frequency_penalty", "presence_penalty", "max_tokens", "max_completion_tokens",
+        "seed", "n", "tools", "tool_choice", "parallel_tool_calls", "response_format",
+        "system", "instructions", "previous_response_id", "background", "metadata",
+        "include", "reasoning", "text", "format", "jsonrpc", "id", "method", "params",
+        "name", "arguments", "args", "description", "parameters", "properties",
+        "required", "type", "function", "role", "content", "refusal", "tool_calls",
+        "tool_call_id", "call_id", "tool_use_id", "status", "output", "output_text",
+        "input_text", "parts", "inlineData", "fileData", "inline_data", "file_data",
+        "file", "image", "document", "input_image", "input_file", "input_audio",
+        "tool_result", "tool_use", "function_call", "function_call_output",
+        "custom_tool_call", "custom_tool_call_output", "mcp_call", "mcp_call_output",
+        "thinking", "redacted_thinking", "signature", "thoughtSignature",
+        "encrypted_content", "summary", "reasoning_content", "annotations", "citations",
+        "usage", "service_tier", "max_output_tokens", "store", "truncation", "user",
+        "top_logprobs", "logprobs", "logit_bias", "modalities", "audio", "prediction",
+        "web_search_options", "prompt_cache_key", "safety_identifier", "max_tool_calls",
+        "conversation", "prompt", "functions", "function_call", "response_format",
+        "stop_sequences", "cache_control", "source", "title", "context", "media_type",
+        "data", "url", "blob", "mimeType", "uri", "functionResponse",
+        "function_response", "functionCall", "functionDeclarations", "toolConfig",
+        "systemInstruction", "generationConfig", "safetySettings", "candidates",
+        "promptFeedback", "usageMetadata", "modelVersion", "finishReason", "index",
+        "response", "error", "result", "code", "message", "isError", "structuredContent", "item",
+        "items", "additionalProperties", "enum", "oneOf", "anyOf", "default",
+        "nullable", "minimum", "maximum", "minItems", "maxItems", "uniqueItems",
+        "propertyOrdering", "control", "json_schema", "strict", "choice", "slug",
+        "display_name", "codex_models", "role", "call", "tool"
+    };
+    return names.contains(key);
+}
+
+inline bool is_mutable_text(std::string_view key) {
+    static const std::unordered_set<std::string_view> exempt{
+        "type", "role", "status", "model", "id", "name", "call_id", "tool_use_id",
+        "previous_response_id", "jsonrpc", "method", "index", "finishReason",
+        "media_type", "mimeType", "url", "uri"
+    };
+    return !exempt.contains(key);
+}
+
+inline bool opaque_field(std::string_view key) {
+    return key == "encrypted_content" || key == "signature" || key == "thoughtSignature";
+}
+
+inline bool signed_block(const nlohmann::json& value) {
+    return value.contains("type") &&
+        (value.at("type") == "redacted_thinking" ||
+         (value.at("type") == "thinking" && value.contains("signature")));
+}
+
+} // namespace json_policy
+} // namespace camo

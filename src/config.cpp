@@ -319,6 +319,22 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     restore.erase("arguments");
     if (!restore.empty()) throw std::invalid_argument("Unknown restore setting");
     settings.erase("restore");
+    if (settings.contains("privacy")) {
+        auto options = settings.at("privacy");
+        if (!options.is_object()) throw std::invalid_argument("Expected privacy object");
+        for (auto key : {"unknown_fields"}) {
+            if (options.contains(key)) {
+                const auto value = options.at(key);
+                if (!value.is_string() || (value != "inspect" && value != "reject"))
+                    throw std::invalid_argument("Expected privacy.unknown_fields inspect or reject");
+                policy.privacy.unknown_fields = value == "reject" ? PrivacySettings::UnknownFields::reject
+                                                                   : PrivacySettings::UnknownFields::inspect;
+                options.erase(key);
+            }
+        }
+        if (!options.empty()) throw std::invalid_argument("Unknown privacy setting");
+        settings.erase("privacy");
+    }
     policy.initialize = [rules](Masking& masking) { masking.restore_rules = rules; };
     configure_discovery(settings, std::filesystem::path(path).parent_path(), policy);
     policy.tool_guard = load_tool_guard(settings.value("tool_guard", Json::object()));

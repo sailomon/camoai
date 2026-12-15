@@ -4,7 +4,8 @@
 namespace camo {
 // Stateless MCP over HTTP. Treat results as untrusted tool output, never restore
 // arguments into a result or forward client credentials to the tool server.
-inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned depth = 0) {
+inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned depth = 0,
+                        bool data_object = false) {
     if (result && node.is_array()) check_tool_blocks(node, masking);
     if (depth > 64) throw std::invalid_argument("MCP nesting limit");
     if (node.is_string()) {
@@ -16,8 +17,14 @@ inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned dept
             (node.value("type",Json()) == "image" || node.value("type",Json()) == "audio")))
             throw std::invalid_argument("Unsupported MCP binary content");
         for (auto& [key,value] : node.items()) {
-            if (node.is_object()) masking.protect_field(key,ProtectedField::Kind::key);
-            inspect_mcp(value,masking,result,depth+1);
+            if (node.is_object()) {
+                masking.protect_field(key,ProtectedField::Kind::key);
+                if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
+                    !json_policy::known_field(key))
+                    throw std::invalid_argument("Unsupported MCP field");
+            }
+            inspect_mcp(value,masking,result,depth+1,
+                        data_object || key == "arguments" || key == "structuredContent");
         }
     }
 }

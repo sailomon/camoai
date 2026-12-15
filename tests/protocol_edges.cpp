@@ -1,4 +1,5 @@
 #include "protocol.hpp"
+#include "mcp.hpp"
 
 #include <boost/test/unit_test.hpp>
 
@@ -185,6 +186,32 @@ BOOST_AUTO_TEST_CASE(ner_covers_metadata_and_immutable_fields) {
     BOOST_CHECK(chat["tools"][0]["function"]["name"] == masking.mask("Wolfgang"));
     chat["model"] = "London";
     BOOST_CHECK_THROW(camo::mask_request(chat,masking),camo::PolicyBlocked);
+}
+
+BOOST_AUTO_TEST_CASE(json_policy_unknown_fields) {
+    camo::DetectionPolicy reject{camo::default_patterns()};
+    reject.privacy.unknown_fields = camo::PrivacySettings::UnknownFields::reject;
+    Masking strict(reject);
+    Json bad{{"model", "mock"}, {"input", Json::array({{{"type", "message"}, {"role", "user"},
+                                                         {"content", "hello"}, {"unknown_field", "x"}}})}};
+    BOOST_CHECK_THROW(camo::mask_native(bad, strict, Api::responses), std::invalid_argument);
+    Json arguments{{"model", "mock"}, {"input", Json::array({{{"type", "function_call"},
+                                                              {"arguments", R"({"free_form":"person@example.org"})"}}})}};
+    BOOST_CHECK_NO_THROW(camo::mask_native(arguments, strict, Api::responses));
+    BOOST_CHECK(!arguments.dump().contains("person@example.org"));
+    Json mcp{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+             {"params", {{"name", "Read"}, {"arguments", {{"free_form", "person@example.org"}}}}}};
+    BOOST_CHECK(!camo::prepare_mcp(mcp, strict));
+    BOOST_CHECK(!mcp.dump().contains("person@example.org"));
+    Json unknown_mcp{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "ping"}, {"params", {{"extra", true}}}};
+    BOOST_CHECK_THROW(camo::prepare_mcp(unknown_mcp, strict), std::invalid_argument);
+
+    camo::DetectionPolicy inspect{camo::default_patterns()};
+    Masking permissive(inspect);
+    Json allowed{{"model", "mock"}, {"input", Json::array({{{"type", "message"}, {"role", "user"},
+                                                             {"content", "hello"}, {"unknown_field", "person@example.org"}}})}};
+    BOOST_CHECK_NO_THROW(camo::mask_native(allowed, permissive, Api::responses));
+    BOOST_CHECK(!allowed.dump().contains("person@example.org"));
 }
 
 BOOST_AUTO_TEST_CASE(native_rejects_invalid_shapes_and_protected_fields) {
