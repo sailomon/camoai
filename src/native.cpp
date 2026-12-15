@@ -137,8 +137,8 @@ void restore_native(Json& body, Masking& masking) {
     }
 }
 
-void SseResponse::gemini_event() {
-    auto chunk = parse_json(data_);
+void SseResponse::gemini_event(std::string_view data) {
+    auto chunk = parse_json(data);
     if (!chunk.contains("candidates")) {
         restore_native(chunk, masking_);
         return emit_json(chunk);
@@ -164,18 +164,18 @@ void SseResponse::gemini_event() {
     emit_json(chunk);
 }
 
-void SseResponse::native_event() {
-    auto chunk = parse_json(data_);
+void SseResponse::native_event(std::string_view event, std::string_view data) {
+    auto chunk = parse_json(data);
     const auto type = chunk.at("type").get<std::string>();
     const bool messages = api_ == Api::messages;
     const bool terminal = messages ? type == "message_stop" :
         type == "response.completed" || type == "response.incomplete" || type == "response.failed";
     const bool error = type == "error" || type == "response.failed";
-    const auto send = [&](const Json& value, const std::string& event) {
-        emit_((event.empty() ? "" : event + "\n") + "data: " + value.dump() + "\n\n");
+    const auto send = [&](const Json& value, std::string_view event_name) {
+        emit_((event_name.empty() ? "" : std::string(event_name) + "\n") + "data: " + value.dump() + "\n\n");
     };
     if (error) {
-        send(chunk, event_);
+        send(chunk, event);
         done_ = true;
         return;
     }
@@ -185,8 +185,9 @@ void SseResponse::native_event() {
         const auto block = messages ? "content_block" : "item";
         if (names_.contains(slot)) throw std::invalid_argument("Duplicate active output slot");
         if (names_.size() >= limits::max_pending_deltas) throw std::length_error("Too many tools");
-        names_[slot] = chunk.value(block, Json::object()).value("name", "");
-        if ((buffered_ += names_[slot].size()) > event_limit_) throw std::length_error("Tool names too large");
+        std::string name = chunk.value(block, Json::object()).value("name", "");
+        auto lease = budget_.lease(name.size(), "Tool names too large");
+        names_.emplace(slot, NativeName{std::move(name), std::move(lease)});
     }
     const bool delta = messages ? type == "content_block_delta" : type.ends_with(".delta");
     if (delta && chunk.contains("delta")) {
@@ -203,13 +204,15 @@ void SseResponse::native_event() {
                              chunk.value("item_id", "")}).dump();
             auto& text = (messages ? payload.at(field) : payload).get_ref<std::string&>();
             std::string pending;
+            ByteBudget::Lease lease;
             if (auto previous = fragments_.find(key); previous != fragments_.end()) {
                 pending = std::move(previous->second.pending);
+                lease = std::move(previous->second.lease);
                 fragments_.erase(previous);
             }
             const bool escaped = field == "partial_json" || (type == "response.function_call_arguments.delta" || type == "response.mcp_call_arguments.delta");
             if (escaped && masking_.scoped() && masking_.restore_rules.arguments) {
-                if ((buffered_ += text.size()) > event_limit_) throw std::length_error("Tool arguments too large");
+                lease.grow(budget_, text.size(), "Tool arguments too large");
                 pending += text;
                 text.clear();
             } else if (escaped ? masking_.restore_rules.arguments : masking_.restore_rules.text) {
@@ -220,7 +223,8 @@ void SseResponse::native_event() {
                 auto copy = chunk;
                 if (messages) copy["delta"][field] = pending;
                 else copy["delta"] = pending;
-                fragments_.emplace(key, Fragment{std::move(pending), std::move(copy), event_});
+                fragments_.emplace(key, Fragment{std::move(pending), std::move(copy),
+                                                 std::string(event), std::move(lease)});
             }
         }
     } else {
@@ -239,9 +243,9 @@ void SseResponse::native_event() {
                 if (masking_.scoped() && (messages ? part.contains("partial_json") :
                     fragment.chunk.at("type").get<std::string>().ends_with("_arguments.delta"))) {
                     const auto id = fragment.chunk.value(messages ? "index" : "output_index", 0u);
-                    buffered_ -= fragment.pending.size();
+                    fragment.lease.release();
                     if (names_.contains(id))
-                        restore_arguments(messages ? part.at("partial_json") : part, masking_, names_.at(id), true);
+                        restore_arguments(messages ? part.at("partial_json") : part, masking_, names_.at(id).value, true);
                 }
                 send(fragment.chunk, fragment.event);
                 it = fragments_.erase(it);
@@ -250,16 +254,11 @@ void SseResponse::native_event() {
             }
         }
         if (masking_.scoped() && chunk.contains("arguments") && names_.contains(slot))
-            restore_arguments(chunk.at("arguments"), masking_, names_.at(slot), true);
+            restore_arguments(chunk.at("arguments"), masking_, names_.at(slot).value, true);
         else restore_native(chunk, masking_);
-        if (type == "content_block_stop" || type == "response.output_item.done") {
-            if (auto name = names_.find(slot); name != names_.end()) {
-                buffered_ -= name->second.size();
-                names_.erase(name);
-            }
-        }
+        if (type == "content_block_stop" || type == "response.output_item.done") names_.erase(slot);
     }
-    send(chunk, event_);
+    send(chunk, event);
     if (terminal) done_ = true;
 }
 

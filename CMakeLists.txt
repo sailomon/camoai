@@ -111,7 +111,7 @@ FetchContent_MakeAvailable(abseil re2)
 
 find_path(YAML_INCLUDE_DIR yaml.h REQUIRED)
 find_library(YAML_LIBRARY yaml REQUIRED)
-add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cpp src/discovery.cpp src/compression.cpp src/masking.cpp src/protocol.cpp src/native.cpp src/ner.cpp src/pseudonyms.cpp
+add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cpp src/discovery.cpp src/compression.cpp src/masking.cpp src/protocol.cpp src/native.cpp src/streaming.cpp src/ner.cpp src/pseudonyms.cpp
     src/detection_cache.cpp src/work_sharing.cpp)
 target_include_directories(camo_core PRIVATE "${YAML_INCLUDE_DIR}")
 target_link_libraries(camo_core PRIVATE "${YAML_LIBRARY}")
@@ -156,7 +156,7 @@ if(BUILD_TESTING)
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/config_validation.cmake)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scan.txt" "person@example.org")
     check_cli(offline 1)
-    add_executable(camo_core_tests tests/discovery.cpp tests/core.cpp tests/cache.cpp tests/protocol_edges.cpp tests/adapters.cpp)
+    add_executable(camo_core_tests tests/discovery.cpp tests/core.cpp tests/cache.cpp tests/protocol_edges.cpp tests/adapters.cpp tests/streaming.cpp)
     target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework)
     add_test(NAME core COMMAND camo_core_tests)
 

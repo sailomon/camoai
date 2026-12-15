@@ -3,6 +3,7 @@
 #include "constants.hpp"
 
 #include "masking.hpp"
+#include "streaming.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -46,40 +47,41 @@ public:
                 std::size_t event_limit = defaults::sse_event_bytes);
     void feed(std::string_view bytes);
     bool done() const { return done_; }
+    std::size_t buffered_bytes() const { return budget_.used(); }
 
 private:
     struct Pending {
         std::string content;
         std::string refusal;
         std::map<unsigned, std::string> arguments, names;
+        std::map<unsigned, ByteBudget::Lease> argument_leases, name_leases;
     };
-
-    void flush_arguments(Pending&, Json&);
-    std::map<unsigned, std::string> names_;
-    std::size_t buffered_ = 0;
-    Api api_;
-    std::size_t event_limit_;
+    struct NativeName {
+        std::string value;
+        ByteBudget::Lease lease;
+    };
     struct Fragment {
         std::string pending;
         Json chunk;
         std::string event;
+        ByteBudget::Lease lease;
     };
-    std::map<std::string, Fragment> fragments_;
-    std::string event_;
-    void gemini_event();
-    void native_event();
-    void process_line();
-    void process_event();
+
+    void flush_arguments(Pending&, Json&);
+    void gemini_event(std::string_view data);
+    void native_event(std::string_view event, std::string_view data);
+    void process_event(std::string_view event, std::string_view data);
     void emit_json(const Json& chunk);
 
     Masking& masking_;
     Emit emit_;
+    Api api_;
+    ByteBudget budget_;
+    SseFramer framer_;
     std::array<Pending, choice_limit> pending_;
+    std::map<std::string, Fragment> fragments_;
+    std::map<unsigned, NativeName> names_;
     Json last_metadata_ = Json::object();
-    std::string line_;
-    std::string data_;
-    bool skip_lf_ = false;
-    bool first_line_ = true;
     bool done_ = false;
 };
 

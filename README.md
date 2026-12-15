@@ -158,6 +158,10 @@ flowchart LR
   each API through an explicit Chat Completions, Responses, Messages, Gemini or
   MCP adapter, sharing request validation, encoded inspection, response
   restoration and offline scan behavior across HTTP, WebSocket, MCP and CLI paths.
+- [streaming.hpp](src/streaming.hpp) separates SSE framing from per-API
+  decoders and owns a shared RAII byte budget for buffered tool names and
+  arguments. Frament restoration keeps partial tokens per choice, field,
+  output index and item; errors reset framing and release pending budget.
 - [protocol.cpp](src/protocol.cpp) validates requests, masks message content and
   stop sequences, and restores response text in `content` and `refusal`. The SSE
   decoder tracks partial tokens separately for each choice and field.
