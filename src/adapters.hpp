@@ -1,0 +1,56 @@
+#pragma once
+
+#include "config.hpp"
+#include "errors.hpp"
+#include "mcp.hpp"
+#include "protocol.hpp"
+
+#include <expected>
+#include <string>
+#include <string_view>
+
+namespace camo::adapters {
+
+struct PreparedRequest {
+    std::string payload;
+    bool streaming;
+};
+
+struct ScanResult {
+    bool blocked = false;
+    std::string preview;
+};
+
+struct ChatCompletionsAdapter {
+    static bool prepare(Json& body, Masking& masking);
+    static void restore(Json& response, Masking& masking);
+};
+
+struct ResponsesAdapter {
+    static bool prepare(Json& body, Masking& masking);
+    static void restore(Json& response, Masking& masking);
+};
+
+struct MessagesAdapter {
+    static bool prepare(Json& body, Masking& masking);
+    static void restore(Json& response, Masking& masking);
+};
+
+struct GeminiAdapter {
+    static bool prepare(Json& body, Masking& masking);
+    static void restore(Json& response, Masking& masking);
+};
+
+struct McpAdapter {
+    static bool prepare(Json& body, Masking& masking);
+    static void protect(Json& response, Masking& masking, const Json& id);
+};
+
+std::expected<PreparedRequest, RequestError>
+prepare(std::string_view input, Api api, Operation operation, Masking& masking);
+
+void restore(Api api, Json& response, Masking& masking);
+
+ScanResult scan_text(Masking& masking, std::string_view text);
+
+} // namespace camo::adapters

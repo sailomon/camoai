@@ -1,4 +1,5 @@
 #pragma once
+#include "adapters.hpp"
 #include "config.hpp"
 #include <fstream>
 #include <iostream>
@@ -19,8 +20,8 @@ inline int offline(int argc, char** argv) {
             auto event = Json::parse(bytes);
             auto& text = event.at("prompt").get_ref<const std::string&>();
             Masking m(cfg.detection);
-            m.inspect_encoded(text);
-            allow = m.mask(text) == text;
+            const auto scanned = adapters::scan_text(m, text);
+            allow = !scanned.blocked && scanned.preview == text;
         } catch (...) { allow = false; }
         Json reply = {{"continue",allow}};
         if (!allow) reply["user_message"] = "CamoAI blocked this prompt. Check the input and local policy.";
@@ -73,12 +74,9 @@ inline int offline(int argc, char** argv) {
         if (!stream.eof() || stream.bad() || stream.gcount() > max_scan_bytes) usage();
         data.resize(stream.gcount());
         Masking masking(cfg.detection);
-        bool blocked = false;
-        std::string preview;
-        try {
-            preview = masking.mask(data);
-            if (masking.decode_depth) masking.inspect_encoded(preview);
-        } catch (const PolicyBlocked&) { blocked = true; preview.clear(); }
+        auto scanned = adapters::scan_text(masking, data);
+        const bool blocked = scanned.blocked;
+        std::string preview = std::move(scanned.preview);
         const auto& c = masking.counts;
         Json rules = c.types;
         if (c.ner) rules["ner"] = c.ner;
