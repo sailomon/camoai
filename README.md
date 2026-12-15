@@ -139,11 +139,17 @@ flowchart LR
 - [errors.hpp](src/errors.hpp) is the single catalog of stable error codes,
   HTTP statuses, safe messages and blocked flags shared by HTTP, WebSocket,
   audit, logs and Prometheus counters.
-- [server.cpp](src/server.cpp) runs the Boost.Beast HTTP/1.1 server and manages
-  upstream connections through libcurl. Request preparation returns
+- [server.cpp](src/server.cpp) owns listener admission, worker lifecycle, reload
+  snapshots and shutdown. [handler.cpp](src/handler.cpp) handles request parsing,
+  routing, concurrency slots and WebSocket turns. [client.hpp](src/client.hpp)
+  owns connections and replies; [transport.cpp](src/transport.cpp) owns libcurl
+  forwarding and SSE transfer. [routing.cpp](src/routing.cpp) provides typed scope
+  parsing, local Host/media authorization and model-query validation;
+  [routes.cpp](src/routes.cpp) owns management, discovery and stream routes.
+  Eight worker threads handle concurrent connections by default and forward SSE
+  events as they arrive. Request preparation returns
   `std::expected<PreparedRequest, RequestError>` so the handler can report a
-  catalogued error or forward the masked payload. Eight worker threads handle concurrent
-  connections by default and forward SSE events as they arrive.
+  catalogued error or forward the masked payload.
 - [responses_socket.cpp](src/responses_socket.cpp) handles Codex WebSocket
   sessions and relays turns through the Responses HTTP endpoint.
 - [compression.cpp](src/compression.cpp) bounds decompression of incoming JSON.

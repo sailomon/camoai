@@ -33,6 +33,27 @@ ten simultaneous inference requests, including open SSE streams. A free worker
 can still serve `/healthz` or reject excess inference requests with HTTP 503.
 When all workers are occupied, connections wait in the OS accept queue.
 
+## Concurrency and handoff ownership
+
+Each worker thread accepts one connection, owns its `Client` socket and executes
+one HTTP request at a time. `WorkSharing::acquire_accept()` elects one acceptor
+worker while idle workers can assist bounded detection tasks without taking
+another HTTP request. `max_concurrent_requests` limits routed processing slots;
+the slot is released before the final response write or when a management SSE
+connection is handed to the management pool. Header, body, upstream and client
+operations are bounded by configured deadlines.
+
+Management and discovery SSE workers receive an exclusive `Client` reference
+after `Management::subscribe` succeeds. The request worker sets `handed_off` and
+never records or mutates that `Client::event` afterwards; the stream worker owns
+it until disconnect or shutdown. The management thread pool bounds stream slots
+with `max_streams`, and `stop_streams()` wakes readers during termination before
+`join_streams()` waits for them. Response WebSocket turns run on per-turn
+threads, enqueue restored events into a bounded queue, and use one active slot
+per concurrent stream; disconnect requests stop and joins every turn. Configuration
+reload swaps an immutable `Config` snapshot atomically; in-flight HTTP requests
+and WebSocket connections retain their snapshot until completion.
+
 ## Detection cache
 
 The [example configuration](../camoai.example.json) lists the cache and worker

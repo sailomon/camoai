@@ -1,0 +1,131 @@
+#pragma once
+
+#include "config.hpp"
+#include "errors.hpp"
+#include "jobs.hpp"
+#include "management.hpp"
+#include "responses_socket.hpp"
+
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/write.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
+#include <boost/beast/http/write.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace camo {
+
+class Observation;
+
+class Client {
+    boost::asio::io_context io_;
+public:
+    explicit Client(const ServerSettings& settings) : server(settings), stream(io_) {}
+    RequestEvent event;
+    // Only the request worker accesses this flag. After handoff the stream owns event.
+    bool handed_off = false;
+    std::atomic_uint* processing = nullptr;
+    void finish_processing() {
+        if (processing) { --*processing; processing = nullptr; }
+    }
+    std::shared_ptr<Observation> observer;
+    std::shared_ptr<Jobs> jobs;
+    Jobs::Handle job;
+    std::string project;
+
+    const ServerSettings& server;
+
+    boost::beast::tcp_stream stream;
+    unsigned version = 11;
+    ResponsesSocket::Emit emit;
+    std::stop_token stop;
+    std::unique_ptr<ResponsesSocket> socket;
+    void upgrade(const boost::beast::http::request<boost::beast::http::string_body>& request) {
+        socket = std::make_unique<ResponsesSocket>(stream, io_, server, request);
+    }
+
+    template<class Operation>
+    boost::beast::error_code run(Operation operation) {
+        boost::beast::error_code error;
+        stream.expires_after(server.client_timeout);
+        operation([&error](boost::beast::error_code code, std::size_t) { error = code; });
+        io_.restart();
+        io_.run();
+        return error;
+    }
+
+    void reply_body(boost::beast::http::status status, std::string payload, const char* type) {
+        event.status = static_cast<unsigned>(status);
+        boost::beast::http::response<boost::beast::http::string_body> response{status, version};
+        response.keep_alive(false);
+        response.set(boost::beast::http::field::content_type, type);
+        response.set(boost::beast::http::field::cache_control, "no-store");
+        response.body() = std::move(payload);
+        response.prepare_payload();
+        // A sequential client can submit its next request before async_write returns.
+        finish_processing();
+        if (run([&](auto done) { boost::beast::http::async_write(stream, response, done); }) &&
+            event.error_code.empty())
+            event.error_code = errors::client_write_failed;
+    }
+
+    void reply(boost::beast::http::status status, const Json& payload) {
+        reply_body(status, payload.dump(), "application/json");
+    }
+
+    void error(const RequestError& failure) {
+        event.error_code = failure.code;
+        event.blocked = event.blocked || failure.blocked;
+        event.status = static_cast<unsigned>(failure.status);
+        if (emit) {
+            return emit({{"type","error"},{"status",event.status},
+                         {"error",{{"code",failure.code},{"message",failure.message},{"type","camoai_error"}}}});
+        }
+        if (socket) return socket->fail(failure);
+        reply(failure.status, {{"error", {{"code",failure.code},{"message",failure.message},{"type", "camoai_error"}}}});
+    }
+
+    void begin_sse() {
+        event.status = 200;
+        if (emit || socket) return;
+        boost::beast::http::response<boost::beast::http::empty_body> response{boost::beast::http::status::ok, version};
+        response.keep_alive(false);
+        response.chunked(true);
+        response.set(boost::beast::http::field::content_type, "text/event-stream; charset=utf-8");
+        response.set(boost::beast::http::field::cache_control, "no-store");
+        boost::beast::http::response_serializer<boost::beast::http::empty_body> serializer{response};
+        if (run([&](auto done) { boost::beast::http::async_write_header(stream, serializer, done); })) {
+            if (event.error_code.empty()) event.error_code = errors::client_write_failed;
+            throw std::runtime_error("Client disconnected");
+        }
+    }
+
+    void chunk(std::string_view bytes) {
+        if (emit) {
+            auto offset = bytes.starts_with("data: ") ? 0 : bytes.find("\ndata: ");
+            if (offset != bytes.npos) emit(parse_json(bytes.substr(offset + (offset ? 7 : 6))));
+            return;
+        }
+        const auto chunk = boost::beast::http::make_chunk(boost::asio::buffer(bytes.data(), bytes.size()));
+        if (run([&](auto done) { boost::asio::async_write(stream, chunk, done); })) {
+            if (event.error_code.empty()) event.error_code = errors::client_write_failed;
+            throw std::runtime_error("Client disconnected");
+        }
+    }
+
+    void end_sse() {
+        if (emit || socket) return;
+        const auto last = boost::beast::http::make_chunk_last();
+        if (run([&](auto done) { boost::asio::async_write(stream, last, done); }) &&
+            event.error_code.empty())
+            event.error_code = errors::client_write_failed;
+    }
+};
+
+} // namespace camo
