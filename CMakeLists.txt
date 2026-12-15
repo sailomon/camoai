@@ -219,6 +219,11 @@ if(BUILD_TESTING)
     add_test(NAME cache_benchmark COMMAND camo_bench)
     set_tests_properties(cache_benchmark PROPERTIES TIMEOUT 180)
 
+    add_executable(camo_source_bench tests/source_cache_bench.cpp)
+    target_link_libraries(camo_source_bench PRIVATE camo_core)
+    add_test(NAME source_cache_benchmark COMMAND camo_source_bench)
+    set_tests_properties(source_cache_benchmark PROPERTIES TIMEOUT 60)
+
     add_executable(camo_integration_tests tests/integration.cpp tests/websocket.cpp)
     add_dependencies(camo_integration_tests camoai)
     target_compile_definitions(camo_integration_tests PRIVATE CAMO_TEST_PROXY="$<TARGET_FILE:camoai>")

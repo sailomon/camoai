@@ -17,7 +17,7 @@ Follow A01–A11 in order, even when priorities differ. Keep existing API behavi
 - [x] **A07 · P1 · Server boundaries** — Extract listener, client, typed routing and authorization, handlers, compression, upstream transport, lifecycle and management/discovery/WebSocket routes. Document concurrency and handoff ownership.
 - [x] **A08 · P1 · Configuration** — Separate parsing, typed settings, cross-section validation and runtime initialization. Aggregate errors and classify restart-only settings. Preserve atomic reload and offline parity.
 - [x] **A09 · P1 · JSON Schema** — Publish a versioned schema, validate examples, generate parameter documentation and test consistency with runtime validation.
-- [ ] **A10 · P2 · Secret source cache** — Benchmark file and environment reads. Add configurable rotation-aware refresh, safe failure handling, immediate refresh mode and tests for replacement, deletion and stale data.
+- [x] **A10 · P2 · Secret source cache** — Benchmark file and environment reads. Add configurable rotation-aware refresh, safe failure handling, immediate refresh mode and tests for replacement, deletion and stale data.
 - [ ] **A11 · P2 · Asynchronous transport** — Measure long-lived streams. Separate CPU and I/O using Asio coroutines and curl multi, implement backpressure, cancellation and distinct connection/request limits. Verify worker reservations, reload and shutdown under load.
 
 ## P0 — Prepare for release

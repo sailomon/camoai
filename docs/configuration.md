@@ -59,6 +59,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `secrets.env` | array | Environment variable names to read as literal secrets. |
 | `secrets.files` | array | Config-relative secret source file paths. |
 | `secrets.min_length` | integer, minimum: 1, maximum: 1048576 | Minimum accepted secret length. |
+| `secrets.refresh_seconds` | integer, minimum: 0, maximum: 86400 | Secret source cache lifetime; 0 rereads every masking context. |
 | `entropy` | object, no extra keys | Entropy heuristic for mixed-case ASCII tokens. |
 | `entropy.enabled` | boolean | Enable entropy detection. |
 | `entropy.min_bits` | number, maximum: 6.1, exclusive minimum: 0 | Minimum Shannon entropy in bits per character. |

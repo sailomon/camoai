@@ -1,10 +1,15 @@
 #include "discovery.hpp"
 #include <nlohmann/json.hpp>
 #include <yaml.h>
+#include <sys/stat.h>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <cctype>
 
@@ -55,19 +60,45 @@ std::string trim(std::string s) {
     return s;
 }
 
+struct SourceSnapshot {
+    std::vector<std::string> values;
+    std::map<std::string, std::string> fingerprints;
+    bool valid = false;
+    std::chrono::steady_clock::time_point loaded{};
+};
+
+std::string file_fingerprint(const std::filesystem::path& path) {
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0) return errno == ENOENT ? "missing" : "error";
+    return std::to_string(st.st_dev) + ":" + std::to_string(st.st_ino) + ":" +
+           std::to_string(st.st_size) + ":" + std::to_string(st.st_mtime);
+}
+
+struct SourceCache {
+    std::mutex mutex;
+    SourceSnapshot snapshot;
+};
+
 struct Sources {
     std::vector<std::filesystem::path> files;
     std::vector<std::string> env;
     size_t minimum;
-    std::vector<std::string> load() const {
+    std::chrono::seconds refresh{};
+    std::shared_ptr<SourceCache> cache = std::make_shared<SourceCache>();
+
+    SourceSnapshot read() const {
         Values values;
+        SourceSnapshot snapshot;
         auto add = [&](std::string s) {
             if (s.size() >= minimum) values.insert(std::move(s));
             if (values.size() > limits::max_distinct_secrets) invalid();
         };
         for (auto& name : env) if (auto* s = std::getenv(name.c_str())) add(s);
         for (auto& path : files) {
-            if (!std::filesystem::exists(path)) continue;
+            if (!std::filesystem::exists(path)) {
+                snapshot.fingerprints[path.string()] = file_fingerprint(path);
+                continue;
+            }
             if (!std::filesystem::is_regular_file(path)) invalid();
             std::ifstream input(path, std::ios::binary);
             std::string data(max_source_bytes + 1, '\0');
@@ -78,26 +109,58 @@ struct Sources {
             if (ext == ".yaml" || ext == ".yml" || ext == ".json") {
                 if (ext == ".json" && !Json::accept(data)) invalid();
                 yaml_values(data, add);
-                continue;
+            } else {
+                std::istringstream lines(data);
+                for (std::string line; std::getline(lines, line);) {
+                    line = trim(line);
+                    if (line.empty() || line.starts_with('#')) continue;
+                    auto pos = line.find('=');
+                    if (!pos || pos == std::string::npos) invalid();
+                    auto s = trim(line.substr(pos + 1));
+                    if (s.starts_with('"') || s.starts_with('\'')) {
+                        auto end = s.find_last_of(s.front());
+                        if (!end) invalid();
+                        auto suffix = trim(s.substr(end + 1));
+                        if (!suffix.empty() && !suffix.starts_with('#')) invalid();
+                        s = s.substr(1, end - 1);
+                    } else if (auto comment = s.find(" #"); comment != std::string::npos) s.resize(comment);
+                    add(trim(s));
+                }
             }
-            std::istringstream lines(data);
-            for (std::string line; std::getline(lines, line);) {
-                line = trim(line);
-                if (line.empty() || line.starts_with('#')) continue;
-                auto pos = line.find('=');
-                if (!pos || pos == std::string::npos) invalid();
-                auto s = trim(line.substr(pos + 1));
-                if (s.starts_with('"') || s.starts_with('\'')) {
-                    auto end = s.find_last_of(s.front());
-                    if (!end) invalid();
-                    auto suffix = trim(s.substr(end + 1));
-                    if (!suffix.empty() && !suffix.starts_with('#')) invalid();
-                    s = s.substr(1, end - 1);
-                } else if (auto comment = s.find(" #"); comment != std::string::npos) s.resize(comment);
-                add(trim(s));
+            snapshot.fingerprints[path.string()] = file_fingerprint(path);
+        }
+        snapshot.values.assign(values.begin(), values.end());
+        return snapshot;
+    }
+
+    std::vector<std::string> load() const {
+        if (refresh.count() == 0) return read().values;
+        std::lock_guard lock(cache->mutex);
+        const auto now = std::chrono::steady_clock::now();
+        bool refresh_due = !cache->snapshot.valid || now - cache->snapshot.loaded >= refresh;
+        if (!refresh_due) {
+            for (const auto& path : files) {
+                if (cache->snapshot.fingerprints[path.string()] != file_fingerprint(path)) {
+                    refresh_due = true;
+                    break;
+                }
             }
         }
-        return {values.begin(), values.end()};
+        if (refresh_due) {
+            try {
+                auto next = read();
+                next.valid = true;
+                next.loaded = now;
+                cache->snapshot = std::move(next);
+            } catch (const std::invalid_argument&) {
+                if (!cache->snapshot.valid) throw;
+                // Keep serving the last good snapshot after a failed refresh.
+                for (const auto& path : files)
+                    cache->snapshot.fingerprints[path.string()] = file_fingerprint(path);
+                cache->snapshot.loaded = now;
+            }
+        }
+        return cache->snapshot.values;
     }
 };
 
@@ -113,7 +176,10 @@ void configure_discovery(Json& settings, const std::filesystem::path& root, Dete
     auto s = settings.value("secrets", Json::object());
     auto e = settings.value("entropy", Json::object());
     if (!s.is_object() || !e.is_object()) invalid();
-    Sources sources{{}, s.value("env", std::vector<std::string>{}), length(s, 8)};
+    auto refresh = s.value("refresh_seconds", Json(0));
+    if (!refresh.is_number_integer() || refresh < 0 || refresh > 86400) invalid();
+    Sources sources{{}, s.value("env", std::vector<std::string>{}), length(s, 8),
+                    std::chrono::seconds(refresh.get<unsigned>()), std::make_shared<SourceCache>()};
     for (auto& key : sources.env)
         if (key.empty() || key.find_first_not_of(characters::environment_variable) != std::string::npos) invalid();
     for (auto& name : s.value("files", std::vector<std::string>{})) {
@@ -125,7 +191,7 @@ void configure_discovery(Json& settings, const std::filesystem::path& root, Dete
     if (!(threshold > 0 && threshold <= 6.1)) invalid();
     if (!e.value("enabled", false)) threshold = 0;
     auto minimum = length(e, 24);
-    for (auto k : {"env", "files", "min_length"}) s.erase(k);
+    for (auto k : {"env", "files", "min_length", "refresh_seconds"}) s.erase(k);
     for (auto k : {"enabled", "min_bits", "min_length"}) e.erase(k);
     if (!s.empty() || !e.empty()) invalid();
     settings.erase("secrets");

@@ -115,7 +115,8 @@
       "properties": {
         "env": {"type": "array", "items": {"type": "string"}, "description": "Environment variable names to read as literal secrets."},
         "files": {"type": "array", "items": {"type": "string"}, "description": "Config-relative secret source file paths."},
-        "min_length": {"type": "integer", "minimum": 1, "maximum": 1048576, "description": "Minimum accepted secret length."}
+        "min_length": {"type": "integer", "minimum": 1, "maximum": 1048576, "description": "Minimum accepted secret length."},
+        "refresh_seconds": {"type": "integer", "minimum": 0, "maximum": 86400, "description": "Secret source cache lifetime; 0 rereads every masking context."}
       }
     },
     "entropy": {
