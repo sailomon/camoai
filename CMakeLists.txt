@@ -195,6 +195,12 @@ if(BUILD_TESTING)
     endif()
     check_cli(help 0)
 
+    find_program(CAMOAI_PYTHON3 python3)
+    if(CAMOAI_PYTHON3)
+        add_test(NAME config_schema COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/config_schema.py check $<TARGET_FILE:camoai>)
+        set_tests_properties(config_schema PROPERTIES TIMEOUT 60)
+    endif()
+
     option(CAMOAI_BROWSER_TESTS "Run local dashboard checks in Chrome with playwright-core" OFF)
     find_program(CAMOAI_NODE node)
     if(CAMOAI_BROWSER_TESTS)

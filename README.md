@@ -139,7 +139,9 @@ flowchart LR
   initialization and the routing table. [config_parse.cpp](src/config_parse.cpp)
   owns duplicate-key JSON loading, typed server/management/privacy settings,
   provider URL parsing and aggregated validation issues. Restart-only settings
-  are classified for atomic reload diagnostics.
+  are classified for atomic reload diagnostics. [schema/config.schema.json](schema/config.schema.json)
+  publishes the versioned configuration schema; `config_schema` checks examples,
+  generated [configuration documentation](docs/configuration.md) and runtime parity.
 - [errors.hpp](src/errors.hpp) is the single catalog of stable error codes,
   HTTP statuses, safe messages and blocked flags shared by HTTP, WebSocket,
   audit, logs and Prometheus counters.

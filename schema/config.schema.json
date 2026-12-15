@@ -1,0 +1,338 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://camoai.local/schema/config-0.1.0.json",
+  "title": "CamoAI configuration",
+  "description": "Versioned runtime configuration schema for CamoAI 0.1.0.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "server": {
+      "type": "object",
+      "description": "Listener, worker, timeout and payload limits. Restart required.",
+      "additionalProperties": false,
+      "properties": {
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Loopback TCP port; 0 selects an ephemeral port."},
+        "workers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "HTTP worker and connection count."},
+        "max_concurrent_requests": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Shared routed-request processing slots."},
+        "connect_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Upstream connection timeout."},
+        "upstream_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Total upstream transfer timeout."},
+        "client_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Local read and write timeout."},
+        "max_header_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576, "description": "Maximum request header bytes."},
+        "max_request_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456, "description": "Maximum compressed and decoded request bytes."},
+        "max_response_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456, "description": "Maximum buffered upstream JSON response bytes."},
+        "max_sse_event_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456, "description": "Maximum SSE line and event bytes."}
+      }
+    },
+    "management": {
+      "type": "object",
+      "description": "Authenticated local logs, audit, dashboard and notification settings. Restart required.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Enable authenticated management endpoints."},
+        "api_key_env": {"type": "string", "minLength": 1, "description": "Environment variable holding the management bearer key."},
+        "dashboard": {"type": "boolean", "description": "Serve the local browser dashboard and protect metrics."},
+        "logs": {"type": "boolean", "description": "Retain request logs in memory."},
+        "audit": {"type": "boolean", "description": "Retain privacy audit decisions in memory."},
+        "include_timings": {"type": "boolean", "description": "Include timing fields in records."},
+        "include_detection_counts": {"type": "boolean", "description": "Include detector counts in audit records."},
+        "level": {"type": "string", "enum": ["info", "warn"], "description": "Minimum log level for output and history."},
+        "buffer_size": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "Retained log and audit entry capacity."},
+        "retention_minutes": {"type": "integer", "minimum": 1, "maximum": 10080, "description": "Retention window in minutes."},
+        "max_streams": {"type": "integer", "minimum": 1, "maximum": 32, "description": "Maximum live management and discovery streams."},
+        "log_console": {"type": "boolean", "description": "Write JSON metadata logs to stderr."},
+        "log_file": {"type": "string", "description": "Absolute private log file path."},
+        "log_queue": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "Bounded asynchronous log queue length."},
+        "log_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824, "description": "Log rotation size threshold; at least 1024 with a file."},
+        "log_retention": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Number of rotated log archives to retain."}
+      }
+    },
+    "codex_models": {
+      "type": "array",
+      "description": "Local Codex model catalog metadata.",
+      "items": {
+        "type": "object",
+        "required": ["slug"],
+        "properties": {"slug": {"type": "string", "description": "Codex model slug."}},
+        "additionalProperties": true
+      }
+    },
+    "providers": {
+      "type": "object",
+      "description": "Named provider endpoints selected by the client base URL.",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^[A-Za-z0-9_-]+$"},
+      "additionalProperties": {
+        "type": "object",
+        "description": "Provider endpoint and credential source.",
+        "required": ["base_url"],
+        "additionalProperties": false,
+        "properties": {
+          "base_url": {"type": "string", "description": "HTTPS URL or loopback HTTP base URL."},
+          "api_key_env": {"type": "string", "description": "Environment variable holding the provider key."},
+          "auth": {"type": "string", "enum": ["auto", "bearer", "x-api-key"], "description": "Credential header policy."}
+        }
+      }
+    },
+    "default_provider": {"type": "string", "description": "Provider alias for /v1/chat/completions."},
+    "fallback_provider": {"type": "string", "description": "Provider alias used for omitted responses and messages mappings."},
+    "responses": {"type": "string", "description": "Provider alias for Responses routes."},
+    "messages": {"type": "string", "description": "Provider alias for Messages routes."},
+    "gemini": {"type": "string", "description": "Provider alias for Gemini routes."},
+    "pseudonyms": {
+      "type": "object",
+      "description": "Deterministic HMAC pseudonym settings.",
+      "required": ["key_env"],
+      "additionalProperties": false,
+      "properties": {"key_env": {"type": "string", "description": "Environment variable holding a 64-digit hex HMAC key."}}
+    },
+    "restore": {
+      "type": "object",
+      "description": "Response restoration policy for text, arguments, tools and fields.",
+      "additionalProperties": false,
+      "properties": {
+        "text": {"type": "boolean", "description": "Restore tokens in text fields."},
+        "arguments": {"type": "boolean", "description": "Restore tokens in tool arguments."},
+        "tools": {"type": "object", "additionalProperties": {"type": "boolean"}, "description": "Per-tool argument restoration switch."},
+        "fields": {
+          "type": "object",
+          "additionalProperties": {"type": "object", "additionalProperties": {"type": "boolean"}},
+          "description": "Per-tool, per-field restoration switches."
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "description": "Shared JSON field policy settings.",
+      "additionalProperties": false,
+      "properties": {
+        "unknown_fields": {"type": "string", "enum": ["inspect", "reject"], "description": "Inspect unknown fields recursively or reject them with HTTP 400."}
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "description": "Secret discovery sources refreshed by masking contexts.",
+      "additionalProperties": false,
+      "properties": {
+        "env": {"type": "array", "items": {"type": "string"}, "description": "Environment variable names to read as literal secrets."},
+        "files": {"type": "array", "items": {"type": "string"}, "description": "Config-relative secret source file paths."},
+        "min_length": {"type": "integer", "minimum": 1, "maximum": 1048576, "description": "Minimum accepted secret length."}
+      }
+    },
+    "entropy": {
+      "type": "object",
+      "description": "Entropy heuristic for mixed-case ASCII tokens.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Enable entropy detection."},
+        "min_bits": {"type": "number", "exclusiveMinimum": 0, "maximum": 6.1, "description": "Minimum Shannon entropy in bits per character."},
+        "min_length": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Minimum token length for entropy scanning."}
+      }
+    },
+    "tool_guard": {
+      "type": "object",
+      "description": "Tool-result prompt injection guard.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Enable the tool guard."},
+        "patterns": {"type": "array", "items": {"type": "string"}, "description": "Additional RE2 injection patterns."}
+      }
+    },
+    "parallelism": {
+      "type": "object",
+      "description": "Detection worker sharing settings. Restart required.",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"type": "string", "enum": ["adaptive", "disabled", "fixed"], "description": "Work-sharing scheduling mode."},
+        "work_stealing": {"type": "boolean", "description": "Allow idle workers to assist tasks."},
+        "max_workers_per_request": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Workers per request including the owner."},
+        "reserved_workers": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Workers kept available for HTTP acceptance."},
+        "min_parallel_bytes": {"type": "integer", "minimum": 0, "maximum": 268435456, "description": "Adaptive scheduling threshold in bytes."},
+        "parallel_ner": {"type": "boolean", "description": "Distribute NER windows across workers."},
+        "parallel_regex": {"type": "boolean", "description": "Distribute independent regex expressions."}
+      }
+    },
+    "cache": {
+      "type": "object",
+      "description": "Shared detection cache settings.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Enable the detection cache."},
+        "strategy": {"type": "string", "enum": ["lru"], "description": "Cache eviction strategy."},
+        "max_memory_mb": {"type": "integer", "minimum": 1, "maximum": 65536, "description": "Estimated cache entry memory budget."},
+        "max_entries": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "Total cache entry budget."},
+        "shards": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "Independent cache shard count."},
+        "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 31536000, "description": "Cache entry lifetime in seconds."},
+        "min_fragment_bytes": {"type": "integer", "minimum": 0, "maximum": 268435456, "description": "Minimum fragment size admitted to the cache."},
+        "negative_caching": {"type": "boolean", "description": "Cache scans with no matches."},
+        "single_flight": {"type": "boolean", "description": "Coalesce concurrent scans for one key."},
+        "detectors": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "regex": {"type": "boolean", "description": "Cache regex detections."},
+            "ner": {"type": "boolean", "description": "Cache NER detections."}
+          }
+        }
+      }
+    },
+    "ner": {
+      "type": "object",
+      "description": "Local ONNX BERT token classification policy.",
+      "required": ["model", "vocab", "config"],
+      "additionalProperties": false,
+      "properties": {
+        "model": {"type": "string", "description": "ONNX model path relative to configuration."},
+        "vocab": {"type": "string", "description": "WordPiece vocabulary path."},
+        "config": {"type": "string", "description": "BERT metadata JSON path."},
+        "threshold": {"type": "number", "minimum": 0, "maximum": 1, "description": "Default per-token confidence threshold."},
+        "max_tokens": {"type": "integer", "minimum": 8, "maximum": 512, "description": "Token window size including special tokens."},
+        "default_action": {"type": "string", "enum": ["allow", "mask", "redact", "block"], "description": "Action for unlisted entity classes."},
+        "actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["allow", "mask", "redact", "block"]}, "description": "Per-category NER actions."},
+        "thresholds": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}, "description": "Per-category confidence thresholds."},
+        "exceptions": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1, "maxItems": 1024, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "description": "Exact case-sensitive tokenizer word exceptions per active category."},
+        "verified_samples": {
+          "type": "array", "minItems": 1, "maxItems": 128,
+          "description": "Reviewed word/category samples evaluated locally at model load.",
+          "items": {
+            "type": "object",
+            "required": ["text", "word", "category", "expected"],
+            "additionalProperties": false,
+            "properties": {
+              "text": {"type": "string", "description": "Sample sentence within one model window."},
+              "word": {"type": "string", "minLength": 1, "description": "Unique tokenizer word to evaluate."},
+              "category": {"type": "string", "description": "Active entity category."},
+              "expected": {"type": "boolean", "description": "Whether the policy should detect the word."}
+            }
+          }
+        }
+      }
+    },
+    "project_rules": {
+      "type": "object",
+      "description": "Named project rule maps selected with /projects/<name>.",
+      "propertyNames": {"pattern": "^[A-Za-z0-9_-]+$"},
+      "additionalProperties": {"$ref": "#/$defs/rules"}
+    },
+    "provider_rules": {
+      "type": "object",
+      "description": "Provider-scoped rule maps.",
+      "propertyNames": {"pattern": "^[A-Za-z0-9_-]+$"},
+      "additionalProperties": {"$ref": "#/$defs/rules"}
+    },
+    "application_rules": {
+      "type": "object",
+      "description": "Application-scoped rule maps selected with /apps/<name>.",
+      "propertyNames": {"pattern": "^[A-Za-z0-9_-]+$"},
+      "additionalProperties": {"$ref": "#/$defs/rules"}
+    },
+    "mcp_servers": {
+      "type": "object",
+      "description": "Stateless HTTP MCP tool server endpoints.",
+      "propertyNames": {"pattern": "^[A-Za-z0-9_-]+$"},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["base_url"],
+        "additionalProperties": false,
+        "properties": {
+          "base_url": {"type": "string", "description": "Complete HTTP tool endpoint."},
+          "api_key_env": {"type": "string", "description": "Environment variable holding the tool credential."},
+          "auth": {"type": "string", "enum": ["auto", "bearer", "x-api-key"], "description": "Credential header policy."}
+        }
+      }
+    },
+    "jobs": {
+      "type": "object",
+      "description": "In-memory Responses background job settings.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Enable background Responses jobs."},
+        "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Job mapping lifetime in seconds."},
+        "capacity": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "Maximum stored job mappings."}
+      }
+    },
+    "notifications": {
+      "type": "object",
+      "description": "Rate-limited local policy and detector notifications.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Enable notifications."},
+        "target": {"type": "string", "enum": ["stderr", "syslog"], "description": "Notification sink."},
+        "interval_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Minimum interval per notification kind."}
+      }
+    },
+    "discovery": {
+      "type": "object",
+      "description": "Asynchronous privacy discovery worker and bounded finding store.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Enable Discovery endpoints and sampling."},
+        "mode": {"type": "string", "const": "observe", "description": "Discovery operating mode."},
+        "store_raw_values": {"type": "boolean", "const": false, "description": "Raw values are never stored."},
+        "max_findings": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "Maximum unique findings retained."},
+        "max_queue_size": {"type": "integer", "minimum": 1, "maximum": 4096, "description": "Maximum queued masked requests."},
+        "retention_seconds": {"type": "integer", "minimum": 1, "maximum": 2592000, "description": "Finding retention in seconds."},
+        "sampling_rate": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "Outbound request sampling rate."},
+        "min_bits": {"type": "number", "exclusiveMinimum": 0, "maximum": 6.1, "description": "Entropy threshold for discovery."},
+        "min_length": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Minimum entropy token length."},
+        "detectors": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Enabled discovery detector names."},
+        "candidate_patterns": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 2048}, "description": "Candidate RE2 patterns evaluated without activation."}
+      }
+    },
+    "encoded": {
+      "type": "object",
+      "description": "Encoded and fragmented content guard settings.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Enable recursive base64, percent and JSON inspection."},
+        "max_depth": {"type": "integer", "minimum": 1, "maximum": 6, "description": "Maximum decoding depth."},
+        "max_decoded_bytes": {"type": "integer", "minimum": 1, "maximum": 16777216, "description": "Decoded byte budget per request."}
+      }
+    },
+    "disabled": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Built-in detector names to disable."},
+    "patterns": {"type": "object", "additionalProperties": {"$ref": "#/$defs/rule"}, "description": "Named custom regex, literal or source rules."},
+    "builtin_actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["mask", "redact", "block"]}, "description": "Per-built-in action overrides."},
+    "allowlist": {
+      "type": "object",
+      "description": "Exact match exceptions for reversible mask rules.",
+      "additionalProperties": false,
+      "properties": {
+        "builtin": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "description": "Allowlisted built-in matches."},
+        "custom": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "description": "Allowlisted custom matches."}
+      }
+    }
+  },
+  "$defs": {
+    "rule": {
+      "oneOf": [
+        {"type": "string"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["regex"],
+          "properties": {"regex": {"type": "string"}, "action": {"type": "string", "enum": ["mask", "redact", "block"]}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["literal"],
+          "properties": {"literal": {"type": "string"}, "action": {"type": "string", "enum": ["mask", "redact", "block"]}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source"],
+          "properties": {"source": {"$ref": "#/$defs/source"}}
+        }
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "files": {"type": "array", "items": {"type": "string"}},
+        "symbols": {"type": "array", "items": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"}}
+      }
+    },
+    "rules": {"type": "object", "additionalProperties": {"$ref": "#/$defs/rule"}}
+  }
+}

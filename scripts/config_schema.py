@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Validate examples and keep generated configuration docs in sync."""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCHEMA_PATH = ROOT / "schema" / "config.schema.json"
+DOCS_PATH = ROOT / "docs" / "configuration.md"
+
+
+def schema_load():
+    return json.loads(SCHEMA_PATH.read_text())
+
+
+def constraints(node):
+    parts = []
+    if "type" in node:
+        parts.append(str(node["type"]))
+    for key, label in (
+        ("enum", "enum"),
+        ("const", "const"),
+        ("minimum", "minimum"),
+        ("maximum", "maximum"),
+        ("exclusiveMinimum", "exclusive minimum"),
+        ("minLength", "min length"),
+        ("maxLength", "max length"),
+        ("minItems", "minimum items"),
+        ("maxItems", "maximum items"),
+        ("uniqueItems", "unique items"),
+        ("pattern", "pattern"),
+    ):
+        if key in node:
+            value = node[key]
+            if isinstance(value, list):
+                value = "|".join(str(x) for x in value)
+            parts.append(f"{label}: {value}")
+    if "additionalProperties" in node:
+        extra = node["additionalProperties"]
+        if extra is False:
+            parts.append("no extra keys")
+        elif isinstance(extra, dict):
+            parts.append("extra keys: " + (extra.get("type") or extra.get("$ref") or "value"))
+    return ", ".join(parts) or "—"
+
+
+def docs(schema):
+    lines = [
+        "# Configuration reference",
+        "",
+        f"Generated from [{SCHEMA_PATH.relative_to(ROOT)}](../{SCHEMA_PATH.relative_to(ROOT)}) (`{schema.get('$id', '')}`).",
+        "Edit the schema and regenerate this file instead of editing the table by hand.",
+        "",
+        "| Path | Constraints | Description |",
+        "|---|---|---|",
+    ]
+
+    def flatten(node, prefix="", depth=0):
+        if depth > 6:
+            return
+        if "$ref" in node:
+            node = schema["$defs"][node["$ref"].rsplit("/", 1)[-1]]
+        props = node.get("properties")
+        if props:
+            for name, child in props.items():
+                if "$ref" in child:
+                    child = schema["$defs"][child["$ref"].rsplit("/", 1)[-1]]
+                path = f"{prefix}.{name}" if prefix else name
+                description = (child.get("description") or "").replace("|", "\\|")
+                lines.append(f"| `{path}` | {constraints(child)} | {description} |")
+                flatten(child, path, depth + 1)
+            return
+        extra = node.get("additionalProperties")
+        if isinstance(extra, dict):
+            path = f"{prefix}.<name>"
+            if "$ref" in extra:
+                ref_name = extra["$ref"].rsplit("/", 1)[-1]
+                description = f"Rule entry ({ref_name})."
+                lines.append(f"| `{path}` | object | {description} |")
+                return
+            description = (extra.get("description") or "").replace("|", "\\|")
+            lines.append(f"| `{path}` | {constraints(extra)} | {description} |")
+            # Expand one representative nested shape without inventing a property name.
+            if extra.get("properties"):
+                for name, child in extra["properties"].items():
+                    if "$ref" in child:
+                        child = schema["$defs"][child["$ref"].rsplit("/", 1)[-1]]
+                    desc = (child.get("description") or "").replace("|", "\\|")
+                    lines.append(f"| `{path}.{name}` | {constraints(child)} | {desc} |")
+
+    flatten(schema)
+    lines.extend([
+        "",
+        "## Rule objects",
+        "",
+        "Each entry in `patterns`, `project_rules.*`, `provider_rules.*` or",
+        "`application_rules.*` is a regex string or an object with exactly one of",
+        "`regex`, `literal` or `source`, optionally followed by `action` for regex",
+        "and literal rules (`mask`, `redact` or `block`). Source rules contain a",
+        "`files` and/or `symbols` array and are always reversible masks.",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def validate_examples(schema):
+    import jsonschema
+    validator = jsonschema.Draft202012Validator(schema)
+    errors = []
+    for path in sorted(ROOT.glob("camoai*.example.json")):
+        data = json.loads(path.read_text())
+        for error in validator.iter_errors(data):
+            errors.append(f"{path.name}: {'/'.join(map(str, error.path))}: {error.message}")
+    return errors, validator
+
+
+def runtime_validate(proxy, config, env):
+    with tempfile.TemporaryDirectory() as directory:
+        path = pathlib.Path(directory) / "config.json"
+        path.write_text(json.dumps(config))
+        result = subprocess.run(
+            [proxy, "config", "validate", "--config", str(path), "--json"],
+            capture_output=True, text=True, env=env, timeout=30,
+        )
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            payload = {"error": result.stdout + result.stderr}
+        return result.returncode, payload
+
+
+def check(proxy):
+    schema = schema_load()
+    errors, validator = validate_examples(schema)
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        return 1
+    expected_docs = docs(schema)
+    if not DOCS_PATH.exists() or DOCS_PATH.read_text() != expected_docs:
+        print(f"{DOCS_PATH} is out of date; run scripts/config_schema.py docs", file=sys.stderr)
+        return 1
+
+    env = os.environ.copy()
+    env.update({
+        "OPENAI_API_KEY": "synthetic-openai",
+        "ANTHROPIC_API_KEY": "synthetic-anthropic",
+        "GEMINI_API_KEY": "synthetic-gemini",
+        "CAMOAI_ADMIN_KEY": "synthetic-admin",
+        "COMPANY_GATEWAY_KEY": "synthetic-gateway",
+    })
+    for path in sorted(ROOT.glob("camoai*.example.json")):
+        data = json.loads(path.read_text())
+        if "ner" in data:
+            continue  # Optional model and runtime build.
+        code, payload = runtime_validate(proxy, data, env)
+        if code != 0 or not payload.get("valid"):
+            print(f"example {path.name} failed runtime validation: {code} {payload}", file=sys.stderr)
+            return 1
+
+    invalid = [
+        {"unknown": 1},
+        {"server": {"workers": 0}},
+        {"management": {"level": "debug"}},
+        {"privacy": {"unknown_fields": "skip"}},
+        {"encoded": {"max_depth": 9}},
+        {"cache": {"strategy": "other"}},
+        {"notifications": {"target": "bad"}},
+        {"jobs": {"ttl_seconds": 0}},
+        {"patterns": {"bad": {"regex": "x", "literal": "y"}}},
+        {"restore": {"unknown": True}},
+        {"providers": {"bad/name": {"base_url": "https://example.org"}}, "default_provider": "bad/name"},
+    ]
+    for case in invalid:
+        schema_ok = validator.is_valid(case)
+        code, payload = runtime_validate(proxy, case, env)
+        if schema_ok or code == 0:
+            print(f"schema/runtime accepted invalid case {case}: schema={schema_ok} runtime={code} {payload}", file=sys.stderr)
+            return 1
+    valid = [
+        {"privacy": {"unknown_fields": "reject"}},
+        {"encoded": {"enabled": True, "max_depth": 2, "max_decoded_bytes": 1024}},
+        {"restore": {"text": False, "arguments": True, "tools": {"Bash": False}, "fields": {"Write": {"content": False}}}},
+        {"notifications": {"enabled": True, "target": "stderr", "interval_seconds": 5}},
+        {"jobs": {"enabled": False, "ttl_seconds": 5, "capacity": 2}},
+        {"parallelism": {"mode": "fixed", "work_stealing": True, "max_workers_per_request": 2, "reserved_workers": 1}},
+        {"patterns": {"customer": "CUST-[0-9]{6}"},
+         "allowlist": {"builtin": {"email": ["public@example.org"]}, "custom": {"customer": ["CUST-000000"]}}},
+    ]
+    for case in valid:
+        if not validator.is_valid(case):
+            print(f"schema rejected valid case {case}", file=sys.stderr)
+            return 1
+        code, payload = runtime_validate(proxy, case, env)
+        if code != 0 or not payload.get("valid"):
+            print(f"runtime rejected valid case {case}: {code} {payload}", file=sys.stderr)
+            return 1
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("usage: config_schema.py docs | check <camoai>", file=sys.stderr)
+        return 2
+    if sys.argv[1] == "docs":
+        print(docs(schema_load()), end="")
+        return 0
+    if sys.argv[1] == "check" and len(sys.argv) == 3:
+        return check(sys.argv[2])
+    print("usage: config_schema.py docs | check <camoai>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
