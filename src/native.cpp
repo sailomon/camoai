@@ -4,23 +4,17 @@
 namespace camo {
 namespace {
 
-bool signed_block(const Json& value) {
-    return value.contains("type") &&
-        (value.at("type") == "redacted_thinking" ||
-         (value.at("type") == "thinking" && value.contains("signature")));
-}
+using json_policy::opaque_field;
+using json_policy::signed_block;
 
-bool opaque_field(std::string_view key) {
-    return key == "encrypted_content" || key == "signature" || key == "thoughtSignature";
-}
-
-void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool tool_result = false) {
+void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool tool_result = false,
+                 bool data_object = false) {
     if (value.is_string()) {
         if (tool_result) masking.check_tool(value.get_ref<const std::string&>());
         value = masking.mask(value.get_ref<const std::string&>());
     } else if (value.is_array()) {
         if (tool_result) check_tool_blocks(value, masking);
-        for (auto& item : value) mask_values(item, masking, decode_tools, tool_result);
+        for (auto& item : value) mask_values(item, masking, decode_tools, tool_result, data_object);
     } else if (value.is_object()) {
         auto type = value.find("type");
         if (value.contains("inlineData") || value.contains("fileData") || value.contains("inline_data") ||
@@ -44,6 +38,9 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool t
         for (auto& [key, item] : value.items()) {
             if (tool_result) masking.check_tool(key);
             masking.protect_field(key,ProtectedField::Kind::key);
+            if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
+                !json_policy::known_field(key))
+                throw std::invalid_argument("Unsupported request field");
             if (opaque_field(key) && item.is_string()) {
                 masking.protect_field(item.get_ref<const std::string&>(),ProtectedField::Kind::opaque);
                 continue;
@@ -63,13 +60,16 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool t
                         if (key == "arguments") throw;
                     }
                     if (embedded.is_structured()) {
-                        mask_values(embedded, masking, false, tool_result);
+                        mask_values(embedded, masking, false, tool_result, true);
                         item = embedded.dump();
                         continue;
                     }
                 }
             }
-            mask_values(item, masking, decode_tools, tool_result);
+            const bool nested_data = data_object || key == "arguments" || key == "output" ||
+                key == "args" || key == "properties" || key == "parameters" ||
+                (key == "input" && item.is_object()) || (key == "content" && tool_result);
+            mask_values(item, masking, decode_tools, tool_result, nested_data);
         }
     }
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "constants.hpp"
+#include "json_policy.hpp"
 #include "ner.hpp"
 #include "pseudonyms.hpp"
 
@@ -49,6 +50,7 @@ struct DetectionPolicy {
     std::shared_ptr<WorkSharing> workers;
     std::shared_ptr<const re2::RE2> tool_guard;
     std::function<void(class Masking&)> initialize;
+    PrivacySettings privacy;
 };
 
 class Masking {
@@ -77,10 +79,12 @@ public:
         guard_ = policy.tool_guard;
         cache_ = policy.cache;
         workers_ = policy.workers;
+        privacy = policy.privacy;
     }
     DetectionCounts counts;
     RestoreRules restore_rules;
     std::vector<std::string> literals;
+    PrivacySettings privacy;
     unsigned decode_depth = 0;
     std::size_t decode_budget = 0;
     void inspect_encoded(const nlohmann::json& body);
