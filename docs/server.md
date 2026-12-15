@@ -12,6 +12,8 @@ CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
 |---|---:|---|
 | `port` | 8080 | 0–65535 on IPv4 loopback. `CAMOAI_PORT` takes precedence. |
 | `workers` | 8 | 1–256 worker threads. Each handles one connection at a time. |
+| `max_connections` | `workers` | 1–1024 accepted local connection cap. Connections above the cap receive HTTP 503 before request routing. |
+| `stream_workers` | `min(workers, 4)` | 1–64 dedicated coroutine I/O threads for long-lived SSE upstream streams; separate from HTTP workers and bounded by the request limit. |
 | `max_concurrent_requests` | 6 | Defaults to the smaller of 6 and the worker count. Explicit values must be between 1 and the worker count. Shared by all providers. `camoai config validate` warns when no worker is reserved for new connections. Use `--strict` in CI to reject warnings with exit code 2, including intentional single-worker deployments. |
 | `connect_timeout_seconds` | 10 | Upstream connection establishment. Defaults to the smaller of 10 and `upstream_timeout_seconds`. Explicit values cannot exceed the total upstream timeout. |
 | `upstream_timeout_seconds` | 180 | Entire upstream transfer including connection and streaming. |
@@ -38,9 +40,14 @@ When all workers are occupied, connections wait in the OS accept queue.
 Each worker thread accepts one connection, owns its `Client` socket and executes
 one HTTP request at a time. `WorkSharing::acquire_accept()` elects one acceptor
 worker while idle workers can assist bounded detection tasks without taking
-another HTTP request. `max_concurrent_requests` limits routed processing slots;
-the slot is released before the final response write or when a management SSE
-connection is handed to the management pool. Header, body, upstream and client
+another HTTP request. `max_connections` limits locally accepted sockets
+independently of `max_concurrent_requests`, which limits routed processing
+slots. Long-lived SSE inference responses are handed to the dedicated
+`StreamPool`: its Asio coroutines drive a curl multi transfer and restoration
+on `stream_workers` I/O threads, so the HTTP worker is freed while the stream
+remains bounded by the processing slot and stream admission. A slow client
+applies backpressure through its blocking response writes; disconnect or the
+shutdown stop token cancels the transfer. Header, body, upstream and client
 operations are bounded by configured deadlines.
 
 Management and discovery SSE workers receive an exclusive `Client` reference

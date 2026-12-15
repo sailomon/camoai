@@ -808,6 +808,59 @@ BOOST_FIXTURE_TEST_CASE(encoded_response_keys, Fixture) {
     BOOST_CHECK_EQUAL(receive(request).result_int(),200u);
 }
 
+BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"server", {{"workers", 2}, {"max_connections", 1}, {"max_concurrent_requests", 1}, {"stream_workers", 1}}}},
+                 root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    tcp::socket idle(io);
+    idle.connect(endpoint);
+    const std::string partial = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n";
+    net::write(idle, net::buffer(partial));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 503u);
+    idle.close();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 200u);
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(stream_handoff_frees_http_worker, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"management", {{"enabled", true}}},
+                  {"disabled", {"aws"}},
+                  {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"stream_workers", 1}, {"client_timeout_seconds", 2}, {"upstream_timeout_seconds", 5}}}},
+                 root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto body = prompt("mock", true);
+    body["stream_options"] = {{"include_usage", true}};
+    auto client = send(body);
+    Exchange provider(listener);
+    const auto id = provider.token();
+    const std::string headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n";
+    provider.write(headers + frame("Result: " + id.substr(0, 10)));
+    beast::flat_buffer buffer;
+    http::response_parser<http::string_body> parser;
+    test::ReadDeadline read_deadline(client.native_handle());
+    while (!parser.is_done() && parser.get().body().find("\n\n") == std::string::npos)
+        http::read_some(client, buffer, parser);
+    BOOST_REQUIRE_EQUAL(parser.get().result_int(), 200u);
+    BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 200u);
+    BOOST_CHECK_EQUAL(local(send(prompt("mock", true))).result_int(), 503u);
+    client.set_option(tcp::socket::linger(true, 0));
+    client.close();
+    provider.write(frame("late chunk"));
+    pollfd released{provider.socket.native_handle(), POLLIN, 0};
+    BOOST_REQUIRE_GT(::poll(&released, 1, 5000), 0);
+    char byte{};
+    beast::error_code ec;
+    provider.socket.read_some(net::buffer(&byte, 1), ec);
+    BOOST_CHECK(ec == net::error::eof || ec == net::error::connection_reset);
+    proxy.terminate_cleanly();
+}
+
 BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
     proxy.launch({{"management",{{"enabled",true},{"max_streams",4}}},
                   {"discovery",{{"enabled",true}}}},
@@ -971,7 +1024,8 @@ BOOST_AUTO_TEST_CASE(reject_invalid_settings) {
         R"({"parallelism":{"mode":"fixed","work_stealing":false}})",
         R"({"server":{"workers":0}})", R"({"server":{"workers":2,"max_concurrent_requests":3}})",
         R"({"server":{"max_request_bytes":0.5}})", R"({"server":{"upstream_timeout_seconds":-1}})",
-        R"({"server":{"worker":4}})", R"({"disabled":["typo"]})",
+        R"({"server":{"worker":4}})", R"({"server":{"max_connections":0}})",
+        R"({"server":{"stream_workers":0}})", R"({"disabled":["typo"]})",
         R"({"patterns":{"id":"("}})", R"({"patterns":{"id":".*"}})",
         R"({"privacy":{"unknown_fields":"skip"}})", R"({"privacy":{"unknown_fields":true}})",
         R"({"privacy":{"other":true}})", R"({"privacy":true})"

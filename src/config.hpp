@@ -29,6 +29,8 @@ struct ServerSettings {
     bool operator==(const ServerSettings&) const = default;
     unsigned short port;
     unsigned workers;
+    unsigned max_connections;
+    unsigned stream_workers;
     unsigned max_concurrent_requests;
     long connect_timeout_seconds;
     long upstream_timeout_seconds;

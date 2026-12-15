@@ -1,4 +1,5 @@
 #include "server.hpp"
+#include "async_transport.hpp"
 #include "client.hpp"
 #include "detection_cache.hpp"
 #include "errors.hpp"
@@ -14,6 +15,7 @@
 
 #include <poll.h>
 #include <unistd.h>
+#include <algorithm>
 #include <csignal>
 #include <atomic>
 #include <chrono>
@@ -46,6 +48,7 @@ void serve(Config& config) {
     const auto parallelism = config.parallelism;
     auto scheduler = config.detection.workers;
     Management management(admin);
+    StreamPool streams(settings.stream_workers, std::max(settings.stream_workers, settings.max_concurrent_requests));
     std::shared_ptr<const Config> snapshot = std::make_shared<Config>(std::move(config));
     net::signal_set reload(listener, SIGHUP);
     net::signal_set shutdown_signals(listener, SIGINT, SIGTERM);
@@ -53,6 +56,7 @@ void serve(Config& config) {
     shutdown_signals.async_wait([&](beast::error_code ec, int) {
         if (ec) return;
         scheduler->stop();
+        streams.stop();
         management.stop_streams();
         shutdown.request_stop();
         listener.stop();
@@ -82,6 +86,7 @@ void serve(Config& config) {
     };
     arm();
     std::atomic_uint active{0};
+    std::atomic_uint connections{0};
     std::mutex startup;
     bool ready = false;
     std::vector<std::jthread> workers;
@@ -107,6 +112,17 @@ void serve(Config& config) {
                 if (error == net::error::would_block || error == net::error::try_again ||
                     error == net::error::interrupted || error == net::error::connection_aborted) continue;
                 if (error) return;
+                struct ConnectionSlot {
+                    std::atomic_uint& count;
+                    ~ConnectionSlot() { --count; }
+                } connection_slot{connections};
+                client->event.start = Clock::now();
+                if (connections.fetch_add(1) >= settings.max_connections) {
+                    client->event.ingress = true;
+                    client->error(errors::overloaded);
+                    management.record(client->event);
+                    continue;
+                }
                 // Pin the descriptor while interrupting reads. Completed HTTP requests can still write their replies.
                 struct ReadHandle {
                     int fd;
@@ -115,11 +131,10 @@ void serve(Config& config) {
                 std::stop_callback interrupt(shutdown.get_token(), [&] {
                     if (handle_fd.fd >= 0) ::shutdown(handle_fd.fd, SHUT_RD);
                 });
-                client->event.start = Clock::now();
                 client->stream.socket().set_option(tcp::no_delay(true), error);
                 auto current = std::atomic_load(&snapshot);
                 try {
-                    handle_request(client, curl.get(), *current, active, management);
+                    handle_request(client, current, curl.get(), active, management, streams);
                 } catch (const std::exception&) {
                     // Never record exception text, which can carry request data.
                     if (!client->handed_off && client->event.provider && client->event.error_code.empty())
