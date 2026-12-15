@@ -5,7 +5,9 @@
 
 #include <chrono>
 #include <map>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace camo {
 
@@ -70,6 +72,18 @@ struct Config {
     std::map<std::string, Patterns> projects;
     Json codex_models = Json::array();
 };
+
+class ConfigErrors : public std::invalid_argument {
+    std::vector<std::string> issues_;
+public:
+    explicit ConfigErrors(std::vector<std::string> issues);
+    const std::vector<std::string>& issues() const { return issues_; }
+};
+
+std::vector<std::string> restart_required_changes(const ServerSettings& requested,
+                                                  const ManagementSettings& management,
+                                                  const Json& parallelism,
+                                                  const Config& candidate);
 
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {});
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify);

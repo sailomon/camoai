@@ -133,7 +133,7 @@ if(CAMOAI_ONNXRUNTIME_ROOT)
     target_compile_definitions(camo_core PRIVATE CAMOAI_WITH_ONNX)
 endif()
 
-add_executable(camoai src/main.cpp src/config.cpp src/server.cpp src/handler.cpp src/routes.cpp src/routing.cpp src/transport.cpp src/responses_socket.cpp src/management.cpp)
+add_executable(camoai src/main.cpp src/config.cpp src/config_parse.cpp src/server.cpp src/handler.cpp src/routes.cpp src/routing.cpp src/transport.cpp src/responses_socket.cpp src/management.cpp)
 target_compile_definitions(camoai PRIVATE CAMOAI_VERSION="${PROJECT_VERSION}")
 target_link_libraries(camoai PRIVATE camo_core Boost::headers CURL::libcurl Threads::Threads)
 install(TARGETS camoai RUNTIME DESTINATION bin)

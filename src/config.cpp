@@ -1,8 +1,5 @@
 #include "config.hpp"
-#include <sys/stat.h>
-#include <unistd.h>
-#include <cerrno>
-#include <set>
+#include "config_parse.hpp"
 #include "discovery.hpp"
 #include "observation.hpp"
 #include "jobs.hpp"
@@ -22,92 +19,14 @@
 namespace camo {
 namespace {
 
+using config_parse::make_provider;
+using config_parse::parse_management;
+using config_parse::parse_privacy;
+using config_parse::parse_provider;
+using config_parse::parse_server;
+
 std::string env(const char* name, const char* fallback = "") {
-    if (const auto* value = std::getenv(name)) return value;
-    return fallback;
-}
-
-ServerSettings parse_server(Json options) {
-    if (!options.is_object()) throw std::runtime_error("server must be an object");
-    auto read = [&](const char* key, unsigned fallback, unsigned maximum, unsigned minimum = 1) {
-        if (!options.contains(key)) return fallback;
-        const auto& value = options.at(key);
-        if (!value.is_number_unsigned() || value < minimum || value > maximum) {
-            throw std::runtime_error(std::string("server.") + key + " must be an integer from " +
-                                     std::to_string(minimum) + " to " + std::to_string(maximum));
-        }
-        const auto number = value.get<unsigned>();
-        options.erase(key);
-        return number;
-    };
-    const auto workers = read("workers", defaults::workers, limits::max_workers);
-    const auto total_timeout = read("upstream_timeout_seconds", defaults::upstream_timeout_seconds, limits::max_timeout_seconds);
-    ServerSettings server{
-        static_cast<unsigned short>(read("port", defaults::port, limits::max_port, 0)),
-        workers,
-        read("max_concurrent_requests", std::min(workers, defaults::max_concurrent_requests), workers),
-        read("connect_timeout_seconds", std::min(defaults::connect_timeout_seconds, total_timeout), total_timeout),
-        total_timeout,
-        std::chrono::seconds(read("client_timeout_seconds", defaults::client_timeout_seconds, limits::max_timeout_seconds)),
-        read("max_header_bytes", defaults::header_bytes, limits::max_header_bytes),
-        read("max_request_bytes", defaults::request_bytes, limits::max_payload_bytes),
-        read("max_response_bytes", defaults::response_bytes, limits::max_payload_bytes),
-        read("max_sse_event_bytes", defaults::sse_event_bytes, limits::max_payload_bytes)
-    };
-    if (!options.empty()) throw std::runtime_error("Unknown server setting: " + options.begin().key());
-    return server;
-}
-
-std::string url_part(CURLU* url, CURLUPart part) {
-    char* value = nullptr;
-    if (curl_url_get(url, part, &value, 0) != CURLUE_OK) return {};
-    const std::unique_ptr<char, decltype(&curl_free)> owned(value, curl_free);
-    return owned.get();
-}
-
-Provider make_provider(std::string base, std::string key) {
-    if (base.find(char(0)) != std::string::npos) throw std::runtime_error("Invalid provider URL");
-    while (base.ends_with('/')) base.pop_back();
-
-    const std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> url(curl_url(), curl_url_cleanup);
-    if (!url || curl_url_set(url.get(), CURLUPART_URL, base.c_str(), CURLU_DISALLOW_USER) != CURLUE_OK ||
-        base.find_first_of("?#") != std::string::npos) {
-        throw std::runtime_error("Invalid provider base URL");
-    }
-    const auto scheme = url_part(url.get(), CURLUPART_SCHEME);
-    const auto host = url_part(url.get(), CURLUPART_HOST);
-    if (scheme != "https" && !(scheme == "http" && host == defaults::loopback_address)) {
-        throw std::runtime_error("Provider URL requires HTTPS or HTTP on 127.0.0.1");
-    }
-    if (key.find_first_not_of(camo::characters::bearer_token) != std::string::npos) {
-        throw std::runtime_error("Invalid provider bearer token");
-    }
-    auto upstream = url_part(url.get(), CURLUPART_URL);
-    if (upstream.empty()) throw std::runtime_error("Invalid provider base URL");
-    if (upstream.ends_with('/')) upstream.pop_back();
-    return {upstream, std::move(key)};
-}
-
-Provider parse_provider(const Json& entry) {
-    if (!entry.is_object() || !entry.contains("base_url") || !entry.at("base_url").is_string() ||
-        entry.size() != 1 + entry.count("api_key_env") + entry.count("auth")) {
-        throw std::runtime_error("Expected provider base_url and optional api_key_env");
-    }
-    std::string key;
-    if (entry.contains("api_key_env")) {
-        const auto& variable = entry.at("api_key_env").get_ref<const std::string&>();
-        if (variable.empty() || variable.find_first_not_of(camo::characters::environment_variable) != std::string::npos) {
-            throw std::runtime_error("Invalid api_key_env");
-        }
-        key = env(variable.c_str());
-        if (key.empty()) throw std::runtime_error("Missing provider key in " + variable);
-    }
-    auto provider = make_provider(entry.at("base_url").get<std::string>(), std::move(key));
-    provider.auth = entry.value("auth", "auto");
-    if (provider.auth != "auto" && provider.auth != "bearer" && provider.auth != "x-api-key") {
-        throw std::runtime_error("Invalid provider auth");
-    }
-    return provider;
+    return config_parse::env_value(name, fallback);
 }
 
 } // namespace
@@ -119,88 +38,13 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler) {
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     Json settings = Json::object();
     const auto path = env("CAMOAI_CONFIG");
-    if (!path.empty()) {
-        std::ifstream file(path);
-        if (!file) throw std::runtime_error("Cannot open CAMOAI_CONFIG");
-        std::vector<std::set<std::string>> keys;
-        auto unique_keys = [&](int, Json::parse_event_t event, Json& value) {
-            using Event = Json::parse_event_t;
-            if (event == Event::object_start) keys.emplace_back();
-            if (event == Event::object_end) keys.pop_back();
-            if (event == Event::key && !keys.back().insert(value.get<std::string>()).second)
-                throw std::invalid_argument("Duplicate configuration key");
-            return true;
-        };
-        settings = Json::parse(file, unique_keys, false);
-        if (!settings.is_object()) throw std::runtime_error("Invalid CAMOAI_CONFIG JSON object");
-    }
+    if (!path.empty()) settings = config_parse::load_settings_file(path.c_str());
+    if (auto issues = config_parse::collect_issues(settings); !issues.empty())
+        throw ConfigErrors(std::move(issues));
     Config config{parse_server(settings.value("server", Json::object())), {}, {}};
     settings.erase("server");
     if (settings.contains("management")) {
-        auto options = settings.at("management");
-        if (!options.is_object()) throw std::invalid_argument("Expected management object");
-        auto& m = config.management;
-        auto number = [&](const char* key, unsigned& field, unsigned maximum) {
-            if (!options.contains(key)) return;
-            const auto& value = options.at(key);
-            if (!value.is_number_unsigned() || value == 0 || value > maximum)
-                throw std::invalid_argument(std::string("Invalid management setting: ") + key);
-            field = value.get<unsigned>();
-            options.erase(key);
-        };
-        number("buffer_size", m.capacity, limits::event_capacity);
-        number("retention_minutes", m.retention_minutes, limits::retention_minutes);
-        number("max_streams", m.max_streams, limits::stream_workers);
-        m.dashboard = options.value("dashboard", false);
-        options.erase("dashboard");
-        if (m.dashboard && !options.value("enabled", false)) throw std::invalid_argument("Dashboard requires management authentication");
-        number("log_queue", m.log_queue, limits::event_capacity);
-        number("log_bytes", m.log_bytes, 1024u * 1024 * 1024);
-        number("log_retention", m.log_retention, 100);
-        m.log_console = options.value("log_console", false);
-        m.log_file = options.value("log_file", "");
-        if (options.contains("log_file") && (!m.log_file.starts_with('/') || m.log_file.contains('\0')))
-            throw std::invalid_argument("Expected absolute log_file path");
-        if (!m.log_file.empty()) {
-            constexpr unsigned minimum_record_bytes = 1024;
-            const std::filesystem::path path(m.log_file);
-            if (m.log_bytes < minimum_record_bytes || !path.has_filename() ||
-                ::access(path.parent_path().c_str(), W_OK | X_OK) != 0)
-                throw std::invalid_argument("Require a writable log directory and log_bytes >= 1024");
-            // Validate without creating or truncating files during offline checks.
-            for (unsigned i = 0; i <= m.log_retention; ++i) {
-                auto name = i ? m.log_file + "." + std::to_string(i) : m.log_file;
-                struct stat st{};
-                if (::lstat(name.c_str(), &st) != 0) {
-                    if (errno == ENOENT) continue;
-                    throw std::invalid_argument("Cannot inspect log file");
-                }
-                if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || (st.st_mode & 0077) || ::access(name.c_str(), W_OK))
-                    throw std::invalid_argument("Expected a writable private log file");
-            }
-        }
-        options.erase("log_console");
-        options.erase("log_file");
-        m.logs = options.value("logs", true);
-        m.audit = options.value("audit", true);
-        m.timings = options.value("include_timings", true);
-        m.counts = options.value("include_detection_counts", true);
-        const auto level = options.value("level", "info");
-        if (level != "info" && level != "warn") throw std::invalid_argument("Invalid management level");
-        m.warnings_only = level == "warn";
-        if (options.value("enabled", false)) {
-            const auto variable = options.value("api_key_env", "CAMOAI_ADMIN_KEY");
-            if (variable.empty() || variable.find_first_not_of(characters::environment_variable) != std::string::npos)
-                throw std::invalid_argument("Invalid management.api_key_env");
-            const auto key = env(variable.c_str());
-            if (key.empty() ||
-                key.find_first_not_of(characters::bearer_token) != std::string::npos)
-                throw std::invalid_argument("Missing or invalid management key");
-            m.bearer = "Bearer " + key;
-        }
-        for (auto k : {"enabled","api_key_env","logs","audit","include_timings","include_detection_counts","level"})
-            options.erase(k);
-        if (!options.empty()) throw std::invalid_argument("Unknown management setting");
+        config.management = parse_management(settings.at("management"));
         settings.erase("management");
     }
     if (settings.contains("codex_models")) {
@@ -320,19 +164,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     if (!restore.empty()) throw std::invalid_argument("Unknown restore setting");
     settings.erase("restore");
     if (settings.contains("privacy")) {
-        auto options = settings.at("privacy");
-        if (!options.is_object()) throw std::invalid_argument("Expected privacy object");
-        for (auto key : {"unknown_fields"}) {
-            if (options.contains(key)) {
-                const auto value = options.at(key);
-                if (!value.is_string() || (value != "inspect" && value != "reject"))
-                    throw std::invalid_argument("Expected privacy.unknown_fields inspect or reject");
-                policy.privacy.unknown_fields = value == "reject" ? PrivacySettings::UnknownFields::reject
-                                                                   : PrivacySettings::UnknownFields::inspect;
-                options.erase(key);
-            }
-        }
-        if (!options.empty()) throw std::invalid_argument("Unknown privacy setting");
+        policy.privacy = parse_privacy(settings.at("privacy"));
         settings.erase("privacy");
     }
     policy.initialize = [rules](Masking& masking) { masking.restore_rules = rules; };
@@ -446,6 +278,26 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         route.rule_counts = {{"builtin", builtin}, {"custom", count}, {"ner", ner}, {"total", builtin + count + ner}};
     }
     return config;
+}
+
+ConfigErrors::ConfigErrors(std::vector<std::string> issues) : invalid_argument([&] {
+    std::string message;
+    for (const auto& issue : issues) {
+        if (!message.empty()) message += "; ";
+        message += issue;
+    }
+    return message;
+}()), issues_(std::move(issues)) {}
+
+std::vector<std::string> restart_required_changes(const ServerSettings& requested,
+                                                  const ManagementSettings& management,
+                                                  const Json& parallelism,
+                                                  const Config& candidate) {
+    std::vector<std::string> changes;
+    if (candidate.server != requested) changes.emplace_back("server");
+    if (candidate.management != management) changes.emplace_back("management");
+    if (candidate.parallelism != parallelism) changes.emplace_back("parallelism");
+    return changes;
 }
 
 } // namespace camo
