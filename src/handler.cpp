@@ -167,15 +167,17 @@ void handle_request(const std::shared_ptr<Client>& connection,
         if (app_rules) append(*app_rules);
         if (project_rules) append(*project_rules);
     }
-    try {
-        Masking guard(policy);
-        if (!gemini_suffix.empty()) guard.protect_field(gemini_suffix, ProtectedField::Kind::identifier);
-        if (!query.empty() && !routing::valid_model_query(std::string_view(query).substr(1), guard))
-            return client.error(errors::invalid);
-    } catch (const ProtectedField& field) {
-        return client.error(errors::field(field.kind));
-    } catch (const InferenceFailed&) {
-        return client.error(errors::detector);
+    if (!gemini_suffix.empty() || !query.empty()) {
+        try {
+            Masking guard(policy);
+            if (!gemini_suffix.empty()) guard.protect_field(gemini_suffix, ProtectedField::Kind::identifier);
+            if (!query.empty() && !routing::valid_model_query(std::string_view(query).substr(1), guard))
+                return client.error(errors::invalid);
+        } catch (const ProtectedField& field) {
+            return client.error(errors::field(field.kind));
+        } catch (const InferenceFailed&) {
+            return client.error(errors::detector);
+        }
     }
     const auto owner = Json::array({pseudonym_scope,application,client.project}).dump();
     const bool models = route->second.operation == Operation::models || !ticket.empty();
