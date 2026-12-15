@@ -6,6 +6,7 @@
 
 #include "async_log.hpp"
 #include "jobs.hpp"
+#include <chrono>
 #include <future>
 #include <fstream>
 
@@ -376,4 +377,73 @@ BOOST_AUTO_TEST_CASE(project_secret_rotation) {
     BOOST_TEST(!after.contains_secret("yaml_value"));
     std::ofstream(dir / "settings.json") << "{";
     BOOST_CHECK_THROW((void)camo::Masking(policy), std::invalid_argument);
+}
+
+BOOST_AUTO_TEST_CASE(secret_source_cache_rotation_failure_and_deletion) {
+    namespace fs = std::filesystem;
+    auto dir = fs::temp_directory_path() / ("camo-source-cache-" + std::to_string(getpid()));
+    BOOST_REQUIRE(fs::create_directory(dir));
+    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
+    const auto file = dir / "secrets.json";
+    std::ofstream(file) << R"({"password":"old_value"})";
+    auto options = nlohmann::json::parse(R"({"secrets":{"files":["secrets.json"],"refresh_seconds":60}})");
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    camo::configure_discovery(options, dir, policy);
+    {
+        camo::Masking initial(policy);
+        BOOST_TEST(initial.contains_secret("old_value"));
+    }
+    std::ofstream(file) << R"({"password":"rotated_value"})";
+    {
+        camo::Masking rotated(policy);
+        BOOST_TEST(rotated.contains_secret("rotated_value"));
+        BOOST_TEST(!rotated.contains_secret("old_value"));
+    }
+    std::ofstream(file) << "{";
+    {
+        camo::Masking failed(policy);
+        BOOST_TEST(failed.contains_secret("rotated_value"));
+    }
+    std::ofstream(file) << R"({"password":"recovered_value"})";
+    {
+        camo::Masking recovered(policy);
+        BOOST_TEST(recovered.contains_secret("recovered_value"));
+        BOOST_TEST(!recovered.contains_secret("rotated_value"));
+    }
+    fs::remove(file);
+    {
+        camo::Masking deleted(policy);
+        BOOST_TEST(!deleted.contains_secret("recovered_value"));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(secret_source_env_refresh_and_immediate_mode) {
+    using namespace std::chrono_literals;
+    setenv("CAMO_SOURCE_CACHE_ENV", "first_env_value", 1);
+    {
+        auto options = nlohmann::json::parse(R"({"secrets":{"env":["CAMO_SOURCE_CACHE_ENV"],"refresh_seconds":1}})");
+        camo::DetectionPolicy policy{camo::default_patterns()};
+        camo::configure_discovery(options, {}, policy);
+        BOOST_TEST(camo::Masking(policy).contains_secret("first_env_value"));
+        setenv("CAMO_SOURCE_CACHE_ENV", "second_env_value", 1);
+        camo::Masking stale(policy);
+        BOOST_TEST(stale.contains_secret("first_env_value"));
+        BOOST_TEST(!stale.contains_secret("second_env_value"));
+        std::this_thread::sleep_for(1100ms);
+        camo::Masking refreshed(policy);
+        BOOST_TEST(refreshed.contains_secret("second_env_value"));
+        BOOST_TEST(!refreshed.contains_secret("first_env_value"));
+    }
+    setenv("CAMO_SOURCE_CACHE_ENV", "third_env_value", 1);
+    {
+        auto options = nlohmann::json::parse(R"({"secrets":{"env":["CAMO_SOURCE_CACHE_ENV"],"refresh_seconds":0}})");
+        camo::DetectionPolicy policy{camo::default_patterns()};
+        camo::configure_discovery(options, {}, policy);
+        BOOST_TEST(camo::Masking(policy).contains_secret("third_env_value"));
+        setenv("CAMO_SOURCE_CACHE_ENV", "fourth_env_value", 1);
+        camo::Masking immediate(policy);
+        BOOST_TEST(immediate.contains_secret("fourth_env_value"));
+        BOOST_TEST(!immediate.contains_secret("third_env_value"));
+    }
+    unsetenv("CAMO_SOURCE_CACHE_ENV");
 }
