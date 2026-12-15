@@ -11,6 +11,19 @@ camoai benchmark --config policy.json --iterations 10000 --json
 
 Both commands work offline and accept `CAMOAI_CONFIG`. Doctor reports the operating system, CPU architecture, configured port, concurrency, feature switches, route and project counts and the policy outcome for a synthetic email. It does not bind the port or verify provider availability. Benchmark performs one warm-up followed by 1–100000 iterations (default 1000). Each iteration creates a fresh masking context, runs global policy on a fixed 75-byte message and restores the result unless blocked. Shared caches stay warm. File refresh and configured local inference count toward latency. Network, provider, HTTP and CLI startup time are excluded. Compare p50, p95 and p99 in microseconds on the same hardware and policy. A benchmark with blocked requests measures a different path. See the [detection benchmark](offline.md#detection-benchmark) for accuracy checks.
 
+## Long-lived streams
+
+Streaming inference responses are handed to the asynchronous `StreamPool` after
+request masking. HTTP workers return to accept and service new connections while
+the stream is owned by an Asio coroutine driving curl multi I/O on
+`server.stream_workers` threads. The original request processing slot remains
+held until completion, cancellation or error cleanup, so `max_concurrent_requests`
+is a hard stream bound; `server.max_connections` and `server.stream_workers`
+provide separate connection and stream-pool capacity limits. The integration
+test `stream_handoff_frees_http_worker` measures the handoff with one HTTP worker,
+checks that `/healthz` remains available, verifies a concurrent stream is
+rejected with 503 and observes upstream release after local disconnect.
+
 ## Tool results and local notifications
 
 ```json

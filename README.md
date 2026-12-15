@@ -149,7 +149,9 @@ flowchart LR
   snapshots and shutdown. [handler.cpp](src/handler.cpp) handles request parsing,
   routing, concurrency slots and WebSocket turns. [client.hpp](src/client.hpp)
   owns connections and replies; [transport.cpp](src/transport.cpp) owns libcurl
-  forwarding and SSE transfer. [routing.cpp](src/routing.cpp) provides typed scope
+  forwarding. [async_transport.cpp](src/async_transport.cpp) hands long-lived SSE
+  streams to a dedicated Asio coroutine and curl multi pool, freeing HTTP workers
+  while retaining request-slot and cancellation accounting. [routing.cpp](src/routing.cpp) provides typed scope
   parsing, local Host/media authorization and model-query validation;
   [routes.cpp](src/routes.cpp) owns management, discovery and stream routes.
   Eight worker threads handle concurrent connections by default and forward SSE

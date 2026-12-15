@@ -10,7 +10,10 @@
 
 namespace camo {
 
-void handle_request(const std::shared_ptr<Client>& connection, CURL* curl, const Config& config,
-                    std::atomic_uint& active, Management& management);
+class StreamPool;
+
+void handle_request(const std::shared_ptr<Client>& connection,
+                    const std::shared_ptr<const Config>& config, CURL* curl,
+                    std::atomic_uint& active, Management& management, StreamPool& streams);
 
 } // namespace camo

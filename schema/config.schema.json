@@ -13,6 +13,8 @@
       "properties": {
         "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Loopback TCP port; 0 selects an ephemeral port."},
         "workers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "HTTP worker and connection count."},
+        "max_connections": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "Maximum accepted local connections before overload rejection."},
+        "stream_workers": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Dedicated coroutine I/O workers for long-lived SSE streams."},
         "max_concurrent_requests": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Shared routed-request processing slots."},
         "connect_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Upstream connection timeout."},
         "upstream_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Total upstream transfer timeout."},

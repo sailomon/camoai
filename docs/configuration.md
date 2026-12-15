@@ -8,6 +8,8 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `server` | object, no extra keys | Listener, worker, timeout and payload limits. Restart required. |
 | `server.port` | integer, minimum: 0, maximum: 65535 | Loopback TCP port; 0 selects an ephemeral port. |
 | `server.workers` | integer, minimum: 1, maximum: 256 | HTTP worker and connection count. |
+| `server.max_connections` | integer, minimum: 1, maximum: 1024 | Maximum accepted local connections before overload rejection. |
+| `server.stream_workers` | integer, minimum: 1, maximum: 64 | Dedicated coroutine I/O workers for long-lived SSE streams. |
 | `server.max_concurrent_requests` | integer, minimum: 1, maximum: 256 | Shared routed-request processing slots. |
 | `server.connect_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Upstream connection timeout. |
 | `server.upstream_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Total upstream transfer timeout. |

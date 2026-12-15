@@ -66,6 +66,7 @@ inline constexpr RequestError overloaded{Status::service_unavailable,"Concurrent
 inline constexpr RequestError stream_limit{Status::service_unavailable,"Stream limit reached","stream_limit"};
 inline constexpr RequestError job_capacity{Status::service_unavailable,"Job capacity reached","job_capacity"};
 
+inline constexpr RequestError cancelled_request{Status::service_unavailable,"Request cancelled","cancelled"};
 inline constexpr RequestError upstream_timeout{Status::gateway_timeout,"Upstream timed out","upstream_timeout"};
 inline constexpr RequestError upstream_transport{Status::bad_gateway,"Invalid upstream response","upstream_transport"};
 inline constexpr RequestError invalid_upstream_response{Status::bad_gateway,"Invalid upstream response","invalid_upstream_response"};

@@ -165,6 +165,8 @@ def check(proxy):
     invalid = [
         {"unknown": 1},
         {"server": {"workers": 0}},
+        {"server": {"max_connections": 0}},
+        {"server": {"stream_workers": 0}},
         {"management": {"level": "debug"}},
         {"privacy": {"unknown_fields": "skip"}},
         {"encoded": {"max_depth": 9}},
