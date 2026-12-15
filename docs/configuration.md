@@ -1,0 +1,157 @@
+# Configuration reference
+
+Generated from [schema/config.schema.json](../schema/config.schema.json) (`https://camoai.local/schema/config-0.1.0.json`).
+Edit the schema and regenerate this file instead of editing the table by hand.
+
+| Path | Constraints | Description |
+|---|---|---|
+| `server` | object, no extra keys | Listener, worker, timeout and payload limits. Restart required. |
+| `server.port` | integer, minimum: 0, maximum: 65535 | Loopback TCP port; 0 selects an ephemeral port. |
+| `server.workers` | integer, minimum: 1, maximum: 256 | HTTP worker and connection count. |
+| `server.max_concurrent_requests` | integer, minimum: 1, maximum: 256 | Shared routed-request processing slots. |
+| `server.connect_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Upstream connection timeout. |
+| `server.upstream_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Total upstream transfer timeout. |
+| `server.client_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Local read and write timeout. |
+| `server.max_header_bytes` | integer, minimum: 1, maximum: 1048576 | Maximum request header bytes. |
+| `server.max_request_bytes` | integer, minimum: 1, maximum: 268435456 | Maximum compressed and decoded request bytes. |
+| `server.max_response_bytes` | integer, minimum: 1, maximum: 268435456 | Maximum buffered upstream JSON response bytes. |
+| `server.max_sse_event_bytes` | integer, minimum: 1, maximum: 268435456 | Maximum SSE line and event bytes. |
+| `management` | object, no extra keys | Authenticated local logs, audit, dashboard and notification settings. Restart required. |
+| `management.enabled` | boolean | Enable authenticated management endpoints. |
+| `management.api_key_env` | string, min length: 1 | Environment variable holding the management bearer key. |
+| `management.dashboard` | boolean | Serve the local browser dashboard and protect metrics. |
+| `management.logs` | boolean | Retain request logs in memory. |
+| `management.audit` | boolean | Retain privacy audit decisions in memory. |
+| `management.include_timings` | boolean | Include timing fields in records. |
+| `management.include_detection_counts` | boolean | Include detector counts in audit records. |
+| `management.level` | string, enum: info|warn | Minimum log level for output and history. |
+| `management.buffer_size` | integer, minimum: 1, maximum: 100000 | Retained log and audit entry capacity. |
+| `management.retention_minutes` | integer, minimum: 1, maximum: 10080 | Retention window in minutes. |
+| `management.max_streams` | integer, minimum: 1, maximum: 32 | Maximum live management and discovery streams. |
+| `management.log_console` | boolean | Write JSON metadata logs to stderr. |
+| `management.log_file` | string | Absolute private log file path. |
+| `management.log_queue` | integer, minimum: 1, maximum: 100000 | Bounded asynchronous log queue length. |
+| `management.log_bytes` | integer, minimum: 1, maximum: 1073741824 | Log rotation size threshold; at least 1024 with a file. |
+| `management.log_retention` | integer, minimum: 1, maximum: 100 | Number of rotated log archives to retain. |
+| `codex_models` | array | Local Codex model catalog metadata. |
+| `providers` | object, extra keys: object | Named provider endpoints selected by the client base URL. |
+| `providers.<name>` | object, no extra keys | Provider endpoint and credential source. |
+| `providers.<name>.base_url` | string | HTTPS URL or loopback HTTP base URL. |
+| `providers.<name>.api_key_env` | string | Environment variable holding the provider key. |
+| `providers.<name>.auth` | string, enum: auto|bearer|x-api-key | Credential header policy. |
+| `default_provider` | string | Provider alias for /v1/chat/completions. |
+| `fallback_provider` | string | Provider alias used for omitted responses and messages mappings. |
+| `responses` | string | Provider alias for Responses routes. |
+| `messages` | string | Provider alias for Messages routes. |
+| `gemini` | string | Provider alias for Gemini routes. |
+| `pseudonyms` | object, no extra keys | Deterministic HMAC pseudonym settings. |
+| `pseudonyms.key_env` | string | Environment variable holding a 64-digit hex HMAC key. |
+| `restore` | object, no extra keys | Response restoration policy for text, arguments, tools and fields. |
+| `restore.text` | boolean | Restore tokens in text fields. |
+| `restore.arguments` | boolean | Restore tokens in tool arguments. |
+| `restore.tools` | object, extra keys: boolean | Per-tool argument restoration switch. |
+| `restore.tools.<name>` | boolean |  |
+| `restore.fields` | object, extra keys: object | Per-tool, per-field restoration switches. |
+| `restore.fields.<name>` | object, extra keys: boolean |  |
+| `privacy` | object, no extra keys | Shared JSON field policy settings. |
+| `privacy.unknown_fields` | string, enum: inspect|reject | Inspect unknown fields recursively or reject them with HTTP 400. |
+| `secrets` | object, no extra keys | Secret discovery sources refreshed by masking contexts. |
+| `secrets.env` | array | Environment variable names to read as literal secrets. |
+| `secrets.files` | array | Config-relative secret source file paths. |
+| `secrets.min_length` | integer, minimum: 1, maximum: 1048576 | Minimum accepted secret length. |
+| `entropy` | object, no extra keys | Entropy heuristic for mixed-case ASCII tokens. |
+| `entropy.enabled` | boolean | Enable entropy detection. |
+| `entropy.min_bits` | number, maximum: 6.1, exclusive minimum: 0 | Minimum Shannon entropy in bits per character. |
+| `entropy.min_length` | integer, minimum: 1, maximum: 256 | Minimum token length for entropy scanning. |
+| `tool_guard` | object, no extra keys | Tool-result prompt injection guard. |
+| `tool_guard.enabled` | boolean | Enable the tool guard. |
+| `tool_guard.patterns` | array | Additional RE2 injection patterns. |
+| `parallelism` | object, no extra keys | Detection worker sharing settings. Restart required. |
+| `parallelism.mode` | string, enum: adaptive|disabled|fixed | Work-sharing scheduling mode. |
+| `parallelism.work_stealing` | boolean | Allow idle workers to assist tasks. |
+| `parallelism.max_workers_per_request` | integer, minimum: 1, maximum: 256 | Workers per request including the owner. |
+| `parallelism.reserved_workers` | integer, minimum: 0, maximum: 255 | Workers kept available for HTTP acceptance. |
+| `parallelism.min_parallel_bytes` | integer, minimum: 0, maximum: 268435456 | Adaptive scheduling threshold in bytes. |
+| `parallelism.parallel_ner` | boolean | Distribute NER windows across workers. |
+| `parallelism.parallel_regex` | boolean | Distribute independent regex expressions. |
+| `cache` | object, no extra keys | Shared detection cache settings. |
+| `cache.enabled` | boolean | Enable the detection cache. |
+| `cache.strategy` | string, enum: lru | Cache eviction strategy. |
+| `cache.max_memory_mb` | integer, minimum: 1, maximum: 65536 | Estimated cache entry memory budget. |
+| `cache.max_entries` | integer, minimum: 1, maximum: 10000000 | Total cache entry budget. |
+| `cache.shards` | integer, minimum: 1, maximum: 1024 | Independent cache shard count. |
+| `cache.ttl_seconds` | integer, minimum: 1, maximum: 31536000 | Cache entry lifetime in seconds. |
+| `cache.min_fragment_bytes` | integer, minimum: 0, maximum: 268435456 | Minimum fragment size admitted to the cache. |
+| `cache.negative_caching` | boolean | Cache scans with no matches. |
+| `cache.single_flight` | boolean | Coalesce concurrent scans for one key. |
+| `cache.detectors` | object, no extra keys |  |
+| `cache.detectors.regex` | boolean | Cache regex detections. |
+| `cache.detectors.ner` | boolean | Cache NER detections. |
+| `ner` | object, no extra keys | Local ONNX BERT token classification policy. |
+| `ner.model` | string | ONNX model path relative to configuration. |
+| `ner.vocab` | string | WordPiece vocabulary path. |
+| `ner.config` | string | BERT metadata JSON path. |
+| `ner.threshold` | number, minimum: 0, maximum: 1 | Default per-token confidence threshold. |
+| `ner.max_tokens` | integer, minimum: 8, maximum: 512 | Token window size including special tokens. |
+| `ner.default_action` | string, enum: allow|mask|redact|block | Action for unlisted entity classes. |
+| `ner.actions` | object, extra keys: string | Per-category NER actions. |
+| `ner.actions.<name>` | string, enum: allow|mask|redact|block |  |
+| `ner.thresholds` | object, extra keys: number | Per-category confidence thresholds. |
+| `ner.thresholds.<name>` | number, minimum: 0, maximum: 1 |  |
+| `ner.exceptions` | object, extra keys: array | Exact case-sensitive tokenizer word exceptions per active category. |
+| `ner.exceptions.<name>` | array, minimum items: 1, maximum items: 1024, unique items: True |  |
+| `ner.verified_samples` | array, minimum items: 1, maximum items: 128 | Reviewed word/category samples evaluated locally at model load. |
+| `project_rules` | object, extra keys: #/$defs/rules | Named project rule maps selected with /projects/<name>. |
+| `project_rules.<name>` | object | Rule entry (rules). |
+| `provider_rules` | object, extra keys: #/$defs/rules | Provider-scoped rule maps. |
+| `provider_rules.<name>` | object | Rule entry (rules). |
+| `application_rules` | object, extra keys: #/$defs/rules | Application-scoped rule maps selected with /apps/<name>. |
+| `application_rules.<name>` | object | Rule entry (rules). |
+| `mcp_servers` | object, extra keys: object | Stateless HTTP MCP tool server endpoints. |
+| `mcp_servers.<name>` | object, no extra keys |  |
+| `mcp_servers.<name>.base_url` | string | Complete HTTP tool endpoint. |
+| `mcp_servers.<name>.api_key_env` | string | Environment variable holding the tool credential. |
+| `mcp_servers.<name>.auth` | string, enum: auto|bearer|x-api-key | Credential header policy. |
+| `jobs` | object, no extra keys | In-memory Responses background job settings. |
+| `jobs.enabled` | boolean | Enable background Responses jobs. |
+| `jobs.ttl_seconds` | integer, minimum: 1, maximum: 86400 | Job mapping lifetime in seconds. |
+| `jobs.capacity` | integer, minimum: 1, maximum: 1024 | Maximum stored job mappings. |
+| `notifications` | object, no extra keys | Rate-limited local policy and detector notifications. |
+| `notifications.enabled` | boolean | Enable notifications. |
+| `notifications.target` | string, enum: stderr|syslog | Notification sink. |
+| `notifications.interval_seconds` | integer, minimum: 1, maximum: 86400 | Minimum interval per notification kind. |
+| `discovery` | object, no extra keys | Asynchronous privacy discovery worker and bounded finding store. |
+| `discovery.enabled` | boolean | Enable Discovery endpoints and sampling. |
+| `discovery.mode` | string, const: observe | Discovery operating mode. |
+| `discovery.store_raw_values` | boolean, const: False | Raw values are never stored. |
+| `discovery.max_findings` | integer, minimum: 1, maximum: 100000 | Maximum unique findings retained. |
+| `discovery.max_queue_size` | integer, minimum: 1, maximum: 4096 | Maximum queued masked requests. |
+| `discovery.retention_seconds` | integer, minimum: 1, maximum: 2592000 | Finding retention in seconds. |
+| `discovery.sampling_rate` | number, maximum: 1, exclusive minimum: 0 | Outbound request sampling rate. |
+| `discovery.min_bits` | number, maximum: 6.1, exclusive minimum: 0 | Entropy threshold for discovery. |
+| `discovery.min_length` | integer, minimum: 1, maximum: 256 | Minimum entropy token length. |
+| `discovery.detectors` | array, unique items: True | Enabled discovery detector names. |
+| `discovery.candidate_patterns` | object, extra keys: string | Candidate RE2 patterns evaluated without activation. |
+| `discovery.candidate_patterns.<name>` | string, min length: 1, max length: 2048 |  |
+| `encoded` | object, no extra keys | Encoded and fragmented content guard settings. |
+| `encoded.enabled` | boolean | Enable recursive base64, percent and JSON inspection. |
+| `encoded.max_depth` | integer, minimum: 1, maximum: 6 | Maximum decoding depth. |
+| `encoded.max_decoded_bytes` | integer, minimum: 1, maximum: 16777216 | Decoded byte budget per request. |
+| `disabled` | array, unique items: True | Built-in detector names to disable. |
+| `patterns` | object, extra keys: #/$defs/rule | Named custom regex, literal or source rules. |
+| `patterns.<name>` | object | Rule entry (rule). |
+| `builtin_actions` | object, extra keys: string | Per-built-in action overrides. |
+| `builtin_actions.<name>` | string, enum: mask|redact|block |  |
+| `allowlist` | object, no extra keys | Exact match exceptions for reversible mask rules. |
+| `allowlist.builtin` | object, extra keys: array | Allowlisted built-in matches. |
+| `allowlist.builtin.<name>` | array, minimum items: 1 |  |
+| `allowlist.custom` | object, extra keys: array | Allowlisted custom matches. |
+| `allowlist.custom.<name>` | array, minimum items: 1 |  |
+
+## Rule objects
+
+Each entry in `patterns`, `project_rules.*`, `provider_rules.*` or
+`application_rules.*` is a regex string or an object with exactly one of
+`regex`, `literal` or `source`, optionally followed by `action` for regex
+and literal rules (`mask`, `redact` or `block`). Source rules contain a
+`files` and/or `symbols` array and are always reversible masks.

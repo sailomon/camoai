@@ -2,6 +2,8 @@
 
 [Diagnostics, notifications, WebSocket streams, jobs and authentication](runtime.md)
 
+[Generated configuration reference](configuration.md) · [Versioned JSON Schema](../schema/config.schema.json)
+
 [Privacy Discovery Mode, MCP, project rules and encoded data](discovery.md) · [Offline checks](offline.md)
 
 Start with the [build instructions](../README.md#build) and [first request](../README.md#quick-start).
