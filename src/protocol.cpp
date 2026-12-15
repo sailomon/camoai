@@ -147,56 +147,30 @@ void restore_response(Json& response, Masking& masking) {
 }
 
 SseResponse::SseResponse(Masking& masking, Emit emit, Api api, std::size_t event_limit)
-    : masking_(masking), emit_(std::move(emit)), api_(api), event_limit_(event_limit) {}
+    : masking_(masking), emit_(std::move(emit)), api_(api), budget_(event_limit),
+      framer_(event_limit,
+              [this](std::string_view event, std::string_view data) { process_event(event, data); },
+              [this] { emit_(": keepalive\n\n"); },
+              [this] { return done_; }) {}
 
 void SseResponse::feed(std::string_view bytes) {
-    for (const char byte : bytes) {
-        if (done_) return;
-        if (skip_lf_) {
-            skip_lf_ = false;
-            if (byte == '\n') continue;
+    if (done_) return;
+    try {
+        framer_.feed(bytes);
+    } catch (...) {
+        framer_.reset();
+        for (auto& pending : pending_) {
+            pending.content.clear();
+            pending.refusal.clear();
+            pending.arguments.clear();
+            pending.names.clear();
+            pending.argument_leases.clear();
+            pending.name_leases.clear();
         }
-        if (byte == '\n' || byte == '\r') {
-            process_line();
-            line_.clear();
-            skip_lf_ = byte == '\r';
-        } else {
-            if (line_.size() == event_limit_) throw std::length_error("SSE line exceeds limit");
-            line_ += byte;
-        }
+        fragments_.clear();
+        names_.clear();
+        throw;
     }
-}
-
-void SseResponse::process_line() {
-    std::string_view line = line_;
-    if (first_line_) {
-        first_line_ = false;
-        if (line.starts_with("\xEF\xBB\xBF")) line.remove_prefix(3);
-    }
-    if (line.empty()) {
-        if (!data_.empty()) process_event();
-        event_.clear();
-        data_.clear();
-        return;
-    }
-    if (line.starts_with(':')) {
-        emit_(": keepalive\n\n");
-        return;
-    }
-    const auto colon = line.find(':');
-    if (api_ != Api::chat && line.starts_with("event:")) {
-        event_ = line;
-        return;
-    }
-    if (line.substr(0, colon) != "data") return;
-
-    auto value = colon == std::string_view::npos ? std::string_view{} : line.substr(colon + 1);
-    if (value.starts_with(' ')) value.remove_prefix(1);
-    if (data_.size() + value.size() + 1 > event_limit_) {
-        throw std::length_error("SSE event exceeds limit");
-    }
-    data_.append(value);
-    data_ += '\n';
 }
 
 void SseResponse::emit_json(const Json& chunk) {
@@ -207,22 +181,19 @@ void SseResponse::flush_arguments(Pending& pending, Json& delta) {
     for (auto& [i, part] : pending.arguments) {
         if (part.empty()) continue;
         Json value = part;
-        if (masking_.scoped()) {
-            buffered_ -= part.size();
-            restore_arguments(value, masking_, pending.names[i], true);
-        }
+        if (masking_.scoped()) restore_arguments(value, masking_, pending.names[i], true);
         delta["tool_calls"].push_back({{"index",i},{"function",{{"arguments",value}}}});
     }
     pending.arguments.clear();
-    for (const auto& [index,name] : pending.names) buffered_ -= name.size();
+    pending.argument_leases.clear();
     pending.names.clear();
+    pending.name_leases.clear();
 }
 
-void SseResponse::process_event() {
-    data_.pop_back();
-    if (api_ == Api::gemini) return gemini_event();
-    if (api_ != Api::chat) return native_event();
-    if (data_ == "[DONE]") {
+void SseResponse::process_event(std::string_view event, std::string_view data) {
+    if (api_ == Api::gemini) return gemini_event(data);
+    if (api_ != Api::chat) return native_event(event, data);
+    if (data == "[DONE]") {
         auto leftover = Json::array();
         for (std::size_t index = 0; index < pending_.size(); ++index) {
             auto& pending = pending_[index];
@@ -244,7 +215,7 @@ void SseResponse::process_event() {
         return;
     }
 
-    auto chunk = parse_json(data_);
+    auto chunk = parse_json(data);
     choices(chunk);
     for (auto& choice : chunk.at("choices")) {
         const auto& index = choice.at("index");
@@ -265,14 +236,14 @@ void SseResponse::process_event() {
                 std::string tool_name;
                 if (tool.contains("function") && tool.at("function").contains("name")) tool_name = tool.at("function").at("name").get<std::string>();
                 if (masking_.scoped() && !tool_name.empty()) {
-                    if ((buffered_ += tool_name.size()) > event_limit_) throw std::length_error("Tool name too large");
+                    pending.name_leases[i].grow(budget_, tool_name.size(), "Tool name too large");
                     pending.names[i] += tool_name;
                 }
                 if (tool.contains("function") && tool.at("function").contains("arguments")) {
                     auto& args = tool.at("function").at("arguments").get_ref<std::string&>();
                     if (!masking_.restore_rules.arguments) continue;
                     if (masking_.scoped()) {
-                        if ((buffered_ += args.size()) > event_limit_) throw std::length_error("Tool arguments too large");
+                        pending.argument_leases[i].grow(budget_, args.size(), "Tool arguments too large");
                         pending.arguments[i] += args;
                         args.clear();
                     } else args = masking_.restore_fragment(args, pending.arguments[i], final, true);
