@@ -6,8 +6,7 @@
 
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
-#include <boost/asio/redirect_error.hpp>
-#include <boost/asio/steady_timer.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/this_coro.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <curl/curl.h>
@@ -201,11 +200,8 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
         }
         if (!running || done) break;
         int ready = 0;
-        curl_multi_poll(multi, nullptr, 0, 5, &ready);
-        asio::steady_timer timer(co_await asio::this_coro::executor);
-        timer.expires_after(std::chrono::milliseconds(1));
-        boost::system::error_code ec;
-        co_await timer.async_wait(asio::redirect_error(asio::use_awaitable, ec));
+        curl_multi_poll(multi, nullptr, 0, 1, &ready);
+        co_await asio::post(co_await asio::this_coro::executor, asio::use_awaitable);
     }
     curl_multi_remove_handle(multi, easy);
     co_return result;
