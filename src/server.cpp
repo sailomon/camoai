@@ -1,4 +1,5 @@
 #include "server.hpp"
+#include "adapters.hpp"
 #include "observation.hpp"
 #include "mcp.hpp"
 #include "errors.hpp"
@@ -221,11 +222,10 @@ public:
         try {
             response = camo::parse_json(body_);
             if (client_.job) client_.jobs->protect(response,client_.job);
-            if (api_ == Api::chat) camo::restore_response(response, masking_);
-            else if (api_ == Api::mcp) {
-                protect_mcp_result(response,masking_,mcp_id);
+            if (api_ == Api::mcp) {
+                adapters::McpAdapter::protect(response,masking_,mcp_id);
                 client_.event.counts = masking_.counts;
-            } else camo::restore_native(response, masking_);
+            } else adapters::restore(api_, response, masking_);
         } catch (const PolicyBlocked&) {
             return client_.error(errors::mcp_policy);
         } catch (const std::exception&) {
@@ -440,39 +440,6 @@ bool manage(const std::shared_ptr<Client>& client, Management& management,
         }
     }
     return true;
-}
-
-struct PreparedRequest {
-    std::string payload;
-    bool streaming;
-};
-
-std::expected<PreparedRequest, RequestError>
-prepare_request(std::string_view input, const Provider& provider, Masking& masking) {
-    using errors::invalid;
-    try {
-        auto body = parse_json(input);
-        const bool streaming = provider.api == Api::mcp ? prepare_mcp(body,masking) :
-                               provider.api == Api::chat ? mask_request(body, masking) :
-                                                           mask_native(body, masking, provider.api);
-        if (streaming && provider.operation != Operation::generate) return std::unexpected(invalid);
-        masking.inspect_encoded(body);
-        return PreparedRequest{body.dump(), streaming};
-    } catch (const ToolInjection&) {
-        return std::unexpected(errors::injection);
-    } catch (const ProtectedField& field) {
-        return std::unexpected(errors::field(field.kind));
-    } catch (const PolicyBlocked&) {
-        return std::unexpected(errors::policy);
-    } catch (const InferenceFailed&) {
-        return std::unexpected(errors::detector);
-    } catch (const Json::exception&) {
-        return std::unexpected(invalid);
-    } catch (const std::invalid_argument&) {
-        return std::unexpected(invalid);
-    } catch (const std::length_error&) {
-        return std::unexpected(invalid);
-    }
 }
 
 void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config& config,
@@ -748,7 +715,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
             channel.event.provider = &route->second;
             channel.event.websocket = true;
             Masking turn(policy,config.pseudonym_key,scope);
-            auto prepared = prepare_request(payload,route->second,turn);
+            auto prepared = adapters::prepare(payload,route->second.api,route->second.operation,turn);
             channel.event.processing_ms = std::chrono::duration<double,std::milli>(Clock::now()-channel.event.start).count();
             channel.event.counts = std::move(turn.counts);
             if (!prepared) {
@@ -799,7 +766,7 @@ void handle(const std::shared_ptr<Client>& connection, CURL* curl, const Config&
             return client.error(errors::invalid_compression);
         }
     }
-    auto prepared = prepare_request(body, route->second, masking);
+    auto prepared = adapters::prepare(body, route->second.api, route->second.operation, masking);
     client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     client.event.counts = masking.counts;
     if (!prepared) {

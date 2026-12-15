@@ -1,0 +1,96 @@
+#include "adapters.hpp"
+
+#include <boost/test/unit_test.hpp>
+
+namespace {
+using camo::Api;
+using camo::Json;
+using camo::Masking;
+
+BOOST_AUTO_TEST_CASE(adapter_dispatch_and_text_scan) {
+    const std::string secret = "adapter@example.org";
+    {
+        Masking masking;
+        Json request{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "Contact " + secret}}})}};
+        auto prepared = camo::adapters::prepare(request.dump(), Api::chat, camo::Operation::generate, masking);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK(!prepared->streaming);
+        BOOST_CHECK(!prepared->payload.contains(secret));
+        const auto token = masking.mask(secret);
+        Json response{{"choices", Json::array({{{"message", {{"content", "Reply " + token}}}}})}};
+        camo::adapters::restore(Api::chat, response, masking);
+        BOOST_CHECK(response.at("choices")[0].at("message").at("content") == "Reply " + secret);
+    }
+    {
+        Masking masking;
+        Json request{{"model", "mock"}, {"input", Json::array({{{"type", "message"}, {"role", "user"},
+                                                                 {"content", "Contact " + secret}}})}};
+        auto prepared = camo::adapters::prepare(request.dump(), Api::responses, camo::Operation::generate, masking);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK(!prepared->payload.contains(secret));
+        const auto token = masking.mask(secret);
+        Json response{{"output", Json::array({{{"type", "message"}, {"content", Json::array({{{"type", "output_text"},
+            {"text", "Reply " + token}}})}}})}};
+        camo::adapters::restore(Api::responses, response, masking);
+        BOOST_CHECK(response.dump().contains("Reply " + secret));
+    }
+    {
+        Masking masking;
+        Json request{{"model", "mock"}, {"max_tokens", 10},
+                     {"messages", Json::array({{{"role", "user"}, {"content", "Contact " + secret}}})}};
+        auto prepared = camo::adapters::prepare(request.dump(), Api::messages, camo::Operation::generate, masking);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK(!prepared->payload.contains(secret));
+        Json streaming_request = request;
+        streaming_request["stream"] = true;
+        auto rejected = camo::adapters::prepare(streaming_request.dump(), Api::messages, camo::Operation::count_tokens, masking);
+        BOOST_REQUIRE(!rejected);
+        BOOST_CHECK(rejected.error().code == "invalid_request");
+        const auto token = masking.mask(secret);
+        Json response{{"content", Json::array({{{"type", "text"}, {"text", "Reply " + token}}})}};
+        camo::adapters::restore(Api::messages, response, masking);
+        BOOST_CHECK(response.at("content")[0].at("text") == "Reply " + secret);
+    }
+    {
+        Masking masking;
+        Json request{{"contents", Json::array({{{"role", "user"}, {"parts", Json::array({{{"text", "Contact " + secret}}})}}})}};
+        auto prepared = camo::adapters::prepare(request.dump(), Api::gemini, camo::Operation::generate, masking);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK(!prepared->payload.contains(secret));
+        const auto token = masking.mask(secret);
+        Json response{{"candidates", Json::array({{{"content", {{"parts", Json::array({{{"text", "Reply " + token}}})}}}}})}};
+        camo::adapters::restore(Api::gemini, response, masking);
+        BOOST_CHECK(response.dump().contains("Reply " + secret));
+    }
+    {
+        Masking masking;
+        Json request{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+                     {"params", {{"name", "Read"}, {"arguments", {{"path", secret}}}}}};
+        auto prepared = camo::adapters::prepare(request.dump(), Api::mcp, camo::Operation::generate, masking);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK(!prepared->payload.contains(secret));
+        const auto token = masking.mask(secret);
+        Json response{{"jsonrpc", "2.0"}, {"id", 1}, {"result", {{"text", "Tool " + token}}}};
+        camo::adapters::McpAdapter::protect(response, masking, Json(1));
+        BOOST_CHECK(!response.dump().contains(secret));
+        BOOST_CHECK(response.dump().contains(token));
+    }
+    {
+        Masking masking;
+        const auto clean = camo::adapters::scan_text(masking, "ordinary text");
+        BOOST_CHECK(!clean.blocked);
+        BOOST_CHECK_EQUAL(clean.preview, "ordinary text");
+        const auto masked = camo::adapters::scan_text(masking, "mail " + secret);
+        BOOST_CHECK(!masked.blocked);
+        BOOST_CHECK(masked.preview != "mail " + secret);
+        BOOST_CHECK(!masked.preview.contains(secret));
+    }
+    {
+        auto patterns = camo::load_patterns(Json{{"patterns", {{"deny", {{"literal", "DENY"}, {"action", "block"}}}}}});
+        Masking masking(patterns);
+        const auto blocked = camo::adapters::scan_text(masking, "DENY");
+        BOOST_CHECK(blocked.blocked);
+        BOOST_CHECK(blocked.preview.empty());
+    }
+}
+} // namespace

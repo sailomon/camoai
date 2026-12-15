@@ -154,6 +154,10 @@ flowchart LR
   connection strings, JWTs and PEM private
   key blocks. Each request gets a random prefix. Repeated values within a request
   share a token.
+- [adapters.hpp](src/adapters.hpp) and [adapters.cpp](src/adapters.cpp) dispatch
+  each API through an explicit Chat Completions, Responses, Messages, Gemini or
+  MCP adapter, sharing request validation, encoded inspection, response
+  restoration and offline scan behavior across HTTP, WebSocket, MCP and CLI paths.
 - [protocol.cpp](src/protocol.cpp) validates requests, masks message content and
   stop sequences, and restores response text in `content` and `refusal`. The SSE
   decoder tracks partial tokens separately for each choice and field.
