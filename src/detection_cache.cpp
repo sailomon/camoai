@@ -86,8 +86,9 @@ DetectionCache::DetectionCache(const nlohmann::json& options, std::function<Cloc
     }
 }
 
-Detections DetectionCache::detect(std::string_view text, bool ner, const Compute& compute, DetectionCounts* counts) {
-    if (shards_.empty() || text.size() < min_bytes_ || !(ner ? ner_ : regex_)) return compute();
+Detections DetectionCache::detect(std::string_view text, bool ner, const Compute& compute,
+                                  DetectionCounts* counts, bool bypass_minimum) {
+    if (shards_.empty() || (!bypass_minimum && text.size() < min_bytes_) || !(ner ? ner_ : regex_)) return compute();
     const auto key = keyed_digest(ner ? ner_key_ : regex_key_, text);
     std::size_t hash;
     std::memcpy(&hash, key.data(), sizeof hash);

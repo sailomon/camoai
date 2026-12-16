@@ -92,10 +92,10 @@ public:
     std::size_t entropy_length = 24;
     bool scoped() const { return !restore_rules.tools.empty() || !restore_rules.fields.empty(); }
     void check_tool(std::string_view text) const;
-    bool contains_secret(std::string_view text) const;
-    void protect_field(std::string_view text, ProtectedField::Kind kind) const {
+    bool contains_secret(std::string_view text, bool inspect_entities = true) const;
+    void protect_field(std::string_view text, ProtectedField::Kind kind, bool inspect_entities = true) const {
         bool sensitive;
-        try { sensitive = contains_secret(text); }
+        try { sensitive = contains_secret(text, inspect_entities); }
         catch (const PolicyBlocked&) { throw ProtectedField(kind); }
         if (sensitive) throw ProtectedField(kind);
     }

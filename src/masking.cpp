@@ -221,11 +221,15 @@ void Masking::check_tool(std::string_view text) const {
     if (RE2::PartialMatch(normalized,commands)) throw ToolInjection();
 }
 
-bool Masking::contains_secret(std::string_view text) const {
+bool Masking::contains_secret(std::string_view text, bool inspect_entities) const {
     // Keys, signed history and opaque values cannot safely be rewritten.
-    if (detector_) {
-        Detections entities;
-        detector_->detect(text, entities);
+    if (inspect_entities && detector_) {
+        auto detect = [&] {
+            Detections entities;
+            detector_->detect(text, entities);
+            return entities;
+        };
+        const auto entities = cache_ ? cache_->detect(text, true, detect, nullptr, true) : detect();
         if (!entities.empty()) throw PolicyBlocked();
     }
     if (!discover(*this, text, nullptr).empty()) return true;
