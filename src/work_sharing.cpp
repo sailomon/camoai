@@ -73,8 +73,9 @@ void WorkSharing::execute(Batch& batch, std::unique_lock<std::mutex>& lock) {
 
 bool WorkSharing::acquire_accept() {
     std::unique_lock lock(mutex_);
+    const bool below_reserve = idle_ < reserved_;
     ++idle_;
-    changed_.notify_all();
+    if (below_reserve && idle_ >= reserved_) changed_.notify_all();
     while (!stopped_ && accepting_) {
         auto* batch = available();
         if (!batch) {
@@ -87,7 +88,8 @@ bool WorkSharing::acquire_accept() {
         execute(*batch, lock);
         --batch->running;
         ++idle_;
-        changed_.notify_all();
+        if (batch->running == 0) changed_.notify_all();
+        else if (batch->next < batch->count && batch->running < max_helpers_) changed_.notify_one();
     }
     --idle_;
     if (stopped_) return false;
@@ -98,7 +100,7 @@ bool WorkSharing::acquire_accept() {
 void WorkSharing::release_accept() {
     std::lock_guard lock(mutex_);
     accepting_ = false;
-    changed_.notify_all();
+    changed_.notify_one();
 }
 
 void WorkSharing::stop() {
