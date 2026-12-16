@@ -154,19 +154,23 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.event.app_rules = (app_rules ? app_rules->size() : 0) + (project_rules ? project_rules->size() : 0);
     };
     attach_route();
-    auto policy = config.detection;
+    const DetectionPolicy* active_policy = &config.detection;
+    std::optional<DetectionPolicy> scoped_policy;
     auto pseudonym_scope = route->second.pseudonym_scope;
     if (project_rules) pseudonym_scope += "\nproject=" + client.project;
     if (!route->second.rules.empty() || app_rules || project_rules) {
+        scoped_policy = config.detection;
         // A global cache hit cannot replace a scan under a stricter policy.
-        policy.cache.reset();
+        scoped_policy->cache.reset();
         auto append = [&](const Patterns& extra) {
-            policy.patterns.insert(policy.patterns.end(), extra.begin(), extra.end());
+            scoped_policy->patterns.insert(scoped_policy->patterns.end(), extra.begin(), extra.end());
         };
         append(route->second.rules);
         if (app_rules) append(*app_rules);
         if (project_rules) append(*project_rules);
+        active_policy = &*scoped_policy;
     }
+    const auto& policy = *active_policy;
     if (!gemini_suffix.empty() || !query.empty()) {
         try {
             Masking guard(policy);
