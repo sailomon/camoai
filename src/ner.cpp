@@ -13,6 +13,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <thread>
 #include <unordered_map>
 #endif
 
@@ -274,7 +275,8 @@ public:
         if (!thresholds.empty()) throw std::invalid_argument("Unknown NER threshold category");
         if (!unused.empty()) throw std::invalid_argument("Unknown NER label: " + unused.begin().key());
         Ort::SessionOptions settings;
-        settings.SetIntraOpNumThreads(1);
+        const auto intra = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+        settings.SetIntraOpNumThreads(static_cast<int>(intra));
         settings.SetInterOpNumThreads(1);
         const auto file = directory / options.at("model").get<std::string>();
         session_ = Ort::Session(env_, file.c_str(), settings);
