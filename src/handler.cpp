@@ -183,7 +183,6 @@ void handle_request(const std::shared_ptr<Client>& connection,
             return client.error(errors::detector);
         }
     }
-    const auto owner = Json::array({pseudonym_scope,application,client.project}).dump();
     const bool models = route->second.operation == Operation::models || !ticket.empty();
     const bool websocket = ticket.empty() && target == "/v1/responses" && beast::websocket::is_upgrade(request) &&
                            parser.is_done() && buffer.size() == 0;
@@ -291,6 +290,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         },active);
     }
     if (!ticket.empty()) {
+        const auto owner = Json::array({pseudonym_scope,application,client.project}).dump();
         client.jobs = config.jobs;
         client.job = config.jobs->lookup(ticket,owner);
         if (!client.job) return client.error(errors::not_found);
@@ -343,6 +343,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     if (config.jobs && target == "/v1/responses" && parse_json(prepared->payload).value("background",Json(false)) == true) {
         if (prepared->streaming) return client.error(errors::invalid);
+        const auto owner = Json::array({pseudonym_scope,application,client.project}).dump();
         client.jobs = config.jobs;
         client.job = config.jobs->reserve(owner,masking);
         if (!client.job) return client.error(errors::job_capacity);
