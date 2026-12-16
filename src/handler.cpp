@@ -236,7 +236,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     client.processing = &active;
     RequestSlot slot{client};
     auto headers = forward_headers(request.base(), route->second);
-    auto launch_stream = [&](Provider provider, std::string payload, Masking context, bool streaming) {
+    auto launch_stream = [&](std::shared_ptr<const Provider> provider, std::string payload, Masking context, bool streaming) {
         auto owner = connection;
         auto config_keepalive = config_owner;
         auto job = [owner, config_keepalive, &management, provider = std::move(provider),
@@ -336,7 +336,8 @@ void handle_request(const std::shared_ptr<Client>& connection,
         auto gemini = route->second;
         gemini.upstream_url += gemini_suffix;
         if (gemini_stream) {
-            if (!launch_stream(std::move(gemini), std::move(prepared->payload), std::move(masking), true))
+            if (!launch_stream(std::make_shared<Provider>(std::move(gemini)), std::move(prepared->payload),
+                               std::move(masking), true))
                 return client.error(errors::overloaded);
             return;
         }
@@ -354,7 +355,8 @@ void handle_request(const std::shared_ptr<Client>& connection,
         return;
     }
     if (prepared->streaming) {
-        if (!launch_stream(route->second, std::move(prepared->payload), std::move(masking), true))
+        if (!launch_stream(std::shared_ptr<const Provider>(config_owner, &route->second),
+                           std::move(prepared->payload), std::move(masking), true))
             return client.error(errors::overloaded);
         return;
     }
