@@ -68,11 +68,14 @@ void Management::record(const RequestEvent& e) {
     if (e.blocked) settings_.notifications.emit(Notifications::Kind::blocked);
     if (e.error_code == errors::detector.code) settings_.notifications.emit(Notifications::Kind::detection);
     if (!e.provider && !e.ingress) return;
-    if (!e.error_code.empty()) {
-        std::lock_guard lock(mutex_);
-        ++errors_[std::string(e.error_code)];
+    const bool has_error = !e.error_code.empty();
+    if (settings_.bearer.empty() && !output.enabled()) {
+        if (has_error) {
+            std::lock_guard lock(mutex_);
+            ++errors_[std::string(e.error_code)];
+        }
+        return;
     }
-    if (settings_.bearer.empty() && !output.enabled()) return;
     const auto now = Clock::now();
     const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
@@ -87,6 +90,7 @@ void Management::record(const RequestEvent& e) {
     if (settings_.timings) base["duration_ms"] = std::chrono::duration<double, std::milli>(now - e.start).count();
     std::unique_lock lock(mutex_);
     base["request_id"] = std::to_string(++completed_);
+    if (has_error) ++errors_[std::string(e.error_code)];
     if (output.enabled() && (failed || !settings_.warnings_only)) {
         auto metadata = base;
         metadata["level"] = failed ? "warn" : "info";
@@ -127,8 +131,9 @@ void Management::record(const RequestEvent& e) {
         append(audit_, std::move(data));
     }
     expire(Clock::now());
+    const bool notify = streams_ != 0;
     lock.unlock();
-    changed_.notify_all();
+    if (notify) changed_.notify_all();
 }
 
 std::string Management::error_metrics() {
