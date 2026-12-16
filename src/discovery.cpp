@@ -197,12 +197,20 @@ void configure_discovery(Json& settings, const std::filesystem::path& root, Dete
     settings.erase("secrets");
     settings.erase("entropy");
     sources.load();
-    policy.initialize = [init = policy.initialize, sources, threshold, minimum](Masking& m) {
-        if (init) init(m);
-        m.literals = sources.load();
-        m.entropy_threshold = threshold;
-        m.entropy_length = minimum;
-    };
+    if (sources.files.empty() && sources.env.empty()) {
+        policy.initialize = [init = policy.initialize, threshold, minimum](Masking& m) {
+            if (init) init(m);
+            m.entropy_threshold = threshold;
+            m.entropy_length = minimum;
+        };
+    } else {
+        policy.initialize = [init = policy.initialize, sources, threshold, minimum](Masking& m) {
+            if (init) init(m);
+            m.literals = sources.load();
+            m.entropy_threshold = threshold;
+            m.entropy_length = minimum;
+        };
+    }
 }
 
 Detections discover(const Masking& m, std::string_view text, DetectionCounts* counts) {
