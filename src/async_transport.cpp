@@ -244,14 +244,15 @@ bool StreamPool::submit(Job job) {
     return true;
 }
 
-asio::awaitable<void> forward_stream(Client& client, Provider provider, std::string payload, Masking masking,
+asio::awaitable<void> forward_stream(Client& client, std::shared_ptr<const Provider> provider,
+                                     std::string payload, Masking masking,
                                      bool streaming, ForwardHeaders headers, std::stop_token stop) {
-    AsyncStreamState state(client, masking, provider.api, streaming, stop);
+    AsyncStreamState state(client, masking, provider->api, streaming, stop);
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(nullptr, curl_easy_cleanup);
     std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(nullptr, curl_multi_cleanup);
     CURL* curl = nullptr;
     try {
-        curl = make_easy(state, client.server, provider, payload, streaming, headers);
+        curl = make_easy(state, client.server, *provider, payload, streaming, headers);
         easy.reset(curl);
         state.set_curl(curl);
         multi.reset(curl_multi_init());
@@ -264,7 +265,7 @@ asio::awaitable<void> forward_stream(Client& client, Provider provider, std::str
             auto measured = curl_easy_getinfo(curl, CURLINFO_SIZE_UPLOAD_T, &sent) == CURLE_OK;
             auto outcome = !measured ? "unknown" : sent == 0 ? "failed" :
                 sent < static_cast<curl_off_t>(payload.size()) ? "partial" : "forwarded";
-            client.observer->submit(payload, provider.name, client.event.application, client.event.project, outcome);
+            client.observer->submit(payload, provider->name, client.event.application, client.event.project, outcome);
         }
         state.finish(result);
     } catch (...) {

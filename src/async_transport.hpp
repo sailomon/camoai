@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <stop_token>
 #include <thread>
 #include <vector>
@@ -40,7 +41,7 @@ private:
 };
 
 boost::asio::awaitable<void> forward_stream(
-    Client& client, Provider provider, std::string payload, Masking masking,
+    Client& client, std::shared_ptr<const Provider> provider, std::string payload, Masking masking,
     bool streaming, ForwardHeaders headers, std::stop_token stop);
 
 } // namespace camo
