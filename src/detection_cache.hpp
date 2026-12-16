@@ -19,7 +19,8 @@ public:
     explicit DetectionCache(const nlohmann::json& options,
                             std::function<Clock::time_point()> now = Clock::now);
     ~DetectionCache();
-    Detections detect(std::string_view text, bool ner, const Compute& compute, DetectionCounts* counts = nullptr);
+    Detections detect(std::string_view text, bool ner, const Compute& compute,
+                      DetectionCounts* counts = nullptr, bool bypass_minimum = false);
     std::string metrics() const;
 
 private:

@@ -1195,8 +1195,8 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
         return local(send({}, "/metrics", "", "application/json", http::verb::get)).body();
     };
     const auto stats = metrics();
-    BOOST_CHECK(stats.find("camoai_cache_hits_total 2\n") != std::string::npos);
-    BOOST_CHECK(stats.find("camoai_ner_inferences_total 5\n") != std::string::npos);
+    BOOST_CHECK(stats.find("camoai_cache_hits_total 4\n") != std::string::npos);
+    BOOST_CHECK(stats.find("camoai_ner_inferences_total 3\n") != std::string::npos);
     BOOST_CHECK(stats.find("Wolfgang") == std::string::npos);
     body["messages"][0]["content"] = "🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.";
     BOOST_REQUIRE_EQUAL(local(send(body)).result_int(),403u);
