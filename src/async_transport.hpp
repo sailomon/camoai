@@ -3,6 +3,7 @@
 #include "client.hpp"
 #include "config.hpp"
 #include "masking.hpp"
+#include "transport.hpp"
 
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/executor_work_guard.hpp>
@@ -40,6 +41,6 @@ private:
 
 boost::asio::awaitable<void> forward_stream(
     Client& client, Provider provider, std::string payload, Masking masking,
-    bool streaming, boost::beast::http::fields fields, std::stop_token stop);
+    bool streaming, ForwardHeaders headers, std::stop_token stop);
 
 } // namespace camo

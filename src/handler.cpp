@@ -235,17 +235,18 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     client.processing = &active;
     RequestSlot slot{client};
+    auto headers = forward_headers(request.base(), route->second);
     auto launch_stream = [&](Provider provider, std::string payload, Masking context, bool streaming) {
         auto owner = connection;
         auto config_keepalive = config_owner;
         auto job = [owner, config_keepalive, &management, provider = std::move(provider),
                     payload = std::move(payload), context = std::move(context),
-                    fields = request.base(), streaming](std::stop_token token) mutable
+                    headers, streaming](std::stop_token token) mutable
                     -> boost::asio::awaitable<void> {
             (void)config_keepalive;
             try {
                 co_await forward_stream(*owner, std::move(provider), std::move(payload),
-                                        std::move(context), streaming, fields, token);
+                                        std::move(context), streaming, std::move(headers), token);
             } catch (const std::exception&) {
                 if (owner->event.error_code.empty()) owner->event.error_code = errors::stream_interrupted;
             }
@@ -283,7 +284,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
             } else if (!stop.stop_requested()) {
                 std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> upstream(curl_easy_init(),curl_easy_cleanup);
                 if (!upstream) throw std::runtime_error("Cannot create upstream");
-                forward(upstream.get(),channel,route->second,prepared->payload,turn,true,request.base());
+                forward(upstream.get(),channel,route->second,prepared->payload,turn,true,headers);
             }
             if (stop.stop_requested()) channel.event.error_code = errors::cancelled;
             management.record(channel.event);
@@ -302,13 +303,13 @@ void handle_request(const std::shared_ptr<Client>& connection,
         provider.operation = Operation::models;
         provider.upstream_url += "/" + client.job->upstream;
         auto context = client.job->masking;
-        return forward(curl,client,provider,{},context,false,request.base());
+        return forward(curl,client,provider,{},context,false,headers);
     }
     camo::Masking masking(policy, config.pseudonym_key, pseudonym_scope);
     if (models) {
         auto provider = route->second;
         provider.upstream_url += query;
-        forward(curl, client, provider, {}, masking, false, request.base());
+        forward(curl, client, provider, {}, masking, false, headers);
         return;
     }
     const auto start = Clock::now();
@@ -339,7 +340,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
                 return client.error(errors::overloaded);
             return;
         }
-        return forward(curl, client, gemini, prepared->payload, masking, false, request.base());
+        return forward(curl, client, gemini, prepared->payload, masking, false, headers);
     }
     if (config.jobs && target == "/v1/responses" && parse_json(prepared->payload).value("background",Json(false)) == true) {
         if (prepared->streaming) return client.error(errors::invalid);
@@ -348,7 +349,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.job = config.jobs->reserve(owner,masking);
         if (!client.job) return client.error(errors::job_capacity);
         std::lock_guard lock(client.job->lock);
-        forward(curl,client,route->second,prepared->payload,masking,false,request.base());
+        forward(curl,client,route->second,prepared->payload,masking,false,headers);
         if (client.job->upstream.empty() || client.event.status != 200) config.jobs->remove(client.job);
         return;
     }
@@ -357,7 +358,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
             return client.error(errors::overloaded);
         return;
     }
-    forward(curl, client, route->second, prepared->payload, masking, false, request.base());
+    forward(curl, client, route->second, prepared->payload, masking, false, headers);
 }
 
 } // namespace camo
