@@ -37,7 +37,7 @@ inline int diagnostics(int argc,char** argv) {
             report["port"] = cfg.server.port;
             report["http_capacity_reserved"] = cfg.server.max_concurrent_requests < cfg.server.workers;
             Masking test(cfg.detection);
-            report["selected_secrets"] = test.literals.size();
+            report["selected_secrets"] = test.literal_count();
             report["encoded_guard"] = test.decode_depth > 0;
             try {
                 auto masked = test.mask(sample);

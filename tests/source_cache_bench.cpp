@@ -29,7 +29,7 @@ int main() {
         camo::configure_discovery(options, dir, policy);
         std::size_t total = 0;
         const auto begin = Clock::now();
-        for (int i = 0; i < iterations; ++i) total += camo::Masking(policy).literals.size();
+        for (int i = 0; i < iterations; ++i) total += camo::Masking(policy).literal_count();
         const auto elapsed = std::chrono::duration<double, std::micro>(Clock::now() - begin).count();
         return std::pair{elapsed / iterations, total};
     };

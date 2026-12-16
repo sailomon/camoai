@@ -61,7 +61,7 @@ std::string trim(std::string s) {
 }
 
 struct SourceSnapshot {
-    std::vector<std::string> values;
+    std::shared_ptr<const std::vector<std::string>> values;
     std::map<std::string, std::string> fingerprints;
     bool valid = false;
     std::chrono::steady_clock::time_point loaded{};
@@ -129,11 +129,11 @@ struct Sources {
             }
             snapshot.fingerprints[path.string()] = file_fingerprint(path);
         }
-        snapshot.values.assign(values.begin(), values.end());
+        snapshot.values = std::make_shared<const std::vector<std::string>>(values.begin(), values.end());
         return snapshot;
     }
 
-    std::vector<std::string> load() const {
+    std::shared_ptr<const std::vector<std::string>> load() const {
         if (refresh.count() == 0) return read().values;
         std::lock_guard lock(cache->mutex);
         const auto now = std::chrono::steady_clock::now();
@@ -206,7 +206,7 @@ void configure_discovery(Json& settings, const std::filesystem::path& root, Dete
     } else {
         policy.initialize = [init = policy.initialize, sources, threshold, minimum](Masking& m) {
             if (init) init(m);
-            m.literals = sources.load();
+            m.literal_snapshot = sources.load();
             m.entropy_threshold = threshold;
             m.entropy_length = minimum;
         };
@@ -215,7 +215,8 @@ void configure_discovery(Json& settings, const std::filesystem::path& root, Dete
 
 Detections discover(const Masking& m, std::string_view text, DetectionCounts* counts) {
     Detections hits;
-    for (auto& value : m.literals) {
+    const auto& literals = m.literal_snapshot ? *m.literal_snapshot : m.literals;
+    for (auto& value : literals) {
         for (size_t i = 0; (i = text.find(value, i)) != text.npos; ++i) {
             if (counts) ++counts->types["project_secret"];
             if (!hits.empty() && hits.back().start <= i && hits.back().end >= i && hits.back().end <= i + value.size())
