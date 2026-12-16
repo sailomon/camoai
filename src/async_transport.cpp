@@ -119,16 +119,16 @@ private:
 };
 
 CURL* make_easy(AsyncStreamState& state, const ServerSettings& settings, const Provider& config,
-                std::string& payload, bool streaming, const http::fields& fields) {
+                std::string& payload, bool streaming, const ForwardHeaders& headers) {
     CURL* curl = curl_easy_init();
     if (!curl) throw std::runtime_error("Cannot create upstream");
     curl_easy_reset(curl);
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(nullptr, curl_slist_free_all);
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(nullptr, curl_slist_free_all);
     const auto header = [&](const char* value) {
-        auto* list = curl_slist_append(headers.get(), value);
-        if (!list) throw std::bad_alloc();
-        headers.release();
-        headers.reset(list);
+        auto* next = curl_slist_append(list.get(), value);
+        if (!next) throw std::bad_alloc();
+        list.release();
+        list.reset(next);
     };
     header("Content-Type: application/json");
     header(streaming ? "Accept: text/event-stream" : "Accept: application/json");
@@ -140,11 +140,11 @@ CURL* make_easy(AsyncStreamState& state, const ServerSettings& settings, const P
         else header(((use_key ? "x-api-key: " : "Authorization: Bearer ") + config.api_key).c_str());
     }
     if (config.api == Api::messages) {
-        const auto version = fields["anthropic-version"];
+        const auto& version = headers.anthropic_version;
         header(version.empty() ? "anthropic-version: 2023-06-01" :
-               ("anthropic-version: " + std::string(version)).c_str());
-        if (fields.count("anthropic-beta"))
-            header(("anthropic-beta: " + std::string(fields["anthropic-beta"])).c_str());
+               ("anthropic-version: " + version).c_str());
+        if (headers.anthropic_beta)
+            header(("anthropic-beta: " + *headers.anthropic_beta).c_str());
     }
     const auto option = [curl](CURLoption name, auto value) {
         if (curl_easy_setopt(curl, name, value) != CURLE_OK)
@@ -160,8 +160,8 @@ CURL* make_easy(AsyncStreamState& state, const ServerSettings& settings, const P
     option(CURLOPT_PROXY, "");
     option(CURLOPT_SSL_VERIFYPEER, 1L);
     option(CURLOPT_SSL_VERIFYHOST, 2L);
-    option(CURLOPT_HTTPHEADER, headers.get());
-    state.set_headers(headers.release());
+    option(CURLOPT_HTTPHEADER, list.get());
+    state.set_headers(list.release());
     option(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(payload.size()));
     option(CURLOPT_POSTFIELDS, payload.data());
     option(CURLOPT_CONNECTTIMEOUT, settings.connect_timeout_seconds);
@@ -245,13 +245,13 @@ bool StreamPool::submit(Job job) {
 }
 
 asio::awaitable<void> forward_stream(Client& client, Provider provider, std::string payload, Masking masking,
-                                     bool streaming, http::fields fields, std::stop_token stop) {
+                                     bool streaming, ForwardHeaders headers, std::stop_token stop) {
     AsyncStreamState state(client, masking, provider.api, streaming, stop);
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(nullptr, curl_easy_cleanup);
     std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(nullptr, curl_multi_cleanup);
     CURL* curl = nullptr;
     try {
-        curl = make_easy(state, client.server, provider, payload, streaming, fields);
+        curl = make_easy(state, client.server, provider, payload, streaming, headers);
         easy.reset(curl);
         state.set_curl(curl);
         multi.reset(curl_multi_init());

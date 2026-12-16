@@ -138,15 +138,26 @@ private:
 
 } // namespace
 
+ForwardHeaders forward_headers(const http::fields& fields, const Provider& provider) {
+    ForwardHeaders result;
+    if (provider.api == Api::messages) {
+        result.anthropic_version = std::string(fields["anthropic-version"]);
+        if (fields.count("anthropic-beta")) result.anthropic_beta = std::string(fields["anthropic-beta"]);
+    } else if (provider.api == Api::mcp && fields.count("MCP-Protocol-Version")) {
+        result.mcp_protocol_version = std::string(fields["MCP-Protocol-Version"]);
+    }
+    return result;
+}
+
 void forward(CURL* curl, Client& client, const Provider& config, std::string_view payload,
-             camo::Masking& masking, bool streaming, const http::fields& fields) {
+             camo::Masking& masking, bool streaming, const ForwardHeaders& headers) {
     curl_easy_reset(curl);
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(nullptr, curl_slist_free_all);
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(nullptr, curl_slist_free_all);
     const auto header = [&](const char* value) {
-        auto* list = curl_slist_append(headers.get(), value);
-        if (!list) throw std::bad_alloc();
-        headers.release();
-        headers.reset(list);
+        auto* next = curl_slist_append(list.get(), value);
+        if (!next) throw std::bad_alloc();
+        list.release();
+        list.reset(next);
     };
     header("Content-Type: application/json");
     header(streaming ? "Accept: text/event-stream" : "Accept: application/json");
@@ -159,19 +170,19 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
         else header(((use_key ? "x-api-key: " : "Authorization: Bearer ") + config.api_key).c_str());
     }
     if (config.api == Api::messages) {
-        const auto version = fields["anthropic-version"];
+        const auto& version = headers.anthropic_version;
         header(version.empty() ? "anthropic-version: 2023-06-01" :
-               ("anthropic-version: " + std::string(version)).c_str());
-        if (fields.count("anthropic-beta")) {
-            header(("anthropic-beta: " + std::string(fields["anthropic-beta"])).c_str());
+               ("anthropic-version: " + version).c_str());
+        if (headers.anthropic_beta) {
+            header(("anthropic-beta: " + *headers.anthropic_beta).c_str());
         }
     }
 
     Transfer transfer(curl, client, masking, streaming, config.api);
     if (config.api == Api::mcp) {
         transfer.mcp_id = parse_json(payload).value("id",Json());
-        if (fields.count("MCP-Protocol-Version")) {
-            std::string version(fields["MCP-Protocol-Version"]);
+        if (headers.mcp_protocol_version) {
+            const auto& version = *headers.mcp_protocol_version;
             if (version.size() != 10 || version.find_first_not_of("0123456789-") != version.npos)
                 return client.error(errors::invalid);
             header(("MCP-Protocol-Version: " + version).c_str());
@@ -192,7 +203,7 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
     option(CURLOPT_PROXY, "");
     option(CURLOPT_SSL_VERIFYPEER, 1L);
     option(CURLOPT_SSL_VERIFYHOST, 2L);
-    option(CURLOPT_HTTPHEADER, headers.get());
+    option(CURLOPT_HTTPHEADER, list.get());
     if (config.operation == Operation::models) {
         option(CURLOPT_HTTPGET, 1L);
     } else {
