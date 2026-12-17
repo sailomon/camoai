@@ -74,9 +74,11 @@ public:
         }
         release_connection();
         reset_request();
+        buffer.consume(buffer.size());
     }
 
     boost::beast::tcp_stream stream;
+    boost::beast::flat_buffer buffer;
     unsigned version = 11;
     ResponsesSocket::Emit emit;
     std::stop_token stop;

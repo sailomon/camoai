@@ -33,7 +33,6 @@ public:
     bool submit(Job job);
     CURLM* acquire_multi();
     void release_multi(CURLM* multi);
-    std::stop_token stop_token() const { return stop_.get_token(); }
     void stop() { stop_.request_stop(); }
 private:
     boost::asio::io_context io_;
@@ -48,6 +47,6 @@ private:
 
 boost::asio::awaitable<void> forward_stream(
     Client& client, StreamPool& pool, std::shared_ptr<const Provider> provider, std::string payload,
-    Masking masking, bool streaming, ForwardHeaders headers, std::stop_token stop);
+    Masking masking, ForwardHeaders headers, std::stop_token stop);
 
 } // namespace camo

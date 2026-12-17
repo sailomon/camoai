@@ -85,7 +85,7 @@ to the model, tokenizer, patterns or policy. Stable pseudonym keys are separate.
 | `max_entries` | 50000 | Total entry budget divided across shards. |
 | `ttl_seconds` | 1800 | Expire after insertion. Expired entries are removed on lookup or eviction. |
 | `shards` | 16 | Independently locked partitions, capped at the entry count. |
-| `min_fragment_bytes` | 64 | Shorter text bypasses the cache. Use 0 to include short fields. |
+| `min_fragment_bytes` | 64 | Shorter regex scans bypass the cache; NER fields are always cached. Use 0 to include short regex fields. |
 | `negative_caching` | true | Store successful scans with no matches. |
 | `single_flight` | true | Concurrent misses for one key share a computation and its outcome. |
 | `detectors.regex`, `detectors.ner` | true | Control caching independently. Detector selection is configured separately. |

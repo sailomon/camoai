@@ -70,8 +70,17 @@ struct SourceSnapshot {
 std::string file_fingerprint(const std::filesystem::path& path) {
     struct stat st{};
     if (::stat(path.c_str(), &st) != 0) return errno == ENOENT ? "missing" : "error";
+#if defined(__APPLE__)
+    const auto& modified = st.st_mtimespec;
+    const auto& changed = st.st_ctimespec;
+#else
+    const auto& modified = st.st_mtim;
+    const auto& changed = st.st_ctim;
+#endif
     return std::to_string(st.st_dev) + ":" + std::to_string(st.st_ino) + ":" +
-           std::to_string(st.st_size) + ":" + std::to_string(st.st_mtime);
+           std::to_string(st.st_size) + ":" + std::to_string(modified.tv_sec) + ":" +
+           std::to_string(modified.tv_nsec) + ":" + std::to_string(changed.tv_sec) + ":" +
+           std::to_string(changed.tv_nsec);
 }
 
 struct SourceCache {
@@ -156,7 +165,7 @@ struct Sources {
                 next.valid = true;
                 next.loaded = now;
                 cache->snapshot = std::move(next);
-            } catch (const std::invalid_argument&) {
+            } catch (const std::exception&) {
                 if (!cache->snapshot.valid) throw;
                 // Keep serving the last good snapshot after a failed refresh.
                 for (const auto& path : files)

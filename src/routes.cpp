@@ -66,7 +66,7 @@ bool handle_management(const std::shared_ptr<Client>& client, Management& manage
                 client->reply(http::status::ok, {{"events", std::move(events)}});
             }
         } catch (const std::invalid_argument&) {
-            client->error(errors::invalid);
+            client->error(errors::invalid_query);
         }
     }
     return true;
@@ -126,7 +126,7 @@ bool handle_discovery(const std::shared_ptr<Client>& client, const Config& confi
         }
         client->error(errors::not_found);
     } catch (const std::invalid_argument&) {
-        client->error(errors::invalid);
+        client->error(errors::invalid_query);
     }
     return true;
 }

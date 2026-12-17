@@ -84,7 +84,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `cache.max_entries` | integer, minimum: 1, maximum: 10000000 | Total cache entry budget. |
 | `cache.shards` | integer, minimum: 1, maximum: 1024 | Independent cache shard count. |
 | `cache.ttl_seconds` | integer, minimum: 1, maximum: 31536000 | Cache entry lifetime in seconds. |
-| `cache.min_fragment_bytes` | integer, minimum: 0, maximum: 268435456 | Minimum fragment size admitted to the cache. |
+| `cache.min_fragment_bytes` | integer, minimum: 0, maximum: 268435456 | Minimum fragment size admitted to regex scans; NER fields are cached regardless. |
 | `cache.negative_caching` | boolean | Cache scans with no matches. |
 | `cache.single_flight` | boolean | Coalesce concurrent scans for one key. |
 | `cache.detectors` | object, no extra keys |  |

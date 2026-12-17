@@ -25,6 +25,7 @@ inline constexpr std::string_view cancelled = "cancelled";
 inline constexpr std::string_view internal_error = "internal_error";
 
 inline constexpr RequestError invalid{Status::bad_request,"Unsupported text request","invalid_request"};
+inline constexpr RequestError invalid_query{Status::bad_request,"Invalid query parameters","invalid_request"};
 inline constexpr RequestError invalid_body{Status::bad_request,"Invalid request body","invalid_body"};
 inline constexpr RequestError invalid_compression{Status::bad_request,"Invalid compressed request","invalid_compression"};
 inline constexpr RequestError unsupported_http{Status::bad_request,"Use HTTP/1.1 without Expect","unsupported_http"};
@@ -68,28 +69,10 @@ inline constexpr RequestError job_capacity{Status::service_unavailable,"Job capa
 
 inline constexpr RequestError cancelled_request{Status::service_unavailable,"Request cancelled","cancelled"};
 inline constexpr RequestError upstream_timeout{Status::gateway_timeout,"Upstream timed out","upstream_timeout"};
-inline constexpr RequestError upstream_transport{Status::bad_gateway,"Invalid upstream response","upstream_transport"};
+inline constexpr RequestError upstream_transport{Status::bad_gateway,"Upstream connection or transfer failed","upstream_transport"};
 inline constexpr RequestError invalid_upstream_response{Status::bad_gateway,"Invalid upstream response","invalid_upstream_response"};
 inline constexpr RequestError upstream_http(Status status) {
     return {status,"Upstream rejected the request","upstream_http"};
-}
-
-// Compatibility helper for call sites that only know an HTTP status.
-inline constexpr RequestError fallback(Status status) {
-    switch (status) {
-        case Status::unauthorized: return unauthorized;
-        case Status::forbidden: return access_denied;
-        case Status::not_found: return not_found;
-        case Status::method_not_allowed: return method_not_allowed;
-        case Status::conflict: return conflict;
-        case Status::payload_too_large: return body_too_large;
-        case Status::request_header_fields_too_large: return headers_too_large;
-        case Status::unsupported_media_type: return unsupported_media_type;
-        case Status::service_unavailable: return overloaded;
-        case Status::bad_gateway: return invalid_upstream_response;
-        case Status::gateway_timeout: return upstream_timeout;
-        default: return {status,"Request failed",static_cast<unsigned>(status)>=500 ? internal_error : "invalid_request"};
-    }
 }
 }
 }

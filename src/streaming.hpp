@@ -36,7 +36,6 @@ public:
     void release(std::size_t bytes) noexcept;
     Lease lease(std::size_t bytes, std::string_view error);
     std::size_t used() const { return used_; }
-    std::size_t limit() const { return limit_; }
 private:
     std::size_t limit_;
     std::size_t used_ = 0;

@@ -41,6 +41,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     if (!path.empty()) settings = config_parse::load_settings_file(path.c_str());
     if (auto issues = config_parse::collect_issues(settings); !issues.empty())
         throw ConfigErrors(std::move(issues));
+    try {
     Config config{parse_server(settings.value("server", Json::object())), {}, {}};
     settings.erase("server");
     if (settings.contains("management")) {
@@ -278,6 +279,13 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         route.rule_counts = {{"builtin", builtin}, {"custom", count}, {"ner", ner}, {"total", builtin + count + ner}};
     }
     return config;
+    } catch (const ConfigErrors&) {
+        throw;
+    } catch (const Json::exception&) {
+        throw ConfigErrors({"Invalid configuration value type"});
+    } catch (const std::exception& error) {
+        throw ConfigErrors({error.what()});
+    }
 }
 
 ConfigErrors::ConfigErrors(std::vector<std::string> issues) : invalid_argument([&] {

@@ -226,6 +226,8 @@ std::vector<std::string> collect_issues(const Json& settings) {
     auto attempt = [&](const char* name, auto&& operation) {
         try {
             operation();
+        } catch (const Json::exception&) {
+            issues.emplace_back(std::string(name) + ": Invalid setting value type");
         } catch (const std::exception& error) {
             issues.emplace_back(std::string(name) + ": " + error.what());
         }
