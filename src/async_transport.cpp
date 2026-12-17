@@ -118,9 +118,8 @@ private:
     SseResponse sse_;
 };
 
-CURL* make_easy(AsyncStreamState& state, const ServerSettings& settings, const Provider& config,
+CURL* make_easy(CURL* curl, AsyncStreamState& state, const ServerSettings& settings, const Provider& config,
                 std::string& payload, bool streaming, const ForwardHeaders& headers) {
-    CURL* curl = curl_easy_init();
     if (!curl) throw std::runtime_error("Cannot create upstream");
     curl_easy_reset(curl);
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(nullptr, curl_slist_free_all);
@@ -179,7 +178,12 @@ CURL* make_easy(AsyncStreamState& state, const ServerSettings& settings, const P
 asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_token stop) {
     int running = 0;
     CURLcode result = CURLE_OK;
-    curl_multi_add_handle(multi, easy);
+    if (curl_multi_add_handle(multi, easy) != CURLM_OK) co_return CURLE_FAILED_INIT;
+    struct Detach {
+        CURLM* multi;
+        CURL* easy;
+        ~Detach() { curl_multi_remove_handle(multi, easy); }
+    } detach{multi, easy};
     for (;;) {
         if (stop.stop_requested()) {
             result = CURLE_ABORTED_BY_CALLBACK;
@@ -193,7 +197,7 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
         int queued = 0;
         bool done = false;
         while (auto* message = curl_multi_info_read(multi, &queued)) {
-            if (message->msg == CURLMSG_DONE) {
+            if (message->msg == CURLMSG_DONE && message->easy_handle == easy) {
                 result = message->data.result;
                 done = true;
             }
@@ -203,7 +207,6 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
         curl_multi_poll(multi, nullptr, 0, 1, &ready);
         co_await asio::post(co_await asio::this_coro::executor, asio::use_awaitable);
     }
-    curl_multi_remove_handle(multi, easy);
     co_return result;
 }
 
@@ -220,6 +223,30 @@ StreamPool::~StreamPool() {
     stop_.request_stop();
     work_.reset();
     workers_.clear();
+    std::lock_guard lock(handles_mutex_);
+    for (auto* multi : idle_multis_) curl_multi_cleanup(multi);
+    idle_multis_.clear();
+}
+
+CURLM* StreamPool::acquire_multi() {
+    {
+        std::lock_guard lock(handles_mutex_);
+        if (!idle_multis_.empty()) {
+            auto* multi = idle_multis_.back();
+            idle_multis_.pop_back();
+            return multi;
+        }
+    }
+    auto* multi = curl_multi_init();
+    if (!multi) throw std::runtime_error("Cannot create upstream handles");
+    return multi;
+}
+
+void StreamPool::release_multi(CURLM* multi) {
+    if (!multi) return;
+    std::lock_guard lock(handles_mutex_);
+    if (idle_multis_.size() < 64) idle_multis_.push_back(multi);
+    else curl_multi_cleanup(multi);
 }
 
 bool StreamPool::submit(Job job) {
@@ -244,21 +271,24 @@ bool StreamPool::submit(Job job) {
     return true;
 }
 
-asio::awaitable<void> forward_stream(Client& client, std::shared_ptr<const Provider> provider,
+asio::awaitable<void> forward_stream(Client& client, StreamPool& pool,
+                                     std::shared_ptr<const Provider> provider,
                                      std::string payload, Masking masking,
                                      bool streaming, ForwardHeaders headers, std::stop_token stop) {
     AsyncStreamState state(client, masking, provider->api, streaming, stop);
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(nullptr, curl_easy_cleanup);
-    std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(nullptr, curl_multi_cleanup);
-    CURL* curl = nullptr;
+    auto* multi = pool.acquire_multi();
+    struct Lease {
+        StreamPool& pool;
+        CURLM* multi;
+        ~Lease() { pool.release_multi(multi); }
+    } lease{pool, multi};
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(curl_easy_init(), curl_easy_cleanup);
     try {
-        curl = make_easy(state, client.server, *provider, payload, streaming, headers);
-        easy.reset(curl);
+        if (!easy) throw std::runtime_error("Cannot create upstream");
+        CURL* curl = make_easy(easy.get(), state, client.server, *provider, payload, streaming, headers);
         state.set_curl(curl);
-        multi.reset(curl_multi_init());
-        if (!multi) throw std::runtime_error("Cannot create multi handle");
         const auto start = std::chrono::steady_clock::now();
-        const auto result = co_await perform_multi(curl, multi.get(), stop);
+        const auto result = co_await perform_multi(curl, multi, stop);
         client.event.upstream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         if (client.observer && !payload.empty()) {
             curl_off_t sent = 0;

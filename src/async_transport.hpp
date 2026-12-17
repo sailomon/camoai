@@ -13,7 +13,9 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <stop_token>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -29,6 +31,8 @@ public:
     StreamPool& operator=(const StreamPool&) = delete;
 
     bool submit(Job job);
+    CURLM* acquire_multi();
+    void release_multi(CURLM* multi);
     std::stop_token stop_token() const { return stop_.get_token(); }
     void stop() { stop_.request_stop(); }
 private:
@@ -38,10 +42,12 @@ private:
     std::vector<std::jthread> workers_;
     std::atomic_uint active_{0};
     unsigned limit_;
+    std::mutex handles_mutex_;
+    std::vector<CURLM*> idle_multis_;
 };
 
 boost::asio::awaitable<void> forward_stream(
-    Client& client, std::shared_ptr<const Provider> provider, std::string payload, Masking masking,
-    bool streaming, ForwardHeaders headers, std::stop_token stop);
+    Client& client, StreamPool& pool, std::shared_ptr<const Provider> provider, std::string payload,
+    Masking masking, bool streaming, ForwardHeaders headers, std::stop_token stop);
 
 } // namespace camo
