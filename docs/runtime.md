@@ -13,7 +13,10 @@ Both commands work offline and accept `CAMOAI_CONFIG`. Doctor reports the operat
 
 ## Long-lived streams
 
-Streaming inference responses are handed to the asynchronous `StreamPool` after
+HTTP/1.1 keep-alive connections spend their idle time in `KeepAliveHub`, so a
+single HTTP worker can serve many persistent developer-tool connections without
+blocking on silent sockets; idle connections are closed on timeout, shutdown or
+connection-capacity pressure. Streaming inference responses are handed to the asynchronous `StreamPool` after
 request masking. HTTP workers return to accept and service new connections while
 the stream is owned by an Asio coroutine driving curl multi I/O on
 `server.stream_workers` threads. libcurl socket and timer callbacks are integrated

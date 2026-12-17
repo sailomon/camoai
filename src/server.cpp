@@ -14,11 +14,16 @@
 #include <boost/beast/core.hpp>
 
 #include <poll.h>
+#include <sys/socket.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <algorithm>
+#include <cerrno>
 #include <csignal>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -35,6 +40,180 @@ namespace net = boost::asio;
 namespace beast = boost::beast;
 using tcp = net::ip::tcp;
 using Clock = std::chrono::steady_clock;
+
+class KeepAliveHub {
+    struct Idle {
+        std::shared_ptr<Client> client;
+        Clock::time_point deadline;
+    };
+    static void make_pipe(int fds[2]) {
+        if (::pipe(fds) == 0) {
+            for (int fd : {fds[0], fds[1]}) {
+                const int flags = ::fcntl(fd, F_GETFL, 0);
+                if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+            }
+        } else {
+            fds[0] = fds[1] = -1;
+        }
+    }
+    static void wake(int fd) {
+        if (fd < 0) return;
+        const char byte = 1;
+        (void)!::write(fd, &byte, 1);
+    }
+    static void drain(int fd) {
+        if (fd < 0) return;
+        char buffer[128];
+        while (::read(fd, buffer, sizeof buffer) > 0) {}
+    }
+    void run() {
+        while (!stopping_.load(std::memory_order_relaxed)) {
+            std::vector<Idle> evicted;
+            bool eviction = false;
+            {
+                std::lock_guard lock(mutex_);
+                if (stopping_.load(std::memory_order_relaxed)) break;
+                if (evict_requested_ != evict_done_) {
+                    evicted.swap(idle_);
+                    evict_done_ = evict_requested_;
+                    eviction = true;
+                }
+            }
+            if (eviction) {
+                evicted.clear();
+                evict_ready_.notify_all();
+                continue;
+            }
+            std::vector<Idle> snapshot;
+            {
+                std::lock_guard lock(mutex_);
+                if (stopping_.load(std::memory_order_relaxed)) break;
+                snapshot = idle_;
+            }
+            std::vector<pollfd> fds;
+            fds.reserve(snapshot.size() + 1);
+            for (const auto& entry : snapshot)
+                fds.push_back({entry.client->stream.socket().native_handle(), POLLIN, 0});
+            fds.push_back({notify_read_, POLLIN, 0});
+            int timeout = -1;
+            if (!snapshot.empty()) {
+                auto earliest = snapshot.front().deadline;
+                for (const auto& entry : snapshot) earliest = std::min(earliest, entry.deadline);
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    earliest - Clock::now()).count();
+                timeout = remaining <= 0 ? 0 : static_cast<int>(std::min<long long>(remaining, 1000));
+            }
+            const int ready = ::poll(fds.data(), fds.size(), timeout);
+            if (stopping_.load(std::memory_order_relaxed)) break;
+            if (ready < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (fds.back().revents & POLLIN) drain(notify_read_);
+            const auto now = Clock::now();
+            std::vector<std::shared_ptr<Client>> expired;
+            {
+                std::lock_guard lock(mutex_);
+                if (stopping_.load(std::memory_order_relaxed)) break;
+                std::vector<Idle> remaining;
+                remaining.reserve(idle_.size());
+                bool added = false;
+                for (std::size_t i = 0; i < idle_.size(); ++i) {
+                    auto& entry = idle_[i];
+                    if (i < snapshot.size() && (fds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+                        char byte{};
+                        const auto peek = ::recv(entry.client->stream.socket().native_handle(), &byte, 1,
+                                                 MSG_PEEK | MSG_DONTWAIT);
+                        if (peek > 0) {
+                            ready_.push_back(std::move(entry.client));
+                            added = true;
+                            continue;
+                        }
+                        if (peek < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                            remaining.push_back(std::move(entry));
+                            continue;
+                        }
+                        expired.push_back(std::move(entry.client));
+                        continue;
+                    }
+                    if (entry.deadline <= now) {
+                        expired.push_back(std::move(entry.client));
+                        continue;
+                    }
+                    remaining.push_back(std::move(entry));
+                }
+                idle_.swap(remaining);
+                if (added) wake(worker_write_);
+            }
+        }
+    }
+public:
+    KeepAliveHub() {
+        int notify[2], worker[2];
+        make_pipe(notify);
+        make_pipe(worker);
+        notify_read_ = notify[0];
+        notify_write_ = notify[1];
+        worker_read_ = worker[0];
+        worker_write_ = worker[1];
+        thread_ = std::jthread([this] { run(); });
+    }
+    ~KeepAliveHub() {
+        stop();
+        for (int fd : {notify_read_, notify_write_, worker_read_, worker_write_})
+            if (fd >= 0) ::close(fd);
+    }
+    void stop() {
+        if (!stopping_.exchange(true)) wake(notify_write_);
+        if (thread_.joinable()) thread_.join();
+        std::vector<Idle> idle;
+        std::deque<std::shared_ptr<Client>> ready;
+        {
+            std::lock_guard lock(mutex_);
+            idle.swap(idle_);
+            ready.swap(ready_);
+        }
+    }
+    bool add(std::shared_ptr<Client> client) {
+        const auto timeout = client->server.client_timeout;
+        {
+            std::lock_guard lock(mutex_);
+            if (stopping_.load(std::memory_order_relaxed)) return false;
+            idle_.push_back({std::move(client), Clock::now() + timeout});
+        }
+        wake(notify_write_);
+        return true;
+    }
+    void evict_idle() {
+        std::unique_lock lock(mutex_);
+        if (stopping_.load(std::memory_order_relaxed)) return;
+        const auto target = ++evict_requested_;
+        lock.unlock();
+        wake(notify_write_);
+        lock.lock();
+        evict_ready_.wait_for(lock, std::chrono::milliseconds(100),
+                              [&] { return evict_done_ >= target || stopping_.load(std::memory_order_relaxed); });
+    }
+    std::shared_ptr<Client> try_pop() {
+        std::lock_guard lock(mutex_);
+        if (ready_.empty()) return {};
+        auto client = std::move(ready_.front());
+        ready_.pop_front();
+        return client;
+    }
+    int worker_fd() const { return worker_read_; }
+    void drain_worker() { drain(worker_read_); }
+private:
+    std::mutex mutex_;
+    std::vector<Idle> idle_;
+    std::deque<std::shared_ptr<Client>> ready_;
+    int notify_read_ = -1, notify_write_ = -1;
+    int worker_read_ = -1, worker_write_ = -1;
+    std::uint64_t evict_requested_ = 0, evict_done_ = 0;
+    std::condition_variable evict_ready_;
+    std::atomic_bool stopping_{false};
+    std::jthread thread_;
+};
 
 } // namespace
 
@@ -87,6 +266,7 @@ void serve(Config& config) {
     arm();
     std::atomic_uint active{0};
     std::atomic_uint connections{0};
+    KeepAliveHub hub;
     std::mutex startup;
     bool ready = false;
     std::vector<std::jthread> workers;
@@ -101,31 +281,7 @@ void serve(Config& config) {
             const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
             if (!curl) return;
             std::shared_ptr<Client> reusable;
-            while (!stop.stop_requested()) {
-                if (!reusable) reusable = std::make_shared<Client>(settings);
-                auto client = reusable;
-                beast::error_code error;
-                if (!scheduler->acquire_accept()) return;
-                pollfd pending{acceptor.native_handle(), POLLIN, 0};
-                while (!shutdown.stop_requested() && ::poll(&pending,1,100) <= 0) {}
-                if (shutdown.stop_requested()) { scheduler->release_accept(); return; }
-                acceptor.accept(client->stream.socket(), error);
-                scheduler->release_accept();
-                if (error == net::error::would_block || error == net::error::try_again ||
-                    error == net::error::interrupted || error == net::error::connection_aborted) continue;
-                if (error) return;
-                struct ConnectionSlot {
-                    std::atomic_uint& count;
-                    ~ConnectionSlot() { --count; }
-                } connection_slot{connections};
-                client->event.start = Clock::now();
-                if (connections.fetch_add(1) >= settings.max_connections) {
-                    client->event.ingress = true;
-                    client->error(errors::overloaded);
-                    management.record(client->event);
-                    client->reset_for_reuse();
-                    continue;
-                }
+            const auto run_client = [&](const std::shared_ptr<Client>& client, bool fresh) {
                 // Pin the descriptor while interrupting reads. Completed HTTP requests can still write their replies.
                 struct ReadHandle {
                     int fd;
@@ -134,7 +290,10 @@ void serve(Config& config) {
                 std::stop_callback interrupt(shutdown.get_token(), [&] {
                     if (handle_fd.fd >= 0) ::shutdown(handle_fd.fd, SHUT_RD);
                 });
-                client->stream.socket().set_option(tcp::no_delay(true), error);
+                if (fresh) {
+                    beast::error_code error;
+                    client->stream.socket().set_option(tcp::no_delay(true), error);
+                }
                 auto current = std::atomic_load(&snapshot);
                 try {
                     handle_request(client, current, curl.get(), active, management, streams);
@@ -144,8 +303,83 @@ void serve(Config& config) {
                         client->event.error_code = errors::internal_error;
                 }
                 if (!client->handed_off) management.record(client->event);
-                if (client->handed_off || client->socket) reusable.reset();
-                else client->reset_for_reuse();
+                if (client->handed_off || client->socket) {
+                    client->release_connection();
+                    return false;
+                }
+                if (client->keep_alive && client->event.status != 0 &&
+                    client->event.error_code != errors::client_write_failed) {
+                    client->reset_request();
+                    if (hub.add(client)) return false;
+                }
+                client->reset_for_reuse();
+                return fresh;
+            };
+            while (!stop.stop_requested()) {
+                if (auto resumed = hub.try_pop()) {
+                    resumed->reset_request();
+                    resumed->event.start = Clock::now();
+                    run_client(resumed, false);
+                    continue;
+                }
+                if (!reusable) reusable = std::make_shared<Client>(settings);
+                auto client = reusable;
+                beast::error_code error;
+                if (!scheduler->acquire_accept()) return;
+                if (auto resumed = hub.try_pop()) {
+                    scheduler->release_accept();
+                    resumed->reset_request();
+                    resumed->event.start = Clock::now();
+                    run_client(resumed, false);
+                    continue;
+                }
+                pollfd pending[2]{{acceptor.native_handle(), POLLIN, 0}, {hub.worker_fd(), POLLIN, 0}};
+                bool hub_ready = false;
+                bool accept_ready = false;
+                while (!shutdown.stop_requested() && !accept_ready && !hub_ready) {
+                    const int ready = ::poll(pending, 2, 100);
+                    if (ready <= 0) continue;
+                    if (pending[1].revents != 0) {
+                        hub.drain_worker();
+                        hub_ready = true;
+                    }
+                    if (pending[0].revents != 0) accept_ready = true;
+                }
+                if (shutdown.stop_requested()) { scheduler->release_accept(); return; }
+                if (hub_ready) {
+                    if (auto resumed = hub.try_pop()) {
+                        scheduler->release_accept();
+                        resumed->reset_request();
+                        resumed->event.start = Clock::now();
+                        run_client(resumed, false);
+                        continue;
+                    }
+                    if (!accept_ready) {
+                        scheduler->release_accept();
+                        continue;
+                    }
+                }
+                acceptor.accept(client->stream.socket(), error);
+                scheduler->release_accept();
+                if (error == net::error::would_block || error == net::error::try_again ||
+                    error == net::error::interrupted || error == net::error::connection_aborted) continue;
+                if (error) return;
+                client->event.start = Clock::now();
+                if (connections.fetch_add(1) >= settings.max_connections) {
+                    hub.evict_idle();
+                    if (connections.load() > settings.max_connections) {
+                        client->event.ingress = true;
+                        client->error(errors::overloaded);
+                        management.record(client->event);
+                        --connections;
+                        client->reset_for_reuse();
+                        continue;
+                    }
+                }
+                client->hold_connection(&connections);
+                client->reset_request();
+                client->event.start = Clock::now();
+                if (!run_client(client, true)) reusable.reset();
             }
         });
     }
@@ -153,6 +387,7 @@ void serve(Config& config) {
     starting.unlock();
     std::cout << "CamoAI listening on http://" << defaults::loopback_address << ":" << settings.port << std::endl;
     listener.run();
+    hub.stop();
     for (auto& worker : workers) worker.join();
     management.join_streams();
     // Management destruction now drains AsyncLog after the final producer exits.
