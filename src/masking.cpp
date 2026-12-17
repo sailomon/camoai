@@ -303,7 +303,7 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
             detector_->detect(text, matches);
             return matches;
         };
-        auto entities = cache_ ? cache_->detect(text, true, ner, &counts) : ner();
+        auto entities = cache_ ? cache_->detect(text, true, ner, &counts, true) : ner();
         counts.ner += entities.size();
         spans.insert(spans.end(), entities.begin(), entities.end());
     }
