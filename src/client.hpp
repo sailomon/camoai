@@ -41,6 +41,25 @@ public:
 
     const ServerSettings& server;
 
+    void reset_for_reuse() {
+        boost::system::error_code ec;
+        if (stream.socket().is_open()) {
+            stream.socket().shutdown(boost::asio::ip::tcp::socket::shutdown_both, ec);
+            stream.socket().close(ec);
+        }
+        event = RequestEvent{};
+        handed_off = false;
+        processing = nullptr;
+        observer.reset();
+        jobs.reset();
+        job.reset();
+        project.clear();
+        version = 11;
+        emit = {};
+        stop = {};
+        socket.reset();
+    }
+
     boost::beast::tcp_stream stream;
     unsigned version = 11;
     ResponsesSocket::Emit emit;
