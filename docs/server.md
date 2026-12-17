@@ -37,8 +37,12 @@ When all workers are occupied, connections wait in the OS accept queue.
 
 ## Concurrency and handoff ownership
 
-Each worker thread accepts one connection, owns its `Client` socket and executes
-one HTTP request at a time. `WorkSharing::acquire_accept()` elects one acceptor
+Each worker thread accepts connections, owns a `Client` socket and executes one
+HTTP request at a time. Completed HTTP/1.1 keep-alive responses return the
+connection to `KeepAliveHub`, a background poller that waits for the next request
+or idle timeout without occupying a worker; readable connections are queued back
+to a free worker, and idle keep-alive sockets are evicted first when
+`max_connections` is reached. `WorkSharing::acquire_accept()` elects one acceptor
 worker while idle workers can assist bounded detection tasks without taking
 another HTTP request. `max_connections` limits locally accepted sockets
 independently of `max_concurrent_requests`, which limits routed processing

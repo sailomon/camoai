@@ -825,6 +825,40 @@ BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
     proxy.terminate_cleanly();
 }
 
+BOOST_FIXTURE_TEST_CASE(http_keep_alive_frees_worker, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"client_timeout_seconds", 2}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    tcp::socket keep(io);
+    keep.connect(endpoint);
+    const auto request = [&] {
+        Request value{http::verb::post, chat, 11};
+        value.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+        value.set(http::field::content_type, "application/json");
+        value.keep_alive(true);
+        value.body() = prompt().dump();
+        value.prepare_payload();
+        return value;
+    };
+    http::write(keep, request());
+    Exchange first(listener);
+    first.complete(first.token());
+    const auto first_response = receive(keep);
+    BOOST_CHECK_EQUAL(first_response.result_int(), 200u);
+    BOOST_CHECK(first_response.keep_alive());
+    BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 200u);
+    http::write(keep, request());
+    Exchange second(listener);
+    second.complete(second.token());
+    const auto second_response = receive(keep);
+    BOOST_CHECK_EQUAL(second_response.result_int(), 200u);
+    BOOST_CHECK(second_response.keep_alive());
+    proxy.terminate_cleanly();
+}
+
 BOOST_FIXTURE_TEST_CASE(stream_handoff_frees_http_worker, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     proxy.launch({{"management", {{"enabled", true}}},

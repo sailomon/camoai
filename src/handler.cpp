@@ -58,6 +58,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
 
     const auto& request = parser.get();
     client.version = request.version();
+    const bool allow_keep_alive = request.keep_alive() && request.version() == 11;
     if (request.count(http::field::host) != 1 || !routing::local_host(request[http::field::host], config.server.port) ||
         (request.count(http::field::origin) != 0 && !(config.management.dashboard &&
          request.count(http::field::origin) == 1 && request.method() == http::verb::post &&
@@ -67,12 +68,16 @@ void handle_request(const std::shared_ptr<Client>& connection,
         return;
     }
     if (request.method() == http::verb::get && request.target() == "/healthz") {
+        client.keep_alive = allow_keep_alive && parser.is_done();
         client.reply(http::status::ok, {{"status", "ok"}});
         return;
     }
-    if (config.management.dashboard && request.method() == http::verb::get && request.target() == "/dashboard")
+    if (config.management.dashboard && request.method() == http::verb::get && request.target() == "/dashboard") {
+        client.keep_alive = allow_keep_alive && parser.is_done();
         return client.reply_body(http::status::ok, dashboard_html, "text/html; charset=utf-8");
+    }
     if (request.method() == http::verb::get && request.target() == "/metrics") {
+        client.keep_alive = allow_keep_alive && parser.is_done();
         if (config.management.dashboard && (request.count(http::field::authorization) != 1 ||
             !management.authorized(request[http::field::authorization])))
             return client.error(errors::unauthorized);
@@ -88,8 +93,10 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.reply_body(http::status::ok, std::move(metrics), "text/plain; version=0.0.4");
         return;
     }
+    client.keep_alive = allow_keep_alive && parser.is_done();
     if (routes::handle_discovery(connection, config, management, request)) return;
     if (routes::handle_management(connection, management, config.management, request, active.load())) return;
+    client.keep_alive = false;
     client.event.ingress = true;
     auto scope = routing::parse_scope(std::string(request.target()), config);
     if (!scope) return client.error(scope.error());
@@ -102,6 +109,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     if (request.method() == http::verb::get && target.starts_with("/v1/models?client_version=") &&
         config.routes.contains("/v1/responses")) {
         // Codex uses a different model catalog schema from Anthropic and OpenAI.
+        client.keep_alive = allow_keep_alive && parser.is_done();
         client.reply(http::status::ok, {{"models", config.codex_models}});
         return;
     }
@@ -221,6 +229,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
             return;
         }
     }
+    if (!websocket) client.keep_alive = allow_keep_alive && parser.is_done();
     struct RequestSlot {
         Client& owner;
         bool armed = true;

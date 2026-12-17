@@ -27,10 +27,20 @@ class Client {
     boost::asio::io_context io_;
 public:
     explicit Client(const ServerSettings& settings) : server(settings), stream(io_) {}
+    ~Client() { release_connection(); }
     RequestEvent event;
     // Only the request worker accesses this flag. After handoff the stream owns event.
     bool handed_off = false;
+    bool keep_alive = false;
     std::atomic_uint* processing = nullptr;
+    std::atomic_uint* connection_counter = nullptr;
+    void hold_connection(std::atomic_uint* counter) { connection_counter = counter; }
+    void release_connection() {
+        if (connection_counter) {
+            --*connection_counter;
+            connection_counter = nullptr;
+        }
+    }
     void finish_processing() {
         if (processing) { --*processing; processing = nullptr; }
     }
@@ -41,14 +51,10 @@ public:
 
     const ServerSettings& server;
 
-    void reset_for_reuse() {
-        boost::system::error_code ec;
-        if (stream.socket().is_open()) {
-            stream.socket().shutdown(boost::asio::ip::tcp::socket::shutdown_both, ec);
-            stream.socket().close(ec);
-        }
+    void reset_request() {
         event = RequestEvent{};
         handed_off = false;
+        keep_alive = false;
         processing = nullptr;
         observer.reset();
         jobs.reset();
@@ -58,6 +64,16 @@ public:
         emit = {};
         stop = {};
         socket.reset();
+    }
+
+    void reset_for_reuse() {
+        boost::system::error_code ec;
+        if (stream.socket().is_open()) {
+            stream.socket().shutdown(boost::asio::ip::tcp::socket::shutdown_both, ec);
+            stream.socket().close(ec);
+        }
+        release_connection();
+        reset_request();
     }
 
     boost::beast::tcp_stream stream;
@@ -82,16 +98,17 @@ public:
     void reply_body(boost::beast::http::status status, std::string payload, const char* type) {
         event.status = static_cast<unsigned>(status);
         boost::beast::http::response<boost::beast::http::string_body> response{status, version};
-        response.keep_alive(false);
+        response.keep_alive(keep_alive);
         response.set(boost::beast::http::field::content_type, type);
         response.set(boost::beast::http::field::cache_control, "no-store");
         response.body() = std::move(payload);
         response.prepare_payload();
         // A sequential client can submit its next request before async_write returns.
         finish_processing();
-        if (run([&](auto done) { boost::beast::http::async_write(stream, response, done); }) &&
-            event.error_code.empty())
-            event.error_code = errors::client_write_failed;
+        if (run([&](auto done) { boost::beast::http::async_write(stream, response, done); })) {
+            keep_alive = false;
+            if (event.error_code.empty()) event.error_code = errors::client_write_failed;
+        }
     }
 
     void reply(boost::beast::http::status status, const Json& payload) {
@@ -112,6 +129,7 @@ public:
 
     void begin_sse() {
         event.status = 200;
+        keep_alive = false;
         if (emit || socket) return;
         boost::beast::http::response<boost::beast::http::empty_body> response{boost::beast::http::status::ok, version};
         response.keep_alive(false);
