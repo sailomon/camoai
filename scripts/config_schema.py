@@ -215,12 +215,19 @@ def check(proxy):
         {"secrets": {"env": ["BAD-VAR"]}},
         {"management": {"enabled": True, "api_key_env": "BAD-VAR"}},
         {"mcp_servers": {"p": {"base_url": "http://127.0.0.1:9000/mcp", "api_key_env": "BAD-VAR"}}},
+        {"providers": {"a": {"base_url": "https://example.org", "api_key_env": 123}}, "default_provider": "a"},
     ]
     for case in invalid:
         schema_ok = validator.is_valid(case) and not semantic_errors(case)
         code, payload = runtime_validate(proxy, case, env)
         if schema_ok or code == 0:
             print(f"schema/runtime accepted invalid case {case}: schema={schema_ok} runtime={code} {payload}", file=sys.stderr)
+            return 1
+        if payload.get("valid") is not False or not payload.get("errors"):
+            print(f"invalid case lacks validation errors array {case}: {payload}", file=sys.stderr)
+            return 1
+        if "json.exception" in json.dumps(payload):
+            print(f"invalid case leaked JSON exception details {case}: {payload}", file=sys.stderr)
             return 1
     valid = [
         {"privacy": {"unknown_fields": "reject"}},

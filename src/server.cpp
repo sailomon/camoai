@@ -181,12 +181,15 @@ public:
     }
     bool add(std::shared_ptr<Client> client) {
         const auto timeout = client->server.client_timeout;
+        const bool pipelined = client->buffer.size() != 0;
         {
             std::lock_guard lock(mutex_);
             if (stopping_.load(std::memory_order_relaxed)) return false;
-            idle_.push_back({std::move(client), Clock::now() + timeout});
+            if (pipelined) ready_.push_back(std::move(client));
+            else idle_.push_back({std::move(client), Clock::now() + timeout});
         }
-        wake(notify_write_);
+        if (pipelined) wake(worker_write_);
+        else wake(notify_write_);
         return true;
     }
     void evict_idle() {
@@ -230,6 +233,8 @@ void serve(Config& config) {
     const auto settings = config.server;
     const auto admin = config.management;
     const auto parallelism = config.parallelism;
+    std::atomic_uint active{0};
+    std::atomic_uint connections{0};
     auto scheduler = config.detection.workers;
     Management management(admin);
     StreamPool streams(settings.stream_workers, std::max(settings.stream_workers, settings.max_concurrent_requests));
@@ -269,8 +274,6 @@ void serve(Config& config) {
         });
     };
     arm();
-    std::atomic_uint active{0};
-    std::atomic_uint connections{0};
     KeepAliveHub hub;
     std::mutex startup;
     bool ready = false;

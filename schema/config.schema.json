@@ -165,7 +165,7 @@
         "max_entries": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "Total cache entry budget."},
         "shards": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "Independent cache shard count."},
         "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 31536000, "description": "Cache entry lifetime in seconds."},
-        "min_fragment_bytes": {"type": "integer", "minimum": 0, "maximum": 268435456, "description": "Minimum fragment size admitted to the cache."},
+        "min_fragment_bytes": {"type": "integer", "minimum": 0, "maximum": 268435456, "description": "Minimum fragment size admitted to regex scans; NER fields are cached regardless."},
         "negative_caching": {"type": "boolean", "description": "Cache scans with no matches."},
         "single_flight": {"type": "boolean", "description": "Coalesce concurrent scans for one key."},
         "detectors": {

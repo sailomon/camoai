@@ -67,15 +67,6 @@ inline bool known_field(std::string_view key) {
     return names.contains(key);
 }
 
-inline bool is_mutable_text(std::string_view key) {
-    static const std::unordered_set<std::string_view> exempt{
-        "type", "role", "status", "model", "id", "name", "call_id", "tool_use_id",
-        "previous_response_id", "jsonrpc", "method", "index", "finishReason",
-        "media_type", "mimeType", "url", "uri"
-    };
-    return !exempt.contains(key);
-}
-
 inline bool opaque_field(std::string_view key) {
     return key == "encrypted_content" || key == "signature" || key == "thoughtSignature";
 }

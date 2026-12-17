@@ -38,7 +38,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
                     std::atomic_uint& active, Management& management, StreamPool& streams) {
     const Config& config = *config_owner;
     auto& client = *connection;
-    beast::flat_buffer buffer;
+    auto& buffer = client.buffer;
     http::request_parser<http::string_body> parser;
     parser.header_limit(client.server.max_header_bytes);
     parser.body_limit(client.server.max_request_bytes);
@@ -64,6 +64,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
          request.count(http::field::origin) == 1 && request.method() == http::verb::post &&
          request.target().starts_with("/discovery/findings/") && request.target().ends_with("/dismiss") &&
          request[http::field::origin] == "http://" + std::string(request[http::field::host])))) {
+        client.event.ingress = true;
         client.error(errors::access_denied);
         return;
     }
@@ -245,17 +246,17 @@ void handle_request(const std::shared_ptr<Client>& connection,
     client.processing = &active;
     RequestSlot slot{client};
     auto headers = forward_headers(request.base(), route->second);
-    auto launch_stream = [&](std::shared_ptr<const Provider> provider, std::string payload, Masking context, bool streaming) {
+    auto launch_stream = [&](std::shared_ptr<const Provider> provider, std::string payload, Masking context) {
         auto owner = connection;
         auto config_keepalive = config_owner;
         auto* stream_pool = &streams;
         auto job = [owner, config_keepalive, &management, stream_pool, provider = std::move(provider),
                     payload = std::move(payload), context = std::move(context),
-                    headers, streaming](std::stop_token token) mutable
+                    headers](std::stop_token token) mutable
                     -> boost::asio::awaitable<void> {
             try {
                 co_await forward_stream(*owner, *stream_pool, std::move(provider), std::move(payload),
-                                        std::move(context), streaming, std::move(headers), token);
+                                        std::move(context), std::move(headers), token);
             } catch (const std::exception&) {
                 if (owner->event.error_code.empty()) owner->event.error_code = errors::stream_interrupted;
             }
@@ -346,7 +347,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         gemini.upstream_url += gemini_suffix;
         if (gemini_stream) {
             if (!launch_stream(std::make_shared<Provider>(std::move(gemini)), std::move(prepared->payload),
-                               std::move(masking), true))
+                               std::move(masking)))
                 return client.error(errors::overloaded);
             return;
         }
@@ -365,7 +366,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     if (prepared->streaming) {
         if (!launch_stream(std::shared_ptr<const Provider>(config_owner, &route->second),
-                           std::move(prepared->payload), std::move(masking), true))
+                           std::move(prepared->payload), std::move(masking)))
             return client.error(errors::overloaded);
         return;
     }

@@ -34,8 +34,8 @@ namespace http = beast::http;
 
 class AsyncStreamState {
 public:
-    AsyncStreamState(Client& client, Masking& masking, Api api, bool streaming, std::stop_token stop)
-        : client_(client), masking_(masking), streaming_(streaming), api_(api), stop_(stop),
+    AsyncStreamState(Client& client, Masking& masking, Api api, std::stop_token stop)
+        : client_(client), api_(api), stop_(stop),
           sse_(masking, [&client](std::string_view frame) { client.chunk(frame); }, api, client.server.max_sse_event_bytes) {}
     ~AsyncStreamState() { if (headers_) curl_slist_free_all(headers_); }
 
@@ -116,8 +116,6 @@ private:
     CURL* curl_ = nullptr;
     curl_slist* headers_ = nullptr;
     Client& client_;
-    Masking& masking_;
-    bool streaming_;
     Api api_;
     std::stop_token stop_;
     bool started_ = false;
@@ -125,7 +123,7 @@ private:
 };
 
 CURL* make_easy(CURL* curl, AsyncStreamState& state, const ServerSettings& settings, const Provider& config,
-                std::string& payload, bool streaming, const ForwardHeaders& headers) {
+                std::string& payload, const ForwardHeaders& headers) {
     if (!curl) throw std::runtime_error("Cannot create upstream");
     curl_easy_reset(curl);
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(nullptr, curl_slist_free_all);
@@ -136,7 +134,7 @@ CURL* make_easy(CURL* curl, AsyncStreamState& state, const ServerSettings& setti
         list.reset(next);
     };
     header("Content-Type: application/json");
-    header(streaming ? "Accept: text/event-stream" : "Accept: application/json");
+    header("Accept: text/event-stream");
     header("Expect:");
     if (!config.api_key.empty()) {
         const bool use_key = config.auth == "x-api-key" || (config.auth == "auto" && config.api == Api::messages);
@@ -191,18 +189,22 @@ struct CurlEvent {
 struct OwnedDescriptor {
     asio::posix::stream_descriptor desc;
     curl_socket_t fd;
-    bool armed = false;
+    bool in_armed = false;
+    bool out_armed = false;
     std::uint64_t generation = 0;
     OwnedDescriptor(asio::any_io_executor executor, curl_socket_t socket)
         : desc(std::move(executor), socket), fd(socket) {}
-    ~OwnedDescriptor() { desc.release(); }
+    ~OwnedDescriptor() {
+        if (desc.is_open()) desc.release();
+    }
 };
 
 struct MultiWaitState;
 struct Watcher {
     curl_socket_t fd;
-    std::shared_ptr<OwnedDescriptor> in;
-    std::shared_ptr<OwnedDescriptor> out;
+    bool want_in = false;
+    bool want_out = false;
+    std::shared_ptr<OwnedDescriptor> descriptor;
     explicit Watcher(curl_socket_t socket) : fd(socket) {}
 };
 
@@ -239,43 +241,55 @@ struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
     void stop_descriptor(std::shared_ptr<OwnedDescriptor>& descriptor) {
         if (!descriptor) return;
         ++descriptor->generation;
-        if (descriptor->armed) {
-            descriptor->armed = false;
-            boost::system::error_code ignored;
-            descriptor->desc.cancel(ignored);
-        }
+        descriptor->in_armed = false;
+        descriptor->out_armed = false;
+        boost::system::error_code ignored;
+        descriptor->desc.cancel(ignored);
+        if (descriptor->desc.is_open()) descriptor->desc.release();
         descriptor.reset();
+    }
+
+    void arm_watcher(Watcher& watcher, bool want_in, bool want_out) {
+        if (watcher.want_in == want_in && watcher.want_out == want_out &&
+            (watcher.descriptor || (!want_in && !want_out)))
+            return;
+        watcher.want_in = want_in;
+        watcher.want_out = want_out;
+        stop_descriptor(watcher.descriptor);
+        if (want_in || want_out)
+            watcher.descriptor = std::make_shared<OwnedDescriptor>(executor, watcher.fd);
     }
 
     void on_socket(curl_socket_t socket, int what) {
         if (what == CURL_POLL_REMOVE) {
             if (auto found = watchers.find(socket); found != watchers.end()) {
-                stop_descriptor(found->second->in);
-                stop_descriptor(found->second->out);
+                stop_descriptor(found->second->descriptor);
                 watchers.erase(found);
             }
             return;
         }
         auto& watcher = watchers[socket];
         if (!watcher) watcher = std::make_shared<Watcher>(socket);
-        const bool want_in = what == CURL_POLL_IN || what == CURL_POLL_INOUT;
-        const bool want_out = what == CURL_POLL_OUT || what == CURL_POLL_INOUT;
-        if (!want_in) stop_descriptor(watcher->in);
-        else if (!watcher->in) watcher->in = std::make_shared<OwnedDescriptor>(executor, socket);
-        if (!want_out) stop_descriptor(watcher->out);
-        else if (!watcher->out) watcher->out = std::make_shared<OwnedDescriptor>(executor, socket);
+        arm_watcher(*watcher, what == CURL_POLL_IN || what == CURL_POLL_INOUT,
+                    what == CURL_POLL_OUT || what == CURL_POLL_INOUT);
     }
 
-    void start_wait(const std::shared_ptr<OwnedDescriptor>& descriptor,
-                    asio::posix::stream_descriptor::wait_type type, int revents) {
-        if (!descriptor || descriptor->armed) return;
-        descriptor->armed = true;
+    void start_wait(const std::shared_ptr<Watcher>& watcher, bool read) {
+        auto& descriptor = watcher->descriptor;
+        if (!descriptor) return;
+        auto& armed = read ? descriptor->in_armed : descriptor->out_armed;
+        if (armed) return;
+        armed = true;
         const auto generation = descriptor->generation;
         const auto fd = descriptor->fd;
+        const int revents = read ? CURL_CSELECT_IN : CURL_CSELECT_OUT;
         auto weak = weak_from_this();
-        descriptor->desc.async_wait(type, [weak, descriptor, generation, revents, fd](boost::system::error_code error) {
+        const auto type = read ? asio::posix::stream_descriptor::wait_read
+                               : asio::posix::stream_descriptor::wait_write;
+        descriptor->desc.async_wait(type, [weak, descriptor, generation, revents, fd, read](boost::system::error_code error) {
             if (error || descriptor->generation != generation) return;
-            descriptor->armed = false;
+            if (read) descriptor->in_armed = false;
+            else descriptor->out_armed = false;
             if (auto state = weak.lock())
                 state->events.try_send(boost::system::error_code{}, CurlEvent{CurlEvent::Type::socket, fd, revents});
         });
@@ -284,8 +298,9 @@ struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
     void ensure_armed() {
         for (auto& [fd, watcher] : watchers) {
             (void)fd;
-            start_wait(watcher->in, asio::posix::stream_descriptor::wait_read, CURL_CSELECT_IN);
-            start_wait(watcher->out, asio::posix::stream_descriptor::wait_write, CURL_CSELECT_OUT);
+            if (!watcher->descriptor) continue;
+            if (watcher->want_in) start_wait(watcher, true);
+            if (watcher->want_out) start_wait(watcher, false);
         }
     }
 
@@ -307,8 +322,7 @@ struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
         timer.cancel();
         for (auto& [fd, watcher] : watchers) {
             (void)fd;
-            stop_descriptor(watcher->in);
-            stop_descriptor(watcher->out);
+            stop_descriptor(watcher->descriptor);
         }
         watchers.clear();
     }
@@ -436,8 +450,8 @@ bool StreamPool::submit(Job job) {
 asio::awaitable<void> forward_stream(Client& client, StreamPool& pool,
                                      std::shared_ptr<const Provider> provider,
                                      std::string payload, Masking masking,
-                                     bool streaming, ForwardHeaders headers, std::stop_token stop) {
-    AsyncStreamState state(client, masking, provider->api, streaming, stop);
+                                     ForwardHeaders headers, std::stop_token stop) {
+    AsyncStreamState state(client, masking, provider->api, stop);
     struct Lease {
         StreamPool& pool;
         CURLM* multi = nullptr;
@@ -448,7 +462,7 @@ asio::awaitable<void> forward_stream(Client& client, StreamPool& pool,
         lease.multi = pool.acquire_multi();
         easy.reset(curl_easy_init());
         if (!easy) throw std::runtime_error("Cannot create upstream");
-        CURL* curl = make_easy(easy.get(), state, client.server, *provider, payload, streaming, headers);
+        CURL* curl = make_easy(easy.get(), state, client.server, *provider, payload, headers);
         state.set_curl(curl);
         const auto start = std::chrono::steady_clock::now();
         const auto result = co_await perform_multi(curl, lease.multi, stop);
