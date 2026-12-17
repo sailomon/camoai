@@ -125,6 +125,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `notifications.interval_seconds` | integer, minimum: 1, maximum: 86400 | Minimum interval per notification kind. |
 | `discovery` | object, no extra keys | Asynchronous privacy discovery worker and bounded finding store. |
 | `discovery.enabled` | boolean | Enable Discovery endpoints and sampling. |
+| `discovery.workers` | integer, minimum: 1, maximum: 8 | Parallel discovery scan workers; defaults to up to two background threads. |
 | `discovery.mode` | string, const: observe | Discovery operating mode. |
 | `discovery.store_raw_values` | boolean, const: False | Raw values are never stored. |
 | `discovery.max_findings` | integer, minimum: 1, maximum: 100000 | Maximum unique findings retained. |
