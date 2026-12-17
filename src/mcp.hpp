@@ -24,7 +24,8 @@ inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned dept
                     throw std::invalid_argument("Unsupported MCP field");
             }
             inspect_mcp(value,masking,result,depth+1,
-                        data_object || key == "arguments" || key == "structuredContent");
+                        data_object || key == "arguments" || key == "structuredContent" ||
+                        key == "metadata" || key == "_meta" || key == "capabilities");
         }
     }
 }

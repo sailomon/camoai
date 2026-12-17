@@ -10,8 +10,8 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `server.workers` | integer, minimum: 1, maximum: 256 | HTTP worker and connection count. |
 | `server.max_connections` | integer, minimum: 1, maximum: 1024 | Maximum accepted local connections before overload rejection. |
 | `server.stream_workers` | integer, minimum: 1, maximum: 64 | Dedicated coroutine I/O workers for long-lived SSE streams. |
-| `server.max_concurrent_requests` | integer, minimum: 1, maximum: 256 | Shared routed-request processing slots. |
-| `server.connect_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Upstream connection timeout. |
+| `server.max_concurrent_requests` | integer, minimum: 1, maximum: 256 | Shared routed-request processing slots; capped at server.workers. |
+| `server.connect_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Upstream connection timeout; capped at server.upstream_timeout_seconds. |
 | `server.upstream_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Total upstream transfer timeout. |
 | `server.client_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Local read and write timeout. |
 | `server.max_header_bytes` | integer, minimum: 1, maximum: 1048576 | Maximum request header bytes. |
@@ -20,7 +20,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `server.max_sse_event_bytes` | integer, minimum: 1, maximum: 268435456 | Maximum SSE line and event bytes. |
 | `management` | object, no extra keys | Authenticated local logs, audit, dashboard and notification settings. Restart required. |
 | `management.enabled` | boolean | Enable authenticated management endpoints. |
-| `management.api_key_env` | string, min length: 1 | Environment variable holding the management bearer key. |
+| `management.api_key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding the management bearer key. |
 | `management.dashboard` | boolean | Serve the local browser dashboard and protect metrics. |
 | `management.logs` | boolean | Retain request logs in memory. |
 | `management.audit` | boolean | Retain privacy audit decisions in memory. |
@@ -39,7 +39,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `providers` | object, extra keys: object | Named provider endpoints selected by the client base URL. |
 | `providers.<name>` | object, no extra keys | Provider endpoint and credential source. |
 | `providers.<name>.base_url` | string | HTTPS URL or loopback HTTP base URL. |
-| `providers.<name>.api_key_env` | string | Environment variable holding the provider key. |
+| `providers.<name>.api_key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding the provider key. |
 | `providers.<name>.auth` | string, enum: auto|bearer|x-api-key | Credential header policy. |
 | `default_provider` | string | Provider alias for /v1/chat/completions. |
 | `fallback_provider` | string | Provider alias used for omitted responses and messages mappings. |
@@ -47,7 +47,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `messages` | string | Provider alias for Messages routes. |
 | `gemini` | string | Provider alias for Gemini routes. |
 | `pseudonyms` | object, no extra keys | Deterministic HMAC pseudonym settings. |
-| `pseudonyms.key_env` | string | Environment variable holding a 64-digit hex HMAC key. |
+| `pseudonyms.key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding a 64-digit hex HMAC key. |
 | `restore` | object, no extra keys | Response restoration policy for text, arguments, tools and fields. |
 | `restore.text` | boolean | Restore tokens in text fields. |
 | `restore.arguments` | boolean | Restore tokens in tool arguments. |
@@ -72,8 +72,8 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `parallelism` | object, no extra keys | Detection worker sharing settings. Restart required. |
 | `parallelism.mode` | string, enum: adaptive|disabled|fixed | Work-sharing scheduling mode. |
 | `parallelism.work_stealing` | boolean | Allow idle workers to assist tasks. |
-| `parallelism.max_workers_per_request` | integer, minimum: 1, maximum: 256 | Workers per request including the owner. |
-| `parallelism.reserved_workers` | integer, minimum: 0, maximum: 255 | Workers kept available for HTTP acceptance. |
+| `parallelism.max_workers_per_request` | integer, minimum: 1, maximum: 256 | Workers per request including the owner; capped at server.workers. |
+| `parallelism.reserved_workers` | integer, minimum: 0, maximum: 255 | Workers kept available for HTTP acceptance; must be below server.workers. |
 | `parallelism.min_parallel_bytes` | integer, minimum: 0, maximum: 268435456 | Adaptive scheduling threshold in bytes. |
 | `parallelism.parallel_ner` | boolean | Distribute NER windows across workers. |
 | `parallelism.parallel_regex` | boolean | Distribute independent regex expressions. |
@@ -114,7 +114,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `mcp_servers` | object, extra keys: object | Stateless HTTP MCP tool server endpoints. |
 | `mcp_servers.<name>` | object, no extra keys |  |
 | `mcp_servers.<name>.base_url` | string | Complete HTTP tool endpoint. |
-| `mcp_servers.<name>.api_key_env` | string | Environment variable holding the tool credential. |
+| `mcp_servers.<name>.api_key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding the tool credential. |
 | `mcp_servers.<name>.auth` | string, enum: auto|bearer|x-api-key | Credential header policy. |
 | `jobs` | object, no extra keys | In-memory Responses background job settings. |
 | `jobs.enabled` | boolean | Enable background Responses jobs. |

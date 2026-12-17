@@ -25,21 +25,22 @@ BOOST_AUTO_TEST_CASE(byte_budget_leases_and_reset) {
         BOOST_CHECK_EQUAL(budget.used(), 10u);
     }
     BOOST_CHECK_EQUAL(budget.used(), 0u);
-    camo::SseFramer framer(128,
-        [](std::string_view, std::string_view) {},
-        [] {},
-        [] { return false; });
-    framer.feed("data: partial");
-    framer.reset();
     std::string seen_event, seen_data;
-    camo::SseFramer parser(128,
+    camo::SseFramer framer(128,
         [&](std::string_view event, std::string_view data) {
             seen_event = event;
             seen_data = data;
         },
         [] {},
         [] { return false; });
-    parser.feed("\xEF\xBB\xBF: comment\r\nevent: message\r\ndata: a\r\ndata:b\r\n\r\n");
+    framer.feed("event: stale\ndata: partial");
+    framer.reset();
+    framer.feed("event: message\ndata: next\n\n");
+    BOOST_CHECK_EQUAL(seen_event, "event: message");
+    BOOST_CHECK_EQUAL(seen_data, "next");
+    seen_event.clear();
+    seen_data.clear();
+    framer.feed("\xEF\xBB\xBF: comment\r\nevent: message\r\ndata: a\r\ndata:b\r\n\r\n");
     BOOST_CHECK_EQUAL(seen_event, "event: message");
     BOOST_CHECK_EQUAL(seen_data, "a\nb");
 }

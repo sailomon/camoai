@@ -27,6 +27,7 @@ private:
 
     std::mutex mutex_;
     std::condition_variable changed_;
+    std::condition_variable owners_cv_;
     std::list<Batch*> batches_;
     unsigned idle_ = 0;
     bool accepting_ = false;

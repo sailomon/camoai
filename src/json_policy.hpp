@@ -46,7 +46,23 @@ inline bool known_field(std::string_view key) {
         "items", "additionalProperties", "enum", "oneOf", "anyOf", "default",
         "nullable", "minimum", "maximum", "minItems", "maxItems", "uniqueItems",
         "propertyOrdering", "control", "json_schema", "strict", "choice", "slug",
-        "display_name", "codex_models", "role", "call", "tool"
+        "display_name", "codex_models", "role", "call", "tool",
+        "reasoning_effort", "verbosity", "delta", "finish_reason", "choices", "object", "created",
+        "input_schema", "top_k", "disable_parallel_tool_use", "budget_tokens", "mcp_servers",
+        "container", "effort", "generate_summary", "output_index", "content_index", "summary_text",
+        "phase", "client_metadata", "output_schema", "response_schema",
+        "maxOutputTokens", "topP", "topK", "candidateCount", "stopSequences", "presencePenalty",
+        "frequencyPenalty", "responseMimeType", "responseSchema", "responseModalities",
+        "thinkingConfig", "thinkingBudget", "includeThoughts", "category", "threshold",
+        "probability", "severity", "functionCallingConfig", "mode", "allowedFunctionNames",
+        "retrievalConfig", "cachedContent", "executableCode", "codeExecutionResult", "language",
+        "outcome", "videoMetadata", "startOffset", "endOffset", "fps", "responseLogprobs",
+        "logprobsResult", "tokenCount", "usageMetadata", "systemInstruction", "googleSearch",
+        "codeExecution", "functionDeclarations", "safetyRatings", "blockReason", "responseId",
+        "protocolVersion", "capabilities", "clientInfo", "version", "websiteUrl", "icons", "src",
+        "sizes", "roots", "listChanged", "sampling", "resources", "prompts", "logging",
+        "elicitation", "cursor", "_meta", "instructions", "serverInfo", "nextCursor", "resource",
+        "resourceLink", "progressToken", "experimental", "tasks", "task", "supports"
     };
     return names.contains(key);
 }

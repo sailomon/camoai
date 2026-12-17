@@ -88,8 +88,10 @@ bool WorkSharing::acquire_accept() {
         execute(*batch, lock);
         --batch->running;
         ++idle_;
-        if (batch->running == 0) changed_.notify_all();
-        else if (batch->next < batch->count && batch->running < max_helpers_) changed_.notify_one();
+        if (batch->running == 0) {
+            owners_cv_.notify_all();
+            if (batch->next < batch->count) changed_.notify_one();
+        } else if (batch->next < batch->count && batch->running < max_helpers_) changed_.notify_one();
     }
     --idle_;
     if (stopped_) return false;
@@ -107,6 +109,7 @@ void WorkSharing::stop() {
     std::lock_guard lock(mutex_);
     stopped_ = true;
     changed_.notify_all();
+    owners_cv_.notify_all();
 }
 
 void WorkSharing::run(std::size_t count, std::size_t bytes, bool ner,
@@ -122,7 +125,7 @@ void WorkSharing::run(std::size_t count, std::size_t bytes, bool ner,
     changed_.notify_all();
     while (batch.next < count) execute(batch, lock);
     batches_.erase(position);
-    changed_.wait(lock, [&] { return batch.running == 0; });
+    owners_cv_.wait(lock, [&] { return batch.running == 0; });
     if (batch.failure) std::rethrow_exception(batch.failure);
 }
 

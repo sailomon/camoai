@@ -205,6 +205,21 @@ BOOST_AUTO_TEST_CASE(json_policy_unknown_fields) {
     BOOST_CHECK(!mcp.dump().contains("person@example.org"));
     Json unknown_mcp{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "ping"}, {"params", {{"extra", true}}}};
     BOOST_CHECK_THROW(camo::prepare_mcp(unknown_mcp, strict), std::invalid_argument);
+    Json mcp_initialize{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "initialize"},
+                        {"params", {{"protocolVersion", "2025-06-18"}, {"capabilities", {{"tools", {{"listChanged", true}}}}},
+                                    {"clientInfo", {{"name", "client"}, {"version", "1"}}}}}};
+    BOOST_CHECK_NO_THROW(camo::prepare_mcp(mcp_initialize, strict));
+    Json messages_tool{{"model", "mock"}, {"max_tokens", 10},
+                       {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})},
+                       {"tools", Json::array({{{"name", "Read"}, {"description", "read"},
+                                                {"input_schema", {{"type", "object"}, {"properties", {{"path", {{"type", "string"}}}}}}}}})}};
+    BOOST_CHECK_NO_THROW(camo::mask_native(messages_tool, strict, Api::messages));
+    Json responses_reasoning{{"model", "mock"}, {"input", "hello"}, {"reasoning", {{"effort", "high"}}},
+                             {"metadata", {{"custom_key", "custom_value"}}}};
+    BOOST_CHECK_NO_THROW(camo::mask_native(responses_reasoning, strict, Api::responses));
+    Json gemini_config{{"contents", Json::array({{{"role", "user"}, {"parts", Json::array({{{"text", "hello"}}})}}})},
+                       {"generationConfig", {{"maxOutputTokens", 20}, {"topP", 0.5}}}};
+    BOOST_CHECK_NO_THROW(camo::mask_native(gemini_config, strict, Api::gemini));
 
     camo::DetectionPolicy inspect{camo::default_patterns()};
     Masking permissive(inspect);

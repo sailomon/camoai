@@ -15,8 +15,8 @@
         "workers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "HTTP worker and connection count."},
         "max_connections": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "Maximum accepted local connections before overload rejection."},
         "stream_workers": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Dedicated coroutine I/O workers for long-lived SSE streams."},
-        "max_concurrent_requests": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Shared routed-request processing slots."},
-        "connect_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Upstream connection timeout."},
+        "max_concurrent_requests": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Shared routed-request processing slots; capped at server.workers."},
+        "connect_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Upstream connection timeout; capped at server.upstream_timeout_seconds."},
         "upstream_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Total upstream transfer timeout."},
         "client_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Local read and write timeout."},
         "max_header_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576, "description": "Maximum request header bytes."},
@@ -31,7 +31,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean", "description": "Enable authenticated management endpoints."},
-        "api_key_env": {"type": "string", "minLength": 1, "description": "Environment variable holding the management bearer key."},
+        "api_key_env": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$", "description": "Environment variable holding the management bearer key."},
         "dashboard": {"type": "boolean", "description": "Serve the local browser dashboard and protect metrics."},
         "logs": {"type": "boolean", "description": "Retain request logs in memory."},
         "audit": {"type": "boolean", "description": "Retain privacy audit decisions in memory."},
@@ -70,7 +70,7 @@
         "additionalProperties": false,
         "properties": {
           "base_url": {"type": "string", "description": "HTTPS URL or loopback HTTP base URL."},
-          "api_key_env": {"type": "string", "description": "Environment variable holding the provider key."},
+          "api_key_env": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$", "description": "Environment variable holding the provider key."},
           "auth": {"type": "string", "enum": ["auto", "bearer", "x-api-key"], "description": "Credential header policy."}
         }
       }
@@ -85,7 +85,7 @@
       "description": "Deterministic HMAC pseudonym settings.",
       "required": ["key_env"],
       "additionalProperties": false,
-      "properties": {"key_env": {"type": "string", "description": "Environment variable holding a 64-digit hex HMAC key."}}
+      "properties": {"key_env": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$", "description": "Environment variable holding a 64-digit hex HMAC key."}}
     },
     "restore": {
       "type": "object",
@@ -115,7 +115,7 @@
       "description": "Secret discovery sources refreshed by masking contexts.",
       "additionalProperties": false,
       "properties": {
-        "env": {"type": "array", "items": {"type": "string"}, "description": "Environment variable names to read as literal secrets."},
+        "env": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$"}, "description": "Environment variable names to read as literal secrets."},
         "files": {"type": "array", "items": {"type": "string"}, "description": "Config-relative secret source file paths."},
         "min_length": {"type": "integer", "minimum": 1, "maximum": 1048576, "description": "Minimum accepted secret length."},
         "refresh_seconds": {"type": "integer", "minimum": 0, "maximum": 86400, "description": "Secret source cache lifetime; 0 rereads every masking context."}
@@ -147,8 +147,8 @@
       "properties": {
         "mode": {"type": "string", "enum": ["adaptive", "disabled", "fixed"], "description": "Work-sharing scheduling mode."},
         "work_stealing": {"type": "boolean", "description": "Allow idle workers to assist tasks."},
-        "max_workers_per_request": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Workers per request including the owner."},
-        "reserved_workers": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Workers kept available for HTTP acceptance."},
+        "max_workers_per_request": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Workers per request including the owner; capped at server.workers."},
+        "reserved_workers": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Workers kept available for HTTP acceptance; must be below server.workers."},
         "min_parallel_bytes": {"type": "integer", "minimum": 0, "maximum": 268435456, "description": "Adaptive scheduling threshold in bytes."},
         "parallel_ner": {"type": "boolean", "description": "Distribute NER windows across workers."},
         "parallel_regex": {"type": "boolean", "description": "Distribute independent regex expressions."}
@@ -239,7 +239,7 @@
         "additionalProperties": false,
         "properties": {
           "base_url": {"type": "string", "description": "Complete HTTP tool endpoint."},
-          "api_key_env": {"type": "string", "description": "Environment variable holding the tool credential."},
+          "api_key_env": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$", "description": "Environment variable holding the tool credential."},
           "auth": {"type": "string", "enum": ["auto", "bearer", "x-api-key"], "description": "Credential header policy."}
         }
       }

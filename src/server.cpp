@@ -69,18 +69,23 @@ class KeepAliveHub {
     void run() {
         while (!stopping_.load(std::memory_order_relaxed)) {
             std::vector<Idle> evicted;
+            std::uint64_t eviction_target = 0;
             bool eviction = false;
             {
                 std::lock_guard lock(mutex_);
                 if (stopping_.load(std::memory_order_relaxed)) break;
                 if (evict_requested_ != evict_done_) {
                     evicted.swap(idle_);
-                    evict_done_ = evict_requested_;
+                    eviction_target = evict_requested_;
                     eviction = true;
                 }
             }
             if (eviction) {
                 evicted.clear();
+                {
+                    std::lock_guard lock(mutex_);
+                    evict_done_ = std::max(evict_done_, eviction_target);
+                }
                 evict_ready_.notify_all();
                 continue;
             }
@@ -303,10 +308,7 @@ void serve(Config& config) {
                         client->event.error_code = errors::internal_error;
                 }
                 if (!client->handed_off) management.record(client->event);
-                if (client->handed_off || client->socket) {
-                    client->release_connection();
-                    return false;
-                }
+                if (client->handed_off || client->socket) return false;
                 if (client->keep_alive && client->event.status != 0 &&
                     client->event.error_code != errors::client_write_failed) {
                     client->reset_request();
