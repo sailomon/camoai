@@ -239,13 +239,13 @@ void handle_request(const std::shared_ptr<Client>& connection,
     auto launch_stream = [&](std::shared_ptr<const Provider> provider, std::string payload, Masking context, bool streaming) {
         auto owner = connection;
         auto config_keepalive = config_owner;
-        auto job = [owner, config_keepalive, &management, provider = std::move(provider),
+        auto* stream_pool = &streams;
+        auto job = [owner, config_keepalive, &management, stream_pool, provider = std::move(provider),
                     payload = std::move(payload), context = std::move(context),
                     headers, streaming](std::stop_token token) mutable
                     -> boost::asio::awaitable<void> {
-            (void)config_keepalive;
             try {
-                co_await forward_stream(*owner, std::move(provider), std::move(payload),
+                co_await forward_stream(*owner, *stream_pool, std::move(provider), std::move(payload),
                                         std::move(context), streaming, std::move(headers), token);
             } catch (const std::exception&) {
                 if (owner->event.error_code.empty()) owner->event.error_code = errors::stream_interrupted;
