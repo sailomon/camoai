@@ -16,7 +16,9 @@ Both commands work offline and accept `CAMOAI_CONFIG`. Doctor reports the operat
 Streaming inference responses are handed to the asynchronous `StreamPool` after
 request masking. HTTP workers return to accept and service new connections while
 the stream is owned by an Asio coroutine driving curl multi I/O on
-`server.stream_workers` threads. The original request processing slot remains
+`server.stream_workers` threads. libcurl socket and timer callbacks are integrated
+with Asio descriptors and timers, so an idle stream does not block its worker
+thread and pooled multi handles reuse upstream connections. The original request processing slot remains
 held until completion, cancellation or error cleanup, so `max_concurrent_requests`
 is a hard stream bound; `server.max_connections` and `server.stream_workers`
 provide separate connection and stream-pool capacity limits. The integration

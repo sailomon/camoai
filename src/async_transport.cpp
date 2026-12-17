@@ -4,9 +4,14 @@
 #include "protocol.hpp"
 #include "routing.hpp"
 
+#include <boost/asio/bind_executor.hpp>
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
+#include <boost/asio/experimental/concurrent_channel.hpp>
+#include <boost/asio/posix/stream_descriptor.hpp>
 #include <boost/asio/post.hpp>
+#include <boost/asio/steady_timer.hpp>
+#include <boost/asio/strand.hpp>
 #include <boost/asio/this_coro.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <curl/curl.h>
@@ -17,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace camo {
@@ -175,25 +181,166 @@ CURL* make_easy(CURL* curl, AsyncStreamState& state, const ServerSettings& setti
     return curl;
 }
 
+struct CurlEvent {
+    enum class Type { socket, timeout, stop };
+    Type type;
+    curl_socket_t fd = 0;
+    int revents = 0;
+};
+
+struct OwnedDescriptor {
+    asio::posix::stream_descriptor desc;
+    curl_socket_t fd;
+    bool armed = false;
+    std::uint64_t generation = 0;
+    OwnedDescriptor(asio::any_io_executor executor, curl_socket_t socket)
+        : desc(std::move(executor), socket), fd(socket) {}
+    ~OwnedDescriptor() { desc.release(); }
+};
+
+struct MultiWaitState;
+struct Watcher {
+    curl_socket_t fd;
+    std::shared_ptr<OwnedDescriptor> in;
+    std::shared_ptr<OwnedDescriptor> out;
+    explicit Watcher(curl_socket_t socket) : fd(socket) {}
+};
+
+struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
+    using Channel = asio::experimental::concurrent_channel<void(boost::system::error_code, CurlEvent)>;
+
+    asio::any_io_executor executor;
+    Channel events;
+    asio::steady_timer timer;
+    CURLM* multi;
+    std::unordered_map<curl_socket_t, std::shared_ptr<Watcher>> watchers;
+    std::uint64_t timer_generation = 0;
+
+    MultiWaitState(asio::any_io_executor ex, CURLM* handle)
+        : executor(std::move(ex)), events(executor, 256), timer(executor), multi(handle) {}
+
+    static int socket_callback(CURL*, curl_socket_t socket, int what, void* userdata, void*) {
+        static_cast<MultiWaitState*>(userdata)->on_socket(socket, what);
+        return 0;
+    }
+
+    static int timer_callback(CURLM*, long timeout_ms, void* userdata) {
+        static_cast<MultiWaitState*>(userdata)->schedule_timer(timeout_ms);
+        return 0;
+    }
+
+    void install() {
+        curl_multi_setopt(multi, CURLMOPT_SOCKETFUNCTION, &MultiWaitState::socket_callback);
+        curl_multi_setopt(multi, CURLMOPT_SOCKETDATA, this);
+        curl_multi_setopt(multi, CURLMOPT_TIMERFUNCTION, &MultiWaitState::timer_callback);
+        curl_multi_setopt(multi, CURLMOPT_TIMERDATA, this);
+    }
+
+    void stop_descriptor(std::shared_ptr<OwnedDescriptor>& descriptor) {
+        if (!descriptor) return;
+        ++descriptor->generation;
+        if (descriptor->armed) {
+            descriptor->armed = false;
+            boost::system::error_code ignored;
+            descriptor->desc.cancel(ignored);
+        }
+        descriptor.reset();
+    }
+
+    void on_socket(curl_socket_t socket, int what) {
+        if (what == CURL_POLL_REMOVE) {
+            if (auto found = watchers.find(socket); found != watchers.end()) {
+                stop_descriptor(found->second->in);
+                stop_descriptor(found->second->out);
+                watchers.erase(found);
+            }
+            return;
+        }
+        auto& watcher = watchers[socket];
+        if (!watcher) watcher = std::make_shared<Watcher>(socket);
+        const bool want_in = what == CURL_POLL_IN || what == CURL_POLL_INOUT;
+        const bool want_out = what == CURL_POLL_OUT || what == CURL_POLL_INOUT;
+        if (!want_in) stop_descriptor(watcher->in);
+        else if (!watcher->in) watcher->in = std::make_shared<OwnedDescriptor>(executor, socket);
+        if (!want_out) stop_descriptor(watcher->out);
+        else if (!watcher->out) watcher->out = std::make_shared<OwnedDescriptor>(executor, socket);
+    }
+
+    void start_wait(const std::shared_ptr<OwnedDescriptor>& descriptor,
+                    asio::posix::stream_descriptor::wait_type type, int revents) {
+        if (!descriptor || descriptor->armed) return;
+        descriptor->armed = true;
+        const auto generation = descriptor->generation;
+        const auto fd = descriptor->fd;
+        auto weak = weak_from_this();
+        descriptor->desc.async_wait(type, [weak, descriptor, generation, revents, fd](boost::system::error_code error) {
+            if (error || descriptor->generation != generation) return;
+            descriptor->armed = false;
+            if (auto state = weak.lock())
+                state->events.try_send(boost::system::error_code{}, CurlEvent{CurlEvent::Type::socket, fd, revents});
+        });
+    }
+
+    void ensure_armed() {
+        for (auto& [fd, watcher] : watchers) {
+            (void)fd;
+            start_wait(watcher->in, asio::posix::stream_descriptor::wait_read, CURL_CSELECT_IN);
+            start_wait(watcher->out, asio::posix::stream_descriptor::wait_write, CURL_CSELECT_OUT);
+        }
+    }
+
+    void schedule_timer(long timeout_ms) {
+        timer.cancel();
+        const auto generation = ++timer_generation;
+        if (timeout_ms < 0) return;
+        timer.expires_after(std::chrono::milliseconds(timeout_ms));
+        auto weak = weak_from_this();
+        timer.async_wait([weak, generation](boost::system::error_code error) {
+            if (error) return;
+            if (auto state = weak.lock(); state && state->timer_generation == generation)
+                state->events.try_send(boost::system::error_code{}, CurlEvent{CurlEvent::Type::timeout});
+        });
+    }
+
+    void shutdown() {
+        ++timer_generation;
+        timer.cancel();
+        for (auto& [fd, watcher] : watchers) {
+            (void)fd;
+            stop_descriptor(watcher->in);
+            stop_descriptor(watcher->out);
+        }
+        watchers.clear();
+    }
+};
+
 asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_token stop) {
+    const auto strand = asio::make_strand(co_await asio::this_coro::executor);
+    co_await asio::post(strand, asio::use_awaitable);
+    auto state = std::make_shared<MultiWaitState>(strand, multi);
+    state->install();
     int running = 0;
     CURLcode result = CURLE_OK;
-    if (curl_multi_add_handle(multi, easy) != CURLM_OK) co_return CURLE_FAILED_INIT;
-    struct Detach {
+    const auto added = curl_multi_add_handle(multi, easy);
+    struct Cleanup {
+        std::shared_ptr<MultiWaitState> state;
         CURLM* multi;
         CURL* easy;
-        ~Detach() { curl_multi_remove_handle(multi, easy); }
-    } detach{multi, easy};
+        bool added;
+        ~Cleanup() {
+            if (added) curl_multi_remove_handle(multi, easy);
+            curl_multi_setopt(multi, CURLMOPT_SOCKETFUNCTION, nullptr);
+            curl_multi_setopt(multi, CURLMOPT_TIMERFUNCTION, nullptr);
+            state->shutdown();
+        }
+    } cleanup{state, multi, easy, added == CURLM_OK};
+    if (added != CURLM_OK) co_return CURLE_FAILED_INIT;
+    std::stop_callback on_stop(stop, [state] {
+        state->events.try_send(boost::system::error_code{}, CurlEvent{CurlEvent::Type::stop});
+    });
+    if (curl_multi_socket_action(multi, CURL_SOCKET_TIMEOUT, 0, &running) != CURLM_OK)
+        co_return CURLE_FAILED_INIT;
     for (;;) {
-        if (stop.stop_requested()) {
-            result = CURLE_ABORTED_BY_CALLBACK;
-            break;
-        }
-        const auto status = curl_multi_perform(multi, &running);
-        if (status != CURLM_OK) {
-            result = CURLE_FAILED_INIT;
-            break;
-        }
         int queued = 0;
         bool done = false;
         while (auto* message = curl_multi_info_read(multi, &queued)) {
@@ -202,10 +349,25 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
                 done = true;
             }
         }
-        if (!running || done) break;
-        int ready = 0;
-        curl_multi_poll(multi, nullptr, 0, 1, &ready);
-        co_await asio::post(co_await asio::this_coro::executor, asio::use_awaitable);
+        if (done || !running) break;
+        if (stop.stop_requested()) {
+            result = CURLE_ABORTED_BY_CALLBACK;
+            break;
+        }
+        state->ensure_armed();
+        auto event = co_await state->events.async_receive(
+            asio::bind_executor(strand, asio::use_awaitable));
+        if (event.type == CurlEvent::Type::stop) {
+            result = CURLE_ABORTED_BY_CALLBACK;
+            break;
+        }
+        const auto status = event.type == CurlEvent::Type::timeout
+            ? curl_multi_socket_action(multi, CURL_SOCKET_TIMEOUT, 0, &running)
+            : curl_multi_socket_action(multi, event.fd, event.revents, &running);
+        if (status != CURLM_OK) {
+            result = CURLE_FAILED_INIT;
+            break;
+        }
     }
     co_return result;
 }
