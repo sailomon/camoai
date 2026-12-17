@@ -2,6 +2,7 @@
 
 #include "constants.hpp"
 #include "json_policy.hpp"
+#include "literal_matcher.hpp"
 #include "ner.hpp"
 #include "pseudonyms.hpp"
 
@@ -84,7 +85,7 @@ public:
     DetectionCounts counts;
     RestoreRules restore_rules;
     std::vector<std::string> literals;
-    std::shared_ptr<const std::vector<std::string>> literal_snapshot;
+    std::shared_ptr<const SecretSet> literal_snapshot;
     std::size_t literal_count() const { return literal_snapshot ? literal_snapshot->size() : literals.size(); }
     PrivacySettings privacy;
     unsigned decode_depth = 0;

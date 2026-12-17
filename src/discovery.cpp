@@ -61,7 +61,7 @@ std::string trim(std::string s) {
 }
 
 struct SourceSnapshot {
-    std::shared_ptr<const std::vector<std::string>> values;
+    std::shared_ptr<const SecretSet> values;
     std::map<std::string, std::string> fingerprints;
     bool valid = false;
     std::chrono::steady_clock::time_point loaded{};
@@ -129,11 +129,15 @@ struct Sources {
             }
             snapshot.fingerprints[path.string()] = file_fingerprint(path);
         }
-        snapshot.values = std::make_shared<const std::vector<std::string>>(values.begin(), values.end());
+        auto secret_set = std::make_shared<SecretSet>();
+        secret_set->values.assign(values.begin(), values.end());
+        if (secret_set->values.size() >= 16)
+            secret_set->matcher = std::make_shared<LiteralMatcher>(secret_set->values);
+        snapshot.values = std::move(secret_set);
         return snapshot;
     }
 
-    std::shared_ptr<const std::vector<std::string>> load() const {
+    std::shared_ptr<const SecretSet> load() const {
         if (refresh.count() == 0) return read().values;
         std::lock_guard lock(cache->mutex);
         const auto now = std::chrono::steady_clock::now();
@@ -215,13 +219,20 @@ void configure_discovery(Json& settings, const std::filesystem::path& root, Dete
 
 Detections discover(const Masking& m, std::string_view text, DetectionCounts* counts) {
     Detections hits;
-    const auto& literals = m.literal_snapshot ? *m.literal_snapshot : m.literals;
-    for (auto& value : literals) {
-        for (size_t i = 0; (i = text.find(value, i)) != text.npos; ++i) {
-            if (counts) ++counts->types["project_secret"];
-            if (!hits.empty() && hits.back().start <= i && hits.back().end >= i && hits.back().end <= i + value.size())
-                hits.back().end = i + value.size();
-            else hits.emplace_back(i, i + value.size());
+    auto add = [&](std::size_t start, std::size_t end) {
+        if (counts) ++counts->types["project_secret"];
+        if (!hits.empty() && hits.back().start <= start && hits.back().end >= start && hits.back().end <= end)
+            hits.back().end = end;
+        else hits.emplace_back(start, end);
+    };
+    const auto& literals = m.literal_snapshot ? m.literal_snapshot->values : m.literals;
+    const auto& matcher = m.literal_snapshot ? m.literal_snapshot->matcher : nullptr;
+    if (matcher) {
+        matcher->scan(text, add);
+    } else {
+        for (auto& value : literals) {
+            for (size_t i = 0; (i = text.find(value, i)) != text.npos; ++i)
+                add(i, i + value.size());
         }
     }
     if (!m.entropy_threshold) return hits;
