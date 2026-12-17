@@ -34,7 +34,7 @@ All four features are opt-in. The discovery switch only enables observation. The
 
 ## Review suspected exposures
 
-After a POST finishes, CamoAI samples the masked outbound body for asynchronous inspection. Requests blocked before upload never enter the queue. The worker examines JSON string values, skips CamoAI pseudonyms and tests extra RE2 expressions on the remaining text. Set `detectors` to `[]` for candidate-only evaluation. Use up to 16 candidate patterns, each up to 2048 bytes. Choose non-sensitive names. Candidate matches do not activate rules.
+After a POST finishes, CamoAI samples the masked outbound body for asynchronous inspection. Requests blocked before upload never enter the queue. A small background pool (`discovery.workers`, up to two threads by default) examines JSON string values, skips CamoAI pseudonyms and tests extra RE2 expressions on the remaining text; results are committed in submission order. Set `detectors` to `[]` for candidate-only evaluation. Use up to 16 candidate patterns, each up to 2048 bytes. Choose non-sensitive names. Candidate matches do not activate rules.
 
 These are heuristic matches without calibrated confidence scores. For example, names use pairs of capitalized ASCII words, national IDs use 11-digit or US SSN shapes, and bank accounts use compact IBAN-like shapes. These rules do not validate checksums. `unknown_credentials` looks for labeled assignments. `min_bits` and `min_length` apply to entropy. Discovery cannot prove that a value is personal data or identify which disabled setting was responsible. `no_active_match` means the candidate still matched after enforcement.
 

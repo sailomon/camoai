@@ -269,6 +269,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean", "description": "Enable Discovery endpoints and sampling."},
+        "workers": {"type": "integer", "minimum": 1, "maximum": 8, "description": "Parallel discovery scan workers; defaults to up to two background threads."},
         "mode": {"type": "string", "const": "observe", "description": "Discovery operating mode."},
         "store_raw_values": {"type": "boolean", "const": false, "description": "Raw values are never stored."},
         "max_findings": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "Maximum unique findings retained."},
