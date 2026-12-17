@@ -93,8 +93,14 @@ attention mask and optionally token type IDs, with float logits shaped
 | `exceptions` | Optional lists of exact, case-sensitive tokenizer words per active category. Each list accepts 1–1024 distinct words of up to 256 UTF-8 bytes each. |
 | `verified_samples` | Optional reviewed word annotations for [local quality metrics](operations.md#ner-quality). |
 | `max_tokens` | Window size including special tokens, 8 to 512. Adjacent windows overlap. |
+| `intra_op_threads` | ONNX Runtime intra-op threads for each local inference, 1 to 64. Defaults to up to four. |
 | `default_action` | Action for unlisted entity classes. Defaults to `mask`. |
 | `actions` | Map label names without BIO prefixes to actions. Unknown labels stop startup. |
+
+Long prompts are split into overlapping windows. Full-word-aligned windows are
+cached in a bounded per-detector cache (up to 32 MiB), so a growing conversation
+reuses unchanged prefix windows and only evaluates new or changed suffix windows.
+Short individual fields also use the shared detection cache.
 
 `mask` replaces the entity with a reversible token. `redact` substitutes
 `[REDACTED]` and discards the original from the reversal map. `block` returns

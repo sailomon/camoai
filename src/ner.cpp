@@ -11,10 +11,13 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <list>
 #include <map>
+#include <mutex>
 #include <set>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #endif
 
 namespace camo {
@@ -99,6 +102,45 @@ struct Label {
     std::set<std::string,std::less<>> exceptions{};
 };
 
+class WindowCache {
+    struct Entry {
+        std::string key;
+        std::vector<Detection> spans;
+        std::size_t charge = 0;
+    };
+    static constexpr std::size_t max_entries = 4096;
+    static constexpr std::size_t max_bytes = 32 * 1024 * 1024;
+    mutable std::mutex mutex_;
+    mutable std::list<Entry> entries_;
+    mutable std::unordered_map<std::string, std::list<Entry>::iterator> index_;
+    mutable std::size_t bytes_ = 0;
+
+public:
+    bool find(const std::string& key, std::vector<Detection>& spans) const {
+        std::lock_guard lock(mutex_);
+        auto found = index_.find(key);
+        if (found == index_.end()) return false;
+        entries_.splice(entries_.begin(), entries_, found->second);
+        spans = found->second->spans;
+        return true;
+    }
+
+    void store(std::string key, std::vector<Detection> spans) const {
+        const auto charge = sizeof(Entry) + 2 * key.size() + spans.capacity() * sizeof(Detection);
+        if (charge > max_bytes) return;
+        std::lock_guard lock(mutex_);
+        if (index_.contains(key)) return;
+        while (!entries_.empty() && (entries_.size() >= max_entries || bytes_ + charge > max_bytes)) {
+            bytes_ -= entries_.back().charge;
+            index_.erase(entries_.back().key);
+            entries_.pop_back();
+        }
+        entries_.push_front(Entry{std::move(key), std::move(spans), charge});
+        index_.emplace(entries_.front().key, entries_.begin());
+        bytes_ += charge;
+    }
+};
+
 class BertDetector final : public EntityDetector {
     Ort::Env env_{ORT_LOGGING_LEVEL_FATAL, "CamoAI"};
     mutable Ort::Session session_{nullptr};
@@ -110,6 +152,7 @@ class BertDetector final : public EntityDetector {
     double threshold_;
     std::shared_ptr<WorkSharing> workers_;
     mutable std::atomic_size_t inferences_{0};
+    mutable WindowCache window_cache_;
 
     void classify(const std::vector<Piece>& pieces, std::size_t begin, std::size_t end,
                   std::vector<Detection>& matches) const {
@@ -275,7 +318,13 @@ public:
         if (!thresholds.empty()) throw std::invalid_argument("Unknown NER threshold category");
         if (!unused.empty()) throw std::invalid_argument("Unknown NER label: " + unused.begin().key());
         Ort::SessionOptions settings;
-        const auto intra = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+        auto intra = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+        if (options.contains("intra_op_threads")) {
+            const auto& value = options.at("intra_op_threads");
+            if (!value.is_number_integer() || value < 1 || value > 64)
+                throw std::invalid_argument("Expected an integer ner.intra_op_threads from 1 to 64");
+            intra = value.get<unsigned>();
+        }
         settings.SetIntraOpNumThreads(static_cast<int>(intra));
         settings.SetInterOpNumThreads(1);
         const auto file = directory / options.at("model").get<std::string>();
@@ -313,10 +362,34 @@ public:
         const auto count = pieces.size() <= capacity ? 1 : 1 + (pieces.size() - capacity + stride - 1) / stride;
         try {
             std::vector<std::vector<Detection>> windows(count);
+            const bool use_cache = count > 1;
             auto process = [&](std::size_t i) {
-                ++inferences_;
                 const auto begin = i * stride;
-                classify(pieces, begin, std::min(pieces.size(), begin + capacity), windows[i]);
+                const auto end = std::min(pieces.size(), begin + capacity);
+                const bool aligned = use_cache &&
+                    (begin == 0 || pieces[begin - 1].start != pieces[begin].start) &&
+                    (end == pieces.size() || pieces[end].start != pieces[end - 1].start);
+                if (!aligned) {
+                    ++inferences_;
+                    classify(pieces, begin, end, windows[i]);
+                    return;
+                }
+                const auto base = pieces[begin].start;
+                const auto stop = pieces[end - 1].end;
+                std::string key(text.substr(base, stop - base));
+                std::vector<Detection> cached;
+                if (window_cache_.find(key, cached)) {
+                    for (const auto& span : cached)
+                        windows[i].push_back({span.start + base, span.end + base, span.redact, span.block, span.group});
+                    return;
+                }
+                ++inferences_;
+                classify(pieces, begin, end, windows[i]);
+                std::vector<Detection> relative;
+                relative.reserve(windows[i].size());
+                for (const auto& span : windows[i])
+                    relative.push_back({span.start - base, span.end - base, span.redact, span.block, span.group});
+                try { window_cache_.store(std::move(key), std::move(relative)); } catch (...) {}
             };
             if (workers_) workers_->run(count, text.size(), true, process);
             else for (std::size_t i = 0; i < count; ++i) process(i);
@@ -335,13 +408,19 @@ Detector load_ner(const Json& options, const std::filesystem::path& directory,
     if (!options.is_object()) throw std::invalid_argument("Expected a ner object");
     for (const auto& [key, value] : options.items()) {
         if (key != "model" && key != "vocab" && key != "config" && key != "threshold" &&
-            key != "verified_samples" && key != "exceptions" && key != "thresholds" && key != "max_tokens" && key != "actions" && key != "default_action") {
+            key != "verified_samples" && key != "exceptions" && key != "thresholds" && key != "max_tokens" &&
+            key != "intra_op_threads" && key != "actions" && key != "default_action") {
             throw std::invalid_argument("Unknown ner option: " + key);
         }
     }
 #ifdef CAMOAI_WITH_ONNX
     if (options.contains("max_tokens") && !options.at("max_tokens").is_number_unsigned()) {
         throw std::invalid_argument("Expected an integer ner.max_tokens");
+    }
+    if (options.contains("intra_op_threads")) {
+        const auto& value = options.at("intra_op_threads");
+        if (!value.is_number_integer() || value < 1 || value > 64)
+            throw std::invalid_argument("Expected an integer ner.intra_op_threads from 1 to 64");
     }
     return std::make_shared<BertDetector>(options, directory, std::move(workers));
 #else

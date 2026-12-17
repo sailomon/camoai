@@ -4,6 +4,7 @@
     "vocab": "build-assets/bert/vocab.txt",
     "config": "build-assets/bert/config.json",
     "max_tokens": 512,
+    "intra_op_threads": 4,
     "threshold": 0.85,
     "default_action": "mask",
     "actions": {
