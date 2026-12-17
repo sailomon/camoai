@@ -379,6 +379,50 @@ BOOST_AUTO_TEST_CASE(project_secret_rotation) {
     BOOST_CHECK_THROW((void)camo::Masking(policy), std::invalid_argument);
 }
 
+BOOST_AUTO_TEST_CASE(literal_matcher_matches_many_overlapping_secrets) {
+    auto secret = [](int i) {
+        return std::string("SEC") + char('0' + i / 10) + char('0' + i % 10) + "RET";
+    };
+    std::vector<std::string> patterns;
+    for (int i = 0; i < 24; ++i) patterns.push_back(secret(i));
+    patterns.emplace_back("aaaa");
+    patterns.emplace_back("aaa");
+    patterns.emplace_back("aa");
+    camo::LiteralMatcher matcher(patterns);
+    std::vector<std::pair<std::size_t, std::size_t>> spans;
+    const std::string text = "x " + secret(23) + " y aaaaa z " + secret(0);
+    matcher.scan(text, [&](std::size_t start, std::size_t end) { spans.emplace_back(start, end); });
+    BOOST_TEST(spans.size() == 11u);
+    std::size_t longest = 0;
+    for (const auto& [start, end] : spans) longest = std::max(longest, end - start);
+    BOOST_TEST(longest == 8u);
+    std::string env;
+    for (int i = 0; i < 24; ++i) env += "V" + std::to_string(i) + "=" + secret(i) + "\n";
+    env += "OVERLAP=aa\n";
+    char path[] = "/tmp/camo-matcher-XXXXXX";
+    BOOST_REQUIRE(mkdtemp(path));
+    const auto file = std::string(path) + "/secrets.env";
+    {
+        std::ofstream output(file);
+        output << env;
+    }
+    auto options = nlohmann::json::parse(R"({"secrets":{"files":[],"min_length":2}})");
+    options["secrets"]["files"].push_back(file);
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    camo::configure_discovery(options, {}, policy);
+    camo::Masking masking(policy);
+    const std::string input = secret(12) + " aaaaa " + secret(23);
+    const auto hidden = masking.mask(input);
+    BOOST_CHECK(hidden.find("SEC") == std::string::npos);
+    BOOST_CHECK(hidden.find("aaaaa") == std::string::npos);
+    BOOST_CHECK(masking.restore(hidden) == input);
+    BOOST_TEST(masking.counts.masked == 3u);
+    BOOST_TEST(masking.counts.types["project_secret"] == 6u);
+    std::error_code ignored;
+    std::filesystem::remove(file, ignored);
+    std::filesystem::remove(path, ignored);
+}
+
 BOOST_AUTO_TEST_CASE(secret_source_cache_rotation_failure_and_deletion) {
     namespace fs = std::filesystem;
     auto dir = fs::temp_directory_path() / ("camo-source-cache-" + std::to_string(getpid()));
