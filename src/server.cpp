@@ -100,8 +100,10 @@ void serve(Config& config) {
 
             const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
             if (!curl) return;
+            std::shared_ptr<Client> reusable;
             while (!stop.stop_requested()) {
-                auto client = std::make_shared<Client>(settings);
+                if (!reusable) reusable = std::make_shared<Client>(settings);
+                auto client = reusable;
                 beast::error_code error;
                 if (!scheduler->acquire_accept()) return;
                 pollfd pending{acceptor.native_handle(), POLLIN, 0};
@@ -121,6 +123,7 @@ void serve(Config& config) {
                     client->event.ingress = true;
                     client->error(errors::overloaded);
                     management.record(client->event);
+                    client->reset_for_reuse();
                     continue;
                 }
                 // Pin the descriptor while interrupting reads. Completed HTTP requests can still write their replies.
@@ -141,6 +144,8 @@ void serve(Config& config) {
                         client->event.error_code = errors::internal_error;
                 }
                 if (!client->handed_off) management.record(client->event);
+                if (client->handed_off || client->socket) reusable.reset();
+                else client->reset_for_reuse();
             }
         });
     }
