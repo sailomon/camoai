@@ -39,7 +39,7 @@ hits divided by hits plus misses. Bypasses and single-flight waiters are
 excluded. `camoai_cache_memory_bytes` reports charged entry bytes.
 `camoai_cache_evictions_total` counts expiry and capacity removals.
 `camoai_cache_singleflight_waits_total` counts coalesced requests.
-`camoai_ner_inferences_total` counts model windows excluding startup warm-up and local quality checks.
+`camoai_ner_inferences_total` counts model window evaluations excluding startup warm-up, local quality checks and NER window-cache hits.
 `camoai_assisted_tasks_total` counts tasks executed by helpers.
 `camoai_request_errors_total{code="..."}` counts routed and ingress requests whose stable
 error code matches the label. It includes policy blocks and matches the `error_code`

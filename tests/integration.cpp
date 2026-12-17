@@ -1,5 +1,6 @@
 #define BOOST_TEST_MODULE CamoAI_HTTP
 #include "proxy_process.hpp"
+#include "ner.hpp"
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/write.hpp>
@@ -9,6 +10,7 @@
 
 #include <regex>
 #include <poll.h>
+#include <tuple>
 #include <thread>
 #include <zlib.h>
 #include <zstd.h>
@@ -1173,6 +1175,41 @@ BOOST_FIXTURE_TEST_CASE(stable, Fixture) {
 }
 
 #ifdef CAMOAI_TEST_NER_DIR
+BOOST_AUTO_TEST_CASE(ner_window_cache_reuses_prefix_windows) {
+    const std::string folder = CAMOAI_TEST_NER_DIR;
+    Json options = {
+        {"model", folder + "/model_quantized.onnx"}, {"vocab", folder + "/vocab.txt"},
+        {"config", folder + "/config.json"}, {"threshold", 0.8}, {"max_tokens", 8u},
+        {"intra_op_threads", 1}, {"default_action", "mask"},
+        {"actions", {{"PER", "mask"}, {"ORG", "mask"}, {"LOC", "mask"}, {"MISC", "mask"}}}
+    };
+    auto cached = camo::load_ner(options, folder);
+    auto fresh = camo::load_ner(options, folder);
+    const std::string prefix =
+        "Alice met Bob in Paris and Carol visited London then Berlin and Frankfurt ";
+    const std::string first_text = prefix + "today";
+    const std::string second_text = prefix + "tomorrow";
+    std::vector<camo::Detection> first, second, baseline;
+    cached->detect(first_text, first);
+    const auto after_first = cached->inferences();
+    BOOST_CHECK_GT(after_first, 0u);
+    cached->detect(second_text, second);
+    const auto after_second = cached->inferences();
+    fresh->detect(second_text, baseline);
+    const auto full_windows = fresh->inferences();
+    BOOST_CHECK_GT(after_second, after_first);
+    BOOST_CHECK_LT(after_second - after_first, full_windows);
+    BOOST_CHECK(!second.empty());
+    auto spans = [](const std::vector<camo::Detection>& detections) {
+        std::vector<std::tuple<std::size_t, std::size_t, bool>> result;
+        for (const auto& detection : detections)
+            result.emplace_back(detection.start, detection.end, detection.redact);
+        std::sort(result.begin(), result.end());
+        return result;
+    };
+    BOOST_CHECK(spans(second) == spans(baseline));
+}
+
 BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     const std::string folder = CAMOAI_TEST_NER_DIR;
     Json policy = {
@@ -1189,6 +1226,7 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
         {{"thresholds",{{"LOC",-0.1}}}}, {{"thresholds",{{"ORG",1.01}}}},
         {{"thresholds",{{"UNKNOWN",0.8}}}}, {{"thresholds",{{"LOC",true}}}}, {{"thresholds",Json::array()}},
         {{"max_tokens", 4}}, {{"max_tokens", 1.5}}, {{"threshold", 1.1}},
+        {{"intra_op_threads", 0}}, {{"intra_op_threads", 65}}, {{"intra_op_threads", 1.5}},
         {{"vocab", "missing.txt"}}, {{"unknown", true}}
     }) {
         auto invalid = policy;

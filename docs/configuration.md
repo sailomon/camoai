@@ -96,6 +96,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.config` | string | BERT metadata JSON path. |
 | `ner.threshold` | number, minimum: 0, maximum: 1 | Default per-token confidence threshold. |
 | `ner.max_tokens` | integer, minimum: 8, maximum: 512 | Token window size including special tokens. |
+| `ner.intra_op_threads` | integer, minimum: 1, maximum: 64 | ONNX intra-op threads for local NER inference; defaults to up to four. |
 | `ner.default_action` | string, enum: allow|mask|redact|block | Action for unlisted entity classes. |
 | `ner.actions` | object, extra keys: string | Per-category NER actions. |
 | `ner.actions.<name>` | string, enum: allow|mask|redact|block |  |
