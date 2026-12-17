@@ -803,6 +803,12 @@ BOOST_FIXTURE_TEST_CASE(encoded_response_keys, Fixture) {
     check({{"person@example.org","x"}},"sensitive_object_key");
     check({{"signature","person@example.org"}},"sensitive_opaque_content");
     check({{"type","thinking"},{"thinking","person@example.org"},{"signature","sig"}},"sensitive_signed_content");
+    auto identifier = local(send({{"model","sk-proj-0123456789abcdefghijklmnop"},{"input","hello"}},"/v1/responses"));
+    BOOST_REQUIRE_EQUAL(identifier.result_int(),403u);
+    BOOST_CHECK(Json::parse(identifier.body()).at("error").at("code")=="sensitive_identifier");
+    BOOST_CHECK(recorded("sensitive_identifier").at("decision")=="blocked");
+    BOOST_CHECK(local(send({},"/metrics","","application/json",http::verb::get)).body()
+                    .contains("camoai_request_errors_total{code=\"sensitive_identifier\"} 1\n"));
     auto request = send(body,"/v1/responses");
     Exchange upstream(listener);
     BOOST_CHECK(upstream.body == body);
@@ -819,11 +825,18 @@ BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
     idle.connect(endpoint);
     const std::string partial = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n";
     net::write(idle, net::buffer(partial));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 503u);
+    auto health = [&] {
+        return local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int();
+    };
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (health() != 503u && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    BOOST_CHECK_EQUAL(health(), 503u);
     idle.close();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 200u);
+    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (health() != 200u && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    BOOST_CHECK_EQUAL(health(), 200u);
     proxy.terminate_cleanly();
 }
 
@@ -858,6 +871,68 @@ BOOST_FIXTURE_TEST_CASE(http_keep_alive_frees_worker, Fixture) {
     const auto second_response = receive(keep);
     BOOST_CHECK_EQUAL(second_response.result_int(), 200u);
     BOOST_CHECK(second_response.keep_alive());
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(keep_alive_idle_eviction, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
+                  {"server", {{"workers", 1}, {"max_connections", 1}, {"max_concurrent_requests", 1},
+                              {"client_timeout_seconds", 3}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    tcp::socket keep(io);
+    keep.connect(endpoint);
+    Request request{http::verb::post, chat, 11};
+    request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+    request.set(http::field::content_type, "application/json");
+    request.keep_alive(true);
+    request.body() = prompt().dump();
+    request.prepare_payload();
+    http::write(keep, request);
+    Exchange first(listener);
+    first.complete(first.token());
+    const auto response = receive(keep);
+    BOOST_CHECK_EQUAL(response.result_int(), 200u);
+    BOOST_CHECK(response.keep_alive());
+    auto health = local(send({}, "/healthz", "", "application/json", http::verb::get));
+    BOOST_CHECK_EQUAL(health.result_int(), 200u);
+    keep.non_blocking(true);
+    char byte{};
+    beast::error_code error;
+    const auto closed = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    std::size_t read = 0;
+    while (std::chrono::steady_clock::now() < closed) {
+        read = keep.read_some(net::buffer(&byte, 1), error);
+        if (error) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    BOOST_CHECK((error == net::error::eof || error == net::error::connection_reset) && read == 0);
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(privacy_unknown_fields_config, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json base = {{"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+                 {"default_provider", "mock"}, {"fallback_provider", "mock"}, {"disabled", {"aws"}}};
+    Json reject = base;
+    reject["privacy"] = {{"unknown_fields", "reject"}};
+    proxy.launch(reject, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    Json body{{"model", "mock"}, {"input", Json::array({{{"type", "message"}, {"role", "user"},
+                                                         {"content", "hello"}, {"unknown_field", "x"}}})}};
+    auto rejected = local(send(body, "/v1/responses"));
+    BOOST_REQUIRE_EQUAL(rejected.result_int(), 400u);
+    BOOST_CHECK(Json::parse(rejected.body()).at("error").at("code") == "invalid_request");
+    test::ProxyProcess permissive;
+    permissive.launch(base, root);
+    endpoint = {net::ip::address_v4::loopback(), permissive.port()};
+    auto client = send(body, "/v1/responses");
+    Exchange upstream(listener);
+    BOOST_CHECK(upstream.body.at("input").at(0).at("unknown_field") == "x");
+    upstream.reply(R"({"output":[]})");
+    BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
+    permissive.terminate_cleanly();
     proxy.terminate_cleanly();
 }
 
@@ -966,7 +1041,7 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
 BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     Json config = {{"management", {{"enabled", true}, {"buffer_size", 2}, {"max_streams", 2},
                                    {"retention_minutes", 1}}},
-                   {"server", {{"workers", 1}}}, {"cache", {{"min_fragment_bytes", 0}}}};
+                   {"server", {{"workers", 1}, {"max_connections", 4}}}, {"cache", {{"min_fragment_bytes", 0}}}};
     proxy.launch(config, "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     auto get = [&](std::string target, std::string auth = "Bearer admin-key") {

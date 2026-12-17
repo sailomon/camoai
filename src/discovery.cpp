@@ -168,10 +168,10 @@ struct Sources {
     }
 };
 
-size_t length(const Json& j, size_t fallback) {
+size_t length(const Json& j, size_t fallback, size_t maximum = max_source_bytes) {
     if (!j.contains("min_length")) return fallback;
     auto& n = j.at("min_length");
-    if (!n.is_number_integer() || n < 1 || n > max_source_bytes) invalid();
+    if (!n.is_number_integer() || n < 1 || n > static_cast<long long>(maximum)) invalid();
     return n.get<size_t>();
 }
 }
@@ -194,7 +194,7 @@ void configure_discovery(Json& settings, const std::filesystem::path& root, Dete
     auto threshold = e.value("min_bits", 4.0);
     if (!(threshold > 0 && threshold <= 6.1)) invalid();
     if (!e.value("enabled", false)) threshold = 0;
-    auto minimum = length(e, 24);
+    auto minimum = length(e, 24, 256);
     for (auto k : {"env", "files", "min_length", "refresh_seconds"}) s.erase(k);
     for (auto k : {"enabled", "min_bits", "min_length"}) e.erase(k);
     if (!s.empty() || !e.empty()) invalid();

@@ -15,7 +15,7 @@ jobs:
           test "$(uname -m)" = x86_64
           test "$RUNNER_ARCH" = X64
           sudo apt-get update
-          sudo apt-get install -y cmake g++-14 libboost-dev libboost-test-dev libcurl4-openssl-dev libssl-dev libyaml-dev libzstd-dev nlohmann-json3-dev zlib1g-dev
+          sudo apt-get install -y cmake g++-14 libboost-dev libboost-test-dev libcurl4-openssl-dev libssl-dev libyaml-dev libzstd-dev nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema
       - name: Build and verify
         env:
           CXX: g++-14

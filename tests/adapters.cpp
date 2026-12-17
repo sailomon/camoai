@@ -70,10 +70,13 @@ BOOST_AUTO_TEST_CASE(adapter_dispatch_and_text_scan) {
         BOOST_REQUIRE(prepared);
         BOOST_CHECK(!prepared->payload.contains(secret));
         const auto token = masking.mask(secret);
-        Json response{{"jsonrpc", "2.0"}, {"id", 1}, {"result", {{"text", "Tool " + token}}}};
+        Json response{{"jsonrpc", "2.0"}, {"id", 1}, {"result", {{"text", "Tool " + secret}}}};
         camo::adapters::McpAdapter::protect(response, masking, Json(1));
         BOOST_CHECK(!response.dump().contains(secret));
-        BOOST_CHECK(response.dump().contains(token));
+        BOOST_CHECK_EQUAL(response.at("result").at("text").get<std::string>(), "Tool " + token);
+        Json mismatched = response;
+        mismatched["id"] = 2;
+        BOOST_CHECK_THROW(camo::adapters::McpAdapter::protect(mismatched, masking, Json(1)), std::invalid_argument);
     }
     {
         Masking masking;

@@ -109,7 +109,10 @@ def docs(schema):
 
 
 def validate_examples(schema):
-    import jsonschema
+    try:
+        import jsonschema
+    except ImportError as error:
+        raise SystemExit("config_schema requires the Python jsonschema package") from error
     validator = jsonschema.Draft202012Validator(schema)
     errors = []
     for path in sorted(ROOT.glob("camoai*.example.json")):
@@ -117,6 +120,32 @@ def validate_examples(schema):
         for error in validator.iter_errors(data):
             errors.append(f"{path.name}: {'/'.join(map(str, error.path))}: {error.message}")
     return errors, validator
+
+
+def semantic_errors(config):
+    if not isinstance(config, dict):
+        return []
+    errors = []
+    server = config.get("server") if isinstance(config.get("server"), dict) else {}
+    workers = server.get("workers", 8)
+    upstream = server.get("upstream_timeout_seconds", 180)
+    if isinstance(workers, int):
+        concurrent = server.get("max_concurrent_requests")
+        if isinstance(concurrent, int) and concurrent > workers:
+            errors.append("server.max_concurrent_requests exceeds server.workers")
+    if isinstance(upstream, int):
+        connect = server.get("connect_timeout_seconds")
+        if isinstance(connect, int) and connect > upstream:
+            errors.append("server.connect_timeout_seconds exceeds server.upstream_timeout_seconds")
+    parallelism = config.get("parallelism") if isinstance(config.get("parallelism"), dict) else {}
+    if isinstance(workers, int):
+        limit = parallelism.get("max_workers_per_request")
+        if isinstance(limit, int) and limit > workers:
+            errors.append("parallelism.max_workers_per_request exceeds server.workers")
+        reserved = parallelism.get("reserved_workers")
+        if isinstance(reserved, int) and reserved >= workers:
+            errors.append("parallelism.reserved_workers must be below server.workers")
+    return errors
 
 
 def runtime_validate(proxy, config, env):
@@ -176,9 +205,19 @@ def check(proxy):
         {"patterns": {"bad": {"regex": "x", "literal": "y"}}},
         {"restore": {"unknown": True}},
         {"providers": {"bad/name": {"base_url": "https://example.org"}}, "default_provider": "bad/name"},
+        {"server": {"workers": 2, "max_concurrent_requests": 4}},
+        {"server": {"connect_timeout_seconds": 200}},
+        {"parallelism": {"max_workers_per_request": 10}},
+        {"parallelism": {"reserved_workers": 8}},
+        {"entropy": {"min_length": 300}},
+        {"providers": {"p": {"base_url": "https://example.org", "api_key_env": "BAD-VAR"}}, "default_provider": "p"},
+        {"pseudonyms": {"key_env": "BAD-VAR"}},
+        {"secrets": {"env": ["BAD-VAR"]}},
+        {"management": {"enabled": True, "api_key_env": "BAD-VAR"}},
+        {"mcp_servers": {"p": {"base_url": "http://127.0.0.1:9000/mcp", "api_key_env": "BAD-VAR"}}},
     ]
     for case in invalid:
-        schema_ok = validator.is_valid(case)
+        schema_ok = validator.is_valid(case) and not semantic_errors(case)
         code, payload = runtime_validate(proxy, case, env)
         if schema_ok or code == 0:
             print(f"schema/runtime accepted invalid case {case}: schema={schema_ok} runtime={code} {payload}", file=sys.stderr)
@@ -194,7 +233,7 @@ def check(proxy):
          "allowlist": {"builtin": {"email": ["public@example.org"]}, "custom": {"customer": ["CUST-000000"]}}},
     ]
     for case in valid:
-        if not validator.is_valid(case):
+        if not validator.is_valid(case) or semantic_errors(case):
             print(f"schema rejected valid case {case}", file=sys.stderr)
             return 1
         code, payload = runtime_validate(proxy, case, env)

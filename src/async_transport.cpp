@@ -438,19 +438,20 @@ asio::awaitable<void> forward_stream(Client& client, StreamPool& pool,
                                      std::string payload, Masking masking,
                                      bool streaming, ForwardHeaders headers, std::stop_token stop) {
     AsyncStreamState state(client, masking, provider->api, streaming, stop);
-    auto* multi = pool.acquire_multi();
     struct Lease {
         StreamPool& pool;
-        CURLM* multi;
-        ~Lease() { pool.release_multi(multi); }
-    } lease{pool, multi};
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(curl_easy_init(), curl_easy_cleanup);
+        CURLM* multi = nullptr;
+        ~Lease() { if (multi) pool.release_multi(multi); }
+    } lease{pool};
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(nullptr, curl_easy_cleanup);
     try {
+        lease.multi = pool.acquire_multi();
+        easy.reset(curl_easy_init());
         if (!easy) throw std::runtime_error("Cannot create upstream");
         CURL* curl = make_easy(easy.get(), state, client.server, *provider, payload, streaming, headers);
         state.set_curl(curl);
         const auto start = std::chrono::steady_clock::now();
-        const auto result = co_await perform_multi(curl, multi, stop);
+        const auto result = co_await perform_multi(curl, lease.multi, stop);
         client.event.upstream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         if (client.observer && !payload.empty()) {
             curl_off_t sent = 0;
