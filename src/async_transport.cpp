@@ -78,13 +78,7 @@ public:
             if (api_ == Api::gemini && result == CURLE_OK) return client_.end_sse();
             if (client_.event.error_code.empty()) client_.event.error_code = errors::stream_interrupted;
             try {
-                Json error{{"message", errors::stream_interrupted_message}, {"type", "camoai_error"}};
-                Json frame{{"error", error}};
-                if (api_ == Api::messages) frame["type"] = "error";
-                if (api_ == Api::responses)
-                    frame = {{"type", "error"}, {"code", "server_error"}, {"message", error.at("message")}};
-                const std::string prefix = api_ == Api::chat ? "" : "event: error\n";
-                client_.chunk(prefix + "data: " + frame.dump() + "\n\n");
+                client_.chunk(interrupted_stream_frame(api_));
             } catch (...) {
                 return;
             }
@@ -126,51 +120,16 @@ CURL* make_easy(CURL* curl, AsyncStreamState& state, const ServerSettings& setti
                 std::string& payload, const ForwardHeaders& headers) {
     if (!curl) throw std::runtime_error("Cannot create upstream");
     curl_easy_reset(curl);
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(nullptr, curl_slist_free_all);
-    const auto header = [&](const char* value) {
-        auto* next = curl_slist_append(list.get(), value);
-        if (!next) throw std::bad_alloc();
-        list.release();
-        list.reset(next);
-    };
-    header("Content-Type: application/json");
-    header("Accept: text/event-stream");
-    header("Expect:");
-    if (!config.api_key.empty()) {
-        const bool use_key = config.auth == "x-api-key" || (config.auth == "auto" && config.api == Api::messages);
-        if (config.api == Api::gemini && config.auth == "auto")
-            header(("x-goog-api-key: " + config.api_key).c_str());
-        else header(((use_key ? "x-api-key: " : "Authorization: Bearer ") + config.api_key).c_str());
-    }
-    if (config.api == Api::messages) {
-        const auto& version = headers.anthropic_version;
-        header(version.empty() ? "anthropic-version: 2023-06-01" :
-               ("anthropic-version: " + version).c_str());
-        if (headers.anthropic_beta)
-            header(("anthropic-beta: " + *headers.anthropic_beta).c_str());
-    }
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(
+        build_forward_headers(config, headers, true), curl_slist_free_all);
+    configure_upstream(curl, config, settings, list.get());
+    state.set_headers(list.release());
     const auto option = [curl](CURLoption name, auto value) {
         if (curl_easy_setopt(curl, name, value) != CURLE_OK)
             throw std::runtime_error("Cannot configure upstream connection");
     };
-    option(CURLOPT_URL, config.upstream_url.c_str());
-#if LIBCURL_VERSION_NUM >= 0x075500
-    option(CURLOPT_PROTOCOLS_STR, config.upstream_url.starts_with("https://") ? "https" : "http");
-#else
-    option(CURLOPT_PROTOCOLS, config.upstream_url.starts_with("https://") ? CURLPROTO_HTTPS : CURLPROTO_HTTP);
-#endif
-    option(CURLOPT_FOLLOWLOCATION, 0L);
-    option(CURLOPT_PROXY, "");
-    option(CURLOPT_SSL_VERIFYPEER, 1L);
-    option(CURLOPT_SSL_VERIFYHOST, 2L);
-    option(CURLOPT_HTTPHEADER, list.get());
-    state.set_headers(list.release());
     option(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(payload.size()));
     option(CURLOPT_POSTFIELDS, payload.data());
-    option(CURLOPT_CONNECTTIMEOUT, settings.connect_timeout_seconds);
-    option(CURLOPT_TIMEOUT, settings.upstream_timeout_seconds);
-    option(CURLOPT_NOSIGNAL, 1L);
-    option(CURLOPT_ACCEPT_ENCODING, "");
     option(CURLOPT_WRITEFUNCTION, &AsyncStreamState::receive);
     option(CURLOPT_WRITEDATA, &state);
     option(CURLOPT_NOPROGRESS, 0L);
@@ -433,13 +392,17 @@ bool StreamPool::submit(Job job) {
     }
     struct Done {
         StreamPool* pool;
-        ~Done() { pool->active_.fetch_sub(1); }
+        std::atomic_bool released{false};
+        void release() {
+            if (!released.exchange(true)) pool->active_.fetch_sub(1);
+        }
+        ~Done() { release(); }
     };
     auto done = std::make_shared<Done>(this);
     asio::co_spawn(io_, [job = std::move(job), token = stop_.get_token(), done = std::move(done)]() mutable
                               -> asio::awaitable<void> {
         try {
-            co_await job(token);
+            co_await job(token, [done] { done->release(); });
         } catch (...) {
         }
         co_return;
@@ -467,13 +430,7 @@ asio::awaitable<void> forward_stream(Client& client, StreamPool& pool,
         const auto start = std::chrono::steady_clock::now();
         const auto result = co_await perform_multi(curl, lease.multi, stop);
         client.event.upstream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        if (client.observer && !payload.empty()) {
-            curl_off_t sent = 0;
-            auto measured = curl_easy_getinfo(curl, CURLINFO_SIZE_UPLOAD_T, &sent) == CURLE_OK;
-            auto outcome = !measured ? "unknown" : sent == 0 ? "failed" :
-                sent < static_cast<curl_off_t>(payload.size()) ? "partial" : "forwarded";
-            client.observer->submit(payload, provider->name, client.event.application, client.event.project, outcome);
-        }
+        observe_upstream_upload(client, curl, *provider, payload);
         state.finish(result);
     } catch (...) {
         if (client.event.status != 200) {

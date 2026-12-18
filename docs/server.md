@@ -49,9 +49,9 @@ independently of `max_concurrent_requests`, which limits routed processing
 slots. Long-lived SSE inference responses are handed to the dedicated
 `StreamPool`: its Asio coroutines drive a curl multi transfer and restoration
 on `stream_workers` I/O threads, so the HTTP worker is freed while the stream
-remains bounded by the processing slot and stream admission. A slow client
-applies backpressure through its blocking response writes; disconnect or the
-shutdown stop token cancels the transfer. Header, body, upstream and client
+remains bounded by the processing slot and stream admission. Stream response
+writes are non-blocking, so a stalled client is disconnected instead of blocking
+shared stream workers; disconnect or the shutdown stop token cancels the transfer. Header, body, upstream and client
 operations are bounded by configured deadlines.
 
 Management and discovery SSE workers receive an exclusive `Client` reference

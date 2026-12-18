@@ -149,7 +149,7 @@ void restore_response(Json& response, Masking& masking) {
 SseResponse::SseResponse(Masking& masking, Emit emit, Api api, std::size_t event_limit)
     : masking_(masking), emit_(std::move(emit)), api_(api), budget_(event_limit),
       framer_(event_limit,
-              [this](std::string_view event, std::string_view data) { process_event(event, data); },
+              [this](std::string_view event_line, std::string_view data) { process_event(event_line, data); },
               [this] { emit_(": keepalive\n\n"); },
               [this] { return done_; }) {}
 
@@ -159,14 +159,7 @@ void SseResponse::feed(std::string_view bytes) {
         framer_.feed(bytes);
     } catch (...) {
         framer_.reset();
-        for (auto& pending : pending_) {
-            pending.content.clear();
-            pending.refusal.clear();
-            pending.arguments.clear();
-            pending.names.clear();
-            pending.argument_leases.clear();
-            pending.name_leases.clear();
-        }
+        for (auto& pending : pending_) pending.reset();
         fragments_.clear();
         names_.clear();
         throw;
@@ -184,15 +177,12 @@ void SseResponse::flush_arguments(Pending& pending, Json& delta) {
         if (masking_.scoped()) restore_arguments(value, masking_, pending.names[i], true);
         delta["tool_calls"].push_back({{"index",i},{"function",{{"arguments",value}}}});
     }
-    pending.arguments.clear();
-    pending.argument_leases.clear();
-    pending.names.clear();
-    pending.name_leases.clear();
+    pending.clear_streaming();
 }
 
-void SseResponse::process_event(std::string_view event, std::string_view data) {
+void SseResponse::process_event(std::string_view event_line, std::string_view data) {
     if (api_ == Api::gemini) return gemini_event(data);
-    if (api_ != Api::chat) return native_event(event, data);
+    if (api_ != Api::chat) return native_event(event_line, data);
     if (data == "[DONE]") {
         auto leftover = Json::array();
         for (std::size_t index = 0; index < pending_.size(); ++index) {

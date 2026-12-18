@@ -54,26 +54,36 @@ SseFramer::SseFramer(std::size_t limit, Event event, Comment comment, Done done)
 void SseFramer::reset() noexcept {
     line_.clear();
     data_.clear();
-    event_name_.clear();
+    event_line_.clear();
     skip_lf_ = false;
     first_line_ = true;
 }
 
 void SseFramer::feed(std::string_view bytes) {
-    for (const char byte : bytes) {
-        if (done_ && done_()) return;
+    if (done_ && done_()) return;
+    std::size_t pos = 0;
+    while (pos < bytes.size()) {
         if (skip_lf_) {
             skip_lf_ = false;
-            if (byte == '\n') continue;
+            if (bytes[pos] == '\n') {
+                ++pos;
+                continue;
+            }
         }
-        if (byte == '\n' || byte == '\r') {
-            process_line();
-            line_.clear();
-            skip_lf_ = byte == '\r';
-        } else {
-            if (line_.size() == limit_) throw std::length_error("SSE line exceeds limit");
-            line_ += byte;
+        const auto newline = bytes.find_first_of("\r\n", pos);
+        const auto stop = newline == std::string_view::npos ? bytes.size() : newline;
+        if (stop > pos) {
+            const auto length = stop - pos;
+            if (line_.size() + length > limit_) throw std::length_error("SSE line exceeds limit");
+            line_.append(bytes.data() + pos, length);
+            pos = stop;
         }
+        if (newline == std::string_view::npos) return;
+        const char delimiter = bytes[pos++];
+        process_line();
+        line_.clear();
+        skip_lf_ = delimiter == '\r';
+        if (done_ && done_()) return;
     }
 }
 
@@ -84,8 +94,8 @@ void SseFramer::process_line() {
         if (line.starts_with("\xEF\xBB\xBF")) line.remove_prefix(3);
     }
     if (line.empty()) {
-        if (!data_.empty() && event_) event_(event_name_, data_.substr(0, data_.size() - 1));
-        event_name_.clear();
+        if (!data_.empty() && event_) event_(event_line_, data_.substr(0, data_.size() - 1));
+        event_line_.clear();
         data_.clear();
         return;
     }
@@ -95,7 +105,7 @@ void SseFramer::process_line() {
     }
     const auto colon = line.find(':');
     if (line.starts_with("event:")) {
-        event_name_ = line;
+        event_line_ = line;
         return;
     }
     if (line.substr(0, colon) != "data") return;

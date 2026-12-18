@@ -55,6 +55,17 @@ private:
         std::string refusal;
         std::map<unsigned, std::string> arguments, names;
         std::map<unsigned, ByteBudget::Lease> argument_leases, name_leases;
+        void clear_streaming() noexcept {
+            arguments.clear();
+            names.clear();
+            argument_leases.clear();
+            name_leases.clear();
+        }
+        void reset() noexcept {
+            content.clear();
+            refusal.clear();
+            clear_streaming();
+        }
     };
     struct NativeName {
         std::string value;

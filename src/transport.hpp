@@ -19,6 +19,10 @@ struct ForwardHeaders {
 };
 
 ForwardHeaders forward_headers(const boost::beast::http::fields& fields, const Provider& provider);
+std::string interrupted_stream_frame(Api api);
+curl_slist* build_forward_headers(const Provider& config, const ForwardHeaders& headers, bool streaming);
+void configure_upstream(CURL* curl, const Provider& config, const ServerSettings& settings, curl_slist* headers);
+void observe_upstream_upload(Client& client, CURL* curl, const Provider& config, std::string_view payload);
 
 void forward(CURL* curl, Client& client, const Provider& config, std::string_view payload,
              Masking& masking, bool streaming, const ForwardHeaders& headers);

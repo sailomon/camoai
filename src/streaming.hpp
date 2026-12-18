@@ -45,7 +45,8 @@ private:
 // newlines and passed without the trailing newline.
 class SseFramer {
 public:
-    using Event = std::function<void(std::string_view event, std::string_view data)>;
+    // event_line is the raw "event:" field line, for example "event: message".
+    using Event = std::function<void(std::string_view event_line, std::string_view data)>;
     using Comment = std::function<void()>;
     using Done = std::function<bool()>;
     SseFramer(std::size_t limit, Event event, Comment comment, Done done);
@@ -59,7 +60,7 @@ private:
     Done done_;
     std::string line_;
     std::string data_;
-    std::string event_name_;
+    std::string event_line_;
     bool skip_lf_ = false;
     bool first_line_ = true;
 };

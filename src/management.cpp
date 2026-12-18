@@ -177,6 +177,11 @@ EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t>
     return page;
 }
 
+void Management::wait_for_change(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex_);
+    changed_.wait_for(lock, timeout);
+}
+
 bool Management::subscribe(std::function<void()> run) {
     std::lock_guard lock(mutex_);
     if (stopping || !pool_ || streams_ >= settings_.max_streams) return false;

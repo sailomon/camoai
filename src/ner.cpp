@@ -366,7 +366,9 @@ public:
             auto process = [&](std::size_t i) {
                 const auto begin = i * stride;
                 const auto end = std::min(pieces.size(), begin + capacity);
-                const bool aligned = use_cache &&
+                const auto base = pieces[begin].start;
+                const auto stop = pieces[end - 1].end;
+                const bool aligned = use_cache && stop - base <= 64 * 1024 &&
                     (begin == 0 || pieces[begin - 1].start != pieces[begin].start) &&
                     (end == pieces.size() || pieces[end].start != pieces[end - 1].start);
                 if (!aligned) {
@@ -374,8 +376,6 @@ public:
                     classify(pieces, begin, end, windows[i]);
                     return;
                 }
-                const auto base = pieces[begin].start;
-                const auto stop = pieces[end - 1].end;
                 std::string key(text.substr(base, stop - base));
                 std::vector<Detection> cached;
                 if (window_cache_.find(key, cached)) {
@@ -416,11 +416,6 @@ Detector load_ner(const Json& options, const std::filesystem::path& directory,
 #ifdef CAMOAI_WITH_ONNX
     if (options.contains("max_tokens") && !options.at("max_tokens").is_number_unsigned()) {
         throw std::invalid_argument("Expected an integer ner.max_tokens");
-    }
-    if (options.contains("intra_op_threads")) {
-        const auto& value = options.at("intra_op_threads");
-        if (!value.is_number_integer() || value < 1 || value > 64)
-            throw std::invalid_argument("Expected an integer ner.intra_op_threads from 1 to 64");
     }
     return std::make_shared<BertDetector>(options, directory, std::move(workers));
 #else

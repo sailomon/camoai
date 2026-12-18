@@ -23,8 +23,8 @@ the stream is owned by an Asio coroutine driving curl multi I/O on
 with Asio descriptors and timers, so an idle stream does not block its worker
 thread and pooled multi handles reuse upstream connections. The original request processing slot remains
 held until completion, cancellation or error cleanup, so `max_concurrent_requests`
-is a hard stream bound; `server.max_connections` and `server.stream_workers`
-provide separate connection and stream-pool capacity limits. The integration
+is a hard stream bound; `server.stream_workers` is the number of coroutine I/O
+threads, while `server.max_connections` bounds accepted local sockets. The integration
 test `stream_handoff_frees_http_worker` measures the handoff with one HTTP worker,
 checks that `/healthz` remains available, verifies a concurrent stream is
 rejected with 503 and observes upstream release after local disconnect.
