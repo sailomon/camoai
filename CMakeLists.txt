@@ -118,7 +118,7 @@ target_link_libraries(camo_core PRIVATE "${YAML_LIBRARY}")
 target_compile_features(camo_core PUBLIC cxx_std_23)
 target_include_directories(camo_core PUBLIC src PRIVATE "${ZSTD_INCLUDE_DIR}")
 target_link_libraries(camo_core PRIVATE ZLIB::ZLIB "${ZSTD_LIBRARY}")
-target_link_libraries(camo_core PUBLIC nlohmann_json::nlohmann_json PRIVATE re2::re2 Threads::Threads)
+target_link_libraries(camo_core PUBLIC nlohmann_json::nlohmann_json Boost::headers PRIVATE re2::re2 Threads::Threads)
 
 if(NOT APPLE)
     find_package(OpenSSL REQUIRED COMPONENTS Crypto)

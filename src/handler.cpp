@@ -268,7 +268,27 @@ void handle_request(const std::shared_ptr<Client>& connection,
             channel.event.start = Clock::now();
             channel.event.provider = &route->second;
             channel.event.websocket = true;
-            Masking turn(policy,config.pseudonym_key,pseudonym_scope);
+            struct Record {
+                Management& management;
+                Client& channel;
+                ~Record() {
+                    try { management.record(channel.event); } catch (...) {}
+                }
+            } record{management, channel};
+            std::optional<Masking> turn_opt;
+            try {
+                turn_opt.emplace(policy, config.pseudonym_key, pseudonym_scope);
+            } catch (const ProtectedField& field) {
+                channel.error(errors::field(field.kind));
+                return;
+            } catch (const InferenceFailed&) {
+                channel.error(errors::detector);
+                return;
+            } catch (const std::exception&) {
+                channel.error(errors::source_failed);
+                return;
+            }
+            auto& turn = *turn_opt;
             auto prepared = adapters::prepare(payload,route->second.api,route->second.operation,turn);
             channel.event.processing_ms = std::chrono::duration<double,std::milli>(Clock::now()-channel.event.start).count();
             channel.event.counts = std::move(turn.counts);
@@ -283,7 +303,6 @@ void handle_request(const std::shared_ptr<Client>& connection,
                 forward(upstream.get(),channel,route->second,prepared->payload,turn,true,headers);
             }
             if (stop.stop_requested()) channel.event.error_code = errors::cancelled;
-            management.record(channel.event);
         },active);
     }
     if (!ticket.empty()) {

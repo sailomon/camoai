@@ -729,6 +729,37 @@ BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {
     BOOST_CHECK_EQUAL(local(send(input("NEW RULE"),"/v1/responses")).result_int(),403u);
 }
 
+BOOST_FIXTURE_TEST_CASE(reload_rejects_restart_only_changes, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {{"management", {{"enabled", true}}},
+                   {"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+                   {"default_provider", "mock"},
+                   {"server", {{"workers", 2}, {"max_connections", 2}, {"max_concurrent_requests", 2}}}};
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto stats = [&] {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, "/stats", 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        return Json::parse(receive(socket).body());
+    };
+    BOOST_CHECK_EQUAL(stats().at("reloads"), 0);
+    config["server"]["workers"] = 1;
+    config["server"]["max_connections"] = 1;
+    config["server"]["max_concurrent_requests"] = 1;
+    proxy.reload(config);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (stats().at("reload_failures") != 1 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const auto report = stats();
+    BOOST_CHECK_EQUAL(report.at("reloads"), 0);
+    BOOST_CHECK_EQUAL(report.at("reload_failures"), 1);
+    proxy.terminate_cleanly();
+}
+
 BOOST_FIXTURE_TEST_CASE(compressed_requests, Fixture) {
     start(false);
     auto post = [&](std::string encoding, std::string bytes) {
@@ -1024,7 +1055,7 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff_frees_http_worker, Fixture) {
     proxy.launch({{"management", {{"enabled", true}}},
                   {"disabled", {"aws"}},
                   {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
-                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                  {"server", {{"workers", 1}, {"max_connections", 4}, {"max_concurrent_requests", 1},
                               {"stream_workers", 1}, {"client_timeout_seconds", 2}, {"upstream_timeout_seconds", 5}}}},
                  root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
@@ -1042,7 +1073,9 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff_frees_http_worker, Fixture) {
         http::read_some(client, buffer, parser);
     BOOST_REQUIRE_EQUAL(parser.get().result_int(), 200u);
     BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 200u);
-    BOOST_CHECK_EQUAL(local(send(prompt("mock", true))).result_int(), 503u);
+    auto rejected = local(send(prompt("mock", true)));
+    BOOST_REQUIRE_EQUAL(rejected.result_int(), 503u);
+    BOOST_CHECK(Json::parse(rejected.body()).at("error").at("code") == "overloaded");
     client.set_option(tcp::socket::linger(true, 0));
     client.close();
     provider.write(frame("late chunk"));
@@ -1253,14 +1286,23 @@ BOOST_FIXTURE_TEST_CASE(local_routes_and_limits, Fixture) {
     start(false);
     const auto health = local(send({}, "/healthz", "", "application/json", http::verb::get));
     BOOST_CHECK(Json::parse(health.body()).at("status") == "ok");
+    auto expect_error = [](const Response& response, unsigned status, const char* code, const char* message) {
+        BOOST_CHECK_EQUAL(response.result_int(), status);
+        const auto error = Json::parse(response.body()).at("error");
+        BOOST_CHECK_EQUAL(error.at("code").get<std::string>(), code);
+        BOOST_CHECK_EQUAL(error.at("message").get<std::string>(), message);
+    };
     BOOST_CHECK_EQUAL(local(send(prompt(), chat, "https://example.net")).result_int(), 403u);
-    BOOST_CHECK_EQUAL(local(send(prompt(), chat, "", "text/plain")).result_int(), 415u);
-    BOOST_CHECK_EQUAL(local(send({}, chat, "", "application/json", http::verb::get)).result_int(), 405u);
+    expect_error(local(send(prompt(), chat, "", "text/plain")), 415u, "unsupported_media_type",
+                 "Expected JSON with a supported content encoding");
+    expect_error(local(send({}, chat, "", "application/json", http::verb::get)), 405u,
+                 "method_not_allowed", "Unsupported HTTP method");
     auto unsupported = prompt();
     unsupported["tools"] = Json::array();
-    BOOST_CHECK_EQUAL(local(send(unsupported)).result_int(), 400u);
-    BOOST_CHECK_EQUAL(local(send(prompt(), "/v1/responses")).result_int(), 404u);
-    BOOST_CHECK_EQUAL(local(send(prompt(std::string(1200, 'x')))).result_int(), 413u);
+    expect_error(local(send(unsupported)), 400u, "invalid_request", "Unsupported text request");
+    expect_error(local(send(prompt(), "/v1/responses")), 404u, "unknown_route", "Unknown route");
+    expect_error(local(send(prompt(std::string(1200, 'x')))), 413u, "body_too_large",
+                 "Request body exceeds configured limit");
     for (unsigned bytes : {1023u,1024u,1025u}) {
         auto input = prompt();
         input["messages"] = Json::array({{{"role","user"},{"content",""}}});
@@ -1268,7 +1310,8 @@ BOOST_FIXTURE_TEST_CASE(local_routes_and_limits, Fixture) {
         BOOST_REQUIRE_EQUAL(input.dump().size(),bytes);
         auto request = send(input);
         if (bytes <= 1024) Exchange(listener).complete("ok");
-        BOOST_CHECK_EQUAL(receive(request).result_int(),bytes <= 1024 ? 200u : 413u);
+        if (bytes <= 1024) BOOST_CHECK_EQUAL(receive(request).result_int(), 200u);
+        else expect_error(receive(request), 413u, "body_too_large", "Request body exceeds configured limit");
     }
     for (unsigned bytes : {1023u,1024u,1025u}) {
         Json reply = {{"choices",Json::array({{{"message",{{"content","ok"}}}}})},{"extra",""}};
@@ -1276,26 +1319,27 @@ BOOST_FIXTURE_TEST_CASE(local_routes_and_limits, Fixture) {
         BOOST_REQUIRE_EQUAL(reply.dump().size(),bytes);
         auto request = send();
         Exchange(listener).reply(reply.dump());
-        BOOST_CHECK_EQUAL(receive(request).result_int(),bytes <= 1024 ? 200u : 502u);
+        if (bytes <= 1024) BOOST_CHECK_EQUAL(receive(request).result_int(), 200u);
+        else expect_error(receive(request), 502u, "invalid_upstream_response", "Invalid upstream response");
     }
     auto large = send(prompt("oversized"));
     Exchange(listener).reply(Json{{"choices", Json::array()}, {"extra", std::string(2048, 'x')}}.dump());
-    BOOST_CHECK_EQUAL(receive(large).result_int(), 502u);
+    expect_error(receive(large), 502u, "invalid_upstream_response", "Invalid upstream response");
     auto malformed = send();
     Exchange(listener).reply("invalid json");
-    BOOST_CHECK_EQUAL(receive(malformed).result_int(), 502u);
+    expect_error(receive(malformed), 502u, "invalid_upstream_response", "Invalid upstream response");
     auto wrong_type = send(prompt("mock", true));
     Exchange(listener).reply("{}");
-    BOOST_CHECK_EQUAL(receive(wrong_type).result_int(), 502u);
+    expect_error(receive(wrong_type), 502u, "invalid_upstream_response", "Invalid upstream response");
     auto slow = send(prompt("slow"));
     Exchange delayed(listener);
-    BOOST_CHECK_EQUAL(receive(slow).result_int(), 504u);
+    expect_error(receive(slow), 504u, "upstream_timeout", "Upstream timed out");
     BOOST_CHECK(recorded("upstream_timeout").at("status") == 504);
     BOOST_CHECK(recorded("invalid_upstream_response").at("status") == 502);
     BOOST_CHECK(recorded("invalid_request").at("status") == 400);
     auto unavailable = send();
     Exchange(listener).reply("sensitive provider message", 503);
-    BOOST_CHECK_EQUAL(receive(unavailable).result_int(), 503u);
+    expect_error(receive(unavailable), 503u, "upstream_http", "Upstream rejected the request");
     const auto failure = recorded("upstream_http");
     BOOST_CHECK(failure.at("status") == 503);
     BOOST_CHECK(failure.dump().find("sensitive") == std::string::npos);
