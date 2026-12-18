@@ -214,6 +214,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         bool armed = true;
         ~RequestSlot() { if (armed) owner.finish_processing(); }
         void handoff() { armed = false; }
+        void rearm() { armed = true; }
     };
     auto previous = active.load();
     while (previous < config.server.max_concurrent_requests && !active.compare_exchange_weak(previous, previous + 1)) {}
@@ -250,9 +251,13 @@ void handle_request(const std::shared_ptr<Client>& connection,
             management.record(owner->event);
             co_return;
         };
-        if (!streams.submit(std::move(job))) return false;
         slot.handoff();
         client.handed_off = true;
+        if (!streams.submit(std::move(job))) {
+            client.handed_off = false;
+            slot.rearm();
+            return false;
+        }
         return true;
     };
     if (websocket) {
