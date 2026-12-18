@@ -93,6 +93,21 @@ def docs(schema):
                         child = schema["$defs"][child["$ref"].rsplit("/", 1)[-1]]
                     desc = (child.get("description") or "").replace("|", "\\|")
                     lines.append(f"| `{path}.{name}` | {constraints(child)} | {desc} |")
+            return
+        items = node.get("items")
+        if isinstance(items, dict):
+            if "$ref" in items:
+                items = schema["$defs"][items["$ref"].rsplit("/", 1)[-1]]
+            item_props = items.get("properties")
+            if isinstance(item_props, dict):
+                item_prefix = f"{prefix}[]" if prefix else "[]"
+                for name, child in item_props.items():
+                    if "$ref" in child:
+                        child = schema["$defs"][child["$ref"].rsplit("/", 1)[-1]]
+                    path = f"{item_prefix}.{name}"
+                    description = (child.get("description") or "").replace("|", "\\|")
+                    lines.append(f"| `{path}` | {constraints(child)} | {description} |")
+                    flatten(child, path, depth + 1)
 
     flatten(schema)
     lines.extend([

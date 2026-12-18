@@ -16,7 +16,7 @@ AddressSanitizer checks memory access. UndefinedBehaviorSanitizer detects invali
 
 ## Properties and fuzzing
 
-The deterministic `properties` CTest checks masking/restoration round trips, irreversible redaction, arbitrary SSE chunk boundaries, stream budget release, encoded keys and bounded random inputs. Enable libFuzzer with ASan/UBSan explicitly (libFuzzer requires Clang/AppleClang; the sanitizer presets above also work with GCC):
+The deterministic `properties` CTest checks masking/restoration round trips, irreversible redaction, arbitrary SSE chunk boundaries, stream budget release, encoded keys and bounded random inputs. Enable libFuzzer with ASan/UBSan explicitly (libFuzzer requires LLVM Clang; AppleClang does not ship the fuzzer runtime, so on macOS use a Homebrew LLVM `clang++`. The sanitizer presets above also work with GCC):
 
 ```sh
 cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCAMOAI_FUZZING=ON
