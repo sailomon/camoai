@@ -45,6 +45,15 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool t
                 masking.protect_field(item.get_ref<const std::string&>(),ProtectedField::Kind::opaque);
                 continue;
             }
+            if ((item.is_string() || item.is_number()) && masking.is_credential_field(key)) {
+                const auto raw = item.is_string() ? item.get<std::string>() : item.dump();
+                if (tool_result) masking.check_tool(raw);
+                const auto protected_value = masking.mask_credential(raw);
+                if (protected_value != raw) {
+                    item = protected_value;
+                    continue;
+                }
+            }
             // Tool input can itself be a serialized JSON document. Decode once so
             // escaped characters cannot hide secrets from the detectors.
             if (decode_tools && item.is_string() && (key == "arguments" || key == "output" ||

@@ -169,7 +169,7 @@ to message text and stop sequences. A matching model ID causes HTTP 400.
 To disable individual built-ins, set e.g. `"disabled": ["aws", "slack"]`.
 Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
-`google`, `stripe` and `connection_string`. These match selected formats such
+`google`, `stripe`, `connection_string` and `credential`. These match selected formats such
 as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
 keys, Stripe secret and webhook keys, credential-bearing database URLs and
 password assignments. Detection depends on the text format. Custom names
@@ -179,6 +179,36 @@ Patterns compile once at startup. An unreadable file, invalid regex, unknown
 setting, or unknown detector stops startup. Use patterns that consume text.
 A zero-width match during masking causes HTTP 400. Each additional pattern
 adds a scan of the input.
+
+### Context-based credential fields
+
+The built-in `credential` detector recognizes passwords, tokens and secrets by
+field name in logs, assignments, JSON and tool output. It matches exact,
+case-insensitive field names at a word boundary followed by `=`, `:`, `:=` or
+`=>`; quoted values are unwrapped so masking preserves quoting. The same field
+names are also applied to string and numeric JSON values, including decoded
+tool arguments and results, without rewriting keys or surrounding structure.
+Unrelated lookalikes such as `token_count`, `password_policy` and `public_key`
+do not match.
+
+Configure the field list, minimum matched value length and action with
+`credentials`. `fields` replaces the default list; `additional_fields` appends
+to it. The built-in `credential` name also works in `disabled`,
+`builtin_actions` and `allowlist.builtin`; an explicit action in
+`builtin_actions.credential` overrides `credentials.action`.
+
+```json
+{
+  "credentials": {
+    "additional_fields": ["mail_password", "webhook_signing_secret"],
+    "min_length": 6,
+    "action": "redact"
+  }
+}
+```
+
+Default fields cover common password, secret, token, API key, authorization and
+cookie names, including `presented_key` and `smtp_secret`.
 
 ### Choose a rule action
 

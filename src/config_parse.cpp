@@ -218,7 +218,7 @@ std::vector<std::string> collect_issues(const Json& settings) {
         "restore", "privacy", "secrets", "entropy", "tool_guard", "parallelism",
         "cache", "ner", "project_rules", "provider_rules", "application_rules",
         "mcp_servers", "jobs", "notifications", "discovery", "encoded",
-        "disabled", "patterns", "builtin_actions", "allowlist"
+        "credentials", "disabled", "patterns", "builtin_actions", "allowlist"
     };
     for (const auto& [key, value] : settings.items()) {
         if (!known.contains(key)) issues.emplace_back("Unknown configuration field: " + key);
@@ -238,6 +238,8 @@ std::vector<std::string> collect_issues(const Json& settings) {
         attempt("management", [&] { (void)parse_management(settings.at("management")); });
     if (settings.contains("privacy"))
         attempt("privacy", [&] { (void)parse_privacy(settings.at("privacy")); });
+    if (settings.contains("credentials"))
+        attempt("credentials", [&] { (void)load_credentials(settings); });
     if (settings.contains("providers")) {
         const auto& providers = settings.at("providers");
         if (!providers.is_object() || providers.empty()) {

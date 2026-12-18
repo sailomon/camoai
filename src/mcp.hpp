@@ -22,6 +22,15 @@ inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned dept
                 if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
                     !json_policy::known_field(key))
                     throw std::invalid_argument("Unsupported MCP field");
+                if ((value.is_string() || value.is_number()) && masking.is_credential_field(key)) {
+                    const auto raw = value.is_string() ? value.get<std::string>() : value.dump();
+                    if (result) masking.check_tool(raw);
+                    const auto protected_value = masking.mask_credential(raw);
+                    if (protected_value != raw) {
+                        value = protected_value;
+                        continue;
+                    }
+                }
             }
             inspect_mcp(value,masking,result,depth+1,
                         data_object || key == "arguments" || key == "structuredContent" ||

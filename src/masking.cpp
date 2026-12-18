@@ -8,6 +8,7 @@
 #include <re2/re2.h>
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <charconv>
@@ -38,7 +39,28 @@ PatternAction pattern_action(const Json& value) {
     throw std::invalid_argument("Expected mask, redact or block");
 }
 
-Patterns build_patterns(const Json& config, bool classify = false) {
+std::string lowercase(std::string_view value) {
+    std::string result(value);
+    for (auto& c : result) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return result;
+}
+
+std::string credential_expression(const CredentialSettings& credentials) {
+    std::string names;
+    for (const auto& field : credentials.fields) {
+        if (!names.empty()) names += '|';
+        names += RE2::QuoteMeta(field);
+    }
+    if (names.empty()) return {};
+    const auto minimum = std::to_string(std::max<std::size_t>(1, credentials.min_length));
+    // Capture field values only: preserve log formatting and quoting. The outer
+    // group keeps capture 1 aligned with the other built-in classifiers.
+    return "(?i:(\\b(?:" + names + ")\\b[\"']?\\s*(?:=|:=|=>|:)\\s*(?:\"((?:[^\"\\\\\\r\\n]|\\\\.){" +
+           minimum + ",})\"|'([^'\\r\\n]{" + minimum + ",})'|([^\\s,;}\\]&\"'<>]{" + minimum + ",}))))";
+}
+
+Patterns build_patterns(const Json& config, bool classify = false,
+                        const CredentialSettings* configured = nullptr) {
     std::map<std::string, std::string> builtins = {
         {"private_key", R"((?s:-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----[A-Za-z0-9+/=\r\n]+?-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----))"},
         {"email", R"([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)"},
@@ -53,6 +75,7 @@ Patterns build_patterns(const Json& config, bool classify = false) {
         {"github_pat", R"(\bgithub_pat_[A-Za-z0-9_]{20,})"},
         {"slack", R"(\bxox[baprs]-[A-Za-z0-9-]{10,})"},
         {"jwt", R"(\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"},
+        {"credential", {}},
     };
     if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
     for (const auto& key : config.items()) {
@@ -70,6 +93,7 @@ Patterns build_patterns(const Json& config, bool classify = false) {
             throw std::runtime_error("Unknown or repeated disabled detector");
         }
     }
+    const auto credentials = configured ? *configured : default_credentials();
     const auto actions = config.value("builtin_actions", Json::object());
     if (!actions.is_object()) throw std::invalid_argument("Expected a builtin_actions object");
     for (const auto& [name, value] : actions.items()) {
@@ -104,6 +128,7 @@ Patterns build_patterns(const Json& config, bool classify = false) {
         std::string combined;
         std::size_t count = 0;
         for (const auto& [name, pattern] : builtins) {
+            if (name == "credential") continue;
             const auto selected = actions.contains(name) ? pattern_action(actions.at(name)) : PatternAction::mask;
             if (selected != action || builtin_allow.contains(name)) continue;
             ++count;
@@ -114,6 +139,19 @@ Patterns build_patterns(const Json& config, bool classify = false) {
             } else combined += pattern;
         }
         if (count) patterns.push_back({compile("builtins", combined), groups, count, action, offset});
+    }
+    if (builtins.contains("credential") && credentials.enabled && !credentials.fields.empty()) {
+        const auto expression = credential_expression(credentials);
+        const auto action = actions.contains("credential")
+            ? pattern_action(actions.at("credential")) : credentials.action;
+        const auto offset = static_cast<unsigned>(groups->size());
+        if (classify) groups->push_back("credential");
+        Pattern pattern{compile("credential", expression), groups, 1, action, offset};
+        pattern.capture_count = 4;
+        pattern.target_groups = {2, 3, 4};
+        if (builtin_allow.contains("credential"))
+            pattern.exceptions = exceptions(builtin_allow.at("credential"), action);
+        patterns.push_back(std::move(pattern));
     }
     // Isolate rules with exceptions so an allowed match cannot hide another detector.
     for (const auto& [name, values] : builtin_allow.items()) {
@@ -174,13 +212,91 @@ std::string random_prefix() {
 
 } // namespace
 
+CredentialSettings default_credentials() {
+    CredentialSettings credentials;
+    for (const auto* field : {
+        "password", "passwd", "pwd", "passphrase", "secret", "client_secret",
+        "smtp_secret", "smtp_password", "secret_key", "secret_access_key",
+        "aws_secret_access_key", "token", "access_token", "refresh_token",
+        "auth_token", "id_token", "session_token", "bearer_token", "api_token",
+        "api_key", "apikey", "access_key", "private_key", "presented_key",
+        "signing_key", "master_key", "credential", "credentials", "authorization",
+        "auth_header", "cookie", "session_cookie"
+    }) {
+        credentials.fields.emplace(field);
+    }
+    return credentials;
+}
+
+bool CredentialSettings::matches(std::string_view key) const {
+    return enabled && fields.contains(lowercase(key));
+}
+
+CredentialSettings load_credentials(const Json& settings) {
+    auto credentials = default_credentials();
+    if (settings.contains("credentials")) {
+        const auto& options = settings.at("credentials");
+        if (!options.is_object()) throw std::invalid_argument("Expected credentials object");
+        auto valid_field = [](const std::string& name) {
+            if (name.empty() || name.size() > 64) return false;
+            if (!std::isalnum(static_cast<unsigned char>(name.front())) && name.front() != '_') return false;
+            if (!std::isalnum(static_cast<unsigned char>(name.back())) && name.back() != '_') return false;
+            return std::all_of(name.begin(), name.end(), [](unsigned char c) {
+                return std::isalnum(c) || c == '_' || c == '-' || c == '.';
+            });
+        };
+        auto read_fields = [&](const Json& value, bool replace) {
+            if (!value.is_array() || value.empty() || value.size() > 256)
+                throw std::invalid_argument("Expected 1-256 credential field names");
+            std::set<std::string, std::less<>> fields;
+            for (const auto& entry : value) {
+                if (!entry.is_string()) throw std::invalid_argument("Expected credential field name string");
+                const auto name = entry.get_ref<const std::string&>();
+                if (!valid_field(name)) throw std::invalid_argument("Invalid credential field name");
+                const auto normalized = lowercase(name);
+                if (!fields.insert(normalized).second)
+                    throw std::invalid_argument("Duplicate credential field name");
+            }
+            if (replace) credentials.fields = std::move(fields);
+            else {
+                credentials.fields.insert(fields.begin(), fields.end());
+                if (credentials.fields.size() > 256)
+                    throw std::invalid_argument("Too many credential field names");
+            }
+        };
+        for (const auto& [key, value] : options.items()) {
+            if (key == "fields") read_fields(value, true);
+            else if (key == "additional_fields") read_fields(value, false);
+            else if (key == "action") {
+                if (!value.is_string()) throw std::invalid_argument("Expected credentials.action");
+                credentials.action = pattern_action(value);
+            } else if (key == "min_length") {
+                if (!value.is_number_integer() || value < 1 || value > 256)
+                    throw std::invalid_argument("Expected credentials.min_length from 1 to 256");
+                credentials.min_length = value.get<std::size_t>();
+            } else {
+                throw std::invalid_argument("Unknown credentials setting: " + key);
+            }
+        }
+    }
+    if (settings.contains("disabled") && settings.at("disabled").is_array()) {
+        for (const auto& entry : settings.at("disabled"))
+            if (entry.is_string() && entry == "credential") credentials.enabled = false;
+    }
+    if (settings.contains("builtin_actions") && settings.at("builtin_actions").is_object()) {
+        const auto& actions = settings.at("builtin_actions");
+        if (actions.contains("credential")) credentials.action = pattern_action(actions.at("credential"));
+    }
+    return credentials;
+}
+
 const Patterns& default_patterns() {
     static const auto defaults = build_patterns(Json::object());
     return defaults;
 }
 
-Patterns load_patterns(const Json& config, bool classify) {
-    return build_patterns(config, classify);
+Patterns load_patterns(const Json& config, bool classify, const CredentialSettings* credentials) {
+    return build_patterns(config, classify, credentials);
 }
 
 Patterns extra_patterns(const Json& rules) {
@@ -253,26 +369,85 @@ std::string Masking::make_token(std::size_t index) const {
     return token;
 }
 
+std::string Masking::mapping_token(std::string_view match) {
+    if (key_) {
+        if (prefix_.empty()) prefix_ = token::prefix;
+        const auto id = stable_token(*key_, scope_, match);
+        tokens_.try_emplace(id, match);
+        if (tokens_.size() > limits::max_distinct_secrets) throw std::length_error("Too many distinct secrets");
+        return id;
+    }
+    auto found = indices_.find(std::string(match));
+    if (found == indices_.end()) {
+        if (secrets_.size() == limits::max_distinct_secrets) throw std::length_error("Too many distinct secrets");
+        if (prefix_.empty()) prefix_ = random_prefix();
+        found = indices_.emplace(match, secrets_.size()).first;
+        secrets_.emplace_back(match);
+    }
+    return make_token(found->second);
+}
+
+bool Masking::is_credential_field(std::string_view key) const {
+    return credentials_ && credentials_->matches(key);
+}
+
+std::string Masking::mask_credential(std::string_view text) {
+    if (text.empty() || (credentials_ && text.size() < credentials_->min_length))
+        return std::string(text);
+    const auto action = credential_action();
+    if (action == PatternAction::block) throw PolicyBlocked();
+    ++counts.regex;
+    ++counts.types["credential"];
+    if (action == PatternAction::redact) {
+        ++counts.redacted;
+        return "[REDACTED]";
+    }
+    ++counts.masked;
+    return mapping_token(text);
+}
+
 std::string Masking::mask(std::string_view text, bool inspect_entities) {
     std::string output;
     auto scan = [&](const auto& pattern, Detections& matches) {
         std::string_view single;
         std::vector<std::string_view> captures;
-        if (pattern.groups && !pattern.groups->empty()) captures.resize(pattern.builtin_count + 1);
+        const bool classified = pattern.groups && !pattern.groups->empty();
+        const std::size_t capture_groups = pattern.capture_count ? pattern.capture_count :
+            classified ? pattern.builtin_count : 0;
+        if (capture_groups) captures.resize(capture_groups + 1);
         auto* parts = captures.empty() ? &single : captures.data();
         std::size_t cursor = 0;
         while (pattern.expression->Match(text, cursor, text.size(), RE2::UNANCHORED, parts,
                                          captures.empty() ? 1 : static_cast<int>(captures.size()))) {
             const auto match = parts[0];
             if (match.empty()) throw std::invalid_argument("Zero-width match");
-            const auto start = static_cast<std::size_t>(match.data() - text.data());
-            cursor = start + match.size();
-            if (pattern.allows(match)) continue;
-            auto& span = matches.emplace_back(start, cursor);
+            const auto match_start = static_cast<std::size_t>(match.data() - text.data());
+            cursor = match_start + match.size();
+            std::size_t start = match_start;
+            std::size_t end = cursor;
+            std::string_view target = match;
+            if (!pattern.target_groups.empty()) {
+                bool found = false;
+                for (const auto group : pattern.target_groups) {
+                    if (group < captures.size() && !parts[group].empty()) {
+                        target = parts[group];
+                        start = static_cast<std::size_t>(target.data() - text.data());
+                        end = start + target.size();
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) continue;
+            }
+            if (pattern.allows(target)) continue;
+            if (pattern.validate && !pattern.validate(text, start, end)) continue;
+            auto& span = matches.emplace_back(start, end);
             span.redact = pattern.action == PatternAction::redact;
             span.block = pattern.action == PatternAction::block;
-            for (unsigned i = 1; i < captures.size(); ++i) {
-                if (!parts[i].empty()) { span.group = pattern.group_offset + i; break; }
+            if (classified) {
+                for (unsigned i = 1; i < captures.size(); ++i) {
+                    if (!parts[i].empty()) { span.group = pattern.group_offset + i; break; }
+                }
             }
         }
     };
@@ -334,24 +509,8 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
             offset = end;
             continue;
         }
-        if (key_) {
-            if (prefix_.empty()) prefix_ = token::prefix;
-            const auto id = stable_token(*key_, scope_, match);
-            tokens_.try_emplace(id, match);
-            if (tokens_.size() > limits::max_distinct_secrets) throw std::length_error("Too many distinct secrets");
-            output += id;
-            offset = end;
-            continue;
-        }
-        auto found = indices_.find(std::string(match));
-        if (found == indices_.end()) {
-            if (secrets_.size() == limits::max_distinct_secrets) throw std::length_error("Too many distinct secrets");
-            if (prefix_.empty()) prefix_ = random_prefix();
-            found = indices_.emplace(match, secrets_.size()).first;
-            secrets_.emplace_back(match);
-        }
-        output += make_token(found->second);
-        offset = start + match.size();
+        output += mapping_token(match);
+        offset = end;
     }
     output.append(text.substr(offset));
     return output;
