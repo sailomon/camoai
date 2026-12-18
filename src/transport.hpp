@@ -7,10 +7,17 @@
 #include <curl/curl.h>
 
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
 namespace camo {
+
+template<class Value>
+void set_upstream_option(CURL* curl, CURLoption option, Value value) {
+    if (curl_easy_setopt(curl, option, value) != CURLE_OK)
+        throw std::runtime_error("Cannot configure upstream connection");
+}
 
 struct ForwardHeaders {
     std::string anthropic_version;

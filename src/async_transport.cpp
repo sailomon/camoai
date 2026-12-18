@@ -49,14 +49,15 @@ public:
         }
     }
 
+
     static int progress(void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
         return static_cast<AsyncStreamState*>(data)->stop_.stop_requested() ? 1 : 0;
     }
 
-    bool consume(std::string_view bytes) {
+    void consume(std::string_view bytes) {
         long status = 0;
         curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &status);
-        if (status != 200) return true;
+        if (status != 200) return;
         if (!started_) {
             if (!has_media("text/event-stream")) throw std::invalid_argument("Upstream did not return SSE");
             started_ = true;
@@ -66,7 +67,6 @@ public:
             sse_.feed(bytes);
             if (sse_.done()) client_.end_sse();
         }
-        return true;
     }
 
     void set_curl(CURL* curl) { curl_ = curl; }
@@ -124,10 +124,7 @@ CURL* make_easy(CURL* curl, AsyncStreamState& state, const ServerSettings& setti
         build_forward_headers(config, headers, true), curl_slist_free_all);
     configure_upstream(curl, config, settings, list.get());
     state.set_headers(list.release());
-    const auto option = [curl](CURLoption name, auto value) {
-        if (curl_easy_setopt(curl, name, value) != CURLE_OK)
-            throw std::runtime_error("Cannot configure upstream connection");
-    };
+    const auto option = [curl](CURLoption name, auto value) { set_upstream_option(curl, name, value); };
     option(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(payload.size()));
     option(CURLOPT_POSTFIELDS, payload.data());
     option(CURLOPT_WRITEFUNCTION, &AsyncStreamState::receive);

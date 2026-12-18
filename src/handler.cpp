@@ -11,7 +11,6 @@
 #include "transport.hpp"
 #include "work_sharing.hpp"
 
-#include <boost/asio/ip/tcp.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <boost/beast/websocket/rfc6455.hpp>
@@ -26,10 +25,8 @@
 namespace camo {
 namespace {
 
-namespace net = boost::asio;
 namespace beast = boost::beast;
 namespace http = beast::http;
-using tcp = net::ip::tcp;
 
 } // namespace
 
@@ -173,18 +170,6 @@ void handle_request(const std::shared_ptr<Client>& connection,
         active_policy = &*scoped_policy;
     }
     const auto& policy = *active_policy;
-    camo::Masking masking(policy, config.pseudonym_key, pseudonym_scope);
-    if (!gemini_suffix.empty() || !query.empty()) {
-        try {
-            if (!gemini_suffix.empty()) masking.protect_field(gemini_suffix, ProtectedField::Kind::identifier);
-            if (!query.empty() && !routing::valid_model_query(std::string_view(query).substr(1), masking))
-                return client.error(errors::invalid);
-        } catch (const ProtectedField& field) {
-            return client.error(errors::field(field.kind));
-        } catch (const InferenceFailed&) {
-            return client.error(errors::detector);
-        }
-    }
     const bool models = route->second.operation == Operation::models || !ticket.empty();
     const bool websocket = ticket.empty() && target == "/v1/responses" && beast::websocket::is_upgrade(request) &&
                            parser.is_done() && buffer.size() == 0;
@@ -315,6 +300,28 @@ void handle_request(const std::shared_ptr<Client>& connection,
         provider.upstream_url += "/" + client.job->upstream;
         auto context = client.job->masking;
         return forward(curl,client,provider,{},context,false,headers);
+    }
+    std::optional<Masking> masking_opt;
+    try {
+        masking_opt.emplace(policy, config.pseudonym_key, pseudonym_scope);
+    } catch (const ProtectedField& field) {
+        return client.error(errors::field(field.kind));
+    } catch (const InferenceFailed&) {
+        return client.error(errors::detector);
+    } catch (const std::exception&) {
+        return client.error(errors::source_failed);
+    }
+    auto& masking = *masking_opt;
+    if (!gemini_suffix.empty() || !query.empty()) {
+        try {
+            if (!gemini_suffix.empty()) masking.protect_field(gemini_suffix, ProtectedField::Kind::identifier);
+            if (!query.empty() && !routing::valid_model_query(std::string_view(query).substr(1), masking))
+                return client.error(errors::invalid);
+        } catch (const ProtectedField& field) {
+            return client.error(errors::field(field.kind));
+        } catch (const InferenceFailed&) {
+            return client.error(errors::detector);
+        }
     }
     if (models) {
         auto provider = route->second;

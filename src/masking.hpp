@@ -86,7 +86,7 @@ public:
     RestoreRules restore_rules;
     std::vector<std::string> literals;
     std::shared_ptr<const SecretSet> literal_snapshot;
-    std::size_t literal_count() const { return literal_snapshot ? literal_snapshot->size() : literals.size(); }
+    std::size_t literal_count() const { return (literal_snapshot ? literal_snapshot->size() : 0) + literals.size(); }
     PrivacySettings privacy;
     unsigned decode_depth = 0;
     std::size_t decode_budget = 0;

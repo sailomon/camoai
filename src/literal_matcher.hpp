@@ -15,9 +15,9 @@ class LiteralMatcher {
         std::vector<std::pair<unsigned char, std::uint32_t>> next;
         std::vector<std::uint32_t> lengths;
         std::uint32_t link = 0;
+        std::uint32_t output = 0;
     };
     std::vector<Node> nodes_;
-    std::size_t count_ = 0;
 
     std::uint32_t child(std::uint32_t node, unsigned char byte) const {
         for (const auto& [value, next] : nodes_[node].next)
@@ -41,7 +41,6 @@ public:
                 node = next;
             }
             nodes_[node].lengths.push_back(static_cast<std::uint32_t>(pattern.size()));
-            ++count_;
         }
         std::vector<std::uint32_t> queue;
         queue.reserve(nodes_.size());
@@ -57,12 +56,13 @@ public:
                 while (link && !child(link, byte)) link = nodes_[link].link;
                 const auto fallback = child(link, byte);
                 nodes_[next].link = fallback == next ? 0 : fallback;
+                const auto linked = nodes_[next].link;
+                nodes_[next].output = !nodes_[linked].lengths.empty()
+                    ? linked : nodes_[linked].output;
                 queue.push_back(next);
             }
         }
     }
-
-    std::size_t size() const { return count_; }
 
     template<class Report>
     void scan(std::string_view text, Report&& report) const {
@@ -71,7 +71,7 @@ public:
             const auto byte = static_cast<unsigned char>(text[i]);
             while (node && !child(node, byte)) node = nodes_[node].link;
             node = child(node, byte);
-            for (auto current = node; current; current = nodes_[current].link) {
+            for (auto current = node; current; current = nodes_[current].output) {
                 for (auto length : nodes_[current].lengths) {
                     const auto end = i + 1;
                     report(end - length, end);

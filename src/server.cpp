@@ -323,13 +323,16 @@ void serve(Config& config) {
                     if (hub.add(client)) return false;
                 }
                 client->reset_for_reuse();
-                return fresh;
+                return true;
+            };
+            const auto resume = [&](std::shared_ptr<Client> client) {
+                client->reset_request();
+                client->event.start = Clock::now();
+                if (run_client(client, false)) reusable = std::move(client);
             };
             while (!stop.stop_requested()) {
                 if (auto resumed = hub.try_pop()) {
-                    resumed->reset_request();
-                    resumed->event.start = Clock::now();
-                    run_client(resumed, false);
+                    resume(std::move(resumed));
                     continue;
                 }
                 if (!reusable) reusable = std::make_shared<Client>(settings);
@@ -338,9 +341,7 @@ void serve(Config& config) {
                 if (!scheduler->acquire_accept()) return;
                 if (auto resumed = hub.try_pop()) {
                     scheduler->release_accept();
-                    resumed->reset_request();
-                    resumed->event.start = Clock::now();
-                    run_client(resumed, false);
+                    resume(std::move(resumed));
                     continue;
                 }
                 pollfd pending[2]{{acceptor.native_handle(), POLLIN, 0}, {hub.worker_fd(), POLLIN, 0}};
@@ -359,9 +360,7 @@ void serve(Config& config) {
                 if (hub_ready) {
                     if (auto resumed = hub.try_pop()) {
                         scheduler->release_accept();
-                        resumed->reset_request();
-                        resumed->event.start = Clock::now();
-                        run_client(resumed, false);
+                        resume(std::move(resumed));
                         continue;
                     }
                     if (!accept_ready) {

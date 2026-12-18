@@ -205,7 +205,7 @@ status alongside the code to distinguish the following outcomes.
 |---|---:|---|
 | `overloaded` | 503 | Local [concurrency limit](server.md#server-limits) reached |
 | `stream_limit`, `job_capacity` | 503 | Management stream pool or background job capacity reached |
-| `ner_failed` | 503 | Local entity inference failed |
+| `ner_failed`, `policy_source_failed` | 503 | Local detector inference or configured policy source failed |
 | `upstream_http` | 400–599 | Provider returned this status, including 429 or 503 |
 | `upstream_timeout` | 504 | Upstream timeout before streaming started |
 | `upstream_transport` | 502 | Upstream connection or transfer failed |

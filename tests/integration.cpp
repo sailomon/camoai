@@ -8,10 +8,13 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 
+#include <filesystem>
+#include <fstream>
 #include <regex>
 #include <poll.h>
 #include <tuple>
 #include <thread>
+#include <unistd.h>
 #include <zlib.h>
 #include <zstd.h>
 #include <sstream>
@@ -960,6 +963,34 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_timeout, Fixture) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     BOOST_CHECK((error == net::error::eof || error == net::error::connection_reset) && read == 0);
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(secret_source_failure_is_a_stable_503, Fixture) {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / ("camo-source-error-" + std::to_string(::getpid()));
+    BOOST_REQUIRE(fs::create_directory(dir));
+    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
+    const auto secrets = dir / "secrets.json";
+    {
+        std::ofstream output(secrets);
+        output << R"({"password":"secret-value"})";
+    }
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {{"disabled", {"aws"}},
+                   {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
+                   {"secrets", {{"files", {secrets.string()}}}},
+                   {"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+                   {"default_provider", "mock"}};
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    {
+        std::ofstream output(secrets);
+        output << "{";
+    }
+    auto response = local(send(prompt("mock")));
+    BOOST_REQUIRE_EQUAL(response.result_int(), 503u);
+    BOOST_CHECK(Json::parse(response.body()).at("error").at("code") == "policy_source_failed");
     proxy.terminate_cleanly();
 }
 

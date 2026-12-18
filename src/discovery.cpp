@@ -239,16 +239,17 @@ Detections discover(const Masking& m, std::string_view text, DetectionCounts* co
             hits.back().end = end;
         else hits.emplace_back(start, end);
     };
-    const auto& literals = m.literal_snapshot ? m.literal_snapshot->values : m.literals;
-    const auto& matcher = m.literal_snapshot ? m.literal_snapshot->matcher : nullptr;
-    if (matcher) {
-        matcher->scan(text, add);
-    } else {
-        for (auto& value : literals) {
+    auto linear = [&](const std::vector<std::string>& values) {
+        for (auto& value : values) {
             for (size_t i = 0; (i = text.find(value, i)) != text.npos; ++i)
                 add(i, i + value.size());
         }
-    }
+    };
+    if (m.literal_snapshot && m.literal_snapshot->matcher)
+        m.literal_snapshot->matcher->scan(text, add);
+    else if (m.literal_snapshot)
+        linear(m.literal_snapshot->values);
+    linear(m.literals);
     if (!m.entropy_threshold) return hits;
     constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-/";
     for (size_t i = 0; (i = text.find_first_of(alphabet, i)) != text.npos;) {
