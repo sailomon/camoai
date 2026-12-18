@@ -100,6 +100,48 @@ BOOST_AUTO_TEST_CASE(credential_context_detection) {
     BOOST_CHECK(restored["smtp_secret"] == smtp);
 }
 
+BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
+    camo::Masking masking;
+    const std::vector<std::string> valid = {
+        "+1-415-555-0134", "+44 20 7946 0958", "+48 22 123 45 67",
+        "203.0.113.10", "10.1.2.3", "2001:db8::1", "fe80::1ff:fe23:4567:890a",
+        "4111 1111 1111 1111", "4111-1111-1111-1111",
+        "DE89370400440532013000", "DE89 3704 0044 0532 0130 00",
+        "GB29NWBK60161331926819", "PL61109010140000071219812874",
+        "44051401359", "5260250995", "526-025-09-95", "123456785",
+        "12345678512347", "536-90-4399"
+    };
+    for (const auto& value : valid) {
+        const auto masked = masking.mask(value);
+        BOOST_TEST_CONTEXT(value) {
+            BOOST_CHECK(masked != value);
+            BOOST_CHECK(!masked.contains(value));
+            BOOST_CHECK_EQUAL(masking.restore(masked), value);
+        }
+    }
+    const std::vector<std::string> invalid = {
+        "+12", "+0123456789", "+1234567890123456", "256.1.1.1", "1.2.3",
+        "01.2.3.4", "version 1.2.3.4", "v1.2.3.4", "127.0.0.1", "0.0.0.0",
+        "2001:db8:::1", "12:30:45", "::1", "::", "4111111111111112",
+        "1234567890123456", "DE89370400440532013001", "PL61109010140000071219812875",
+        "44051401358", "44051401359x", "5260250996", "123456786", "000-12-3456",
+        "666-12-3456", "123-00-3456", "123-45-0000", "order-id=1234567850",
+        "version 2024-01-01"
+    };
+    for (const auto& value : invalid) {
+        BOOST_TEST_CONTEXT(value) BOOST_CHECK_EQUAL(masking.mask(value), value);
+    }
+    const auto redact = camo::load_patterns(Json::parse(
+        R"({"builtin_actions":{"phone":"redact","ipv4":"redact"}})"));
+    camo::Masking chosen(redact);
+    BOOST_CHECK_EQUAL(chosen.mask("call +1-415-555-0134 from 203.0.113.10"),
+                      "call [REDACTED] from [REDACTED]");
+    const auto disabled = camo::load_patterns(Json::parse(R"({"disabled":["phone","ipv4"]})"));
+    camo::Masking disabled_masking(disabled);
+    BOOST_CHECK_EQUAL(disabled_masking.mask("call +1-415-555-0134 from 203.0.113.10"),
+                      "call +1-415-555-0134 from 203.0.113.10");
+}
+
 BOOST_AUTO_TEST_CASE(requests) {
     camo::Masking masking;
     auto request = camo::parse_json(R"({"model":"gpt-4.1-mini","messages":[{"role":"user","content":"ala@example.org"}],"stop":["ala@example.org"],"stream":true,"stream_options":{"include_usage":true}})");
