@@ -140,6 +140,7 @@ struct CurlEvent {
     Type type;
     curl_socket_t fd = 0;
     int revents = 0;
+    std::uint64_t generation = 0;
 };
 
 struct OwnedDescriptor {
@@ -148,6 +149,7 @@ struct OwnedDescriptor {
     bool in_armed = false;
     bool out_armed = false;
     std::uint64_t generation = 0;
+    std::uint64_t token = 0;
     OwnedDescriptor(asio::any_io_executor executor, curl_socket_t socket)
         : desc(std::move(executor), socket), fd(socket) {}
     ~OwnedDescriptor() {
@@ -173,6 +175,7 @@ struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
     CURLM* multi;
     std::unordered_map<curl_socket_t, std::shared_ptr<Watcher>> watchers;
     std::uint64_t timer_generation = 0;
+    std::uint64_t descriptor_token = 0;
 
     MultiWaitState(asio::any_io_executor ex, CURLM* handle)
         : executor(std::move(ex)), events(executor, 256), timer(executor), multi(handle) {}
@@ -212,8 +215,10 @@ struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
         watcher.want_in = want_in;
         watcher.want_out = want_out;
         stop_descriptor(watcher.descriptor);
-        if (want_in || want_out)
+        if (want_in || want_out) {
             watcher.descriptor = std::make_shared<OwnedDescriptor>(executor, watcher.fd);
+            watcher.descriptor->token = ++descriptor_token;
+        }
     }
 
     void on_socket(curl_socket_t socket, int what) {
@@ -237,17 +242,19 @@ struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
         if (armed) return;
         armed = true;
         const auto generation = descriptor->generation;
+        const auto token = descriptor->token;
         const auto fd = descriptor->fd;
         const int revents = read ? CURL_CSELECT_IN : CURL_CSELECT_OUT;
         auto weak = weak_from_this();
         const auto type = read ? asio::posix::stream_descriptor::wait_read
                                : asio::posix::stream_descriptor::wait_write;
-        descriptor->desc.async_wait(type, [weak, descriptor, generation, revents, fd, read](boost::system::error_code error) {
+        descriptor->desc.async_wait(type, [weak, descriptor, generation, revents, fd, read, token](boost::system::error_code error) {
             if (error || descriptor->generation != generation) return;
             if (read) descriptor->in_armed = false;
             else descriptor->out_armed = false;
             if (auto state = weak.lock())
-                state->events.try_send(boost::system::error_code{}, CurlEvent{CurlEvent::Type::socket, fd, revents});
+                state->events.try_send(boost::system::error_code{},
+                    CurlEvent{CurlEvent::Type::socket, fd, revents, token});
         });
     }
 
@@ -269,7 +276,8 @@ struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
         timer.async_wait([weak, generation](boost::system::error_code error) {
             if (error) return;
             if (auto state = weak.lock(); state && state->timer_generation == generation)
-                state->events.try_send(boost::system::error_code{}, CurlEvent{CurlEvent::Type::timeout});
+                state->events.try_send(boost::system::error_code{},
+                    CurlEvent{CurlEvent::Type::timeout, 0, 0, generation});
         });
     }
 
@@ -331,9 +339,18 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
             result = CURLE_ABORTED_BY_CALLBACK;
             break;
         }
-        const auto status = event.type == CurlEvent::Type::timeout
-            ? curl_multi_socket_action(multi, CURL_SOCKET_TIMEOUT, 0, &running)
-            : curl_multi_socket_action(multi, event.fd, event.revents, &running);
+        CURLMcode status = CURLM_OK;
+        if (event.type == CurlEvent::Type::timeout) {
+            if (event.generation != state->timer_generation) continue;
+            status = curl_multi_socket_action(multi, CURL_SOCKET_TIMEOUT, 0, &running);
+        } else {
+            const auto found = state->watchers.find(event.fd);
+            if (found == state->watchers.end() || !found->second->descriptor ||
+                found->second->descriptor->token != event.generation)
+                continue;
+            status = curl_multi_socket_action(multi, event.fd, event.revents, &running);
+        }
+        if (status == CURLM_BAD_SOCKET) continue;
         if (status != CURLM_OK) {
             result = CURLE_FAILED_INIT;
             break;
