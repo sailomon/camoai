@@ -83,6 +83,10 @@ public:
                 adapters::McpAdapter::protect(response,masking_,mcp_id);
                 client_.event.counts = masking_.counts;
             } else adapters::restore(api_, response, masking_);
+        } catch (const ToolInjection&) {
+            return client_.error(errors::injection);
+        } catch (const ProtectedField& field) {
+            return client_.error(errors::field(field.kind));
         } catch (const PolicyBlocked&) {
             return client_.error(errors::mcp_policy);
         } catch (const std::exception&) {
