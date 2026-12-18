@@ -23,7 +23,7 @@ namespace camo {
 
 class StreamPool {
 public:
-    using Job = std::function<boost::asio::awaitable<void>(std::stop_token)>;
+    using Job = std::function<boost::asio::awaitable<void>(std::stop_token, std::function<void()>)>;
 
     StreamPool(unsigned threads, unsigned max_active);
     ~StreamPool();

@@ -29,11 +29,10 @@ inline int offline(int argc, char** argv) {
         return 0;
     }
     bool json = false;
-    const bool validate_command = argc >= 3 && std::string_view(argv[1]) == "config" &&
-                                  std::string_view(argv[2]) == "validate";
+    const bool validate = argc >= 3 && std::string_view(argv[1]) == "config" &&
+                          std::string_view(argv[2]) == "validate";
     try {
         std::string_view command(argv[1]);
-        bool validate = command == "config" && argc >= 3 && std::string_view(argv[2]) == "validate";
         bool strict = false;
         bool stdin_input = false;
         const char* file = nullptr;
@@ -90,7 +89,7 @@ inline int offline(int argc, char** argv) {
         return blocked || c.masked || c.redacted ? 1 : 0;
     } catch (const ConfigErrors& error) {
         if (json) {
-            if (validate_command)
+            if (validate)
                 std::cout << Json{{"valid", false}, {"errors", error.issues()}}.dump() << '\n';
             else
                 std::cout << R"({"error":"Invalid arguments, configuration or input"})" << '\n';

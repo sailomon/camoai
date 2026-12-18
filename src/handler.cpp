@@ -133,13 +133,6 @@ void handle_request(const std::shared_ptr<Client>& connection,
             model.empty() || model.find_first_not_of(characters::gemini_model) != model.npos ||
             model == "." || model == "..")
             return client.error(errors::invalid);
-        try {
-            Masking(config.detection).protect_field(model, ProtectedField::Kind::identifier);
-        } catch (const ProtectedField& field) {
-            return client.error(errors::field(field.kind));
-        } catch (const InferenceFailed&) {
-            return client.error(errors::detector);
-        }
         gemini_suffix = target.substr(7);
         target = "/v1beta/models";
     } else if (target == "/v1beta/models") {
@@ -180,11 +173,11 @@ void handle_request(const std::shared_ptr<Client>& connection,
         active_policy = &*scoped_policy;
     }
     const auto& policy = *active_policy;
+    camo::Masking masking(policy, config.pseudonym_key, pseudonym_scope);
     if (!gemini_suffix.empty() || !query.empty()) {
         try {
-            Masking guard(policy);
-            if (!gemini_suffix.empty()) guard.protect_field(gemini_suffix, ProtectedField::Kind::identifier);
-            if (!query.empty() && !routing::valid_model_query(std::string_view(query).substr(1), guard))
+            if (!gemini_suffix.empty()) masking.protect_field(gemini_suffix, ProtectedField::Kind::identifier);
+            if (!query.empty() && !routing::valid_model_query(std::string_view(query).substr(1), masking))
                 return client.error(errors::invalid);
         } catch (const ProtectedField& field) {
             return client.error(errors::field(field.kind));
@@ -253,8 +246,16 @@ void handle_request(const std::shared_ptr<Client>& connection,
         auto* stream_pool = &streams;
         auto job = [owner, config_keepalive, &management, stream_pool, provider = std::move(provider),
                     payload = std::move(payload), context = std::move(context),
-                    headers](std::stop_token token) mutable
+                    headers](std::stop_token token, std::function<void()> release) mutable
                     -> boost::asio::awaitable<void> {
+            struct Finish {
+                std::shared_ptr<Client> owner;
+                std::function<void()> release;
+                ~Finish() {
+                    release();
+                    owner->finish_processing();
+                }
+            } finish{owner, std::move(release)};
             try {
                 co_await forward_stream(*owner, *stream_pool, std::move(provider), std::move(payload),
                                         std::move(context), std::move(headers), token);
@@ -262,7 +263,6 @@ void handle_request(const std::shared_ptr<Client>& connection,
                 if (owner->event.error_code.empty()) owner->event.error_code = errors::stream_interrupted;
             }
             management.record(owner->event);
-            owner->finish_processing();
             co_return;
         };
         if (!streams.submit(std::move(job))) return false;
@@ -316,7 +316,6 @@ void handle_request(const std::shared_ptr<Client>& connection,
         auto context = client.job->masking;
         return forward(curl,client,provider,{},context,false,headers);
     }
-    camo::Masking masking(policy, config.pseudonym_key, pseudonym_scope);
     if (models) {
         auto provider = route->second;
         provider.upstream_url += query;

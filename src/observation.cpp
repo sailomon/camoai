@@ -54,10 +54,11 @@ struct Observation::State {
     std::mutex mutex;
     std::condition_variable cv;
     std::deque<Job> jobs;
-    struct Completed { Job job; std::vector<Hit> findings; bool failed = false; };
+    struct Completed { Json context; std::vector<Hit> findings; bool failed = false; std::size_t bytes = 0; };
     std::map<uint64_t, Completed> completed;
     std::uint64_t next_sequence = 0, next_commit = 0;
     std::size_t worker_count = 1;
+    std::size_t outstanding = 0;
     std::map<std::string,Json> records;
     std::function<Clock::time_point()> clock = Clock::now;
     struct Expiry { std::string id; Clock::time_point deadline; };
@@ -174,6 +175,8 @@ struct Observation::State {
             auto result = std::move(found->second);
             completed.erase(found);
             ++next_commit;
+            bytes = result.bytes > bytes ? 0 : bytes - result.bytes;
+            if (outstanding) --outstanding;
             if (result.failed) {
                 ++failures;
                 notifications.emit(Notifications::Kind::detection);
@@ -188,7 +191,7 @@ struct Observation::State {
                         records.erase(oldest.begin()->second.id);
                         oldest.erase(oldest.begin());
                     }
-                    Json item = result.job.context;
+                    Json item = result.context;
                     item.update(Json{{"id",hit.id},{"category",hit.category},{"detector",hit.category},{"source",hit.source},{"tool",hit.tool},
                         {"reason","no_active_match"},{"first_seen",now()},{"occurrences",0},{"dismissed",false}});
                     records.emplace(hit.id,std::move(item));
@@ -209,18 +212,23 @@ struct Observation::State {
             if (stop.stop_requested()) return;
             expire();
             if (jobs.empty()) continue;
-            Job job = std::move(jobs.front()); jobs.pop_front(); bytes -= job.payload.size();
+            Job job = std::move(jobs.front()); jobs.pop_front();
+            const auto payload_bytes = job.payload.size();
+            const auto job_generation = job.generation;
+            const auto sequence = job.sequence;
             lock.unlock();
-            Completed result{std::move(job), {}, false};
+            std::vector<Hit> findings;
+            bool failed = false;
             try {
-                result.findings = scan(result.job);
+                findings = scan(job);
             } catch (...) {
-                result.failed = true;
+                failed = true;
             }
+            job.payload.clear();
+            job.payload.shrink_to_fit();
             lock.lock();
-            if (generation != result.job.generation) continue;
-            const auto sequence = result.job.sequence;
-            completed.emplace(sequence, std::move(result));
+            if (generation != job_generation) continue;
+            completed.emplace(sequence, Completed{std::move(job.context), std::move(findings), failed, payload_bytes});
             commit(lock);
         }
     }
@@ -243,13 +251,14 @@ void Observation::submit(std::string_view payload, const std::string& provider, 
         thread_local std::mt19937 rng(std::random_device{}());
         if (!std::bernoulli_distribution(s.rate)(rng)) return;
         std::lock_guard lock(s.mutex);
-        if (s.jobs.size() >= s.max_jobs || payload.size() > queue_bytes - s.bytes) { ++s.dropped; return; }
+        if (s.outstanding >= s.max_jobs || payload.size() > queue_bytes - s.bytes) { ++s.dropped; return; }
         if (s.workers.empty()) {
             for (std::size_t i = 0; i < s.worker_count; ++i)
                 s.workers.emplace_back([&s](std::stop_token stop) { background_priority(); s.run(stop); });
         }
         s.jobs.push_back({std::string(payload),{{"provider",provider},{"application",app},{"project",project},{"outcome",outcome}},
                           s.generation, s.next_sequence++});
+        ++s.outstanding;
         s.bytes += payload.size();
         s.cv.notify_one();
     } catch (...) { ++s.dropped; }
@@ -259,7 +268,7 @@ Json Observation::summary() {
     std::lock_guard lock(s.mutex);
     s.expire();
     return {{"eligible_total",s.eligible.load()},{"scanned_requests_total",s.scanned},{"requests_with_findings_total",s.positive},
-        {"occurrences_total",s.hits},{"unique_findings",s.records.size()},{"queue_size",s.jobs.size()},{"sampling_rate",s.rate},
+        {"occurrences_total",s.hits},{"unique_findings",s.records.size()},{"queue_size",s.outstanding},{"sampling_rate",s.rate},
         {"dropped_jobs_total",s.dropped.load()},{"failures_total",s.failures},{"categories",s.totals}};
 }
 std::string Observation::metrics() {
@@ -318,8 +327,8 @@ Json Observation::detail(std::string_view id, bool dismiss) {
 void Observation::clear() {
     auto& s = *state;
     std::lock_guard lock(s.mutex);
-    ++s.generation; s.jobs.clear(); s.completed.clear(); s.bytes = 0; s.records.clear(); s.oldest.clear();
-    s.next_sequence = 0; s.next_commit = 0;
+    ++s.generation; s.jobs.clear(); s.completed.clear(); s.bytes = 0; s.outstanding = 0;
+    s.records.clear(); s.oldest.clear(); s.next_sequence = 0; s.next_commit = 0;
 }
 Json Observation::recommendations() {
     auto& s = *state;

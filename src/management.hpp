@@ -62,6 +62,7 @@ public:
     }
     void join_streams() { if (pool_) pool_->join(); }
     EventPage read(const EventQuery& query, std::optional<std::uint64_t> cursor = {});
+    void wait_for_change(std::chrono::milliseconds timeout);
     bool subscribe(std::function<void()> run);
 
 private:

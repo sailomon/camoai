@@ -12,7 +12,11 @@
 #include <boost/beast/http.hpp>
 #include <boost/beast/http/write.hpp>
 
+#include <sys/socket.h>
+#include <array>
 #include <atomic>
+#include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <memory>
 #include <stdexcept>
@@ -129,20 +133,29 @@ public:
         reply(failure.status, {{"error", {{"code",failure.code},{"message",failure.message},{"type", "camoai_error"}}}});
     }
 
+    void write_stream(std::string_view bytes) {
+        const auto fd = stream.socket().native_handle();
+        while (!bytes.empty()) {
+            const auto written = ::send(fd, bytes.data(), bytes.size(), MSG_DONTWAIT);
+            if (written > 0) {
+                bytes.remove_prefix(static_cast<std::size_t>(written));
+                continue;
+            }
+            if (written < 0 && errno == EINTR) continue;
+            if (event.error_code.empty()) event.error_code = errors::client_write_failed;
+            throw std::runtime_error("Client disconnected");
+        }
+    }
+
     void begin_sse() {
         event.status = 200;
         keep_alive = false;
         if (emit || socket) return;
-        boost::beast::http::response<boost::beast::http::empty_body> response{boost::beast::http::status::ok, version};
-        response.keep_alive(false);
-        response.chunked(true);
-        response.set(boost::beast::http::field::content_type, "text/event-stream; charset=utf-8");
-        response.set(boost::beast::http::field::cache_control, "no-store");
-        boost::beast::http::response_serializer<boost::beast::http::empty_body> serializer{response};
-        if (run([&](auto done) { boost::beast::http::async_write_header(stream, serializer, done); })) {
-            if (event.error_code.empty()) event.error_code = errors::client_write_failed;
-            throw std::runtime_error("Client disconnected");
-        }
+        write_stream("HTTP/1.1 200 OK\r\n"
+                     "Content-Type: text/event-stream; charset=utf-8\r\n"
+                     "Cache-Control: no-store\r\n"
+                     "Transfer-Encoding: chunked\r\n"
+                     "Connection: close\r\n\r\n");
     }
 
     void chunk(std::string_view bytes) {
@@ -151,19 +164,18 @@ public:
             if (offset != bytes.npos) emit(parse_json(bytes.substr(offset + (offset ? 7 : 6))));
             return;
         }
-        const auto chunk = boost::beast::http::make_chunk(boost::asio::buffer(bytes.data(), bytes.size()));
-        if (run([&](auto done) { boost::asio::async_write(stream, chunk, done); })) {
-            if (event.error_code.empty()) event.error_code = errors::client_write_failed;
-            throw std::runtime_error("Client disconnected");
-        }
+        std::array<char, 24> size{};
+        auto [end, error] = std::to_chars(size.data(), size.data() + size.size(), bytes.size(), 16);
+        std::string header(size.data(), end);
+        header += "\r\n";
+        write_stream(header);
+        write_stream(bytes);
+        write_stream("\r\n");
     }
 
     void end_sse() {
         if (emit || socket) return;
-        const auto last = boost::beast::http::make_chunk_last();
-        if (run([&](auto done) { boost::asio::async_write(stream, last, done); }) &&
-            event.error_code.empty())
-            event.error_code = errors::client_write_failed;
+        write_stream("0\r\n\r\n");
     }
 };
 

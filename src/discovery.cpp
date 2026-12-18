@@ -3,6 +3,7 @@
 #include <yaml.h>
 #include <sys/stat.h>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -85,7 +86,7 @@ std::string file_fingerprint(const std::filesystem::path& path) {
 
 struct SourceCache {
     std::mutex mutex;
-    SourceSnapshot snapshot;
+    std::shared_ptr<const SourceSnapshot> snapshot;
 };
 
 struct Sources {
@@ -148,32 +149,36 @@ struct Sources {
 
     std::shared_ptr<const SecretSet> load() const {
         if (refresh.count() == 0) return read().values;
-        std::lock_guard lock(cache->mutex);
-        const auto now = std::chrono::steady_clock::now();
-        bool refresh_due = !cache->snapshot.valid || now - cache->snapshot.loaded >= refresh;
-        if (!refresh_due) {
+        const auto due = [&](const std::shared_ptr<const SourceSnapshot>& snapshot) {
+            const auto now = std::chrono::steady_clock::now();
+            if (!snapshot || !snapshot->valid || now - snapshot->loaded >= refresh) return true;
             for (const auto& path : files) {
-                if (cache->snapshot.fingerprints[path.string()] != file_fingerprint(path)) {
-                    refresh_due = true;
-                    break;
-                }
+                const auto found = snapshot->fingerprints.find(path.string());
+                if (found == snapshot->fingerprints.end() || found->second != file_fingerprint(path)) return true;
             }
+            return false;
+        };
+        auto current = std::atomic_load(&cache->snapshot);
+        if (current && !due(current)) return current->values;
+        std::lock_guard lock(cache->mutex);
+        current = std::atomic_load(&cache->snapshot);
+        if (current && !due(current)) return current->values;
+        try {
+            auto next = std::make_shared<SourceSnapshot>(read());
+            next->valid = true;
+            next->loaded = std::chrono::steady_clock::now();
+            std::atomic_store(&cache->snapshot, std::shared_ptr<const SourceSnapshot>(next));
+            return next->values;
+        } catch (const std::exception&) {
+            if (!current || !current->valid) throw;
+            // Keep serving the last good snapshot after a failed refresh.
+            auto refreshed = std::make_shared<SourceSnapshot>(*current);
+            refreshed->loaded = std::chrono::steady_clock::now();
+            for (const auto& path : files)
+                refreshed->fingerprints[path.string()] = file_fingerprint(path);
+            std::atomic_store(&cache->snapshot, std::shared_ptr<const SourceSnapshot>(refreshed));
+            return current->values;
         }
-        if (refresh_due) {
-            try {
-                auto next = read();
-                next.valid = true;
-                next.loaded = now;
-                cache->snapshot = std::move(next);
-            } catch (const std::exception&) {
-                if (!cache->snapshot.valid) throw;
-                // Keep serving the last good snapshot after a failed refresh.
-                for (const auto& path : files)
-                    cache->snapshot.fingerprints[path.string()] = file_fingerprint(path);
-                cache->snapshot.loaded = now;
-            }
-        }
-        return cache->snapshot.values;
     }
 };
 

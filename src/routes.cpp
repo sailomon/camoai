@@ -103,7 +103,7 @@ bool handle_discovery(const std::shared_ptr<Client>& client, const Config& confi
                         cursor = page.at("cursor").get<uint64_t>();
                         if (page.at("findings").empty()) {
                             client->chunk(": keep-alive\n\n");
-                            std::this_thread::sleep_for(std::chrono::seconds(1));
+                            management.wait_for_change(std::chrono::seconds(1));
                         }
                     }
                 })) client->error(errors::stream_limit);
