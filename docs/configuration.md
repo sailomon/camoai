@@ -36,6 +36,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `management.log_bytes` | integer, minimum: 1, maximum: 1073741824 | Log rotation size threshold; at least 1024 with a file. |
 | `management.log_retention` | integer, minimum: 1, maximum: 100 | Number of rotated log archives to retain. |
 | `codex_models` | array | Local Codex model catalog metadata. |
+| `codex_models[].slug` | string | Codex model slug. |
 | `providers` | object, extra keys: object | Named provider endpoints selected by the client base URL. |
 | `providers.<name>` | object, no extra keys | Provider endpoint and credential source. |
 | `providers.<name>.base_url` | string, pattern: ^(?:https://[^\s]+|http://127\.0\.0\.1(?::[0-9]+)?(?:/[^\s]*)?)$ | HTTPS URL or loopback HTTP base URL. |
@@ -105,6 +106,10 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.exceptions` | object, extra keys: array | Exact case-sensitive tokenizer word exceptions per active category. |
 | `ner.exceptions.<name>` | array, minimum items: 1, maximum items: 1024, unique items: True |  |
 | `ner.verified_samples` | array, minimum items: 1, maximum items: 128 | Reviewed word/category samples evaluated locally at model load. |
+| `ner.verified_samples[].text` | string | Sample sentence within one model window. |
+| `ner.verified_samples[].word` | string, min length: 1 | Unique tokenizer word to evaluate. |
+| `ner.verified_samples[].category` | string | Active entity category. |
+| `ner.verified_samples[].expected` | boolean | Whether the policy should detect the word. |
 | `project_rules` | object, extra keys: #/$defs/rules | Named project rule maps selected with /projects/<name>. |
 | `project_rules.<name>` | object | Rule entry (rules). |
 | `provider_rules` | object, extra keys: #/$defs/rules | Provider-scoped rule maps. |

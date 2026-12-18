@@ -140,10 +140,13 @@ BOOST_AUTO_TEST_CASE(provider_forwarded_headers) {
     Json messages{{"model", "mock"}, {"max_tokens", 10},
                   {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}};
     auto client = proxy.send("/v1/messages", messages,
-                             {{"anthropic-version", "2030-01-01"}, {"anthropic-beta", "test-beta"}});
+                             {{"anthropic-version", "2030-01-01"}, {"anthropic-beta", "test-beta"},
+                              {"X-Client-Secret", "leak"}, {"Cookie", "session=leak"}});
     Upstream upstream(proxy.listener);
     BOOST_CHECK_EQUAL(upstream.request["anthropic-version"], "2030-01-01");
     BOOST_CHECK_EQUAL(upstream.request["anthropic-beta"], "test-beta");
+    BOOST_CHECK_EQUAL(upstream.request.count("X-Client-Secret"), 0u);
+    BOOST_CHECK_EQUAL(upstream.request.count("Cookie"), 0u);
     upstream.reply(Json{{"content", Json::array({{{"type", "text"}, {"text", "ok"}}})}});
     BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
     Json mcp{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "ping"}};

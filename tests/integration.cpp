@@ -919,8 +919,45 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_eviction, Fixture) {
     std::size_t read = 0;
     while (std::chrono::steady_clock::now() < closed) {
         read = keep.read_some(net::buffer(&byte, 1), error);
-        if (error) break;
+        if (error == net::error::eof || error == net::error::connection_reset) break;
+        if (error != net::error::would_block && error != net::error::try_again) break;
+        error.clear();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    BOOST_CHECK((error == net::error::eof || error == net::error::connection_reset) && read == 0);
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(keep_alive_idle_timeout, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"client_timeout_seconds", 1}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    tcp::socket keep(io);
+    keep.connect(endpoint);
+    Request request{http::verb::post, chat, 11};
+    request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+    request.set(http::field::content_type, "application/json");
+    request.keep_alive(true);
+    request.body() = prompt().dump();
+    request.prepare_payload();
+    http::write(keep, request);
+    Exchange first(listener);
+    first.complete(first.token());
+    BOOST_REQUIRE_EQUAL(receive(keep).result_int(), 200u);
+    keep.non_blocking(true);
+    char byte{};
+    beast::error_code error;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    std::size_t read = 0;
+    while (std::chrono::steady_clock::now() < deadline) {
+        read = keep.read_some(net::buffer(&byte, 1), error);
+        if (error == net::error::eof || error == net::error::connection_reset) break;
+        if (error != net::error::would_block && error != net::error::try_again) break;
+        error.clear();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     BOOST_CHECK((error == net::error::eof || error == net::error::connection_reset) && read == 0);
     proxy.terminate_cleanly();
