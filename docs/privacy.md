@@ -210,6 +210,23 @@ to it. The built-in `credential` name also works in `disabled`,
 Default fields cover common password, secret, token, API key, authorization and
 cookie names, including `presented_key` and `smtp_secret`.
 
+### Deterministic PII detection
+
+Regex-only scanning validates structured PII without NER: international phone
+numbers (`+` or `00` forms with 7–15 digits and no leading-zero country code),
+IPv4 addresses (four decimal octets, no leading zeros, loopback/multicast/
+unspecified skipped, version-like context rejected), IPv6 addresses validated by
+`inet_pton` (loopback/unspecified/multicast skipped), payment cards (13–19
+digits with Luhn), IBANs (country-specific length and mod-97), Polish PESEL,
+NIP and 9/14-digit REGON checksums, and US SSN syntax/range checks. Invalid
+checksums, version strings and unrelated numeric values stay untouched.
+
+Built-in names are `phone`, `ipv4`, `ipv6`, `payment_card`, `iban`, `pesel`,
+`nip`, `regon` and `ssn`; they support `disabled`, `builtin_actions` and
+`allowlist.builtin`. The country-specific checks live in the shared validator
+layer alongside PESEL, NIP, REGON and IBAN rules, so the same country
+rules can be reused by future detectors.
+
 ### Choose a rule action
 
 The [rule example](../camoai.rules.example.json) masks customer IDs, removes

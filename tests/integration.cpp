@@ -224,7 +224,7 @@ struct Fixture {
             const auto rejected = recorded("overloaded");
             BOOST_CHECK(rejected.at("status") == 503);
             BOOST_CHECK(rejected.at("decision") == "failed");
-            BOOST_CHECK(rejected.at("rules") == Json::parse(R"({"builtin":13,"custom":2,"ner":0,"total":15})"));
+            BOOST_CHECK(rejected.at("rules") == Json::parse(R"({"builtin":22,"custom":2,"ner":0,"total":24})"));
             BOOST_CHECK(recorded("overloaded", "/logs").at("request_id") == rejected.at("request_id"));
             BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 200u);
             held.write("data: [DONE]\n\n");
@@ -508,6 +508,7 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     auto config = Json::parse(R"({
         "management":{"enabled":true},
+        "disabled":["ipv4"],
         "discovery":{"enabled":true,"detectors":["internal_ips"]},
         "encoded":{"enabled":true},
         "patterns":{"global":{"literal":"GLOBAL_DENY","action":"block"}},
@@ -1261,7 +1262,7 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     auto events = json("/audit?provider=default&since=0&limit=1").at("events");
     BOOST_REQUIRE_EQUAL(events.size(), 1u);
     BOOST_CHECK(events[0].at("request_id") == "2");
-    BOOST_CHECK(events[0].at("rules").at("total") == 13);
+    BOOST_CHECK(events[0].at("rules").at("total") == 23);
     BOOST_CHECK(!events[0].contains("error_code"));
     BOOST_CHECK(events[0].at("cache_hits") >= 2);
     BOOST_CHECK(events[0].at("detections").at("email") == 2);
