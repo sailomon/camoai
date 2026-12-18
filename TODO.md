@@ -20,20 +20,47 @@ Follow A01–A11 in order, even when priorities differ. Keep existing API behavi
 - [x] **A10 · P2 · Secret source cache** — Benchmark file and environment reads. Add configurable rotation-aware refresh, safe failure handling, immediate refresh mode and tests for replacement, deletion and stale data.
 - [x] **A11 · P2 · Asynchronous transport** — Measure long-lived streams. Separate CPU and I/O using Asio coroutines and curl multi, implement backpressure, cancellation and distinct connection/request limits. Verify worker reservations, reload and shutdown under load.
 
-## P0 — Prepare for release
+## Product direction
+
+**CamoAI — Local privacy firewall for AI coding agents.** Focus on protecting secrets, source code and infrastructure while preserving working tool calls. Prioritize format-preserving pseudonyms, semantic source protection and the existing [per-tool restoration controls](docs/coding-agents.md). Test these together on multi-file agent workflows.
+
+## P0 — Protect agent workflows and prepare for release
 
 - [ ] **P0.7 · License decision** — Review ownership, dependencies and model redistribution terms. Evaluate `AGPL-3.0-only` with an optional commercial license. Record the selected terms in `LICENSE` and `NOTICE` before publication.
 - [ ] **P0.8 · Contributions and disclosure** — Write `CONTRIBUTING.md` and `SECURITY.md`. Decide whether commercial relicensing requires a contributor agreement before accepting external patches.
+
+- [ ] **P0.9 · Format-preserving pseudonyms** — Add an opt-in replacement strategy that preserves syntax, separators and relevant length constraints. Test collisions, isolation across projects, stable mappings and exact restoration in JSON, SSE and tool arguments.
+- [ ] **P0.10 · Realistic replacements** — Generate consistent fictional names for people and companies, domains, IP addresses and file paths. Use reserved network examples and prevent synthetic values from redirecting tool actions to real targets.
+- [ ] **P0.11 · Agent setup** — Automate configuration for Codex, Claude Code and Cursor. Preview changes, preserve unrelated settings, support rollback and distinguish hook coverage from verified proxy routing.
+- [ ] **P0.12 · `camoai doctor`** — Check configuration, credentials by presence, listener health and actual client routing using a synthetic local probe. Report bypasses, unsupported clients and actionable fixes without exposing secrets.
+- [ ] **P0.13 · Public comparative benchmark** — Extend P0.6 with a reproducible shared corpus and pinned competitors including Shadow, Cover, PrivAiTe and token-proxy. Review [privaite-bench](https://github.com/crp4222/privaite-bench) for comparable cases. Publish precision, recall, leaks, restoration errors, tool-call correctness, throughput, memory and latency percentiles. Separate detector-only and end-to-end runs, cold and warm caches, RE2 and NER.
+- [ ] **P0.14 · Local client authentication** — Authenticate applications using the inference proxy independently of management and provider credentials. Scope access by application, support rotation and revocation, and test unauthorized HTTP and WebSocket requests.
+- [ ] **P0.15 · Distribution** — Prepare release packages and dependency notices alongside P0.7. Publish signed macOS and Linux binaries for ARM64 and x86_64, checksums, verification instructions and a Homebrew formula. Test clean installation and upgrades.
 
 ## P1 — Extend agent protection and compatibility
 
 - [ ] **P1.8 · Desktop verification** — Confirm the network path from a managed Claude Desktop test profile to a local mock gateway. The synthetic HTTP probe is ready. Live calls are opt-in only.
 - [ ] **P1.13 · Native performance validation** — Run the [manual workflow](.github/workflows/linux-x86_64.yml) on an x64 runner. QEMU results are functional checks only.
 
+- [ ] **P1.14 · Syntax-aware source anonymization** — Extend the [lexical C++ index](docs/privacy.md#source-anonymization) with Tree-sitter parsing and scope-aware rules. Distinguish declarations, references, literals and comments. Define fallback behavior for partial code and parse errors.
+- [ ] **P1.15 · Language detection** — Select grammars from paths, extensions, fenced code and content. Handle mixed-language prompts, ambiguous snippets and unsupported files explicitly.
+- [ ] **P1.16 · Repository-wide symbol identity** — Extend cross-file matching to aliases, imports, scopes, overloads and shadowed names. Preserve consistent replacements across requests and verify restored multi-file patches by building the result.
+- [ ] **P1.17 · Repository policy generation** — Generate a reviewable policy from a local repository, including internal identifiers, paths and infrastructure patterns. Respect exclusions and keep raw secrets out of generated files.
+- [ ] **P1.18 · Policy simulation** — Extend [Discovery](docs/discovery.md) beyond individual candidate regexes. Preview complete policy changes on approved local samples before activation, including block, mask, redact and restoration decisions.
+- [ ] **P1.19 · Configuration comparison** — Run two configurations on the same reviewed corpus. Report changed decisions, new leaks, false positives, missed detections, restoration differences and latency regressions in human-readable and CI formats.
+- [ ] **P1.20 · Multilingual NER** — Support and document local multilingual model and tokenizer options. Measure quality per language, including Polish, against the existing English baseline. Include setup, resource usage and model license details.
+- [ ] **P1.21 · National identifiers** — Add configurable PESEL, NIP, REGON, IBAN and other country-specific detectors with format and checksum validation, synthetic examples and near-miss tests.
+
 ## P2 — Broaden coverage and improve operations
 
-- [ ] **P2.2 · Documents and OCR** — Scan documents, binary attachments and images locally. Define rejection behavior for unsupported or unreadable inputs.
+- [ ] **P2.2 · Documents and OCR** — Scan PDF, Office documents, binary attachments and images locally with text extraction and OCR. Define rejection behavior for unsupported or unreadable inputs.
 - [ ] **P2.5 · Trademark decision** — Define trademark and logo usage in `TRADEMARK.md`. If dual licensing is selected, prepare commercial terms, support options and an SLA.
+
+- [ ] **P2.6 · Browser integrations** — Protect supported browser chat workflows with explicit per-site controls, visible protection status and local routing checks. Document unsupported traffic and attachment limits.
+- [ ] **P2.7 · Encrypted pseudonym vault** — Offer opt-in persistence across restarts with encrypted local storage, project isolation, key rotation, expiry and deletion. Keep in-memory storage as the default.
+- [ ] **P2.8 · Central policy distribution** — Distribute authenticated, versioned policies to local installations. Validate before atomic activation and support rollback, offline operation and reporting of the active version.
+- [ ] **P2.9 · SIEM integration** — Export structured audit and security events with bounded queues, retries and delivery counters. Test that prompts, secrets and reversal maps never appear in exports.
+- [ ] **P2.10 · Usage and cost controls** — Track input and output tokens for streamed and buffered responses. Estimate costs from configurable prices and support budgets, alerts and token limits per application or project.
 
 ## Completed
 
