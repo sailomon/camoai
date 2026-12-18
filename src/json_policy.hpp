@@ -62,7 +62,9 @@ inline bool known_field(std::string_view key) {
         "protocolVersion", "capabilities", "clientInfo", "version", "websiteUrl", "icons", "src",
         "sizes", "roots", "listChanged", "sampling", "resources", "prompts", "logging",
         "elicitation", "cursor", "_meta", "instructions", "serverInfo", "nextCursor", "resource",
-        "resourceLink", "progressToken", "experimental", "tasks", "task", "supports"
+        "resourceLink", "progressToken", "experimental", "tasks", "task", "supports",
+        "schema", "is_error", "enabled", "thought", "inputSchema", "outputSchema",
+        "image_url", "detail", "file_id", "cache_creation", "cache_read_input_tokens"
     };
     return names.contains(key);
 }

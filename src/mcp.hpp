@@ -25,7 +25,8 @@ inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned dept
             }
             inspect_mcp(value,masking,result,depth+1,
                         data_object || key == "arguments" || key == "structuredContent" ||
-                        key == "metadata" || key == "_meta" || key == "capabilities");
+                        key == "metadata" || key == "_meta" || key == "capabilities" ||
+                        key == "inputSchema" || key == "outputSchema" || key == "schema");
         }
     }
 }

@@ -840,6 +840,21 @@ BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
     proxy.terminate_cleanly();
 }
 
+BOOST_FIXTURE_TEST_CASE(error_metrics_without_management, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
+                  {"server", {{"workers", 1}, {"max_connections", 4}, {"max_concurrent_requests", 1}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto body = prompt();
+    body["tools"] = Json::array();
+    BOOST_CHECK_EQUAL(local(send(body)).result_int(), 400u);
+    auto metrics = local(send({}, "/metrics", "", "application/json", http::verb::get));
+    BOOST_REQUIRE_EQUAL(metrics.result_int(), 200u);
+    BOOST_CHECK(metrics.body().contains("camoai_request_errors_total{code=\"invalid_request\"} 1\n"));
+    proxy.terminate_cleanly();
+}
+
 BOOST_FIXTURE_TEST_CASE(http_keep_alive_frees_worker, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     proxy.launch({{"disabled", {"aws"}},

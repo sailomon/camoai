@@ -69,7 +69,7 @@
         "required": ["base_url"],
         "additionalProperties": false,
         "properties": {
-          "base_url": {"type": "string", "description": "HTTPS URL or loopback HTTP base URL."},
+          "base_url": {"type": "string", "pattern": "^(?:https://[^\\s]+|http://127\\.0\\.0\\.1(?::[0-9]+)?(?:/[^\\s]*)?)$", "description": "HTTPS URL or loopback HTTP base URL."},
           "api_key_env": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$", "description": "Environment variable holding the provider key."},
           "auth": {"type": "string", "enum": ["auto", "bearer", "x-api-key"], "description": "Credential header policy."}
         }
@@ -115,8 +115,8 @@
       "description": "Secret discovery sources refreshed by masking contexts.",
       "additionalProperties": false,
       "properties": {
-        "env": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$"}, "description": "Environment variable names to read as literal secrets."},
-        "files": {"type": "array", "items": {"type": "string"}, "description": "Config-relative secret source file paths."},
+        "env": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$"}, "description": "Environment variable names to read as literal secrets."},
+        "files": {"type": "array", "maxItems": 32, "items": {"type": "string"}, "description": "Config-relative secret source file paths."},
         "min_length": {"type": "integer", "minimum": 1, "maximum": 1048576, "description": "Minimum accepted secret length."},
         "refresh_seconds": {"type": "integer", "minimum": 0, "maximum": 86400, "description": "Secret source cache lifetime; 0 rereads every masking context."}
       }
@@ -238,7 +238,7 @@
         "required": ["base_url"],
         "additionalProperties": false,
         "properties": {
-          "base_url": {"type": "string", "description": "Complete HTTP tool endpoint."},
+          "base_url": {"type": "string", "pattern": "^(?:https://[^\\s]+|http://127\\.0\\.0\\.1(?::[0-9]+)?(?:/[^\\s]*)?)$", "description": "Complete HTTP tool endpoint."},
           "api_key_env": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$", "description": "Environment variable holding the tool credential."},
           "auth": {"type": "string", "enum": ["auto", "bearer", "x-api-key"], "description": "Credential header policy."}
         }
@@ -280,7 +280,7 @@
         "min_bits": {"type": "number", "exclusiveMinimum": 0, "maximum": 6.1, "description": "Entropy threshold for discovery."},
         "min_length": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Minimum entropy token length."},
         "detectors": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Enabled discovery detector names."},
-        "candidate_patterns": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 2048}, "description": "Candidate RE2 patterns evaluated without activation."}
+        "candidate_patterns": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z0-9_-]{1,32}$"}, "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 2048}, "description": "Candidate RE2 patterns (up to 2048 UTF-8 bytes each) evaluated without activation."}
       }
     },
     "encoded": {

@@ -8,6 +8,8 @@
 #include <fstream>
 #include <regex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 namespace net = boost::asio;
@@ -110,12 +112,14 @@ struct Fixture {
         endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     }
 
-    tcp::socket send(const std::string& path, const Json& body) {
+    tcp::socket send(const std::string& path, const Json& body,
+                     const std::vector<std::pair<std::string, std::string>>& headers = {}) {
         tcp::socket socket(io);
         socket.connect(endpoint);
         Request request{http::verb::post, path, 11};
         request.set(http::field::host, "localhost");
         request.set(http::field::content_type, "application/json");
+        for (const auto& [name, value] : headers) request.set(name, value);
         request.body() = body.dump();
         request.prepare_payload();
         http::write(socket, request);
@@ -129,6 +133,28 @@ Response receive(tcp::socket& socket) {
     Response response;
     http::read(socket, buffer, response);
     return response;
+}
+
+BOOST_AUTO_TEST_CASE(provider_forwarded_headers) {
+    Fixture proxy;
+    Json messages{{"model", "mock"}, {"max_tokens", 10},
+                  {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}};
+    auto client = proxy.send("/v1/messages", messages,
+                             {{"anthropic-version", "2030-01-01"}, {"anthropic-beta", "test-beta"}});
+    Upstream upstream(proxy.listener);
+    BOOST_CHECK_EQUAL(upstream.request["anthropic-version"], "2030-01-01");
+    BOOST_CHECK_EQUAL(upstream.request["anthropic-beta"], "test-beta");
+    upstream.reply(Json{{"content", Json::array({{{"type", "text"}, {"text", "ok"}}})}});
+    BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
+    Json mcp{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "ping"}};
+    client = proxy.send("/mcp/tools", mcp, {{"MCP-Protocol-Version", "2025-06-18"}});
+    Upstream mcp_upstream(proxy.listener);
+    BOOST_CHECK_EQUAL(mcp_upstream.request["MCP-Protocol-Version"], "2025-06-18");
+    mcp_upstream.reply(Json{{"jsonrpc", "2.0"}, {"id", 1}, {"result", Json::object()}});
+    BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
+    auto invalid = proxy.send("/mcp/tools", mcp, {{"MCP-Protocol-Version", "bad"}});
+    BOOST_CHECK_EQUAL(receive(invalid).result_int(), 400u);
+    proxy.proxy.terminate_cleanly();
 }
 
 BOOST_AUTO_TEST_CASE(provider_contract_fixtures) {

@@ -70,6 +70,7 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool t
                 key == "args" || key == "properties" || key == "parameters" || key == "metadata" ||
                 key == "input_schema" || key == "json_schema" || key == "response_schema" ||
                 key == "responseSchema" || key == "schema" || key == "output_schema" ||
+                key == "inputSchema" || key == "outputSchema" ||
                 key == "capabilities" || (key == "input" && item.is_object()) ||
                 (key == "content" && tool_result);
             mask_values(item, masking, decode_tools, tool_result, nested_data);

@@ -8,7 +8,7 @@
 namespace camo {
 
 // Shared bounded byte accounting for streamed tool names and arguments.
-// Leases release their reservation automatically on destruction or move.
+// Leases release their reservation on destruction; moving transfers ownership.
 class ByteBudget {
 public:
     class Lease {

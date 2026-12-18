@@ -161,6 +161,11 @@ public:
         notify_write_ = notify[1];
         worker_read_ = worker[0];
         worker_write_ = worker[1];
+        if (notify_read_ < 0 || worker_read_ < 0) {
+            for (int fd : {notify_read_, notify_write_, worker_read_, worker_write_})
+                if (fd >= 0) ::close(fd);
+            throw std::runtime_error("Cannot create keep-alive wake pipes");
+        }
         thread_ = std::jthread([this] { run(); });
     }
     ~KeepAliveHub() {

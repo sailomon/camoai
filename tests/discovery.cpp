@@ -313,13 +313,17 @@ BOOST_AUTO_TEST_CASE(discovery_worker_options_and_order) {
     BOOST_CHECK_THROW(camo::Observation(nlohmann::json{{"workers", 0}}), std::invalid_argument);
     BOOST_CHECK_THROW(camo::Observation(nlohmann::json{{"workers", 9}}), std::invalid_argument);
     camo::Observation o(nlohmann::json{{"workers", 2}, {"detectors", {"internal_ips"}}});
+    std::string large(4 * 1024 * 1024, 'a');
+    large += " 10.2.3.4";
+    o.submit(nlohmann::json{{"input", large}}.dump(), "test", "ide", "slow", "forwarded");
     for (int i = 0; i < 20; ++i)
         o.submit(R"({"input":"10.2.3.4"})", "test", "ide", "order-" + std::to_string(i), "forwarded");
-    await_scans(o, 20);
-    const auto page = o.page("limit=20");
-    BOOST_REQUIRE_EQUAL(page.at("findings").size(), 20u);
+    await_scans(o, 21);
+    const auto page = o.page("limit=21");
+    BOOST_REQUIRE_EQUAL(page.at("findings").size(), 21u);
+    BOOST_CHECK(page.at("findings").at(0).at("project") == "slow");
     for (int i = 0; i < 20; ++i)
-        BOOST_CHECK(page.at("findings").at(i).at("project") == "order-" + std::to_string(i));
+        BOOST_CHECK(page.at("findings").at(i + 1).at("project") == "order-" + std::to_string(i));
 }
 
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {

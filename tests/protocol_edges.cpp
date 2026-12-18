@@ -220,6 +220,17 @@ BOOST_AUTO_TEST_CASE(json_policy_unknown_fields) {
     Json gemini_config{{"contents", Json::array({{{"role", "user"}, {"parts", Json::array({{{"text", "hello"}}})}}})},
                        {"generationConfig", {{"maxOutputTokens", 20}, {"topP", 0.5}}}};
     BOOST_CHECK_NO_THROW(camo::mask_native(gemini_config, strict, Api::gemini));
+    Json formatted{{"model", "mock"}, {"input", "hello"},
+                   {"text", {{"format", {{"type", "json_schema"}, {"name", "x"}, {"schema", {{"type", "object"}}}}}}}};
+    BOOST_CHECK_NO_THROW(camo::mask_native(formatted, strict, Api::responses));
+    Json anthropic{{"model", "mock"}, {"max_tokens", 10},
+                   {"thinking", {{"type", "enabled"}, {"budget_tokens", 10}}},
+                   {"messages", Json::array({{{"role", "user"}, {"content", Json::array({{{"type", "tool_result"},
+                       {"tool_use_id", "x"}, {"is_error", false}, {"content", "ok"}}})}}})}};
+    BOOST_CHECK_NO_THROW(camo::mask_native(anthropic, strict, Api::messages));
+    Json mcp_tools{{"jsonrpc", "2.0"}, {"id", 1}, {"result", {{"tools", Json::array({{{"name", "Read"},
+        {"inputSchema", {{"type", "object"}, {"properties", {{"path", {{"type", "string"}}}}}}}}})}}}};
+    BOOST_CHECK_NO_THROW(camo::protect_mcp_result(mcp_tools, strict, Json(1)));
 
     camo::DetectionPolicy inspect{camo::default_patterns()};
     Masking permissive(inspect);

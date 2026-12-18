@@ -249,8 +249,10 @@ std::vector<std::string> collect_issues(const Json& settings) {
                 else
                     attempt(("providers." + name).c_str(), [&] { (void)parse_provider(entry); });
             }
-            const auto primary = settings.value("default_provider", "");
-            if (!providers.contains(primary))
+            const auto primary = settings.contains("default_provider") ? settings.at("default_provider") : Json("");
+            if (!primary.is_string())
+                issues.emplace_back("providers: default_provider must be a string");
+            else if (!providers.contains(primary.get<std::string>()))
                 issues.emplace_back("providers: Set default_provider to a configured name");
         }
     }

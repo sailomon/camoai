@@ -26,7 +26,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `management.audit` | boolean | Retain privacy audit decisions in memory. |
 | `management.include_timings` | boolean | Include timing fields in records. |
 | `management.include_detection_counts` | boolean | Include detector counts in audit records. |
-| `management.level` | string, enum: info|warn | Minimum log level for output and history. |
+| `management.level` | string, enum: info, warn | Minimum log level for output and history. |
 | `management.buffer_size` | integer, minimum: 1, maximum: 100000 | Retained log and audit entry capacity. |
 | `management.retention_minutes` | integer, minimum: 1, maximum: 10080 | Retention window in minutes. |
 | `management.max_streams` | integer, minimum: 1, maximum: 32 | Maximum live management and discovery streams. |
@@ -38,9 +38,9 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `codex_models` | array | Local Codex model catalog metadata. |
 | `providers` | object, extra keys: object | Named provider endpoints selected by the client base URL. |
 | `providers.<name>` | object, no extra keys | Provider endpoint and credential source. |
-| `providers.<name>.base_url` | string | HTTPS URL or loopback HTTP base URL. |
+| `providers.<name>.base_url` | string, pattern: ^(?:https://[^\s]+|http://127\.0\.0\.1(?::[0-9]+)?(?:/[^\s]*)?)$ | HTTPS URL or loopback HTTP base URL. |
 | `providers.<name>.api_key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding the provider key. |
-| `providers.<name>.auth` | string, enum: auto|bearer|x-api-key | Credential header policy. |
+| `providers.<name>.auth` | string, enum: auto, bearer, x-api-key | Credential header policy. |
 | `default_provider` | string | Provider alias for /v1/chat/completions. |
 | `fallback_provider` | string | Provider alias used for omitted responses and messages mappings. |
 | `responses` | string | Provider alias for Responses routes. |
@@ -56,10 +56,10 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `restore.fields` | object, extra keys: object | Per-tool, per-field restoration switches. |
 | `restore.fields.<name>` | object, extra keys: boolean |  |
 | `privacy` | object, no extra keys | Shared JSON field policy settings. |
-| `privacy.unknown_fields` | string, enum: inspect|reject | Inspect unknown fields recursively or reject them with HTTP 400. |
+| `privacy.unknown_fields` | string, enum: inspect, reject | Inspect unknown fields recursively or reject them with HTTP 400. |
 | `secrets` | object, no extra keys | Secret discovery sources refreshed by masking contexts. |
-| `secrets.env` | array | Environment variable names to read as literal secrets. |
-| `secrets.files` | array | Config-relative secret source file paths. |
+| `secrets.env` | array, maximum items: 32 | Environment variable names to read as literal secrets. |
+| `secrets.files` | array, maximum items: 32 | Config-relative secret source file paths. |
 | `secrets.min_length` | integer, minimum: 1, maximum: 1048576 | Minimum accepted secret length. |
 | `secrets.refresh_seconds` | integer, minimum: 0, maximum: 86400 | Secret source cache lifetime; 0 rereads every masking context. |
 | `entropy` | object, no extra keys | Entropy heuristic for mixed-case ASCII tokens. |
@@ -70,7 +70,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `tool_guard.enabled` | boolean | Enable the tool guard. |
 | `tool_guard.patterns` | array | Additional RE2 injection patterns. |
 | `parallelism` | object, no extra keys | Detection worker sharing settings. Restart required. |
-| `parallelism.mode` | string, enum: adaptive|disabled|fixed | Work-sharing scheduling mode. |
+| `parallelism.mode` | string, enum: adaptive, disabled, fixed | Work-sharing scheduling mode. |
 | `parallelism.work_stealing` | boolean | Allow idle workers to assist tasks. |
 | `parallelism.max_workers_per_request` | integer, minimum: 1, maximum: 256 | Workers per request including the owner; capped at server.workers. |
 | `parallelism.reserved_workers` | integer, minimum: 0, maximum: 255 | Workers kept available for HTTP acceptance; must be below server.workers. |
@@ -97,9 +97,9 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.threshold` | number, minimum: 0, maximum: 1 | Default per-token confidence threshold. |
 | `ner.max_tokens` | integer, minimum: 8, maximum: 512 | Token window size including special tokens. |
 | `ner.intra_op_threads` | integer, minimum: 1, maximum: 64 | ONNX intra-op threads for local NER inference; defaults to up to four. |
-| `ner.default_action` | string, enum: allow|mask|redact|block | Action for unlisted entity classes. |
+| `ner.default_action` | string, enum: allow, mask, redact, block | Action for unlisted entity classes. |
 | `ner.actions` | object, extra keys: string | Per-category NER actions. |
-| `ner.actions.<name>` | string, enum: allow|mask|redact|block |  |
+| `ner.actions.<name>` | string, enum: allow, mask, redact, block |  |
 | `ner.thresholds` | object, extra keys: number | Per-category confidence thresholds. |
 | `ner.thresholds.<name>` | number, minimum: 0, maximum: 1 |  |
 | `ner.exceptions` | object, extra keys: array | Exact case-sensitive tokenizer word exceptions per active category. |
@@ -113,16 +113,16 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `application_rules.<name>` | object | Rule entry (rules). |
 | `mcp_servers` | object, extra keys: object | Stateless HTTP MCP tool server endpoints. |
 | `mcp_servers.<name>` | object, no extra keys |  |
-| `mcp_servers.<name>.base_url` | string | Complete HTTP tool endpoint. |
+| `mcp_servers.<name>.base_url` | string, pattern: ^(?:https://[^\s]+|http://127\.0\.0\.1(?::[0-9]+)?(?:/[^\s]*)?)$ | Complete HTTP tool endpoint. |
 | `mcp_servers.<name>.api_key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding the tool credential. |
-| `mcp_servers.<name>.auth` | string, enum: auto|bearer|x-api-key | Credential header policy. |
+| `mcp_servers.<name>.auth` | string, enum: auto, bearer, x-api-key | Credential header policy. |
 | `jobs` | object, no extra keys | In-memory Responses background job settings. |
 | `jobs.enabled` | boolean | Enable background Responses jobs. |
 | `jobs.ttl_seconds` | integer, minimum: 1, maximum: 86400 | Job mapping lifetime in seconds. |
 | `jobs.capacity` | integer, minimum: 1, maximum: 1024 | Maximum stored job mappings. |
 | `notifications` | object, no extra keys | Rate-limited local policy and detector notifications. |
 | `notifications.enabled` | boolean | Enable notifications. |
-| `notifications.target` | string, enum: stderr|syslog | Notification sink. |
+| `notifications.target` | string, enum: stderr, syslog | Notification sink. |
 | `notifications.interval_seconds` | integer, minimum: 1, maximum: 86400 | Minimum interval per notification kind. |
 | `discovery` | object, no extra keys | Asynchronous privacy discovery worker and bounded finding store. |
 | `discovery.enabled` | boolean | Enable Discovery endpoints and sampling. |
@@ -136,7 +136,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `discovery.min_bits` | number, maximum: 6.1, exclusive minimum: 0 | Entropy threshold for discovery. |
 | `discovery.min_length` | integer, minimum: 1, maximum: 256 | Minimum entropy token length. |
 | `discovery.detectors` | array, unique items: True | Enabled discovery detector names. |
-| `discovery.candidate_patterns` | object, extra keys: string | Candidate RE2 patterns evaluated without activation. |
+| `discovery.candidate_patterns` | object, extra keys: string | Candidate RE2 patterns (up to 2048 UTF-8 bytes each) evaluated without activation. |
 | `discovery.candidate_patterns.<name>` | string, min length: 1, max length: 2048 |  |
 | `encoded` | object, no extra keys | Encoded and fragmented content guard settings. |
 | `encoded.enabled` | boolean | Enable recursive base64, percent and JSON inspection. |
@@ -146,7 +146,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `patterns` | object, extra keys: #/$defs/rule | Named custom regex, literal or source rules. |
 | `patterns.<name>` | object | Rule entry (rule). |
 | `builtin_actions` | object, extra keys: string | Per-built-in action overrides. |
-| `builtin_actions.<name>` | string, enum: mask|redact|block |  |
+| `builtin_actions.<name>` | string, enum: mask, redact, block |  |
 | `allowlist` | object, no extra keys | Exact match exceptions for reversible mask rules. |
 | `allowlist.builtin` | object, extra keys: array | Allowlisted built-in matches. |
 | `allowlist.builtin.<name>` | array, minimum items: 1 |  |
