@@ -26,6 +26,21 @@ Follow A01–A11 in order, even when priorities differ. Keep existing API behavi
 
 ## P0 — Protect agent workflows and prepare for release
 
+### Privacy benchmark follow-up (B01–B08, in order)
+
+Local baseline at `03f3cf2` against [privaite-bench](https://github.com/crp4222/privaite-bench/tree/4d43921be09fc5870e6ad6276d6411d31ef122bb). The BERT masking profile fully protected 36.52% of direct identifiers (macro average), with 67.02% precision and 37.3% protection in tool arguments. Proposed first and stretch targets are 70% then 90% direct protection, 80% then 90% precision and 80% then 95% tool argument protection. Require zero synthetic credential leaks and 100% valid JSON with preserved structure for forwarded requests.
+
+- [ ] **B01 · Detect credentials by context** — Recognize passwords, tokens and secrets by configurable field names in logs, assignments and tool output. Cover all five missed `smtp_secret` occurrences in the full synthetic log and the single occurrence in its excerpt. Check the actual outbound payload and include benign lookalikes.
+- [ ] **B02 · Deterministic PII detection** — Validate international phone numbers, IPv4, IPv6, payment cards, IBAN and national IDs. Reuse P1.21 for country rules. Test invalid checksums, version strings and unrelated numeric values without NER.
+- [ ] **B03 · Evaluate specialized PII models** — Compare PrivAiTe MiniLM, NVIDIA GLiNER-PII, GLiNER Multi PII and OpenAI Privacy Filter with generic BERT. Review licenses, tokenizer compatibility and local execution requirements before selecting a model. Report per-category quality, latency and memory.
+- [ ] **B04 · Support multiple local model architectures** — Configure model paths, tokenizers, ONNX inputs and outputs, label mappings, thresholds and actions per model. Validate compatibility at startup and test overlapping predictions and Unicode offsets.
+- [ ] **B05 · Integrate privaite-bench into P0.13** — Maintain a pinned local HTTP adapter and reproducible scoring for text, structured inputs and agent secrets. Run synthetic regressions in CI and the full corpus on demand. Separate blocked and unsupported cases from successful masking. Retain aggregate results without raw PII.
+- [ ] **B06 · Measure multilingual PII coverage** — Extend P1.20 with labeled Polish, English and mixed-language samples. Track missed entities and false positives by language and category, including diacritics and inflected names.
+- [ ] **B07 · Detect PII using JSON context** — Use configurable field paths and aliases for record IDs, dates of birth and addresses in nested JSON, serialized tool arguments and results. Preserve protocol IDs, types and structure. Test unrelated dates and IDs.
+- [ ] **B08 · Redact credentials irreversibly by default** — Keep detected credentials out of restoration maps. Test `presented_key`, database URI passwords and SMTP secrets through JSON, SSE and tool calls. Document migration and explicit overrides for existing policies.
+
+### Agent workflows and release tasks
+
 - [ ] **P0.7 · License decision** — Review ownership, dependencies and model redistribution terms. Evaluate `AGPL-3.0-only` with an optional commercial license. Record the selected terms in `LICENSE` and `NOTICE` before publication.
 - [ ] **P0.8 · Contributions and disclosure** — Write `CONTRIBUTING.md` and `SECURITY.md`. Decide whether commercial relicensing requires a contributor agreement before accepting external patches.
 
