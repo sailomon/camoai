@@ -47,6 +47,59 @@ BOOST_AUTO_TEST_CASE(masking) {
     BOOST_CHECK_MESSAGE(masking.restore(token.substr(0, 20)) == token.substr(0, 20), "incomplete token should pass through");
 }
 
+BOOST_AUTO_TEST_CASE(credential_context_detection) {
+    camo::Masking masking;
+    const auto smtp = "AbCdEfGhIjKlMn";
+    const auto presented = "presented-value-1234567890";
+    const auto text = std::string(
+        "presented_key=") + presented + " smtp_secret=" + smtp +
+        " password_policy=strong token_count=42 public_key=visible "
+        "\"smtp_secret\": \"quoted-secret\"";
+    const auto masked = masking.mask(text);
+    BOOST_CHECK(!masked.contains(smtp));
+    BOOST_CHECK(!masked.contains(presented));
+    BOOST_CHECK(!masked.contains("quoted-secret"));
+    BOOST_CHECK(masked.contains("password_policy=strong"));
+    BOOST_CHECK(masked.contains("token_count=42"));
+    BOOST_CHECK(masked.contains("public_key=visible"));
+    BOOST_CHECK(masked.contains("presented_key=CAMO_"));
+    BOOST_CHECK(masked.contains("smtp_secret=CAMO_"));
+    BOOST_CHECK(masked.contains("\"smtp_secret\": \"CAMO_"));
+    BOOST_CHECK(masking.restore(masked) == text);
+
+    const auto credentials = std::make_shared<camo::CredentialSettings>(camo::load_credentials(Json{
+        {"credentials", {{"fields", Json::array({"smtp_secret", "custom_token"})}, {"min_length", 6}}}
+    }));
+    const auto patterns = camo::load_patterns(Json::object(), false, credentials.get());
+    camo::DetectionPolicy policy;
+    policy.patterns = patterns;
+    policy.credentials = credentials;
+    camo::Masking configured(policy);
+    BOOST_CHECK(configured.mask("custom_token=abcdef").contains("CAMO_"));
+    BOOST_CHECK(configured.mask("custom_token=abc") == "custom_token=abc");
+    BOOST_CHECK(configured.mask("api_key=abcdef") == "api_key=abcdef");
+
+    Json native = Json::parse(R"({
+        "model":"mock",
+        "messages":[{"role":"user","content":"hello"}],
+        "tools":[{"type":"function","function":{"name":"read"}}]
+    })");
+    camo::Masking default_masking;
+    camo::mask_request(native, default_masking);
+    Json call = Json::parse(R"({"model":"mock","input":[{"type":"function_call","arguments":"{\"smtp_secret\":\"AbCdEfGhIjKlMn\",\"safe\":\"ok\"}"}]})");
+    BOOST_CHECK(!camo::mask_native(call, default_masking, camo::Api::responses));
+    const auto outbound = call.dump();
+    BOOST_CHECK(!outbound.contains(smtp));
+    BOOST_CHECK(outbound.contains("smtp_secret"));
+    BOOST_CHECK(outbound.contains("safe"));
+    const auto args = Json::parse(call["input"][0]["arguments"].get<std::string>());
+    BOOST_CHECK(args["smtp_secret"].get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(args["safe"] == "ok");
+    camo::restore_native(call, default_masking);
+    const auto restored = Json::parse(call["input"][0]["arguments"].get<std::string>());
+    BOOST_CHECK(restored["smtp_secret"] == smtp);
+}
+
 BOOST_AUTO_TEST_CASE(requests) {
     camo::Masking masking;
     auto request = camo::parse_json(R"({"model":"gpt-4.1-mini","messages":[{"role":"user","content":"ala@example.org"}],"stop":["ala@example.org"],"stream":true,"stream_options":{"include_usage":true}})");

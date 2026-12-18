@@ -169,6 +169,8 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         settings.erase("privacy");
     }
     policy.initialize = [rules](Masking& masking) { masking.restore_rules = rules; };
+    policy.credentials = std::make_shared<CredentialSettings>(load_credentials(settings));
+    settings.erase("credentials");
     configure_discovery(settings, std::filesystem::path(path).parent_path(), policy);
     policy.tool_guard = load_tool_guard(settings.value("tool_guard", Json::object()));
     settings.erase("tool_guard");
@@ -266,7 +268,8 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
             throw std::invalid_argument("Unknown provider rule scope");
     }
     const auto& management = config.management;
-    policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() && management.audit && management.counts));
+    policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() && management.audit && management.counts),
+                                          policy.credentials.get());
     std::size_t builtin = 0, custom = 0;
     for (const auto& pattern : policy.patterns) {
         if (pattern.builtin_count) builtin += pattern.builtin_count;

@@ -293,6 +293,17 @@
         "max_decoded_bytes": {"type": "integer", "minimum": 1, "maximum": 16777216, "description": "Decoded byte budget per request."}
       }
     },
+    "credentials": {
+      "type": "object",
+      "description": "Context-based credential field detection in logs, assignments, JSON and tool output.",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*[A-Za-z0-9_]|[A-Za-z0-9_])$"}, "description": "Exact case-insensitive credential field names, replacing the default list."},
+        "additional_fields": {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*[A-Za-z0-9_]|[A-Za-z0-9_])$"}, "description": "Additional credential field names appended to the defaults."},
+        "action": {"type": "string", "enum": ["mask", "redact", "block"], "description": "Action for context-detected credential values."},
+        "min_length": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Minimum value length for a credential field match."}
+      }
+    },
     "disabled": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Built-in detector names to disable."},
     "patterns": {"type": "object", "additionalProperties": {"$ref": "#/$defs/rule"}, "description": "Named custom regex, literal or source rules."},
     "builtin_actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["mask", "redact", "block"]}, "description": "Per-built-in action overrides."},

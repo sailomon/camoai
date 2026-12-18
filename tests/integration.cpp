@@ -224,7 +224,7 @@ struct Fixture {
             const auto rejected = recorded("overloaded");
             BOOST_CHECK(rejected.at("status") == 503);
             BOOST_CHECK(rejected.at("decision") == "failed");
-            BOOST_CHECK(rejected.at("rules") == Json::parse(R"({"builtin":12,"custom":2,"ner":0,"total":14})"));
+            BOOST_CHECK(rejected.at("rules") == Json::parse(R"({"builtin":13,"custom":2,"ner":0,"total":15})"));
             BOOST_CHECK(recorded("overloaded", "/logs").at("request_id") == rejected.at("request_id"));
             BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 200u);
             held.write("data: [DONE]\n\n");
@@ -1047,6 +1047,48 @@ BOOST_FIXTURE_TEST_CASE(privacy_unknown_fields_config, Fixture) {
     upstream.reply(R"({"output":[]})");
     BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
     permissive.terminate_cleanly();
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(credential_context_outbound_payload, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+                  {"default_provider", "mock"},
+                  {"credentials", {{"additional_fields", {"custom_secret"}}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    const std::string smtp = "AbCdEfGhIjKlMn";
+    const std::string presented = "presented-value-1234567890";
+    const std::string custom = "CustomValue123";
+    Json body = prompt("mock");
+    Json argument_object = {{"smtp_secret", smtp}, {"safe", "ok"}};
+    Json result_object = {{"presented_key", presented}, {"safe", "ok"}};
+    Json tool_call = {
+        {"id", "call_1"}, {"type", "function"},
+        {"function", {{"name", "save"}, {"arguments", argument_object.dump()}}}
+    };
+    Json assistant_message = {
+        {"role", "assistant"}, {"content", nullptr}, {"tool_calls", Json::array({tool_call})}
+    };
+    body["messages"] = Json::array({
+        Json{{"role", "user"}, {"content", "presented_key=" + presented + " smtp_secret=" + smtp +
+                                " custom_secret=" + custom + " token_count=42 password_policy=strong"}},
+        assistant_message,
+        Json{{"role", "tool"}, {"tool_call_id", "call_1"}, {"content", result_object.dump()}}
+    });
+    auto client = send(body);
+    Exchange upstream(listener);
+    const auto outbound = upstream.body.dump();
+    BOOST_CHECK(!outbound.contains(smtp));
+    BOOST_CHECK(!outbound.contains(presented));
+    BOOST_CHECK(!outbound.contains(custom));
+    BOOST_CHECK(outbound.contains("token_count=42"));
+    BOOST_CHECK(outbound.contains("password_policy=strong"));
+    const auto args = Json::parse(upstream.body.at("messages").at(1).at("tool_calls").at(0).at("function").at("arguments").get<std::string>());
+    BOOST_CHECK(args.at("smtp_secret").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(args.at("safe") == "ok");
+    BOOST_CHECK(Json::parse(upstream.body.at("messages").at(2).at("content").get<std::string>()).at("safe") == "ok");
+    upstream.reply(R"({"choices":[{"message":{"role":"assistant","content":"ok"}}]})");
+    BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
     proxy.terminate_cleanly();
 }
 

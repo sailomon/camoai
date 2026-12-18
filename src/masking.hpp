@@ -30,12 +30,27 @@ struct Pattern {
     unsigned group_offset = 0;
     using Exceptions = std::set<std::string, std::less<>>;
     std::shared_ptr<const Exceptions> exceptions;
+    unsigned capture_count = 0;
+    std::vector<unsigned> target_groups;
+    std::function<bool(std::string_view, std::size_t, std::size_t)> validate;
     bool allows(std::string_view value) const {
         return exceptions && exceptions->contains(value);
     }
 };
 using Patterns = std::vector<Pattern>;
-Patterns load_patterns(const nlohmann::json& config, bool classify = false);
+
+struct CredentialSettings {
+    std::set<std::string, std::less<>> fields;
+    PatternAction action = PatternAction::mask;
+    std::size_t min_length = 4;
+    bool enabled = true;
+    bool matches(std::string_view key) const;
+};
+CredentialSettings default_credentials();
+CredentialSettings load_credentials(const nlohmann::json& settings);
+
+Patterns load_patterns(const nlohmann::json& config, bool classify = false,
+                       const CredentialSettings* credentials = nullptr);
 const Patterns& default_patterns();
 Patterns extra_patterns(const nlohmann::json& rules);
 
@@ -50,6 +65,7 @@ struct DetectionPolicy {
     std::shared_ptr<DetectionCache> cache;
     std::shared_ptr<WorkSharing> workers;
     std::shared_ptr<const re2::RE2> tool_guard;
+    std::shared_ptr<const CredentialSettings> credentials;
     std::function<void(class Masking&)> initialize;
     PrivacySettings privacy;
 };
@@ -73,7 +89,9 @@ public:
     };
     explicit Masking(const Patterns& patterns = default_patterns(), Detector detector = {},
                      std::optional<PseudonymKey> key = {}, std::string scope = {})
-        : patterns_(patterns), detector_(std::move(detector)), key_(key), scope_(std::move(scope)) {}
+        : patterns_(patterns), detector_(std::move(detector)), key_(key), scope_(std::move(scope)) {
+        credentials_ = std::make_shared<CredentialSettings>(default_credentials());
+    }
     explicit Masking(const DetectionPolicy& policy, std::optional<PseudonymKey> key = {}, std::string scope = {})
         : Masking(policy.patterns, policy.detector, key, std::move(scope)) {
         if (policy.initialize) policy.initialize(*this);
@@ -81,6 +99,7 @@ public:
         cache_ = policy.cache;
         workers_ = policy.workers;
         privacy = policy.privacy;
+        if (policy.credentials) credentials_ = policy.credentials;
     }
     DetectionCounts counts;
     RestoreRules restore_rules;
@@ -96,6 +115,9 @@ public:
     bool scoped() const { return !restore_rules.tools.empty() || !restore_rules.fields.empty(); }
     void check_tool(std::string_view text) const;
     bool contains_secret(std::string_view text, bool inspect_entities = true) const;
+    bool is_credential_field(std::string_view key) const;
+    PatternAction credential_action() const { return credentials_ ? credentials_->action : PatternAction::mask; }
+    std::string mask_credential(std::string_view text);
     void protect_field(std::string_view text, ProtectedField::Kind kind, bool inspect_entities = true) const {
         bool sensitive;
         try { sensitive = contains_secret(text, inspect_entities); }
@@ -108,6 +130,7 @@ public:
 
 private:
     std::string make_token(std::size_t index) const;
+    std::string mapping_token(std::string_view match);
     std::optional<std::string_view> lookup(std::string_view token) const;
 
     std::shared_ptr<const re2::RE2> guard_;
@@ -115,6 +138,7 @@ private:
     Detector detector_;
     std::shared_ptr<DetectionCache> cache_;
     std::shared_ptr<WorkSharing> workers_;
+    std::shared_ptr<const CredentialSettings> credentials_;
     std::string prefix_;
     std::vector<std::string> secrets_;
     std::optional<PseudonymKey> key_;
