@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,7 @@ def constraints(node):
         if key in node:
             value = node[key]
             if isinstance(value, list):
-                value = "|".join(str(x) for x in value)
+                value = ", ".join(str(x) for x in value)
             parts.append(f"{label}: {value}")
     if "additionalProperties" in node:
         extra = node["additionalProperties"]
@@ -145,6 +146,28 @@ def semantic_errors(config):
         reserved = parallelism.get("reserved_workers")
         if isinstance(reserved, int) and reserved >= workers:
             errors.append("parallelism.reserved_workers must be below server.workers")
+    secrets = config.get("secrets") if isinstance(config.get("secrets"), dict) else {}
+    sources = []
+    for key in ("env", "files"):
+        value = secrets.get(key)
+        if isinstance(value, list):
+            sources.extend(value)
+    if len(sources) > 32:
+        errors.append("secrets env and files allow at most 32 sources")
+    discovery = config.get("discovery") if isinstance(config.get("discovery"), dict) else {}
+    candidates = discovery.get("candidate_patterns") if isinstance(discovery.get("candidate_patterns"), dict) else {}
+    for name, pattern in candidates.items():
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", name):
+            errors.append("discovery.candidate_patterns has an invalid name")
+        if isinstance(pattern, str) and len(pattern.encode("utf-8")) > 2048:
+            errors.append("discovery.candidate_patterns value exceeds 2048 UTF-8 bytes")
+    ner = config.get("ner") if isinstance(config.get("ner"), dict) else {}
+    exceptions = ner.get("exceptions") if isinstance(ner.get("exceptions"), dict) else {}
+    for words in exceptions.values():
+        if isinstance(words, list):
+            for word in words:
+                if isinstance(word, str) and len(word.encode("utf-8")) > 256:
+                    errors.append("ner.exceptions word exceeds 256 UTF-8 bytes")
     return errors
 
 
@@ -216,6 +239,12 @@ def check(proxy):
         {"management": {"enabled": True, "api_key_env": "BAD-VAR"}},
         {"mcp_servers": {"p": {"base_url": "http://127.0.0.1:9000/mcp", "api_key_env": "BAD-VAR"}}},
         {"providers": {"a": {"base_url": "https://example.org", "api_key_env": 123}}, "default_provider": "a"},
+        {"providers": {"p": {"base_url": "http://example.org"}}, "default_provider": "p"},
+        {"mcp_servers": {"p": {"base_url": "http://example.org"}}},
+        {"providers": {"p": {"base_url": "https://example.org"}}, "default_provider": 123},
+        {"secrets": {"files": [f"f{i}" for i in range(33)]}},
+        {"discovery": {"detectors": ["internal_ips"], "candidate_patterns": {"x" * 40: "abc"}}},
+        {"discovery": {"detectors": ["internal_ips"], "candidate_patterns": {"p": "\u00e9" * 1500}}},
     ]
     for case in invalid:
         schema_ok = validator.is_valid(case) and not semantic_errors(case)

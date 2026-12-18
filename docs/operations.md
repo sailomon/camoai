@@ -221,7 +221,10 @@ status alongside the code to distinguish the following outcomes.
 | `invalid_compression` | 400 | Malformed compressed request |
 | `invalid_request`, `invalid_body`, `unsupported_http` | 400 | Request validation failed |
 | `method_not_allowed`, `body_too_large`, `headers_too_large`, `unsupported_media_type` | 405, 413, 431, 415 | Method, size or format rejected |
-| `authentication_failed`, `access_denied`, `not_found`, `conflict`, `stream_busy` | 401, 403, 404, 409 | Local authentication, routing or job state failure |
+| `unknown_route` | 404 | Local path is not configured |
+| `cancelled` | 503 | Request was cancelled during shutdown or streaming |
+| `authentication_failed`, `access_denied`, `not_found`, `conflict` | 401, 403, 404, 409 | Local authentication, routing or state failure |
+| `stream_busy` | 409 | Responses stream id is already active |
 | `client_read_failed`, `client_write_failed` | 0 or started status | Local connection failed during request or response |
 | `internal_error` | 0 or started status | Unexpected exception during a routed request |
 

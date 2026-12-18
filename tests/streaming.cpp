@@ -3,6 +3,7 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -112,7 +113,22 @@ BOOST_AUTO_TEST_CASE(interleaved_chat_choices_restore_independently) {
     chunk(1, "", true);
     stream.feed("data: [DONE]\n\n");
     BOOST_CHECK(stream.done());
-    for (const auto& frame : {left, right}) BOOST_CHECK(output.find(frame) != std::string::npos);
+    std::map<std::size_t, std::string> restored;
+    for (std::size_t offset = 0; offset < output.size();) {
+        const auto end = output.find('\n', offset);
+        const auto line = output.substr(offset, end == std::string::npos ? std::string::npos : end - offset);
+        offset = end == std::string::npos ? output.size() : end + 1;
+        if (!line.starts_with("data: ")) continue;
+        const auto json = Json::parse(line.substr(6), nullptr, false);
+        if (json.is_discarded()) continue;
+        for (const auto& choice : json.at("choices")) {
+            const auto& delta = choice.at("delta");
+            if (delta.contains("content"))
+                restored[choice.at("index").get<std::size_t>()] += delta.at("content").get<std::string>();
+        }
+    }
+    BOOST_CHECK_EQUAL(restored[0], left);
+    BOOST_CHECK_EQUAL(restored[1], right);
     BOOST_CHECK(output.find("CAMO_") == std::string::npos);
 }
 } // namespace
