@@ -89,10 +89,14 @@ bool handle_discovery(const std::shared_ptr<Client>& client, const Config& confi
     constexpr std::string_view prefix = "/discovery/findings/";
     try {
         if (method == http::verb::get) {
-            if (url == "/discovery") return client->reply(http::status::ok, observer->summary()), true;
-            if (url == "/discovery/recommendations") return client->reply(http::status::ok, observer->recommendations()), true;
-            if (path == "/discovery/findings") return client->reply(http::status::ok, observer->page(query)), true;
+            if (url == "/discovery") { client->reply(http::status::ok, observer->summary()); return true; }
+            if (url == "/discovery/recommendations") { client->reply(http::status::ok, observer->recommendations()); return true; }
+            if (path == "/discovery/findings") { client->reply(http::status::ok, observer->page(query)); return true; }
             if (url == "/discovery/stream") {
+                if (request.version() != 11 || request.count(http::field::expect) != 0) {
+                    client->error(errors::unsupported_http);
+                    return true;
+                }
                 if (!management.subscribe([client, observer, &management] {
                     client->begin_sse();
                     uint64_t cursor = 0;
@@ -113,7 +117,8 @@ bool handle_discovery(const std::shared_ptr<Client>& client, const Config& confi
         }
         if (method == http::verb::delete_ && url == "/discovery/findings") {
             observer->clear();
-            return client->reply(http::status::ok, {{"cleared", true}}), true;
+            client->reply(http::status::ok, {{"cleared", true}});
+            return true;
         }
         if (url.starts_with(prefix)) {
             auto id = url.substr(prefix.size());
@@ -121,7 +126,10 @@ bool handle_discovery(const std::shared_ptr<Client>& client, const Config& confi
             if (dismiss) id.resize(id.size() - 8);
             if (dismiss || method == http::verb::get) {
                 auto item = observer->detail(id, dismiss);
-                if (!item.is_null()) return client->reply(http::status::ok, item), true;
+                if (!item.is_null()) {
+                    client->reply(http::status::ok, item);
+                    return true;
+                }
             }
         }
         client->error(errors::not_found);

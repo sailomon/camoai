@@ -187,10 +187,7 @@ curl_slist* build_forward_headers(const Provider& config, const ForwardHeaders& 
 }
 
 void configure_upstream(CURL* curl, const Provider& config, const ServerSettings& settings, curl_slist* headers) {
-    const auto option = [curl](CURLoption name, auto value) {
-        if (curl_easy_setopt(curl, name, value) != CURLE_OK)
-            throw std::runtime_error("Cannot configure upstream connection");
-    };
+    const auto option = [curl](CURLoption name, auto value) { set_upstream_option(curl, name, value); };
     option(CURLOPT_URL, config.upstream_url.c_str());
 #if LIBCURL_VERSION_NUM >= 0x075500
     option(CURLOPT_PROTOCOLS_STR, config.upstream_url.starts_with("https://") ? "https" : "http");
@@ -232,10 +229,7 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
         }
     }
     configure_upstream(curl, config, client.server, list.get());
-    const auto option = [curl](CURLoption name, auto value) {
-        if (curl_easy_setopt(curl, name, value) != CURLE_OK)
-            throw std::runtime_error("Cannot configure upstream connection");
-    };
+    const auto option = [curl](CURLoption name, auto value) { set_upstream_option(curl, name, value); };
     if (config.operation == Operation::models) {
         option(CURLOPT_HTTPGET, 1L);
     } else {

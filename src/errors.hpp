@@ -32,6 +32,7 @@ inline constexpr RequestError unsupported_http{Status::bad_request,"Use HTTP/1.1
 inline constexpr RequestError invalid_event{Status::bad_request,"Invalid Responses event","invalid_request"};
 
 inline constexpr RequestError detector{Status::service_unavailable,"Local entity detection failed","ner_failed"};
+inline constexpr RequestError source_failed{Status::service_unavailable,"Local policy source failed","policy_source_failed"};
 inline constexpr RequestError injection{Status::forbidden,"Tool result blocked by local policy","tool_injection",true};
 inline constexpr RequestError policy{Status::forbidden,"Request blocked by local privacy policy","policy_blocked",true};
 inline constexpr RequestError mcp_policy{Status::forbidden,"MCP result blocked by policy","policy_blocked",true};
