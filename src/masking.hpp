@@ -72,6 +72,8 @@ struct JsonContextSettings {
 };
 JsonContextSettings default_json_context();
 JsonContextSettings load_json_context(const nlohmann::json& settings);
+std::shared_ptr<const CredentialSettings> shared_default_credentials();
+std::shared_ptr<const JsonContextSettings> shared_default_json_context();
 
 struct DetectionPolicy {
     Patterns patterns;
@@ -105,8 +107,8 @@ public:
     explicit Masking(const Patterns& patterns = default_patterns(), Detector detector = {},
                      std::optional<PseudonymKey> key = {}, std::string scope = {})
         : patterns_(patterns), detector_(std::move(detector)), key_(key), scope_(std::move(scope)) {
-        credentials_ = std::make_shared<CredentialSettings>(default_credentials());
-        json_context_ = std::make_shared<JsonContextSettings>(default_json_context());
+        credentials_ = shared_default_credentials();
+        json_context_ = shared_default_json_context();
     }
     explicit Masking(const DetectionPolicy& policy, std::optional<PseudonymKey> key = {}, std::string scope = {})
         : Masking(policy.patterns, policy.detector, key, std::move(scope)) {

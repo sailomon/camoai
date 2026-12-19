@@ -221,6 +221,12 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/prose_pii.json)
         set_tests_properties(prose_pii_synthetic PROPERTIES TIMEOUT 120)
+        add_test(NAME detector_profile_smoke COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/profile_detection.py
+            --binary $<TARGET_FILE:camoai> --input ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/performance_input.txt
+            --detector email --iterations 20 --repeats 1 --cold-runs 1 --requests 5
+            --output ${CMAKE_CURRENT_BINARY_DIR}/detector_profile_smoke.json)
+        set_tests_properties(detector_profile_smoke PROPERTIES TIMEOUT 120)
     endif()
 
     option(CAMOAI_BROWSER_TESTS "Run local dashboard checks in Chrome with playwright-core" OFF)
