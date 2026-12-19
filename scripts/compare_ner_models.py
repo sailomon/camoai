@@ -4,8 +4,8 @@
 Both profiles run through the real local CamoAI HTTP proxy with an in-process
 recording provider. The same pinned documents are evaluated as free text and as
 five structured request carriers; the report contains only aggregate counts,
-per-category protection, precision, latency percentiles and process RSS (no raw
-text or entity values).
+per-category protection, precision, raw HTTP request latency percentiles and
+max-sampled process RSS (no raw text or entity values).
 """
 from __future__ import annotations
 
@@ -219,10 +219,15 @@ def _evaluate_profile(name: str, config: dict, fixture: dict, binary: Path, repe
             lang = document["lang"]
             gold = _gold_spans(text, document["gold"])
             spans = system.detect(text, lang)
+            raw_text_body = {"model": "benchmark-model",
+                             "messages": [{"role": "user", "content": text}]}
             for _ in range(max(1, repeats)):
                 start = time.perf_counter()
-                system.detect(text, lang)
+                status, _parsed, _raw = system._request(
+                    "POST", "/v1/chat/completions", raw_text_body)
                 text_latencies.append((time.perf_counter() - start) * 1000)
+                if status != 200:
+                    raise RuntimeError(f"raw text latency request returned HTTP {status}")
             masked = [False] * len(text)
             for begin, end, _label in spans:
                 for index in range(max(0, begin), min(len(text), end)):
@@ -245,9 +250,16 @@ def _evaluate_profile(name: str, config: dict, fixture: dict, binary: Path, repe
                                      if flag and gold_chars[index]
                                      and not text[index].isspace())
             for carrier, messages in carriers(text).items():
-                start = time.perf_counter()
                 forwarded = system.payload(messages, lang)
-                structured_latencies.append((time.perf_counter() - start) * 1000)
+                raw_structured_body = {"model": "benchmark-model", "messages": messages}
+                for _ in range(max(1, repeats)):
+                    start = time.perf_counter()
+                    status, _parsed, _raw = system._request(
+                        "POST", "/v1/chat/completions", raw_structured_body)
+                    structured_latencies.append((time.perf_counter() - start) * 1000)
+                    if status != 200:
+                        raise RuntimeError(
+                            f"raw structured latency request returned HTTP {status}")
                 structured["requests"] += 1
                 carrier_stats = structured["by_carrier"].setdefault(
                     carrier, {"requests": 0, "successful": 0, "leaks": 0,
@@ -324,7 +336,7 @@ def _evaluate_profile(name: str, config: dict, fixture: dict, binary: Path, repe
         "profile": name,
         "settings": config["ner"],
         "cold_start_ms": cold_start_ms,
-        "memory_rss_mib": rss,
+        "max_sampled_rss_mib": rss,
         "text": {
             "documents": len(documents),
             "by_category": text_by_category,

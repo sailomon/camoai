@@ -1253,14 +1253,22 @@ public:
         try {
             std::vector<std::vector<WindowToken>> windows(count);
             const bool use_cache = count > 1;
+            auto word_boundary = [&](std::size_t position) {
+                if (position == 0 || position >= text.size()) return true;
+                const auto previous = previous_char_start(text, position);
+                return !(is_word_char(decode_utf8(text, previous).first) &&
+                         is_word_char(decode_utf8(text, position).first));
+            };
             auto process = [&](std::size_t i) {
                 const auto begin = i * stride;
                 const auto end = std::min(pieces.size(), begin + capacity);
                 const auto base = pieces[begin].start;
                 const auto stop = pieces[end - 1].end;
                 const bool aligned = use_cache && stop - base <= 64 * 1024 &&
-                    (begin == 0 || pieces[begin - 1].start != pieces[begin].start) &&
-                    (end == pieces.size() || pieces[end].start != pieces[end - 1].start);
+                    (begin == 0 || (pieces[begin - 1].start != pieces[begin].start &&
+                                    word_boundary(pieces[begin].start))) &&
+                    (end == pieces.size() || (pieces[end].start != pieces[end - 1].start &&
+                                              word_boundary(stop)));
                 if (!aligned) {
                     ++inferences_;
                     run_window(pieces, begin, end, windows[i], nullptr);

@@ -1149,7 +1149,8 @@ bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_
     while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front()))) raw.remove_prefix(1);
     while (!raw.empty() && (std::isspace(static_cast<unsigned char>(raw.back())) || raw.back() == ','))
         raw.remove_suffix(1);
-    if (raw.ends_with("r.")) {
+    if (raw.size() >= 2 && (raw[raw.size() - 2] == 'r' || raw[raw.size() - 2] == 'R') &&
+        raw.back() == '.') {
         raw.remove_suffix(2);
         while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.back()))) raw.remove_suffix(1);
     }
@@ -1573,7 +1574,7 @@ bool validate_finnish_id(std::string_view text, std::size_t start, std::size_t e
     if (year < 1800 || year > current_year() || !valid_calendar_date(year, month, day)) return false;
     const int individual = parse_digits(raw.substr(7, 3));
     if (individual < 2 || individual > 899) return false;
-    static constexpr std::string_view checksum = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    static constexpr std::string_view checksum = "0123456789ABCDEFHJKLMNPRSTUVWXY";
     std::string number(raw.substr(0, 6));
     number += raw.substr(7, 3);
     const int index = static_cast<int>(std::stoll(number) % 31);
@@ -1766,6 +1767,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
             credentials.fields, credentials.min_length);
         pattern.capture_count = 4;
         pattern.target_groups = {2, 3, 4};
+        pattern.credential_pattern = true;
         if (builtin_allow.contains("credential"))
             pattern.exceptions = exceptions(builtin_allow.at("credential"), action);
         patterns.push_back(std::move(pattern));
@@ -2295,13 +2297,10 @@ JsonContextSettings load_json_context(const Json& settings) {
         if (key != "fields" && key != "additional_fields" && key != "enabled")
             throw std::invalid_argument("Unknown json_context setting: " + key);
     }
+    bool disabled = false;
     if (options.contains("enabled")) {
         if (!options.at("enabled").is_boolean()) throw std::invalid_argument("Expected json_context.enabled boolean");
-        if (!options.at("enabled").get<bool>()) {
-            result.fields.clear();
-            build_json_context_index(result);
-            return result;
-        }
+        disabled = !options.at("enabled").get<bool>();
     }
     auto valid_field_name = [](const std::string& name) {
         return !name.empty() && name.size() <= 64 &&
@@ -2367,6 +2366,7 @@ JsonContextSettings load_json_context(const Json& settings) {
     };
     if (options.contains("fields")) parse_map(options.at("fields"), true);
     if (options.contains("additional_fields")) parse_map(options.at("additional_fields"), false);
+    if (disabled) result.fields.clear();
     build_json_context_index(result);
     return result;
 }
@@ -2453,10 +2453,11 @@ CredentialSettings load_credentials(const Json& settings) {
                     throw std::invalid_argument("Too many credential field names");
             }
         };
+        if (options.contains("fields")) read_fields(options.at("fields"), true);
+        if (options.contains("additional_fields")) read_fields(options.at("additional_fields"), false);
         for (const auto& [key, value] : options.items()) {
-            if (key == "fields") read_fields(value, true);
-            else if (key == "additional_fields") read_fields(value, false);
-            else if (key == "action") {
+            if (key == "fields" || key == "additional_fields") continue;
+            if (key == "action") {
                 if (!value.is_string()) throw std::invalid_argument("Expected credentials.action");
                 credentials.action = pattern_action(value);
             } else if (key == "min_length") {
@@ -2731,6 +2732,7 @@ std::string Masking::mask_context(std::string_view text, PatternAction action, s
 
 std::string Masking::mask_credential(std::string_view text) {
     if (text.empty() || text == "[REDACTED]" || is_mapped_token(text) ||
+        (credential_exceptions_ && credential_exceptions_->contains(text)) ||
         (credentials_ && text.size() < credentials_->min_length))
         return std::string(text);
     const auto action = credential_action();
@@ -2800,6 +2802,7 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
                 auto& span = matches.emplace_back(entry.value_start, entry.value_end);
                 span.redact = pattern.action == PatternAction::redact;
                 span.block = pattern.action == PatternAction::block;
+                span.source = DetectionSource::context;
                 if (classified) span.group = pattern.group_offset + 1;
             }
             return;
@@ -2816,6 +2819,7 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
                 auto& span = matches.emplace_back(candidate.start, candidate.end);
                 span.redact = pattern.action == PatternAction::redact;
                 span.block = pattern.action == PatternAction::block;
+                span.source = pattern.validate ? DetectionSource::validator : DetectionSource::regex;
                 if (classified) span.group = pattern.group_offset + 1;
             }
             return;

@@ -47,6 +47,11 @@ def constraints(node):
             parts.append("no extra keys")
         elif isinstance(extra, dict):
             parts.append("extra keys: " + (extra.get("type") or extra.get("$ref") or "value"))
+    if isinstance(node.get("oneOf"), list):
+        kinds = [variant.get("type") for variant in node["oneOf"]
+                 if isinstance(variant, dict) and variant.get("type")]
+        if kinds:
+            parts.append("one of: " + ", ".join(str(kind) for kind in kinds))
     return ", ".join(parts) or "—"
 
 
@@ -66,6 +71,14 @@ def docs(schema):
             return
         if "$ref" in node:
             node = schema["$defs"][node["$ref"].rsplit("/", 1)[-1]]
+        if isinstance(node.get("oneOf"), list):
+            for variant in node["oneOf"]:
+                if not isinstance(variant, dict):
+                    continue
+                if "$ref" in variant:
+                    variant = schema["$defs"][variant["$ref"].rsplit("/", 1)[-1]]
+                if variant.get("properties") or isinstance(variant.get("additionalProperties"), dict):
+                    flatten(variant, prefix, depth + 1)
         props = node.get("properties")
         if props:
             for name, child in props.items():
@@ -105,6 +118,9 @@ def docs(schema):
                         child = schema["$defs"][child["$ref"].rsplit("/", 1)[-1]]
                     desc = (child.get("description") or "").replace("|", "\\|")
                     lines.append(f"| `{path}.{name}` | {constraints(child)} | {desc} |")
+                    flatten(child, f"{path}.{name}", depth + 1)
+            elif isinstance(extra.get("oneOf"), list):
+                flatten(extra, path, depth + 1)
             return
         items = node.get("items")
         if isinstance(items, dict):
@@ -188,6 +204,17 @@ def semantic_errors(config):
             errors.append("discovery.candidate_patterns has an invalid name")
         if isinstance(pattern, str) and len(pattern.encode("utf-8")) > 2048:
             errors.append("discovery.candidate_patterns value exceeds 2048 UTF-8 bytes")
+    credentials = config.get("credentials") if isinstance(config.get("credentials"), dict) else {}
+    seen_fields: set[str] = set()
+    for key in ("fields", "additional_fields"):
+        values = credentials.get(key)
+        if isinstance(values, list):
+            for value in values:
+                if isinstance(value, str):
+                    normalized = value.lower()
+                    if normalized in seen_fields:
+                        errors.append("credentials contains duplicate field names ignoring case")
+                    seen_fields.add(normalized)
     ner = config.get("ner") if isinstance(config.get("ner"), dict) else {}
     exceptions = ner.get("exceptions") if isinstance(ner.get("exceptions"), dict) else {}
     for words in exceptions.values():
@@ -281,6 +308,9 @@ def check(proxy):
         {"secrets": {"files": [f"f{i}" for i in range(33)]}},
         {"discovery": {"detectors": ["internal_ips"], "candidate_patterns": {"x" * 40: "abc"}}},
         {"discovery": {"detectors": ["internal_ips"], "candidate_patterns": {"p": "\u00e9" * 1500}}},
+        {"credentials": {"fields": ["abc", "ABC"]}},
+        {"json_context": {"enabled": False, "fields": {"bad name": ["x"]}}},
+        {"json_context": {"fields": {"record_id": {"paths": ["a..b"]}}}},
     ]
     for case in invalid:
         schema_ok = validator.is_valid(case) and not semantic_errors(case)
@@ -304,6 +334,8 @@ def check(proxy):
         {"parallelism": {"mode": "fixed", "work_stealing": True, "max_workers_per_request": 2, "reserved_workers": 1}},
         {"patterns": {"customer": "CUST-[0-9]{6}"},
          "allowlist": {"builtin": {"email": ["public@example.org"]}, "custom": {"customer": ["CUST-000000"]}}},
+        {"json_context": {"fields": {"record_id": {
+            "aliases": ["rec"], "paths": ["records[*].id", "**.invoice.id"]}}}},
     ]
     for case in valid:
         if not validator.is_valid(case) or semantic_errors(case):

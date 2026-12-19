@@ -100,9 +100,14 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.models.<name>.model` | string | ONNX model path relative to configuration. |
 | `ner.models.<name>.vocab` | string | WordPiece vocabulary path. |
 | `ner.models.<name>.config` | string | Model metadata JSON path providing model_type and id2label. |
-| `ner.models.<name>.tokenizer` | — | Tokenizer configuration. |
+| `ner.models.<name>.tokenizer` | one of: string, object | Tokenizer configuration. |
+| `ner.models.<name>.tokenizer.type` | string, enum: wordpiece, unigram, tokenizer_json, xlm-r, sentencepiece | Tokenizer kind. |
+| `ner.models.<name>.tokenizer.vocab` | string | WordPiece vocabulary path. |
+| `ner.models.<name>.tokenizer.path` | string | Hugging Face tokenizer.json path. |
+| `ner.models.<name>.tokenizer.file` | string | Alias for tokenizer.json path. |
 | `ner.models.<name>.architecture` | string, enum: token_classification, bert, bert_token_classification, xlmr, xlm-r, xlm-roberta, roberta, deberta, deberta-v2, openai_privacy_filter | Tokenizer-classification architecture compatibility family. |
-| `ner.models.<name>.labels` | — | Explicit ordered token labels (array or contiguous id map), overriding id2label metadata. |
+| `ner.models.<name>.labels` | one of: array, object | Explicit ordered token labels (array or contiguous id map), overriding id2label metadata. |
+| `ner.models.<name>.labels.<name>` | string, min length: 2, max length: 128 |  |
 | `ner.models.<name>.inputs` | object, no extra keys | Optional role-to-tensor mapping for ONNX model inputs. |
 | `ner.models.<name>.inputs.input_ids` | string, min length: 1 | ONNX input name for token ids. |
 | `ner.models.<name>.inputs.attention_mask` | string, min length: 1 | ONNX input name for attention mask. |
@@ -135,9 +140,14 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.model` | string | ONNX model path relative to configuration. |
 | `ner.vocab` | string | WordPiece vocabulary path. |
 | `ner.config` | string | Model metadata JSON path providing model_type and id2label. |
-| `ner.tokenizer` | — | Tokenizer configuration. |
+| `ner.tokenizer` | one of: string, object | Tokenizer configuration. |
+| `ner.tokenizer.type` | string, enum: wordpiece, unigram, tokenizer_json, xlm-r, sentencepiece | Tokenizer kind. |
+| `ner.tokenizer.vocab` | string | WordPiece vocabulary path. |
+| `ner.tokenizer.path` | string | Hugging Face tokenizer.json path. |
+| `ner.tokenizer.file` | string | Alias for tokenizer.json path. |
 | `ner.architecture` | string, enum: token_classification, bert, bert_token_classification, xlmr, xlm-r, xlm-roberta, roberta, deberta, deberta-v2, openai_privacy_filter | Tokenizer-classification architecture compatibility family. |
-| `ner.labels` | — | Explicit ordered token labels (array or contiguous id map), overriding id2label metadata. |
+| `ner.labels` | one of: array, object | Explicit ordered token labels (array or contiguous id map), overriding id2label metadata. |
+| `ner.labels.<name>` | string, min length: 2, max length: 128 |  |
 | `ner.inputs` | object, no extra keys | Optional role-to-tensor mapping for ONNX model inputs. |
 | `ner.inputs.input_ids` | string, min length: 1 | ONNX input name for token ids. |
 | `ner.inputs.attention_mask` | string, min length: 1 | ONNX input name for attention mask. |
@@ -212,9 +222,15 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `json_context` | object, no extra keys | Field-path and alias policy for PII in nested JSON, serialized tool arguments and results. |
 | `json_context.enabled` | boolean | Enable JSON-context field detection; false clears the fields. |
 | `json_context.fields` | object, extra keys: value | Named field groups replacing the default record_id/date_of_birth/address policy. |
-| `json_context.fields.<name>` | — |  |
+| `json_context.fields.<name>` | one of: array, object |  |
+| `json_context.fields.<name>.aliases` | array, minimum items: 1, maximum items: 256 | Case-insensitive field aliases; underscores/hyphens are normalized. |
+| `json_context.fields.<name>.paths` | array, minimum items: 1, maximum items: 256 | Dotted/bracketed paths from the JSON root, supporting * and ** wildcards. |
+| `json_context.fields.<name>.action` | string, enum: mask, redact, block | Action for matched scalar values. |
 | `json_context.additional_fields` | object, extra keys: value | Field groups appended to or merged with the defaults or configured fields. |
-| `json_context.additional_fields.<name>` | — |  |
+| `json_context.additional_fields.<name>` | one of: array, object |  |
+| `json_context.additional_fields.<name>.aliases` | array, minimum items: 1, maximum items: 256 | Case-insensitive field aliases; underscores/hyphens are normalized. |
+| `json_context.additional_fields.<name>.paths` | array, minimum items: 1, maximum items: 256 | Dotted/bracketed paths from the JSON root, supporting * and ** wildcards. |
+| `json_context.additional_fields.<name>.action` | string, enum: mask, redact, block | Action for matched scalar values. |
 | `disabled` | array, unique items: True | Built-in detector names to disable. |
 | `patterns` | object, extra keys: #/$defs/rule | Named custom regex, literal or source rules. |
 | `patterns.<name>` | object | Rule entry (rule). |

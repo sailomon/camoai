@@ -55,9 +55,9 @@ divided by all masked non-whitespace characters.
 | ADDRESS | 0/4 (0%) | 2/4 (50%) |
 | DATE_OF_BIRTH | 0/3 (0%) | 0/3 (0%) |
 | **Precision** | **100.0%** | **99.7%** |
-| **Latency p50 / p95** | **14.9 / 18.4 ms** | **6.3 / 7.0 ms** |
-| **Cold startup** | **176 ms** | **293 ms** |
-| **Peak RSS after warm-up** | **282 MiB** | **399 MiB** |
+| **Raw HTTP latency p50 / p95** | **15.8 / 24.9 ms** | **6.5 / 8.0 ms** |
+| **Cold startup** | **174 ms** | **289 ms** |
+| **Max sampled RSS after warm-up** | **283.7 MiB** | **390.2 MiB** |
 
 ## Structured request carriers
 
@@ -76,9 +76,12 @@ blocked or failed closed.
 | ADDRESS | 0/20 (0%) | 11/20 (55%) |
 | DATE_OF_BIRTH | 0/15 (0%) | 0/15 (0%) |
 | Overall protected spans | 64.6% | 70.0% |
-| Structured p50 / p95 | 46.7 / 59.2 ms | 17.8 / 23.7 ms |
+| Raw HTTP structured p50 / p95 | 47.5 / 66.0 ms | 17.7 / 22.7 ms |
 
-On this small mixed fixture the specialist has better organization and address
+Latency is measured on the raw proxy HTTP request (excluding client-side span
+alignment and response parsing). RSS is sampled after warm-up and at the end of
+the run (`max_sampled_rss_mib`), not a continuous peak. On this small mixed
+fixture the specialist has better organization and address
 coverage, lower proxy latency (roughly 2.4× faster text p50) and higher overall
 structured protection, while the generic BERT profile has slightly better
 recall on some names/locations and lower memory. Neither model reliably catches

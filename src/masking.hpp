@@ -51,6 +51,7 @@ struct Pattern {
     std::shared_ptr<const CredentialScanner> credential_scanner;
     using FastScanner = std::function<void(std::string_view, std::string_view, std::vector<Detection>&)>;
     std::shared_ptr<const FastScanner> fast_scanner;
+    bool credential_pattern = false;
     bool allows(std::string_view value) const {
         return exceptions && exceptions->contains(value);
     }
@@ -147,6 +148,12 @@ public:
         : patterns_(patterns), detector_(std::move(detector)), key_(key), scope_(std::move(scope)) {
         credentials_ = shared_default_credentials();
         json_context_ = shared_default_json_context();
+        for (const auto& pattern : patterns_) {
+            if (pattern.credential_pattern && pattern.exceptions) {
+                credential_exceptions_ = pattern.exceptions;
+                break;
+            }
+        }
     }
     explicit Masking(const DetectionPolicy& policy, std::optional<PseudonymKey> key = {}, std::string scope = {})
         : Masking(policy.patterns, policy.detector, key, std::move(scope)) {
@@ -212,6 +219,7 @@ private:
     std::shared_ptr<WorkSharing> workers_;
     std::shared_ptr<const CredentialSettings> credentials_;
     std::shared_ptr<const JsonContextSettings> json_context_;
+    std::shared_ptr<const Pattern::Exceptions> credential_exceptions_;
     std::string prefix_;
     std::vector<std::string> secrets_;
     std::optional<PseudonymKey> key_;

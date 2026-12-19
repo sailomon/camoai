@@ -289,8 +289,8 @@ BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
         "DE89370400440532013000", "DE89 3704 0044 0532 0130 00",
         "GB29NWBK60161331926819", "PL61109010140000071219812874",
         "44051401359", "5260250995", "526-025-09-95", "123456785",
-        "12345678512347", "536-90-4399", "010190-123L", "150385-1230",
-        "010190-002P"
+        "12345678512347", "536-90-4399", "010190-123M", "150385-1230",
+        "010190-002R", "131052-308T"
     };
     for (const auto& value : valid) {
         const auto masked = masking.mask(value);
@@ -307,7 +307,8 @@ BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
         "1234567890123456", "DE89370400440532013001", "PL61109010140000071219812875",
         "44051401358", "44051401359x", "5260250996", "123456786", "000-12-3456",
         "666-12-3456", "123-00-3456", "123-45-0000", "order-id=1234567850",
-        "version 2024-01-01", "010190-123K", "010190-001P", "010190-123G"
+        "version 2024-01-01", "010190-123K", "010190-001P", "010190-123G",
+        "010190-123L"
     };
     for (const auto& value : invalid) {
         BOOST_TEST_CONTEXT(value) BOOST_CHECK_EQUAL(masking.mask(value), value);
@@ -1071,6 +1072,36 @@ BOOST_AUTO_TEST_CASE(autoreview_round2_evidence_and_context_fixes) {
     BOOST_CHECK(disabled_context.match("patient_id", {"patient_id"}) == nullptr);
     Json nested_media = camo::parse_json(R"({"images":[{"type":"input_image","image_url":"x"}]})");
     BOOST_CHECK_THROW(camo::mask_tool_fields(nested_media, masking), std::invalid_argument);
+
+    const auto credentials_order = camo::load_credentials(Json{{"credentials",
+        {{"fields", Json::array({"password"})},
+         {"additional_fields", Json::array({"mail_password"})}}}});
+    BOOST_CHECK(credentials_order.matches("password"));
+    BOOST_CHECK(credentials_order.matches("mail_password"));
+    BOOST_CHECK(!credentials_order.matches("api_key"));
+
+    const std::string dob_r = "Date of birth: 1990-01-01 R.";
+    const auto masked_dob_r = fresh.mask(dob_r);
+    BOOST_CHECK(masked_dob_r.find("1990") == std::string::npos);
+    BOOST_CHECK_EQUAL(fresh.restore(masked_dob_r), dob_r);
+
+    const auto allow_config = Json::parse(R"({
+        "builtin_actions": {"credential": "mask"},
+        "allowlist": {"builtin": {"credential": ["allowed-value-123"]}}
+    })");
+    camo::DetectionPolicy allow_policy;
+    const auto allow_credentials = std::make_shared<camo::CredentialSettings>(
+        camo::load_credentials(allow_config));
+    allow_policy.patterns = camo::load_patterns(allow_config, false, allow_credentials.get());
+    allow_policy.credentials = allow_credentials;
+    camo::Masking allow_masking(allow_policy);
+    Json allow_args = {{"password", "allowed-value-123"}, {"smtp_secret", "other-secret-123"}};
+    camo::mask_tool_fields(allow_args, allow_masking);
+    BOOST_CHECK(allow_args.at("password") == "allowed-value-123");
+    BOOST_CHECK(allow_args.at("smtp_secret") != "other-secret-123");
+    BOOST_CHECK(allow_args.at("smtp_secret").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(allow_masking.restore(allow_args.at("smtp_secret").get<std::string>()),
+                      "other-secret-123");
     camo::Masking untouched;
     BOOST_CHECK_EQUAL(untouched.mask_context("[REDACTED]", camo::PatternAction::block, "date_of_birth"),
                       "[REDACTED]");
