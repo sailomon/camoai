@@ -129,33 +129,34 @@ bool has_postal_code_shape(std::string_view text) {
 }
 
 using LiteralList = std::vector<std::pair<std::string, bool>>;
+using GuardPtr = std::shared_ptr<const PatternGuard>;
 
-std::shared_ptr<const Pattern::Prefilter> any_literal(LiteralList literals) {
-    auto list = std::make_shared<const LiteralList>(std::move(literals));
-    return std::make_shared<Pattern::Prefilter>([list](std::string_view text, std::string_view lowered) {
-        for (const auto& [literal, ignore_case] : *list) {
-            if (ignore_case) {
-                if (lowered.find(literal) != std::string_view::npos) return true;
-            } else if (text.find(literal) != std::string_view::npos) {
-                return true;
-            }
-        }
-        return false;
-    });
+GuardPtr any_literal(LiteralList literals) {
+    auto result = std::make_shared<PatternGuard>();
+    GuardClause clause;
+    clause.literals.reserve(literals.size());
+    for (auto& [literal, ignore_case] : literals) {
+        (void)ignore_case;
+        clause.literals.push_back(ascii_lower(literal));
+    }
+    result->clauses.push_back(std::move(clause));
+    return result;
 }
 
 template<class Test>
-std::shared_ptr<const Pattern::Prefilter> guard(Test test) {
-    return std::make_shared<Pattern::Prefilter>(std::move(test));
+GuardPtr guard(Test test) {
+    auto result = std::make_shared<PatternGuard>();
+    GuardClause clause;
+    clause.predicate = std::move(test);
+    result->clauses.push_back(std::move(clause));
+    return result;
 }
 
-std::shared_ptr<const Pattern::Prefilter> combine_guards(std::vector<Pattern::Prefilter> guards) {
-    auto list = std::make_shared<const std::vector<Pattern::Prefilter>>(std::move(guards));
-    return std::make_shared<Pattern::Prefilter>([list](std::string_view text, std::string_view lowered) {
-        for (const auto& item : *list)
-            if (item(text, lowered)) return true;
-        return false;
-    });
+GuardPtr combine_guards(std::vector<GuardPtr> guards) {
+    auto result = std::make_shared<PatternGuard>();
+    for (const auto& item : guards)
+        if (item) result->clauses.insert(result->clauses.end(), item->clauses.begin(), item->clauses.end());
+    return result;
 }
 
 std::string date_of_birth_context_expression() {
@@ -570,7 +571,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
             "pin", "pin code", "accountpin", "account pin", "account_pin", "account-pin",
             "cardpin", "card pin", "card_pin", "card-pin", "card security code",
             "securitycode", "security code", "security_code", "security-code",
-            "cvv", "cvv2", "cvc", "cvc2"});
+            "cvv", "cvv2", "cvc", "cvc2"}, true);
         return make([matcher](std::string_view text, std::string_view lowered, std::vector<Detection>& out) {
             const std::string_view folded = lowered;
             const auto n = text.size();
@@ -826,7 +827,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
     return nullptr;
 }
 
-std::shared_ptr<const Pattern::Prefilter> builtin_prefilter(std::string_view name) {
+GuardPtr builtin_prefilter(std::string_view name) {
     if (name == "private_key") return any_literal({{"PRIVATE KEY", false}});
     if (name == "email") return any_literal({{"@", false}});
     if (name == "openai") return any_literal({{"sk-", false}});
@@ -1591,14 +1592,14 @@ Patterns build_patterns(const Json& config, bool classify = false,
         std::size_t count = 0;
         std::string only_name;
         bool guardable = true;
-        std::vector<Pattern::Prefilter> guards;
+        std::vector<GuardPtr> guards;
         for (const auto& [name, pattern] : builtins) {
             if (name == "credential" || deterministic.contains(name)) continue;
             const auto selected = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
             if (selected != action || builtin_allow.contains(name)) continue;
             ++count;
             only_name = count == 1 ? name : std::string{};
-            if (auto guard = builtin_prefilter(name)) guards.push_back(*guard);
+            if (auto guard = builtin_prefilter(name)) guards.push_back(std::move(guard));
             else guardable = false;
             if (!combined.empty()) combined += '|';
             if (classify) {
@@ -1608,7 +1609,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
         }
         if (count) {
             Pattern pattern{compile("builtins", combined), groups, count, action, offset};
-            if (guardable && !guards.empty()) pattern.prefilter = combine_guards(std::move(guards));
+            if (guardable && !guards.empty()) pattern.guard = combine_guards(std::move(guards));
             if (count == 1 && !only_name.empty()) pattern.fast_scanner = fast_scanner_for(only_name);
             patterns.push_back(std::move(pattern));
         }
@@ -1644,7 +1645,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
         pattern.validate = rule.validate;
         pattern.capture_count = rule.capture_count;
         pattern.target_groups = rule.target_groups;
-        pattern.prefilter = builtin_prefilter(name);
+        pattern.guard = builtin_prefilter(name);
         pattern.fast_scanner = fast_scanner_for(name);
         if (builtin_allow.contains(name))
             pattern.exceptions = exceptions(builtin_allow.at(name), action);
@@ -1662,7 +1663,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
         }
         const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
         Pattern pattern{compile(name, expression), groups, 1, action, offset, exceptions(values, action)};
-        pattern.prefilter = builtin_prefilter(name);
+        pattern.guard = builtin_prefilter(name);
         patterns.push_back(std::move(pattern));
     }
     for (const auto& [name, values] : custom_allow.items()) {
@@ -1694,6 +1695,16 @@ Patterns build_patterns(const Json& config, bool classify = false,
         if (custom_allow.contains(name)) patterns.back().exceptions = exceptions(custom_allow.at(name), action);
     }
     if (patterns.empty()) throw std::runtime_error("Enable at least one detector");
+    bool has_guard = false;
+    for (const auto& pattern : patterns)
+        if (pattern.guard) { has_guard = true; break; }
+    if (has_guard) {
+        auto index = std::make_shared<GuardIndex>(patterns);
+        for (std::size_t i = 0; i < patterns.size(); ++i) {
+            patterns[i].guard_index = index;
+            patterns[i].guard_slot = i;
+        }
+    }
     return patterns;
 }
 
@@ -1711,6 +1722,81 @@ std::string random_prefix() {
 }
 
 } // namespace
+
+struct GuardIndex::Impl {
+    struct Clause {
+        std::vector<std::size_t> literals;
+        std::function<bool(std::string_view, std::string_view)> predicate;
+    };
+    struct Slot {
+        std::size_t clause_begin = 0;
+        std::size_t clause_end = 0;
+    };
+    std::vector<std::string> literals;
+    std::shared_ptr<const LiteralMatcher> matcher;
+    std::vector<Clause> clauses;
+    std::vector<Slot> slots;
+
+    explicit Impl(const Patterns& patterns) {
+        slots.resize(patterns.size());
+        std::unordered_map<std::string, std::size_t> literal_ids;
+        std::vector<std::string> unique_literals;
+        for (std::size_t index = 0; index < patterns.size(); ++index) {
+            slots[index].clause_begin = clauses.size();
+            if (patterns[index].guard) {
+                for (const auto& source : patterns[index].guard->clauses) {
+                    Clause clause;
+                    clause.predicate = source.predicate;
+                    for (const auto& literal : source.literals) {
+                        auto inserted = literal_ids.emplace(literal, unique_literals.size());
+                        if (inserted.second) unique_literals.push_back(literal);
+                        clause.literals.push_back(inserted.first->second);
+                    }
+                    clauses.push_back(std::move(clause));
+                }
+            }
+            slots[index].clause_end = clauses.size();
+        }
+        literals = std::move(unique_literals);
+        if (!literals.empty())
+            matcher = std::make_shared<LiteralMatcher>(literals, true);
+    }
+};
+
+GuardIndex::GuardIndex(const Patterns& patterns)
+    : impl_(std::make_shared<Impl>(patterns)) {}
+
+GuardIndex::~GuardIndex() = default;
+
+std::vector<unsigned char> GuardIndex::evaluate(std::string_view text,
+                                                std::string_view lowered) const {
+    std::vector<unsigned char> pass(impl_->slots.size(), 1);
+    std::vector<unsigned char> hits(impl_->literals.size(), 0);
+    if (impl_->matcher) {
+        impl_->matcher->scan_ids(lowered, [&](std::size_t, std::size_t, std::uint32_t id) {
+            if (id < hits.size()) hits[id] = 1;
+        });
+    }
+    for (std::size_t index = 0; index < impl_->slots.size(); ++index) {
+        const auto& slot = impl_->slots[index];
+        if (slot.clause_begin == slot.clause_end) continue;
+        bool matched = false;
+        for (auto clause_index = slot.clause_begin; clause_index < slot.clause_end; ++clause_index) {
+            const auto& clause = impl_->clauses[clause_index];
+            bool literals_ok = clause.literals.empty();
+            if (!literals_ok) {
+                for (const auto id : clause.literals)
+                    if (hits[id]) { literals_ok = true; break; }
+            }
+            if (!literals_ok) continue;
+            if (clause.predicate && !clause.predicate(text, lowered)) continue;
+            matched = true;
+            break;
+        }
+        pass[index] = matched ? 1 : 0;
+    }
+    return pass;
+}
 
 namespace {
 
@@ -1877,7 +1963,7 @@ CredentialScanner::CredentialScanner(const std::set<std::string, std::less<>>& f
         else if (!expand_field(field, ascii_fields)) unicode_fields.push_back(field);
     }
     if (!ascii_fields.empty())
-        fields_ = std::make_shared<LiteralMatcher>(ascii_fields);
+        fields_ = std::make_shared<LiteralMatcher>(ascii_fields, true);
     if (!unicode_fields.empty()) {
         std::string names;
         for (const auto& field : unicode_fields) {
@@ -2248,10 +2334,22 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
         }
         return lowered;
     };
+    std::vector<std::pair<const GuardIndex*, std::vector<unsigned char>>> guard_cache;
+    auto guard_passes = [&](const Pattern& pattern) -> bool {
+        if (!pattern.guard) return true;
+        const auto* index = pattern.guard_index.get();
+        for (const auto& [cached, values] : guard_cache)
+            if (cached == index) return values[pattern.guard_slot] != 0;
+        if (!index) return true;
+        auto values = index->evaluate(text, get_lowered());
+        const bool result = pattern.guard_slot < values.size() && values[pattern.guard_slot] != 0;
+        guard_cache.emplace_back(index, std::move(values));
+        return result;
+    };
     std::vector<CredentialMatch> credential_matches;
     std::vector<Detection> fast_matches;
     for (const auto& pattern : patterns_) {
-        if (pattern.prefilter && !(*pattern.prefilter)(text, get_lowered())) continue;
+        if (!guard_passes(pattern)) continue;
         if (pattern.credential_scanner) {
             credential_matches.clear();
             pattern.credential_scanner->scan(text, get_lowered(), credential_matches);
@@ -2371,8 +2469,21 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         }
         return lowered;
     };
-    auto scan = [&](const auto& pattern, Detections& matches) {
-        if (pattern.prefilter && !(*pattern.prefilter)(text, get_lowered())) return;
+    std::vector<unsigned char> guard_pass;
+    std::vector<std::pair<const GuardIndex*, std::vector<unsigned char>>> guard_cache;
+    auto guard_passes = [&](const Pattern& pattern) -> bool {
+        if (!pattern.guard) return true;
+        const auto* index = pattern.guard_index.get();
+        if (!index) return true;
+        for (const auto& [cached, values] : guard_cache)
+            if (cached == index) return pattern.guard_slot < values.size() && values[pattern.guard_slot] != 0;
+        auto values = index->evaluate(text, get_lowered());
+        const bool result = pattern.guard_slot < values.size() && values[pattern.guard_slot] != 0;
+        guard_cache.emplace_back(index, std::move(values));
+        return result;
+    };
+    auto scan = [&](std::size_t slot, const auto& pattern, Detections& matches) {
+        if (slot < guard_pass.size() && !guard_pass[slot]) return;
         std::string_view single;
         std::vector<std::string_view> captures;
         const bool classified = pattern.groups && !pattern.groups->empty();
@@ -2451,17 +2562,21 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
     };
     auto regex = [&] {
         Detections matches;
-        // Pre-lowercase once before helper threads read the shared view.
-        for (const auto& pattern : patterns_)
-            if (pattern.prefilter || pattern.credential_scanner || pattern.fast_scanner) { (void)get_lowered(); break; }
+        guard_pass.assign(patterns_.size(), 1);
+        // Pre-lowercase and evaluate guards before helper threads read the shared views.
+        for (std::size_t i = 0; i < patterns_.size(); ++i) {
+            const auto& pattern = patterns_[i];
+            if (pattern.guard) guard_pass[i] = guard_passes(pattern) ? 1 : 0;
+            if (pattern.credential_scanner || pattern.fast_scanner) (void)get_lowered();
+        }
         if (workers_ && patterns_.size() > 1) {
             std::vector<Detections> results(patterns_.size());
             workers_->run(patterns_.size(), text.size(), false, [&](std::size_t i) {
-                scan(patterns_[i], results[i]);
+                scan(i, patterns_[i], results[i]);
             });
             for (const auto& result : results) matches.insert(matches.end(), result.begin(), result.end());
         } else {
-            for (const auto& pattern : patterns_) scan(pattern, matches);
+            for (std::size_t i = 0; i < patterns_.size(); ++i) scan(i, patterns_[i], matches);
         }
         return matches;
     };

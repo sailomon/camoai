@@ -23,6 +23,17 @@ namespace camo {
 
 enum class PatternAction { mask, redact, block };
 
+struct GuardClause {
+    std::vector<std::string> literals;
+    std::function<bool(std::string_view, std::string_view)> predicate;
+};
+
+struct PatternGuard {
+    std::vector<GuardClause> clauses;
+};
+
+class GuardIndex;
+
 struct Pattern {
     std::shared_ptr<const re2::RE2> expression;
     std::shared_ptr<const std::vector<std::string>> groups;
@@ -34,8 +45,9 @@ struct Pattern {
     unsigned capture_count = 0;
     std::vector<unsigned> target_groups;
     std::function<bool(std::string_view, std::size_t, std::size_t)> validate;
-    using Prefilter = std::function<bool(std::string_view, std::string_view)>;
-    std::shared_ptr<const Prefilter> prefilter;
+    std::shared_ptr<const PatternGuard> guard;
+    std::shared_ptr<const GuardIndex> guard_index;
+    std::size_t guard_slot = 0;
     std::shared_ptr<const CredentialScanner> credential_scanner;
     using FastScanner = std::function<void(std::string_view, std::string_view, std::vector<Detection>&)>;
     std::shared_ptr<const FastScanner> fast_scanner;
@@ -51,6 +63,16 @@ struct StringHash {
     }
 };
 using Patterns = std::vector<Pattern>;
+
+class GuardIndex {
+public:
+    explicit GuardIndex(const Patterns& patterns);
+    ~GuardIndex();
+    std::vector<unsigned char> evaluate(std::string_view text, std::string_view lowered) const;
+private:
+    struct Impl;
+    std::shared_ptr<const Impl> impl_;
+};
 
 struct CredentialSettings {
     std::set<std::string, std::less<>> fields;
