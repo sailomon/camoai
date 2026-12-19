@@ -1,0 +1,51 @@
+# Prose postal addresses and dates of birth
+
+[Documentation](README.md) · [Privacy policy](privacy.md) · [Secret coverage](secret-detection.md)
+
+This coverage adds deterministic prose recognition without JSON field hints for free-text
+postal addresses and dates of birth in Polish, English and mixed-language text.
+The pinned synthetic fixture
+[`tests/fixtures/prose_pii.json`](../tests/fixtures/prose_pii.json) contains 17
+cases: single-line and multiline English/Polish postal addresses, ambiguous and
+named-month date formats, invalid calendar dates and unrelated date/number
+lookalikes.
+
+## Built-in detectors
+
+- `postal_address` recognizes English street addresses with designators
+  (`Street`, `Avenue`, `Road`, `Boulevard`, `Lane`, `Drive`, `Court`, `Way`,
+  `Place`, `Square`, `Terrace`, `Crescent`, `Circle`, `Parkway`) and optional
+  unit/city/state/ZIP across commas or line breaks, plus Polish addresses with
+  optional `ul.`/`al.`/`plac`/`os.` prefix, street number, optional unit and
+  `dd-ddd City` postal code. The span covers the address including newline
+  separators; trailing sentence punctuation is not masked.
+- `date_of_birth` recognizes explicit DOB context in English and Polish
+  (`date of birth`, `DOB`, `birth date`, `born`, `born on`, `birthday`, `data
+  urodzenia`, `urodzony/a`, `urodził/a się`, `ur.`) followed by ISO,
+  day/month/year numeric (including ambiguous `03/04/1985` where either
+  interpretation can be valid), month-name or Polish genitive-month dates. The
+  context label stays intact; only the date value is masked. Invalid calendar
+  dates (for example `31/02/1990`), future dates and unrelated dates without DOB
+  context (`Meeting on 2024-05-06`, `v1.2.3`) stay untouched.
+
+Both support `disabled`, `builtin_actions` and `allowlist.builtin` like other
+built-ins and default to reversible `mask` as PII detectors.
+
+## Measured coverage and precision
+
+Run the separate aggregate-only measurement (also executed by CTest):
+
+```sh
+python3 scripts/measure_prose_pii.py --binary build/camoai \
+  --output build/prose-pii.json
+```
+
+| Category | Positive gold spans | Protected | Coverage | Masked chars | In-gold chars | Precision | Benign false positives | Unrelated leaks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Date of birth | 6 | 6 | 100% | 64 | 64 | 100% | 0/3 negative cases | 0 |
+| Postal address | 6 | 6 | 100% | 202 | 202 | 100% | 0/2 negative cases | 0 |
+
+Measured on the pinned fixture with the default policy: both categories protect
+all positive spans including multiline addresses and ambiguous date formats,
+with no false positives on unrelated dates, versions, numbers or address-like
+prose.

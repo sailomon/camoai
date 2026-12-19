@@ -194,6 +194,30 @@ BOOST_AUTO_TEST_CASE(secret_format_fixture) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(prose_pii_fixture) {
+    std::ifstream input(std::string(CAMOAI_TEST_FIXTURES_DIR) + "/prose_pii.json");
+    BOOST_REQUIRE(input.good());
+    const auto fixture = Json::parse(input);
+    for (const auto& sample : fixture.at("cases")) {
+        const auto text = sample.at("text").get<std::string>();
+        BOOST_TEST_CONTEXT(sample.at("id").get<std::string>()) {
+            camo::Masking masking;
+            const auto masked = masking.mask(text);
+            if (sample.at("gold").empty()) {
+                BOOST_CHECK_EQUAL(masked, text);
+                BOOST_CHECK_EQUAL(masking.restore(masked), text);
+            } else {
+                for (const auto& value : sample.at("gold"))
+                    BOOST_CHECK(!masked.contains(value.get<std::string>()));
+                BOOST_CHECK(masked.contains("CAMO_"));
+                BOOST_CHECK(masking.restore(masked) == text);
+            }
+            for (const auto& value : sample.at("unrelated"))
+                BOOST_CHECK(masked.contains(value.get<std::string>()));
+        }
+    }
+}
+
 BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
     camo::Masking masking;
     const std::vector<std::string> valid = {
