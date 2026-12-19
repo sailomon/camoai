@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -18,10 +19,22 @@ class LiteralMatcher {
         std::uint32_t output = 0;
     };
     std::vector<Node> nodes_;
+    std::vector<std::pair<unsigned char, std::uint32_t>> edges_;
+    std::vector<std::uint32_t> edge_offsets_;
+    std::array<std::uint32_t, 256> root_next_{};
 
     std::uint32_t child(std::uint32_t node, unsigned char byte) const {
         for (const auto& [value, next] : nodes_[node].next)
             if (value == byte) return next;
+        return 0;
+    }
+
+    std::uint32_t flat_child(std::uint32_t node, unsigned char byte) const {
+        const auto end = edge_offsets_[node + 1];
+        for (auto index = edge_offsets_[node]; index < end; ++index) {
+            const auto& edge = edges_[index];
+            if (edge.first == byte) return edge.second;
+        }
         return 0;
     }
 
@@ -62,6 +75,15 @@ public:
                 queue.push_back(next);
             }
         }
+        edge_offsets_.resize(nodes_.size() + 1);
+        for (std::size_t node = 0; node < nodes_.size(); ++node) {
+            edge_offsets_[node] = static_cast<std::uint32_t>(edges_.size());
+            for (const auto& edge : nodes_[node].next) edges_.push_back(edge);
+            std::vector<std::pair<unsigned char, std::uint32_t>>().swap(nodes_[node].next);
+        }
+        edge_offsets_.back() = static_cast<std::uint32_t>(edges_.size());
+        for (auto index = edge_offsets_[0]; index < edge_offsets_[1]; ++index)
+            root_next_[edges_[index].first] = edges_[index].second;
     }
 
     template<class Report>
@@ -69,8 +91,8 @@ public:
         std::uint32_t node = 0;
         for (std::size_t i = 0; i < text.size(); ++i) {
             const auto byte = static_cast<unsigned char>(text[i]);
-            while (node && !child(node, byte)) node = nodes_[node].link;
-            node = child(node, byte);
+            while (node && !flat_child(node, byte)) node = nodes_[node].link;
+            node = node ? flat_child(node, byte) : root_next_[byte];
             for (auto current = node; current; current = nodes_[current].output) {
                 for (auto length : nodes_[current].lengths) {
                     const auto end = i + 1;

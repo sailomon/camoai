@@ -1,6 +1,7 @@
 #pragma once
 
 #include "constants.hpp"
+#include "credential_matcher.hpp"
 #include "json_policy.hpp"
 #include "literal_matcher.hpp"
 #include "ner.hpp"
@@ -33,8 +34,20 @@ struct Pattern {
     unsigned capture_count = 0;
     std::vector<unsigned> target_groups;
     std::function<bool(std::string_view, std::size_t, std::size_t)> validate;
+    using Prefilter = std::function<bool(std::string_view, std::string_view)>;
+    std::shared_ptr<const Prefilter> prefilter;
+    std::shared_ptr<const CredentialScanner> credential_scanner;
+    using FastScanner = std::function<void(std::string_view, std::string_view, std::vector<Detection>&)>;
+    std::shared_ptr<const FastScanner> fast_scanner;
     bool allows(std::string_view value) const {
         return exceptions && exceptions->contains(value);
+    }
+};
+
+struct StringHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
     }
 };
 using Patterns = std::vector<Pattern>;
@@ -68,6 +81,7 @@ struct JsonContextField {
 
 struct JsonContextSettings {
     std::vector<JsonContextField> fields;
+    std::unordered_map<std::string, std::size_t, StringHash, std::equal_to<>> alias_index;
     const JsonContextField* match(std::string_view key, const std::vector<std::string>& path) const;
 };
 JsonContextSettings default_json_context();
@@ -169,8 +183,8 @@ private:
     std::vector<std::string> secrets_;
     std::optional<PseudonymKey> key_;
     std::string scope_;
-    std::unordered_map<std::string, std::string> tokens_;
-    std::unordered_map<std::string, std::size_t> indices_;
+    std::unordered_map<std::string, std::string, StringHash, std::equal_to<>> tokens_;
+    std::unordered_map<std::string, std::size_t, StringHash, std::equal_to<>> indices_;
     std::size_t remaining_restored_bytes_ = limits::max_restored_bytes;
 };
 
