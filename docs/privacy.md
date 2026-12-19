@@ -216,7 +216,8 @@ To disable individual built-ins, set e.g. `"disabled": ["aws", "slack"]`.
 Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,
-`prose_secret`, `payment_code` and `credential`. These match selected formats such
+`prose_secret`, `payment_code`, `postal_address`, `date_of_birth` and
+`credential`. These match selected formats such
 as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
 keys, Stripe secret and webhook keys, credential-bearing database URLs and
 password assignments. Detection depends on the text format. Custom names
@@ -261,6 +262,17 @@ cookie, PIN, CVV/CVC and security-code names, including `presented_key`,
 `backup_api_key` and `http_cookie`. The default minimum value length is 3; see
 [secret-format coverage](secret-detection.md) for the expanded formats and
 benign lookalikes.
+
+### Prose postal addresses and dates of birth
+
+Without JSON field hints, deterministic built-ins cover free-text Polish and
+English addresses (single-line and multiline; English designators plus city/
+state/ZIP or Polish `dd-ddd` postal codes) and dates of birth in explicit DOB
+contexts (ISO, numeric day/month/year including ambiguous formats, month names
+and Polish genitive months). Labels such as `Date of birth:` remain in place
+while the date value is masked. Invalid calendar dates, future dates and
+unrelated dates/numbers are rejected. See [prose coverage](prose-pii.md) for the
+pinned fixture and measured precision/coverage.
 
 ### Deterministic PII detection
 

@@ -11,8 +11,11 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <map>
+#include <optional>
+#include <tuple>
 #include <nlohmann/json.hpp>
 #include <charconv>
 #include <cstdint>
@@ -135,6 +138,8 @@ struct Deterministic {
     std::vector<unsigned> target_groups;
 };
 
+bool all_digits(std::string_view value);
+
 bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t end) {
     const auto token = text.substr(start, end - start);
     if (token.size() < 12) return false;
@@ -143,6 +148,131 @@ bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t
         return std::isdigit(c) || c == '.' || c == '_' || c == '~' || c == '+' ||
                c == '/' || c == '=' || c == '-';
     });
+}
+
+int current_year() {
+    const auto today = std::chrono::year_month_day{
+        std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())};
+    return static_cast<int>(today.year());
+}
+
+bool valid_calendar_date(int year, int month, int day) {
+    if (month < 1 || month > 12 || day < 1) return false;
+    static constexpr int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int limit = days[month - 1];
+    const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    if (month == 2 && leap) limit = 29;
+    return day <= limit;
+}
+
+int parse_digits(std::string_view value) {
+    int result = 0;
+    for (auto c : value) result = result * 10 + (c - '0');
+    return result;
+}
+
+std::optional<int> month_number(std::string_view value) {
+    std::string name = lowercase(value);
+    if (name.ends_with(".")) name.pop_back();
+    static const std::map<std::string_view, int> months{
+        {"january", 1}, {"jan", 1}, {"february", 2}, {"feb", 2},
+        {"march", 3}, {"mar", 3}, {"april", 4}, {"apr", 4}, {"may", 5},
+        {"june", 6}, {"jun", 6}, {"july", 7}, {"jul", 7}, {"august", 8}, {"aug", 8},
+        {"september", 9}, {"sep", 9}, {"sept", 9}, {"october", 10}, {"oct", 10},
+        {"november", 11}, {"nov", 11}, {"december", 12}, {"dec", 12},
+        {"stycznia", 1}, {"lutego", 2}, {"marca", 3}, {"kwietnia", 4}, {"maja", 5},
+        {"czerwca", 6}, {"lipca", 7}, {"sierpnia", 8}, {"września", 9}, {"wrzesnia", 9},
+        {"października", 10}, {"pazdziernika", 10}, {"listopada", 11}, {"grudnia", 12}
+    };
+    if (auto found = months.find(name); found != months.end()) return found->second;
+    return std::nullopt;
+}
+
+bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end) {
+    auto raw = text.substr(start, end - start);
+    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front()))) raw.remove_prefix(1);
+    while (!raw.empty() && (std::isspace(static_cast<unsigned char>(raw.back())) || raw.back() == ','))
+        raw.remove_suffix(1);
+    if (raw.ends_with("r.")) {
+        raw.remove_suffix(2);
+        while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.back()))) raw.remove_suffix(1);
+    }
+    if (raw.empty()) return false;
+    int year = -1, month = -1, day = -1;
+    const bool has_alpha = std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isalpha(c) != 0; });
+    if (has_alpha) {
+        std::vector<std::string_view> tokens;
+        std::size_t position = 0;
+        while (position < raw.size()) {
+            while (position < raw.size() && (std::isspace(static_cast<unsigned char>(raw[position])) || raw[position] == ',')) ++position;
+            const auto begin = position;
+            while (position < raw.size() && !std::isspace(static_cast<unsigned char>(raw[position])) && raw[position] != ',') ++position;
+            if (position > begin) tokens.push_back(raw.substr(begin, position - begin));
+        }
+        std::vector<int> numbers;
+        for (auto token : tokens) {
+            if (auto found = month_number(token); found) {
+                month = *found;
+                continue;
+            }
+            std::string core(token);
+            while (!core.empty() && core.back() == '.') core.pop_back();
+            const auto suffix = core.size() >= 2 ? lowercase(std::string_view(core).substr(core.size() - 2)) : std::string{};
+            if (suffix == "st" || suffix == "nd" || suffix == "rd" || suffix == "th") core.resize(core.size() - 2);
+            if (core.empty() || core.size() > 4 || !all_digits(core)) return false;
+            numbers.push_back(parse_digits(core));
+        }
+        if (month < 0 || numbers.size() != 2) return false;
+        if (numbers[0] <= 31 && numbers[1] >= 2) {
+            day = numbers[0];
+            year = numbers[1];
+        } else if (numbers[1] <= 31 && numbers[0] >= 1000) {
+            year = numbers[0];
+            day = numbers[1];
+        } else return false;
+        if (year < 100) year += (2000 + year <= current_year() ? 2000 : 1900);
+    } else {
+        char separator = 0;
+        for (auto c : raw)
+            if (c == '-' || c == '/' || c == '.') { separator = c; break; }
+        if (!separator) return false;
+        std::vector<std::string_view> parts;
+        std::size_t position = 0;
+        for (;;) {
+            const auto found = raw.find(separator, position);
+            const auto part = raw.substr(position, found == std::string_view::npos ? raw.size() - position : found - position);
+            if (part.empty() || !all_digits(part)) return false;
+            parts.push_back(part);
+            if (found == std::string_view::npos) break;
+            position = found + 1;
+        }
+        if (parts.size() != 3) return false;
+        if (parts[0].size() == 4) {
+            year = parse_digits(parts[0]);
+            month = parse_digits(parts[1]);
+            day = parse_digits(parts[2]);
+        } else {
+            const int first = parse_digits(parts[0]);
+            const int second = parse_digits(parts[1]);
+            year = parse_digits(parts[2]);
+            if (parts[2].size() == 2) year += (2000 + year <= current_year() ? 2000 : 1900);
+            if (valid_calendar_date(year, second, first)) {
+                day = first; month = second;
+            } else if (valid_calendar_date(year, first, second)) {
+                day = second; month = first;
+            } else return false;
+        }
+    }
+    if (year < 1900 || year > current_year()) return false;
+    return valid_calendar_date(year, month, day);
+}
+
+bool validate_postal_address(std::string_view text, std::size_t start, std::size_t end) {
+    const auto raw = text.substr(start, end - start);
+    if (raw.size() < 8 || raw.size() > 512) return false;
+    const bool has_digit = std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+    if (!has_digit) return false;
+    return std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isalpha(c) != 0; });
 }
 
 bool all_digits(std::string_view value) {
@@ -384,6 +514,31 @@ bool validate_ssn(std::string_view text, std::size_t start, std::size_t end) {
     return true;
 }
 
+std::string date_of_birth_expression() {
+    const std::string months =
+        "january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|"
+        "august|aug|september|sept|sep|october|oct|november|nov|december|dec|"
+        "stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia|"
+        "września|wrzesnia|października|pazdziernika|listopada|grudnia";
+    const std::string date =
+        "(?:(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|"
+        "\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|"
+        "\\d{1,2}(?:st|nd|rd|th)?\\s+(?:" + months + ")\\s+\\d{4}|"
+        "(?:" + months + ")\\s+\\d{1,2},?\\s+\\d{4})(?:\\s+r\\.)?)";
+    const std::string context =
+        "\\b(?:date\\s+of\\s+birth|dob|born(?:\\s+on)?|birth\\s*(?:date|day)|birthday|"
+        "data\\s+urodzenia|urodzony|urodzona|urodził\\s+się|urodziła\\s+się|ur\\.)";
+    return "(?i:(" + context + "(?:\\s*(?:[:=–—-]|\\bis\\b|\\bwas\\b))?\\s*(" + date + ")))";
+}
+
+std::string postal_address_expression() {
+    const std::string english =
+        R"REG(\b\d{1,6}[A-Za-z]?(?:-\d{1,6})?[ \t]+(?:[A-Za-z][A-Za-z'.-]*[ \t]+){1,5}(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Court|Ct\.?|Way|Place|Pl\.?|Square|Sq\.?|Terrace|Ter\.?|Crescent|Cres\.?|Circle|Cir\.?|Parkway|Pkwy\.?)\b(?:[ \t]*(?:,|\r?\n)[ \t]*(?:Suite|Ste\.?|Apt\.?|Apartment|Unit|#)[ \t]*[A-Za-z0-9-]+)?(?:[ \t]*(?:,|\r?\n)[ \t]*[A-Za-z](?:[A-Za-z .'-]*[A-Za-z])?,[ \t]*[A-Z]{2}[ \t]+\d{5}(?:-\d{4})?)?)REG";
+    const std::string polish =
+        R"REG(\b(?:(?:ul\.|al\.|aleja|os\.|plac|pl\.)[ \t]*)?[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż][A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż'.-]*(?:[ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż'.-]+){0,3}[ \t]+\d{1,4}[A-Za-z]?(?:[/\\]\d{1,4})?\b(?:[ \t]*(?:,|\r?\n)[ \t]*(?:m\.|lok\.?)?[ \t]*\d+[A-Za-z]?)?[ \t]*(?:,|\r?\n)[ \t]*\d{2}-\d{3}[ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż](?:[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż .'-]*[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])?)REG";
+    return "(?i:(?:" + english + "|" + polish + "))";
+}
+
 std::string credential_expression(const CredentialSettings& credentials) {
     std::string names;
     for (const auto& field : credentials.fields) {
@@ -428,6 +583,8 @@ Patterns build_patterns(const Json& config, bool classify = false,
         {"bearer", {}},
         {"prose_secret", {}},
         {"payment_code", {}},
+        {"postal_address", {}},
+        {"date_of_birth", {}},
         {"credential", {}},
     };
     std::map<std::string, Deterministic> deterministic = {
@@ -452,6 +609,8 @@ Patterns build_patterns(const Json& config, bool classify = false,
             R"RE((?i:(\b(?:pin|pin code|account[ _-]?pin|card[ _-]?pin|card pin|security[ _-]?code|card security code|cvv|cvc|cvv2|cvc2)\b\s*(?:is\s+)?(?::|=)?\s*(\d{3,6})\b)))RE",
             {}, PatternAction::redact, 2, {2}
         }},
+        {"postal_address", {postal_address_expression(), validate_postal_address}},
+        {"date_of_birth", {date_of_birth_expression(), validate_date_of_birth, PatternAction::mask, 2, {2}}},
     };
     if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
     for (const auto& key : config.items()) {

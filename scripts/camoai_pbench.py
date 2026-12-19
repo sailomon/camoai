@@ -80,50 +80,67 @@ _TOKEN_PATTERN = re.compile(r"CAMO_[A-Za-z0-9_]+_|\[REDACTED\]")
 def _align_masked_spans(text: str, masked: str) -> list[tuple[int, int, str]]:
     """Map advisory tokens/redaction markers in `masked` back to original spans.
 
-    Tokens are atomic replacements; aligning the untouched literal chunks around
-    them avoids diffing token characters against original text characters.
+    Tokens are atomic replacements; surrounding untouched literal chunks are
+    matched in order against original text, with the final literal anchored to
+    the end so repeated punctuation inside replacement spans cannot confuse it.
     """
-    tokens = list(_TOKEN_PATTERN.finditer(masked))
+    tokens = [match for match in _TOKEN_PATTERN.finditer(masked)]
     if not tokens or not masked:
         return []
-    spans: list[tuple[int, int, str]] = []
-    original_cursor = 0
-    masked_cursor = 0
-    index = 0
-    complete = True
-    while index < len(tokens):
-        token = tokens[index]
-        literal = masked[masked_cursor:token.start()]
-        if literal:
-            position = text.find(literal, original_cursor)
-            if position < 0:
-                complete = False
-                break
-            original_cursor = position + len(literal)
-        span_start = original_cursor
-        end_index = index
-        while end_index + 1 < len(tokens):
-            between = masked[tokens[end_index].end():tokens[end_index + 1].start()]
-            if between:
-                break
-            end_index += 1
-        token_end = tokens[end_index].end()
-        next_start = tokens[end_index + 1].start() if end_index + 1 < len(tokens) else len(masked)
-        following = masked[token_end:next_start]
-        if following:
-            position = text.find(following, span_start)
-            if position < 0:
-                complete = False
-                break
-            span_end = position
+    groups: list[tuple[int, int]] = []
+    for match in tokens:
+        if groups and groups[-1][1] == match.start():
+            groups[-1] = (groups[-1][0], match.end())
         else:
-            span_end = len(text)
-        spans.append((span_start, span_end, "direct"))
-        original_cursor = span_end
-        masked_cursor = token_end
-        index = end_index + 1
-    if complete and spans:
-        return spans
+            groups.append((match.start(), match.end()))
+    chunks: list[str] = []
+    previous = 0
+    for start, end in groups:
+        chunks.append(masked[previous:start])
+        previous = end
+    chunks.append(masked[previous:])
+
+    from functools import lru_cache
+
+    @lru_cache(maxsize=None)
+    def solve(index: int, minimum: int) -> tuple[int, ...] | None:
+        if index >= len(chunks):
+            return ()
+        chunk = chunks[index]
+        if index == 0:
+            candidates = [0] if (not chunk or text.startswith(chunk)) else []
+        elif index == len(chunks) - 1:
+            if not chunk:
+                candidates = [len(text)] if len(text) >= minimum else []
+            else:
+                position = len(text) - len(chunk)
+                candidates = [position] if position >= minimum and text.endswith(chunk) else []
+        else:
+            candidates = []
+            position = text.find(chunk, minimum)
+            while position >= 0:
+                candidates.append(position)
+                position = text.find(chunk, position + 1)
+        for position in candidates:
+            if index < len(chunks) - 1:
+                # A replacement token consumes at least one original character.
+                rest = solve(index + 1, position + len(chunk) + 1)
+            else:
+                rest = solve(index + 1, position + len(chunk))
+            if rest is not None:
+                return (position,) + rest
+        return None
+
+    positions = solve(0, 0)
+    if positions is not None:
+        spans = []
+        for index in range(len(groups)):
+            span_start = positions[index] + len(chunks[index])
+            span_end = positions[index + 1]
+            if span_end > span_start:
+                spans.append((span_start, span_end, "direct"))
+        if spans:
+            return spans
     # Safe fallback for unexpected literal remapping: character-level diff.
     spans = []
     matcher = difflib.SequenceMatcher(None, text, masked, autojunk=False)

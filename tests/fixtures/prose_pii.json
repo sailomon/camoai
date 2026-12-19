@@ -1,0 +1,123 @@
+{
+  "cases": [
+    {
+      "id": "dob_en_named_month",
+      "category": "date_of_birth",
+      "text": "Alice was born on 12 April 1990 in London.",
+      "gold": ["12 April 1990"],
+      "unrelated": ["London"]
+    },
+    {
+      "id": "dob_en_iso_label",
+      "category": "date_of_birth",
+      "text": "Date of birth: 1985-04-03 for the account.",
+      "gold": ["1985-04-03"],
+      "unrelated": []
+    },
+    {
+      "id": "dob_en_ambiguous_slash",
+      "category": "date_of_birth",
+      "text": "Customer DOB 03/04/1985 confirmed.",
+      "gold": ["03/04/1985"],
+      "unrelated": []
+    },
+    {
+      "id": "dob_pl_named_month",
+      "category": "date_of_birth",
+      "text": "Data urodzenia: 15 marca 1990.",
+      "gold": ["15 marca 1990"],
+      "unrelated": []
+    },
+    {
+      "id": "dob_pl_inflected",
+      "category": "date_of_birth",
+      "text": "Urodzona 03.04.1985 w Krakowie.",
+      "gold": ["03.04.1985"],
+      "unrelated": ["Krakowie"]
+    },
+    {
+      "id": "dob_en_month_day_comma",
+      "category": "date_of_birth",
+      "text": "Born April 12, 1990 in the old hospital.",
+      "gold": ["April 12, 1990"],
+      "unrelated": []
+    },
+    {
+      "id": "dob_invalid_calendar",
+      "category": "date_of_birth",
+      "text": "DOB: 31/02/1990 is invalid and must stay untouched.",
+      "gold": [],
+      "unrelated": ["31/02/1990"]
+    },
+    {
+      "id": "dob_unrelated_dates",
+      "category": "date_of_birth",
+      "text": "The meeting is on 2024-05-06 and release v1.2.3 ships later.",
+      "gold": [],
+      "unrelated": ["2024-05-06", "v1.2.3"]
+    },
+    {
+      "id": "dob_future_label",
+      "category": "date_of_birth",
+      "text": "Born on 2099-01-01 is not a valid historical birth date.",
+      "gold": [],
+      "unrelated": ["2099-01-01"]
+    },
+    {
+      "id": "address_en_single_line",
+      "category": "postal_address",
+      "text": "Ship to 1742 Willow Crescent, Suite 210, Oakland, CA 94607 now.",
+      "gold": ["1742 Willow Crescent, Suite 210, Oakland, CA 94607"],
+      "unrelated": ["now."]
+    },
+    {
+      "id": "address_en_multiline",
+      "category": "postal_address",
+      "text": "Deliver to 123 Main Street\nApt 4B\nSpringfield, IL 62704 tomorrow.",
+      "gold": ["123 Main Street\nApt 4B\nSpringfield, IL 62704"],
+      "unrelated": ["tomorrow."]
+    },
+    {
+      "id": "address_en_crescent",
+      "category": "postal_address",
+      "text": "Office: 742 Evergreen Terrace, Springfield, IL 62704.",
+      "gold": ["742 Evergreen Terrace, Springfield, IL 62704"],
+      "unrelated": []
+    },
+    {
+      "id": "address_pl_single_line",
+      "category": "postal_address",
+      "text": "Adres: ul. Marszałkowska 12/4, 00-001 Warszawa.",
+      "gold": ["ul. Marszałkowska 12/4, 00-001 Warszawa"],
+      "unrelated": []
+    },
+    {
+      "id": "address_pl_multiline",
+      "category": "postal_address",
+      "text": "Mieszkam pod adresem:\nul. Wspólna 1\n02-123 Warszawa\nDziękuję.",
+      "gold": ["ul. Wspólna 1\n02-123 Warszawa"],
+      "unrelated": ["Dziękuję."]
+    },
+    {
+      "id": "address_pl_no_prefix",
+      "category": "postal_address",
+      "text": "Oddział: Krakowska 5, 30-001 Kraków.",
+      "gold": ["Krakowska 5, 30-001 Kraków"],
+      "unrelated": []
+    },
+    {
+      "id": "address_benign_prose",
+      "category": "postal_address",
+      "text": "The main street is busy and the cookie recipe is on page 42.",
+      "gold": [],
+      "unrelated": ["main street", "page 42"]
+    },
+    {
+      "id": "address_benign_numbers",
+      "category": "postal_address",
+      "text": "Order 42 ships in version 1.2.3 on Tuesday.",
+      "gold": [],
+      "unrelated": ["42", "1.2.3"]
+    }
+  ]
+}
