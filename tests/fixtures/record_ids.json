@@ -1,0 +1,25 @@
+{
+  "prose": [
+    {"id": "customer_reference", "text": "Customer reference CUST-48392 was updated.", "gold": ["CUST-48392"], "unrelated": ["was updated."]},
+    {"id": "invoice_number", "text": "Invoice number INV-2026-0147 is overdue.", "gold": ["INV-2026-0147"], "unrelated": ["is overdue."]},
+    {"id": "invoice_hash", "text": "Invoice #INV-70031 was paid.", "gold": ["INV-70031"], "unrelated": ["was paid."]},
+    {"id": "patient_record", "text": "Patient record MRN-77831 belongs to this case.", "gold": ["MRN-77831"], "unrelated": ["belongs to this case."]},
+    {"id": "case_file", "text": "Case file CASE-2026-778 is open.", "gold": ["CASE-2026-778"], "unrelated": ["is open."]},
+    {"id": "record_number", "text": "Record number REC-10294 was archived.", "gold": ["REC-10294"], "unrelated": ["was archived."]},
+    {"id": "policy_number", "text": "Policy no. POL-90421 was renewed.", "gold": ["POL-90421"], "unrelated": ["was renewed."]},
+    {"id": "member_identifier", "text": "Member identifier MEMB-55102 needs review.", "gold": ["MEMB-55102"], "unrelated": ["needs review."]},
+    {"id": "customer_hash", "text": "Customer #CUST-9001 replied yesterday.", "gold": ["CUST-9001"], "unrelated": ["replied yesterday."]},
+    {"id": "unrelated_numbers", "text": "Order 42 ships on Tuesday in version 1.2.3.", "gold": [], "unrelated": ["42", "1.2.3"]},
+    {"id": "unrelated_record_word", "text": "The record explains the customer history briefly.", "gold": [], "unrelated": ["The record", "customer history"]},
+    {"id": "protocol_identifier", "text": "Request id req-12345 stays unchanged.", "gold": [], "unrelated": ["req-12345"]}
+  ],
+  "structured": [
+    {"id": "invoice_number", "field": "invoice_number", "value": "INV-2026-0147", "arguments": {"invoice_number": "INV-2026-0147", "safe": "keep-me", "count": 42}},
+    {"id": "customer_number", "field": "customer_number", "value": "CUST-48392", "arguments": {"customer_number": "CUST-48392", "safe": "keep-me"}},
+    {"id": "patient_id", "field": "patient_id", "value": "MRN-77831", "arguments": {"patient_id": "MRN-77831", "safe": "keep-me"}},
+    {"id": "case_number", "field": "case_number", "value": "CASE-2026-778", "arguments": {"case_number": "CASE-2026-778", "safe": "keep-me"}},
+    {"id": "record_number", "field": "record_number", "value": "REC-10294", "arguments": {"record_number": "REC-10294", "safe": "keep-me"}},
+    {"id": "nested_invoice_id", "field": "invoice.id", "value": "INV-70031", "arguments": {"invoice": {"id": "INV-70031"}, "safe": "keep-me", "invoice_count": 7}},
+    {"id": "unrelated_id", "field": "request_id", "value": "", "arguments": {"request_id": "req-12345", "safe": "keep-me", "count": 42}}
+  ]
+}
