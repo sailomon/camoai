@@ -26,11 +26,16 @@ DEFAULT_CONFIG = ROOT / "camoai.ner.privaite.example.json"
 DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "recheck_probe.json"
 
 
-def _set_recheck(base: dict, model: str | None, enabled: bool) -> dict:
+def _set_recheck(base: dict, model: str | None, enabled: bool,
+                 margin: float | None, threshold: float | None) -> dict:
     config = copy.deepcopy(base)
     spec, _ = _target_model(config, model)
     recheck = dict(spec.get("recheck") or {})
     recheck["enabled"] = enabled
+    if margin is not None:
+        recheck["margin"] = margin
+    if threshold is not None:
+        spec["threshold"] = threshold
     spec["recheck"] = recheck
     config.setdefault("cache", {"enabled": False})
     return config
@@ -95,15 +100,23 @@ def main() -> int:
     parser.add_argument("--model")
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
     parser.add_argument("--requests", type=int, default=5)
+    parser.add_argument("--margin", type=float,
+                        help="override ner.recheck.margin for the enabled run")
+    parser.add_argument("--threshold", type=float,
+                        help="override model threshold for both runs")
+    parser.add_argument("--min-fragments", type=int, default=0,
+                        help="fail unless the recheck pass evaluated at least N fragments")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     base = _absolutize(json.loads(args.config.read_text()), args.config.resolve().parent)
     fixture = json.loads(args.fixture.read_text())
     _target_model(base, args.model)
     baseline_spans, baseline_latencies, baseline_metrics = _run(
-        args.binary, _set_recheck(base, args.model, False), fixture, args.requests)
+        args.binary, _set_recheck(base, args.model, False, None, args.threshold),
+        fixture, args.requests)
     enabled_spans, enabled_latencies, enabled_metrics = _run(
-        args.binary, _set_recheck(base, args.model, True), fixture, args.requests)
+        args.binary, _set_recheck(base, args.model, True, args.margin, args.threshold),
+        fixture, args.requests)
 
     additional = 0
     additional_gold = 0
@@ -167,7 +180,9 @@ def main() -> int:
         "lost_detections": lost,
         "latency_ms": report["latency_ms"],
     }, indent=2, sort_keys=True))
-    return 0
+    fragments = enabled_metrics.get("camoai_ner_recheck_fragments_total", 0.0)
+    failed = lost > 0 or additional_fp > 0 or fragments < args.min_fragments
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

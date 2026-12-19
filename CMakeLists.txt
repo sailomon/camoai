@@ -261,6 +261,15 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/agent_workflow_replay.json)
         set_tests_properties(agent_workflow_replay PROPERTIES TIMEOUT 120)
+        if(CAMOAI_ONNXRUNTIME_ROOT AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/privaite/model_int8.onnx")
+            add_test(NAME recheck_probe COMMAND ${CAMOAI_PYTHON3}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_recheck.py
+                --binary $<TARGET_FILE:camoai>
+                --config ${CMAKE_CURRENT_SOURCE_DIR}/camoai.ner.privaite.example.json
+                --threshold 0.99 --margin 0.49 --min-fragments 1 --requests 2
+                --output ${CMAKE_CURRENT_BINARY_DIR}/recheck_probe.json)
+            set_tests_properties(recheck_probe PROPERTIES TIMEOUT 120)
+        endif()
     endif()
 
     option(CAMOAI_BROWSER_TESTS "Run local dashboard checks in Chrome with playwright-core" OFF)

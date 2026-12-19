@@ -14,7 +14,7 @@ designator. `validate_postal_address` now rejects lowercase function words in
 the street portion and legal court titles (`Supreme`, `District`, `Circuit`,
 `Federal`, `Appeals`, ...), while retaining real addresses and the trailing
 city locality (`12 Elm Court, London`). `tests/fixtures/prose_pii.json` now has
-22 cases, including legal-prose and ambiguous-suffix controls.
+23 cases, including legal-prose, ambiguous-suffix and suffix-boundary controls.
 `scripts/measure_prose_pii.py` reports 100% coverage and 100% precision for both
 date of birth and postal address with zero false-positive cases.
 
@@ -193,8 +193,13 @@ timeout the remaining fragments are skipped and the first-pass decision is kept
 inference. `/metrics` exposes `camoai_ner_recheck_fragments_total`,
 `camoai_ner_recheck_timeouts_total` and `camoai_ner_recheck_detections_total`.
 `scripts/measure_recheck.py` runs the real proxy with recheck disabled and
-enabled on `tests/fixtures/recheck_probe.json`. On the pinned local PrivAiTe
-MiniLM fixture (4 cases, 2 requests each) it reported 0 additional detections,
-0 additional false positives, 0 lost detections and 0 recheck fragments
-(no token fell inside the uncertain band), with baseline p50/p95/p99
-5.357/5.795/5.795 ms versus recheck 4.590/6.282/6.282 ms (+0.252 ms mean).
+enabled on `tests/fixtures/recheck_probe.json` and fails on lost detections,
+new false positives or (with `--min-fragments`) an unexercised pass. With the
+default threshold no token fell inside the uncertain band (0 fragments,
+0 additional detections/0 false positives/0 lost, +0.252 ms mean over 4 cases).
+With a widened probe (`--threshold 0.99 --margin 0.49`, 1 request per case) the
+pass evaluated 3 fragments, added no detections or false positives, lost 0
+detections, and baseline p50/p95/p99 6.315/7.662/7.662 ms versus recheck
+6.955/15.751/15.751 ms (+2.196 ms mean). The optional `recheck_probe` CTest
+runs this widened probe when ONNX Runtime and the local PrivAiTe model are
+present.

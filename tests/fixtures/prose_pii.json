@@ -64,6 +64,13 @@
       "unrelated": ["2099-01-01"]
     },
     {
+      "id": "dob_benign_suffix_lookalike",
+      "category": "date_of_birth",
+      "text": "Date of birth: dobis 2020-01-01 and bornwas 2020-01-02 stay untouched.",
+      "gold": [],
+      "unrelated": ["2020-01-01", "2020-01-02"]
+    },
+    {
       "id": "address_en_single_line",
       "category": "postal_address",
       "text": "Ship to 1742 Willow Crescent, Suite 210, Oakland, CA 94607 now.",

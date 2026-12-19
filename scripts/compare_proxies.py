@@ -257,6 +257,8 @@ def _request_once(port: int, payload: bytes) -> tuple[int, float, dict | None]:
 
 def _probe(port: int, upstream: _Upstream, size: int) -> dict:
     payload = _payload(size, None)
+    with upstream.lock:
+        upstream.last_body = None
     status, _latency, _body = _request_once(port, payload)
     with upstream.lock:
         body = upstream.last_body
@@ -290,34 +292,34 @@ def _run_combo(port: int, pid: int, size: int, concurrency: int, cache_mode: str
     latencies: list[float] = []
     errors = 0
 
-    def send(index: int) -> float | None:
+    def send(index: int) -> tuple[bool, float]:
         status, latency, _body = _request_once(port, payloads[index])
-        if status != 200:
-            nonlocal errors
-            errors += 1
-        return latency
+        return status == 200, latency
 
     started = time.perf_counter()
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
         futures = [pool.submit(send, index) for index in range(requests)]
         for future in concurrent.futures.as_completed(futures):
-            result = future.result()
-            if result is not None:
-                latencies.append(result)
+            ok, latency = future.result()
+            if ok:
+                latencies.append(latency)
+            else:
+                errors += 1
     wall = time.perf_counter() - started
     cpu_after, rss_after = _cpu_memory(pid)
+    successes = requests - errors
     return {
         "size_bytes": size,
         "concurrency": concurrency,
         "cache": cache_mode,
         "requests": requests,
         "errors": errors,
-        "throughput_per_s": round(requests / wall, 3) if wall > 0 else None,
+        "throughput_per_s": round(successes / wall, 3) if wall > 0 and successes else 0.0,
         "p50_ms": _percentile(latencies, 0.50),
         "p95_ms": _percentile(latencies, 0.95),
         "p99_ms": _percentile(latencies, 0.99),
         "cpu_seconds": round(max(0.0, cpu_after - cpu_before), 3),
-        "peak_rss_mb": round(max(rss_before, rss_after), 3),
+        "max_sampled_rss_mb": round(max(rss_before, rss_after), 3),
     }
 
 
@@ -423,19 +425,25 @@ def main() -> int:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered)
     summary = {}
+    failed = False
     for name, values in report["systems"].items():
         combos = values["combinations"]
+        probes = values["probes"]
         summary[name] = {
-            "leaks_by_size": {size: probe["leaks"] for size, probe in values["probes"].items()},
+            "leaks_by_size": {size: probe["leaks"] for size, probe in probes.items()},
             "p99_ms_max": max((combo["p99_ms"] or 0.0) for combo in combos),
             "throughput_per_s_max": max((combo["throughput_per_s"] or 0.0) for combo in combos),
-            "peak_rss_mb_max": max(combo["peak_rss_mb"] for combo in combos),
+            "max_sampled_rss_mb_max": max(combo["max_sampled_rss_mb"] for combo in combos),
         }
+        if name == "camoai":
+            if any(probe["leaks"] or probe["status"] != 200 or
+                   not probe["controls_kept"] or not probe["structure_kept"]
+                   for probe in probes.values()):
+                failed = True
+            if any(combo["errors"] for combo in combos):
+                failed = True
     print(json.dumps(summary, indent=2, sort_keys=True))
-    if "camoai" in report["systems"]:
-        if any(probe["leaks"] for probe in report["systems"]["camoai"]["probes"].values()):
-            return 1
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

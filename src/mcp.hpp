@@ -5,9 +5,11 @@ namespace camo {
 // Stateless MCP over HTTP. Treat results as untrusted tool output, never restore
 // arguments into a result or forward client credentials to the tool server.
 inline bool is_mcp_media(const Json& node) {
-    return node.is_object() && (node.contains("blob") ||
-        (node.contains("data") &&
-         (node.value("type", Json()) == "image" || node.value("type", Json()) == "audio")));
+    if (!node.is_object()) return false;
+    const auto type = node.value("type", Json());
+    if (type == "image" || type == "audio" || type == "resource")
+        return node.contains("data") || node.contains("blob");
+    return node.contains("uri") && node.contains("blob");
 }
 
 inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned depth,
@@ -19,7 +21,7 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
         if (result) masking.check_tool(text);
         text = masking.mask(text);
     } else if (node.is_structured()) {
-        if (is_mcp_media(node)) { saw_media = true; return; }
+        if (is_mcp_media(node)) throw std::invalid_argument("Unsupported MCP binary content");
         if (node.is_array()) {
             const bool had_items = !node.empty();
             Json kept = Json::array();

@@ -301,7 +301,8 @@ def main() -> int:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered)
     print(json.dumps(report, indent=2, sort_keys=True))
-    return 1 if (token_mismatches or offset_mismatches) else 0
+    ambiguous = any(detail.get("ambiguous_reconstruction") for detail in details)
+    return 1 if (token_mismatches or offset_mismatches or prediction_mismatches or ambiguous) else 0
 
 
 if __name__ == "__main__":

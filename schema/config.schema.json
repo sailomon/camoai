@@ -185,6 +185,15 @@
       "type": "object",
       "description": "Local ONNX token classification policy, single model or named models.",
       "additionalProperties": false,
+      "oneOf": [
+        {"required": ["models"], "maxProperties": 1},
+        {
+          "required": ["model"],
+          "not": {"required": ["models"]},
+          "anyOf": [{"required": ["tokenizer"]}, {"required": ["vocab"]}],
+          "allOf": [{"anyOf": [{"required": ["config"]}, {"required": ["labels"]}]}]
+        }
+      ],
       "properties": {
         "models": {"type": "object", "minProperties": 1, "maxProperties": 16, "propertyNames": {"pattern": "^[A-Za-z0-9_-]{1,64}$"}, "additionalProperties": {"$ref": "#/$defs/ner_model"}, "description": "Named local NER models combined into one detector."},
         "model": {"type": "string", "description": "ONNX model path relative to configuration."},
@@ -413,6 +422,11 @@
     "ner_model": {
       "type": "object",
       "description": "Named local ONNX token classification model.",
+      "required": ["model"],
+      "allOf": [
+        {"anyOf": [{"required": ["tokenizer"]}, {"required": ["vocab"]}]},
+        {"anyOf": [{"required": ["config"]}, {"required": ["labels"]}]}
+      ],
       "additionalProperties": false,
       "properties": {
         "model": {"type": "string", "description": "ONNX model path relative to configuration."},
