@@ -590,7 +590,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
     std::map<std::string, Deterministic> deterministic = {
         {"phone", {R"((?:\+\d[\d ().-]{6,}\d|\b00\d[\d ().-]{6,}\d))", validate_phone}},
         {"ipv4", {R"(\b(?:\d{1,3}\.){3}\d{1,3}\b)", validate_ipv4}},
-        {"ipv6", {R"((?i:[0-9a-f:]{2,}(?:\.[0-9]{1,3}){0,3}))", validate_ipv6}},
+        {"ipv6", {R"((?i:[0-9a-f:]*:[0-9a-f:]*[0-9a-f](?:\.[0-9]{1,3}){0,3}))", validate_ipv6}},
         {"payment_card", {R"(\b(?:\d[ -]?){12,18}\d\b)", validate_credit_card}},
         {"iban", {R"(\b[A-Za-z]{2}\d{2}(?:[A-Za-z0-9]{11,30}|(?: [A-Za-z0-9]{4}){2,7}(?: [A-Za-z0-9]{1,4})?)\b)", validate_iban}},
         {"pesel", {R"(\b\d{11}\b)", validate_pesel}},
@@ -880,6 +880,11 @@ JsonContextSettings load_json_context(const Json& settings) {
     return result;
 }
 
+std::shared_ptr<const JsonContextSettings> shared_default_json_context() {
+    static const auto value = std::make_shared<const JsonContextSettings>(default_json_context());
+    return value;
+}
+
 CredentialSettings default_credentials() {
     CredentialSettings credentials;
     credentials.action = PatternAction::redact;
@@ -903,6 +908,11 @@ CredentialSettings default_credentials() {
         credentials.fields.emplace(field);
     }
     return credentials;
+}
+
+std::shared_ptr<const CredentialSettings> shared_default_credentials() {
+    static const auto value = std::make_shared<const CredentialSettings>(default_credentials());
+    return value;
 }
 
 bool CredentialSettings::matches(std::string_view key) const {

@@ -46,7 +46,7 @@ Local baseline at `03f3cf2` against [privaite-bench](https://github.com/crp4222/
 - [x] **B11 · Expand secret detection** — Review missed SECRET labels (6 of 97 protected at `2455ef1`). Add synthetic fixtures for missed formats and benign lookalikes. Measure category coverage and false positives separately from the SMTP replay.
 - [x] **B12 · Irreversible credential redaction** — Implemented in B08 (`ae9fec1`). In three replays per profile, the provider received no original key, SMTP secret or database password, and echo responses restored none.
 - [x] **B13 · Recognize postal addresses and dates of birth in prose** — Cover Polish and English free text without JSON field hints. Test multiline addresses, ambiguous date formats and unrelated dates. Report precision and coverage separately for both categories.
-- [ ] **B14 · Optimize detector performance** — Profile individual detectors and the full proxy on fixed inputs. Repeat cold and warm runs on the same machine, compare p50, p95, p99 and throughput, and check for changes in protection and precision.
+- [x] **B14 · Optimize detector performance** — Profile individual detectors and the full proxy on fixed inputs. Repeat cold and warm runs on the same machine, compare p50, p95, p99 and throughput, and check for changes in protection and precision.
 
 ### Agent workflows and release tasks
 

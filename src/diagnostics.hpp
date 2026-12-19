@@ -2,6 +2,7 @@
 #include "config.hpp"
 #include <algorithm>
 #include <charconv>
+#include <fstream>
 #include <iostream>
 #include <sys/utsname.h>
 
@@ -11,12 +12,14 @@ inline int diagnostics(int argc,char** argv) {
     bool json = false;
     unsigned iterations = 1000;
     const char* path = nullptr;
+    const char* input_file = nullptr;
     auto invalid = []{ throw std::invalid_argument("Invalid diagnostic arguments"); };
     try {
         for (int i=2;i<argc;++i) {
             std::string_view arg(argv[i]);
             if (arg == "--json") json = true;
             else if (arg == "--config" && !path && i+1<argc) path = argv[++i];
+            else if (benchmark && arg == "--file" && !input_file && i+1<argc) input_file = argv[++i];
             else if (benchmark && arg == "--iterations" && i+1<argc) {
                 std::string_view number(argv[++i]);
                 auto [end,error] = std::from_chars(number.data(),number.data()+number.size(),iterations);
@@ -32,7 +35,17 @@ inline int diagnostics(int argc,char** argv) {
                        {"routes",cfg.routes.size()},{"projects",cfg.projects.size()},{"ner",bool(cfg.detection.detector)},
                        {"management",!cfg.management.bearer.empty()},{"discovery",bool(cfg.observation)},
                        {"background_jobs",bool(cfg.jobs)},{"stable_tokens",cfg.pseudonym_key.has_value()}};
-        constexpr std::string_view sample = "Please send the synthetic release report to person@example.org and confirm.";
+        std::string sample = "Please send the synthetic release report to person@example.org and confirm.";
+        if (input_file) {
+            std::ifstream input(input_file, std::ios::binary);
+            if (!input) invalid();
+            std::string data(1024 * 1024 + 1, '\0');
+            input.read(data.data(), static_cast<std::streamsize>(data.size()));
+            if (!input.eof() || input.bad() || input.gcount() > 1024 * 1024) invalid();
+            data.resize(static_cast<std::size_t>(input.gcount()));
+            if (data.empty()) invalid();
+            sample = std::move(data);
+        }
         if (!benchmark) {
             report["port"] = cfg.server.port;
             report["http_capacity_reserved"] = cfg.server.max_concurrent_requests < cfg.server.workers;
@@ -58,10 +71,14 @@ inline int diagnostics(int argc,char** argv) {
                 } catch (const PolicyBlocked&) { if (i) ++blocked; }
                 if (i) latency.push_back(std::chrono::duration<double,std::micro>(Clock::now()-begin).count());
             }
+            double total_us = 0;
+            for (auto value : latency) total_us += value;
             std::sort(latency.begin(),latency.end());
             auto percentile = [&](size_t p){return latency[(p*latency.size()+99)/100-1];};
             report.update(Json{{"iterations",iterations},{"sample_bytes",sample.size()},{"blocked",blocked},
-                         {"p50_us",percentile(50)},{"p95_us",percentile(95)},{"p99_us",percentile(99)}});
+                         {"p50_us",percentile(50)},{"p95_us",percentile(95)},{"p99_us",percentile(99)},
+                         {"total_us",total_us},
+                         {"throughput_per_s",total_us>0 ? iterations/(total_us/1e6) : 0.0}});
         }
         std::cout << report.dump(json ? -1 : 2) << '\n';
         return 0;

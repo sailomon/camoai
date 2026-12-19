@@ -29,7 +29,7 @@ int main(int argc, char** argv) {
         return camo::diagnostics(argc,argv);
     if (argc > 1 && std::string_view(argv[1]) != "--help") return camo::offline(argc, argv);
     if (argc > 1) std::cout << "camoai doctor [--config PATH] [--json]\n"
-                               "camoai benchmark [--config PATH] [--iterations N] [--json]\n"
+                               "camoai benchmark [--config PATH] [--file PATH] [--iterations N] [--json]\n"
                                "camoai cursor-hook < event.json\n";
     if (argc != 1) {
         std::cout << "camoai scan (--stdin | --file PATH) [--config PATH] [--json]\n"
