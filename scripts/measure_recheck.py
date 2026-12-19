@@ -67,12 +67,19 @@ def _run(binary: Path, config: dict, fixture: dict, requests: int) -> tuple[dict
         system.setup()
         for case in fixture["cases"]:
             text = case["text"]
+            # Capture spans separately so latency only covers the proxy request,
+            # not client-side token alignment in system.detect().
+            spans = system.detect(text, case.get("language", "en"))
+            spans_by_case[case["id"]] = [(begin, end) for begin, end, *_ in spans]
+            body = {"model": "benchmark-model",
+                    "messages": [{"role": "user", "content": text}]}
             case_latencies = []
             for _ in range(max(1, requests)):
                 started = time.perf_counter()
-                spans = system.detect(text, case.get("language", "en"))
+                status, _parsed, _raw = system._request("POST", "/v1/chat/completions", body)
                 case_latencies.append((time.perf_counter() - started) * 1000)
-            spans_by_case[case["id"]] = [(begin, end) for begin, end, *_ in spans]
+                if status != 200:
+                    raise SystemExit(f"raw latency request returned HTTP {status}")
             latencies.extend(case_latencies)
         status, _, raw = system._request("GET", "/metrics")
         metrics = {}

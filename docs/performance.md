@@ -103,8 +103,8 @@ The optimization changes only storage/regex prefiltering, not detector policy or
 validation:
 - `secret_formats_synthetic`: 21/21 positive formats protected, 0/8 benign
   false positives.
-- `prose_pii_synthetic`: date of birth 6/6 protected (100% precision),
-  postal address 6/6 protected (100% precision), 0 false positives and 0
-  unrelated leaks.
+- `prose_pii_synthetic` (23-case fixture): date of birth 6/6 protected
+  (100% precision), postal address 7/7 protected (100% precision), 0 false
+  positives and 0 unrelated leaks.
 - Full CTest suite (including `core`, `detection`, `properties`, `integration`,
   `ner`, benchmark and Python regression tests) passes after the optimization.

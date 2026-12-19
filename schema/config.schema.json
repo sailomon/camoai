@@ -204,12 +204,23 @@
             {"type": "string", "description": "Tokenizer path: .json for JSON Unigram, otherwise WordPiece vocabulary."},
             {
               "type": "object", "additionalProperties": false,
+              "required": ["type"],
               "properties": {
                 "type": {"type": "string", "enum": ["wordpiece", "unigram", "tokenizer_json", "xlm-r", "sentencepiece"], "description": "Tokenizer kind."},
                 "vocab": {"type": "string", "description": "WordPiece vocabulary path."},
                 "path": {"type": "string", "description": "Hugging Face tokenizer.json path."},
                 "file": {"type": "string", "description": "Alias for tokenizer.json path."}
-              }
+              },
+              "allOf": [
+                {
+                  "if": {"properties": {"type": {"const": "wordpiece"}}, "required": ["type"]},
+                  "then": {"required": ["vocab"]}
+                },
+                {
+                  "if": {"properties": {"type": {"enum": ["unigram", "tokenizer_json", "xlm-r", "sentencepiece"]}}, "required": ["type"]},
+                  "then": {"anyOf": [{"required": ["path"]}, {"required": ["file"]}]}
+                }
+              ]
             }
           ],
           "description": "Tokenizer configuration."
@@ -437,12 +448,23 @@
             {"type": "string", "description": "Tokenizer path: .json for JSON Unigram, otherwise WordPiece vocabulary."},
             {
               "type": "object", "additionalProperties": false,
+              "required": ["type"],
               "properties": {
                 "type": {"type": "string", "enum": ["wordpiece", "unigram", "tokenizer_json", "xlm-r", "sentencepiece"], "description": "Tokenizer kind."},
                 "vocab": {"type": "string", "description": "WordPiece vocabulary path."},
                 "path": {"type": "string", "description": "Hugging Face tokenizer.json path."},
                 "file": {"type": "string", "description": "Alias for tokenizer.json path."}
-              }
+              },
+              "allOf": [
+                {
+                  "if": {"properties": {"type": {"const": "wordpiece"}}, "required": ["type"]},
+                  "then": {"required": ["vocab"]}
+                },
+                {
+                  "if": {"properties": {"type": {"enum": ["unigram", "tokenizer_json", "xlm-r", "sentencepiece"]}}, "required": ["type"]},
+                  "then": {"anyOf": [{"required": ["path"]}, {"required": ["file"]}]}
+                }
+              ]
             }
           ],
           "description": "Tokenizer configuration."

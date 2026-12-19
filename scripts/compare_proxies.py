@@ -91,6 +91,8 @@ class _Upstream(http.server.ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.requests = 0
         self.last_body: dict | None = None
+        self.gold_leaks = 0
+        self.bad_structure = 0
 
 
 class _UpstreamHandler(http.server.BaseHTTPRequestHandler):
@@ -107,10 +109,17 @@ class _UpstreamHandler(http.server.BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             body = None
+        raw_text = raw.decode("utf-8", errors="replace")
         with self.server.lock:
             self.server.requests += 1
             if isinstance(body, dict):
                 self.server.last_body = body
+            if any(value in raw_text for value in GOLD):
+                self.server.gold_leaks += 1
+            message = body.get("messages", [None])[0] if isinstance(body, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            if not (isinstance(content, str) and CONTROL in content):
+                self.server.bad_structure += 1
         response = {
             "id": "chatcmpl-camo-compare",
             "object": "chat.completion",
@@ -281,8 +290,11 @@ def _probe(port: int, upstream: _Upstream, size: int) -> dict:
     }
 
 
-def _run_combo(port: int, pid: int, size: int, concurrency: int, cache_mode: str,
-               requests: int) -> dict:
+def _run_combo(port: int, pid: int, upstream: _Upstream, size: int, concurrency: int,
+               cache_mode: str, requests: int) -> dict:
+    with upstream.lock:
+        upstream.gold_leaks = 0
+        upstream.bad_structure = 0
     cpu_before, rss_before = _cpu_memory(pid)
     payloads = []
     for index in range(requests):
@@ -307,6 +319,9 @@ def _run_combo(port: int, pid: int, size: int, concurrency: int, cache_mode: str
                 errors += 1
     wall = time.perf_counter() - started
     cpu_after, rss_after = _cpu_memory(pid)
+    with upstream.lock:
+        forwarded_leaks = upstream.gold_leaks
+        structure_violations = upstream.bad_structure
     successes = requests - errors
     return {
         "size_bytes": size,
@@ -314,6 +329,8 @@ def _run_combo(port: int, pid: int, size: int, concurrency: int, cache_mode: str
         "cache": cache_mode,
         "requests": requests,
         "errors": errors,
+        "forwarded_leaks": forwarded_leaks,
+        "structure_violations": structure_violations,
         "throughput_per_s": round(successes / wall, 3) if wall > 0 and successes else 0.0,
         "p50_ms": _percentile(latencies, 0.50),
         "p95_ms": _percentile(latencies, 0.95),
@@ -391,7 +408,7 @@ def main() -> int:
                     _request_once(port, _payload(size, None))
                     for cache_mode in ("cold", "warm"):
                         combos.append(_run_combo(
-                            port, pid, size, concurrency, cache_mode, args.requests))
+                            port, pid, upstream, size, concurrency, cache_mode, args.requests))
             report_systems[name] = {
                 "probes": probes,
                 "combinations": combos,
@@ -434,13 +451,16 @@ def main() -> int:
             "p99_ms_max": max((combo["p99_ms"] or 0.0) for combo in combos),
             "throughput_per_s_max": max((combo["throughput_per_s"] or 0.0) for combo in combos),
             "max_sampled_rss_mb_max": max(combo["max_sampled_rss_mb"] for combo in combos),
+            "forwarded_leaks_total": sum(combo["forwarded_leaks"] for combo in combos),
+            "structure_violations_total": sum(combo["structure_violations"] for combo in combos),
         }
         if name == "camoai":
             if any(probe["leaks"] or probe["status"] != 200 or
                    not probe["controls_kept"] or not probe["structure_kept"]
                    for probe in probes.values()):
                 failed = True
-            if any(combo["errors"] for combo in combos):
+            if any(combo["errors"] or combo["forwarded_leaks"] or
+                   combo["structure_violations"] for combo in combos):
                 failed = True
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 1 if failed else 0

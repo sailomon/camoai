@@ -139,6 +139,7 @@ def main() -> int:
     failed = any(
         values["false_positives"] or values["unrelated_leaks"]
         or (values["gold_spans"] and values["protected_spans"] != values["gold_spans"])
+        or values["precision"] < 1.0
         for categories in report["by_language"].values()
         for values in categories.values()
     )

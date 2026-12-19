@@ -200,7 +200,8 @@ private:
         bool redact = false;
         double confidence = 1.0;
     };
-    void remember_entities(std::string_view text, const std::vector<Detection>& spans);
+    void remember_entities(std::string_view text, const std::vector<Detection>& ner_spans,
+                           const std::vector<Detection>& resolved);
     void apply_repeated_mentions(std::string_view text, std::vector<Detection>& spans) const;
     bool mentions_remembered(std::string_view text) const;
 

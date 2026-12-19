@@ -26,10 +26,19 @@ bool is_media_object(const Json& value) {
 
 void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
                       bool tool_result, bool data_object, bool& saw_media,
-                      std::vector<std::string>& path) {
+                      std::vector<std::string>& path, bool credential_context = false) {
     if (value.is_string()) {
-        if (tool_result) masking.check_tool(value.get_ref<const std::string&>());
-        value = masking.mask(value.get_ref<const std::string&>());
+        const auto raw = value.get_ref<const std::string&>();
+        if (tool_result) masking.check_tool(raw);
+        if (credential_context) {
+            const auto protected_value = masking.mask_credential(raw);
+            value = protected_value != raw ? protected_value : masking.mask(raw);
+        } else value = masking.mask(raw);
+    } else if (value.is_number() && credential_context) {
+        const auto raw = value.dump();
+        if (tool_result) masking.check_tool(raw);
+        const auto protected_value = masking.mask_credential(raw);
+        if (protected_value != raw) value = protected_value;
     } else if (value.is_array()) {
         if (tool_result) check_tool_blocks(value, masking);
         const bool had_items = !value.empty();
@@ -44,7 +53,8 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
             }
             path.push_back(std::to_string(index));
             PathPop guard{path};
-            mask_values_impl(item, masking, decode_tools, tool_result, data_object, saw_media, path);
+            mask_values_impl(item, masking, decode_tools, tool_result, data_object, saw_media, path,
+                             credential_context);
             kept.push_back(std::move(item));
         }
         value = std::move(kept);
@@ -81,7 +91,8 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
                 masking.protect_field(item.get_ref<const std::string&>(),ProtectedField::Kind::opaque);
                 continue;
             }
-            if ((item.is_string() || item.is_number()) && masking.is_credential_field(key)) {
+            const bool nested_credential = credential_context || masking.is_credential_field(key);
+            if ((item.is_string() || item.is_number()) && nested_credential) {
                 const auto raw = item.is_string() ? item.get<std::string>() : item.dump();
                 if (tool_result) masking.check_tool(raw);
                 const auto protected_value = masking.mask_credential(raw);
@@ -116,7 +127,8 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
                     }
                     if (embedded.is_structured()) {
                         std::vector<std::string> embedded_path;
-                        mask_values_impl(embedded, masking, false, tool_result, true, saw_media, embedded_path);
+                        mask_values_impl(embedded, masking, false, tool_result, true, saw_media,
+                                         embedded_path, nested_credential);
                         item = embedded.dump();
                         continue;
                     }
@@ -130,7 +142,8 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
                 key == "capabilities" || (key == "input" && item.is_object()) ||
                 (key == "content" && tool_result);
             const bool collection = item.is_array() && !item.empty();
-            mask_values_impl(item, masking, decode_tools, tool_result, nested_data, saw_media, path);
+            mask_values_impl(item, masking, decode_tools, tool_result, nested_data, saw_media, path,
+                             nested_credential);
             if (collection && item.empty() && (key == "content" || key == "parts"))
                 throw std::invalid_argument("Unsupported media-only content");
         }
@@ -148,7 +161,9 @@ bool mask_values(Json& value, Masking& masking) {
 } // namespace
 
 void mask_tool_fields(Json& value, Masking& masking) {
-    mask_values(value, masking);
+    if (mask_values(value, masking) &&
+        masking.privacy.media == PrivacySettings::Media::reject)
+        throw std::invalid_argument("Unsupported media");
 }
 
 bool mask_native(Json& body, Masking& masking, Api api) {
