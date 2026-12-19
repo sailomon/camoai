@@ -1,0 +1,64 @@
+# Multilingual PII coverage
+
+[Documentation](README.md) · [Privacy](privacy.md) · [Model evaluation](model-evaluation.md)
+
+The local NER quality metrics now accept an optional `language` label on each
+reviewed sample. The fixture
+[`tests/fixtures/multilingual_ner_samples.json`](../tests/fixtures/multilingual_ner_samples.json)
+contains 18 labeled Polish, English and mixed-language samples, including
+diacritics (`Łodzi`, `Gdańsku`, `Zofię`) and inflected names/places
+(`Warszawie`, `Krakowie`, `Krakowa`, `Kowalska`), plus benign negative samples.
+
+## Metrics
+
+`camoai /metrics` emits the existing aggregate `camoai_ner_verified_*` lines and
+grouped lines keyed by language and category:
+
+```
+camoai_ner_verified_samples{language="pl",category="LOC"} 5
+camoai_ner_verified_false_negatives{language="pl",category="LOC"} 4
+camoai_ner_verified_false_positive_ratio{language="pl",category="LOC"} 0.000000
+camoai_ner_verified_false_negative_ratio{language="pl",category="LOC"} 1.000000
+```
+
+Samples without `language` are grouped under `language="unspecified"`. Metrics
+contain counts and ratios only; sample text and entity words are never exposed.
+Invalid language labels (empty, too long, non-alphanumeric or non-string) reject
+the configuration at startup.
+
+## Measured results
+
+Measured against the committed fixture with
+[`scripts/measure_multilingual_ner.py`](../scripts/measure_multilingual_ner.py)
+(aggregate output only):
+
+```sh
+python3 scripts/measure_multilingual_ner.py --binary build/camoai \
+  --config local-ner.json --output aggregate.json
+```
+
+| Model | Language | PER/PERSON positive | ORG/ORGANIZATION positive | LOC/LOCATION positive | Negative controls TN | Missed entities | False positives |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Generic `bert-base-NER` quantized (threshold 0.8) | en | 1/1 | 1/1 | 2/2 | 1/1 | 0 | 0 |
+| Generic `bert-base-NER` quantized | pl | 1/2 | — | 0/4 | 1/1 | 5 | 0 |
+| Generic `bert-base-NER` quantized | mixed | 2/2 | 2/2 | 0/2 | — | 2 | 0 |
+| PrivAiTe MiniLM int8 ONNX (threshold 0.5) | en | 1/1 | 1/1 | 2/2 | 1/1 | 0 | 0 |
+| PrivAiTe MiniLM int8 ONNX | pl | 2/2 | — | 4/4 | 1/1 | 0 | 0 |
+| PrivAiTe MiniLM int8 ONNX | mixed | 2/2 | 1/2 | 2/2 | — | 1 | 0 |
+
+Overall on the fixture: generic BERT detected 9/16 positive labels and missed 7
+(mostly Polish inflected locations and mixed-language locations); PrivAiTe
+MiniLM detected 15/16 and missed 1 mixed-language organization. Both kept the
+negative controls (Polish `dzień`, English `live`) as true negatives in this
+sample set. The generic BERT model's Polish misses are expected from its
+English-only CoNLL training; the XLM-R tokenizer and multilingual training of
+PrivAiTe are what the `tokenizer.json` + Unigram path unlocks.
+
+## Reproducing with local models
+
+The fixture uses CoNLL category names (`PER`, `ORG`, `LOC`) so it can be injected
+into a generic BERT NER policy directly. For a multilingual model whose labels
+use different category names (for example PrivAiTe's `PERSON`, `ORGANIZATION`,
+`LOCATION`), map those names in a local copy of the fixture or configuration as
+shown by the measured table. The fixture is synthetic test data; no real PII was
+used.

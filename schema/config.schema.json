@@ -239,7 +239,8 @@
               "text": {"type": "string", "description": "Sample sentence within one model window."},
               "word": {"type": "string", "minLength": 1, "description": "Unique tokenizer word to evaluate."},
               "category": {"type": "string", "description": "Active entity category."},
-              "expected": {"type": "boolean", "description": "Whether the policy should detect the word."}
+              "expected": {"type": "boolean", "description": "Whether the policy should detect the word."},
+              "language": {"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9_-]+$", "description": "Optional sample language label (for example en, pl or mixed)."}
             }
           }
         }
@@ -412,7 +413,8 @@
               "text": {"type": "string", "description": "Sample sentence within one model window."},
               "word": {"type": "string", "minLength": 1, "description": "Unique tokenizer word to evaluate."},
               "category": {"type": "string", "description": "Active entity category."},
-              "expected": {"type": "boolean", "description": "Whether the policy should detect the word."}
+              "expected": {"type": "boolean", "description": "Whether the policy should detect the word."},
+              "language": {"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9_-]+$", "description": "Optional sample language label (for example en, pl or mixed)."}
             }
           }
         }

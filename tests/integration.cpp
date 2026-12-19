@@ -1421,6 +1421,58 @@ BOOST_FIXTURE_TEST_CASE(stable, Fixture) {
 }
 
 #ifdef CAMOAI_TEST_NER_DIR
+BOOST_FIXTURE_TEST_CASE(ner_multilingual_verified_metrics, Fixture) {
+    const std::string folder = CAMOAI_TEST_NER_DIR;
+    std::ifstream samples_file(std::string(CAMOAI_TEST_FIXTURES_DIR) + "/multilingual_ner_samples.json");
+    BOOST_REQUIRE(samples_file.good());
+    const auto samples = Json::parse(samples_file);
+    Json policy = {
+        {"model", folder + "/model_quantized.onnx"}, {"vocab", folder + "/vocab.txt"},
+        {"config", folder + "/config.json"}, {"threshold", 0.8}, {"max_tokens", 32},
+        {"intra_op_threads", 1},
+        {"actions", {{"PER", "mask"}, {"ORG", "mask"}, {"LOC", "mask"}, {"MISC", "allow"}}},
+        {"verified_samples", samples}
+    };
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    test::ProxyProcess proxy_metrics;
+    proxy_metrics.launch({{"management", {{"enabled", true}}}, {"ner", policy}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy_metrics.port()};
+    const auto result = local(send({}, "/metrics", "", "application/json", http::verb::get)).body();
+    BOOST_CHECK(result.contains("camoai_ner_verified_samples 18\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_true_positives 9\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_false_negatives 7\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_true_negatives 2\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_false_positives 0\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_false_negative_ratio 0.437500\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_samples{language=\"pl\",category=\"LOC\"} 5\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_false_negatives{language=\"pl\",category=\"LOC\"} 4\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_true_negatives{language=\"pl\",category=\"LOC\"} 1\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_false_negative_ratio{language=\"pl\",category=\"LOC\"} 1.000000\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_samples{language=\"en\",category=\"LOC\"} 3\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_true_positives{language=\"en\",category=\"LOC\"} 2\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_true_negatives{language=\"en\",category=\"LOC\"} 1\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_samples{language=\"mixed\",category=\"LOC\"} 2\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_false_negatives{language=\"mixed\",category=\"LOC\"} 2\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_true_positives{language=\"mixed\",category=\"ORG\"} 2\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_samples{language=\"pl\",category=\"PER\"} 2\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_true_positives{language=\"pl\",category=\"PER\"} 1\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_false_negatives{language=\"pl\",category=\"PER\"} 1\n"));
+    BOOST_CHECK(result.contains("camoai_ner_verified_false_negative_ratio{language=\"pl\",category=\"PER\"} 0.500000\n"));
+    proxy_metrics.terminate_cleanly();
+    for (const auto& language : {Json(""), Json("pl bad"), Json(std::string(33, 'a')), Json(7), Json("pl/en")}) {
+        auto invalid = policy;
+        Json sample = {{"text", "I live in London."}, {"word", "London"}, {"category", "LOC"},
+                       {"expected", true}};
+        if (language.is_string() && language.get<std::string>().empty())
+            sample["language"] = "";
+        else sample["language"] = language;
+        invalid["verified_samples"] = Json::array({sample});
+        test::ProxyProcess rejected;
+        rejected.launch({{"ner", invalid}}, root);
+        rejected.expect_failure();
+    }
+}
+
 BOOST_AUTO_TEST_CASE(ner_multiple_models_overlapping_predictions_and_unicode) {
     const std::string folder = CAMOAI_TEST_NER_DIR;
     Json common = {
@@ -1736,7 +1788,10 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     for (const auto& samples : std::vector<Json>{Json::array(), Json::array({reviewed[0],reviewed[0]}),
             Json::array({{{"text","London London"},{"word","London"},{"category","LOC"},{"expected",true}}}),
             Json::array({{{"text","London"},{"word","Lon"},{"category","LOC"},{"expected",false}}}),
-            Json::array({{{"text","London"},{"word","London"},{"category","BAD"},{"expected",true}}})}) {
+            Json::array({{{"text","London"},{"word","London"},{"category","BAD"},{"expected",true}}}),
+            Json::array({{{"text","London"},{"word","London"},{"category","LOC"},{"expected",true},{"language","pl bad"}}}),
+            Json::array({{{"text","London"},{"word","London"},{"category","LOC"},{"expected",true},{"language",7}}}),
+            Json::array({{{"text","London"},{"word","London"},{"category","LOC"},{"expected",true},{"language","en"},{"extra",true}}})}) {
         auto invalid = policy;
         invalid["verified_samples"] = samples;
         test::ProxyProcess rejected;

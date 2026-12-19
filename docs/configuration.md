@@ -122,6 +122,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.models.<name>.verified_samples[].word` | string, min length: 1 | Unique tokenizer word to evaluate. |
 | `ner.models.<name>.verified_samples[].category` | string | Active entity category. |
 | `ner.models.<name>.verified_samples[].expected` | boolean | Whether the policy should detect the word. |
+| `ner.models.<name>.verified_samples[].language` | string, min length: 1, max length: 32, pattern: ^[A-Za-z0-9_-]+$ | Optional sample language label (for example en, pl or mixed). |
 | `ner.model` | string | ONNX model path relative to configuration. |
 | `ner.vocab` | string | WordPiece vocabulary path. |
 | `ner.config` | string | Model metadata JSON path providing model_type and id2label. |
@@ -150,6 +151,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.verified_samples[].word` | string, min length: 1 | Unique tokenizer word to evaluate. |
 | `ner.verified_samples[].category` | string | Active entity category. |
 | `ner.verified_samples[].expected` | boolean | Whether the policy should detect the word. |
+| `ner.verified_samples[].language` | string, min length: 1, max length: 32, pattern: ^[A-Za-z0-9_-]+$ | Optional sample language label (for example en, pl or mixed). |
 | `project_rules` | object, extra keys: #/$defs/rules | Named project rule maps selected with /projects/<name>. |
 | `project_rules.<name>` | object | Rule entry (rules). |
 | `provider_rules` | object, extra keys: #/$defs/rules | Provider-scoped rule maps. |

@@ -137,7 +137,7 @@ examples and model notes are in [model evaluation](model-evaluation.md).
 | `threshold` | Minimum per-token softmax score, 0 to 1. Default 0.85. |
 | `thresholds` | Optional category overrides in [0, 1]. Both B- and I- labels use the same cutoff. |
 | `exceptions` | Optional lists of exact, case-sensitive tokenizer words per active category. Each list accepts 1–1024 distinct words of up to 256 UTF-8 bytes each. |
-| `verified_samples` | Optional reviewed word annotations for [local quality metrics](operations.md#ner-quality). |
+| `verified_samples` | Optional reviewed word annotations for [local quality metrics](operations.md#ner-quality), with optional `language` labels for per-language/category counts ([multilingual coverage](multilingual.md)). |
 | `max_tokens` | Window size including special tokens, 8 to 512. Adjacent windows overlap. |
 | `intra_op_threads` | ONNX Runtime intra-op threads for each local inference, 1 to 64. Defaults to up to four. |
 | `default_action` | Action for unlisted entity classes. Defaults to `mask`. |

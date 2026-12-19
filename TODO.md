@@ -35,7 +35,7 @@ Local baseline at `03f3cf2` against [privaite-bench](https://github.com/crp4222/
 - [x] **B03 · Evaluate specialized PII models** — Compare PrivAiTe MiniLM, NVIDIA GLiNER-PII, GLiNER Multi PII and OpenAI Privacy Filter with generic BERT. Review licenses, tokenizer compatibility and local execution requirements before selecting a model. Report per-category quality, latency and memory.
 - [x] **B04 · Support multiple local model architectures** — Configure model paths, tokenizers, ONNX inputs and outputs, label mappings, thresholds and actions per model. Validate compatibility at startup and test overlapping predictions and Unicode offsets.
 - [x] **B05 · Integrate privaite-bench into P0.13** — Maintain a pinned local HTTP adapter and reproducible scoring for text, structured inputs and agent secrets. Run synthetic regressions in CI and the full corpus on demand. Separate blocked and unsupported cases from successful masking. Retain aggregate results without raw PII.
-- [ ] **B06 · Measure multilingual PII coverage** — Extend P1.20 with labeled Polish, English and mixed-language samples. Track missed entities and false positives by language and category, including diacritics and inflected names.
+- [x] **B06 · Measure multilingual PII coverage** — Extend P1.20 with labeled Polish, English and mixed-language samples. Track missed entities and false positives by language and category, including diacritics and inflected names.
 - [ ] **B07 · Detect PII using JSON context** — Use configurable field paths and aliases for record IDs, dates of birth and addresses in nested JSON, serialized tool arguments and results. Preserve protocol IDs, types and structure. Test unrelated dates and IDs.
 - [ ] **B08 · Redact credentials irreversibly by default** — Keep detected credentials out of restoration maps. Test `presented_key`, database URI passwords and SMTP secrets through JSON, SSE and tool calls. Document migration and explicit overrides for existing policies.
 
@@ -63,7 +63,7 @@ Local baseline at `03f3cf2` against [privaite-bench](https://github.com/crp4222/
 - [ ] **P1.17 · Repository policy generation** — Generate a reviewable policy from a local repository, including internal identifiers, paths and infrastructure patterns. Respect exclusions and keep raw secrets out of generated files.
 - [ ] **P1.18 · Policy simulation** — Extend [Discovery](docs/discovery.md) beyond individual candidate regexes. Preview complete policy changes on approved local samples before activation, including block, mask, redact and restoration decisions.
 - [ ] **P1.19 · Configuration comparison** — Run two configurations on the same reviewed corpus. Report changed decisions, new leaks, false positives, missed detections, restoration differences and latency regressions in human-readable and CI formats.
-- [ ] **P1.20 · Multilingual NER** — Support and document local multilingual model and tokenizer options. Measure quality per language, including Polish, against the existing English baseline. Include setup, resource usage and model license details.
+- [x] **P1.20 · Multilingual NER** — Support and document local multilingual model and tokenizer options. Measure quality per language, including Polish, against the existing English baseline. Include setup, resource usage and model license details.
 - [x] **P1.21 · National identifiers** — Add configurable PESEL, NIP, REGON, IBAN and other country-specific detectors with format and checksum validation, synthetic examples and near-miss tests.
 
 ## P2 — Broaden coverage and improve operations
