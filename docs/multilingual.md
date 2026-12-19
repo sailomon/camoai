@@ -5,9 +5,10 @@
 The local NER quality metrics now accept an optional `language` label on each
 reviewed sample. The fixture
 [`tests/fixtures/multilingual_ner_samples.json`](../tests/fixtures/multilingual_ner_samples.json)
-contains 18 labeled Polish, English and mixed-language samples, including
-diacritics (`Łodzi`, `Gdańsku`, `Zofię`) and inflected names/places
-(`Warszawie`, `Krakowie`, `Krakowa`, `Kowalska`), plus benign negative samples.
+contains 29 labeled Polish, Finnish, English and mixed-language samples,
+including diacritics (`Łodzi`, `Gdańsku`, `Zofię`, `Mäkinen`, `Åbo`) and
+inflected names/places (`Warszawie`, `Krakowie`, `Krakowa`, `Kowalska`,
+`Anny`, `Anną`, `Tampereella`, `Nokialla`), plus benign negative samples.
 
 ## Metrics
 

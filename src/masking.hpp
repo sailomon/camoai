@@ -123,6 +123,8 @@ struct DetectionPolicy {
     PrivacySettings privacy;
 };
 
+void resolve_detections(std::vector<Detection>& spans);
+
 class Masking {
 public:
     struct RestoreRules {
@@ -193,6 +195,14 @@ private:
     std::string make_token(std::size_t index) const;
     std::string mapping_token(std::string_view match);
     std::optional<std::string_view> lookup(std::string_view token) const;
+    struct RememberedEntity {
+        std::string text;
+        bool redact = false;
+        double confidence = 1.0;
+    };
+    void remember_entities(std::string_view text, const std::vector<Detection>& spans);
+    void apply_repeated_mentions(std::string_view text, std::vector<Detection>& spans) const;
+    bool mentions_remembered(std::string_view text) const;
 
     std::shared_ptr<const re2::RE2> guard_;
     Patterns patterns_;
@@ -207,6 +217,7 @@ private:
     std::string scope_;
     std::unordered_map<std::string, std::string, StringHash, std::equal_to<>> tokens_;
     std::unordered_map<std::string, std::size_t, StringHash, std::equal_to<>> indices_;
+    std::vector<RememberedEntity> remembered_;
     std::size_t remaining_restored_bytes_ = limits::max_restored_bytes;
 };
 

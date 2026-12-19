@@ -146,3 +146,55 @@ Unicode offsets and one deliberately ambiguous repeated-delimiter case:
 | Cases | Offset mismatches | Ambiguous cases (expected) | Fallback cases | Character-coverage delta |
 |---:|---:|---:|---:|---:|
 | 6 | 0 | 1 (1) | 0 | 0 |
+
+## Protect repeated mentions
+
+`Masking` now keeps request-local high-confidence entity memory. NER spans with
+confidence at least `0.90` are remembered as exact, case-sensitive, whole-entity
+surfaces and reused as reversible or irreversible detections across later
+fields, messages, tool arguments and repeated tool results in the same request.
+Matches are boundary-checked, bounded to 256 surfaces of at most 128 bytes, and
+never stored across request contexts, so a new request starts empty. Ambiguous
+common words stay intact when used in another case or inside a larger word
+(`Mark` does not mask `mark` or `Markdown`). `privacy.repeated_mentions` (default
+`true`) disables the behavior explicitly. Regression tests cover repeated
+mentions across messages/tool results, ambiguous names and request isolation.
+
+## Combined detector evidence
+
+All regex, deterministic validator, NER, context and repeated-mention spans are
+resolved by `resolve_detections`: deterministic ordering by start, longest end,
+blocking, redaction, confidence and source priority; overlapping spans merge to
+the union so an overlapping masking/redaction decision can never weaken a block
+or irreversible redaction. Adjacent non-overlapping spans remain separate.
+`privacy.media`/context rules keep their explicit field precedence. The fixture
+[`tests/fixtures/detector_evidence.json`](../tests/fixtures/detector_evidence.json)
+compares the combined policy with each detector alone using
+`scripts/compare_detector_evidence.py`:
+
+| Policy | Gold coverage | Precision | Unrelated leaks | False positives | Irreversible cases |
+|---|---:|---:|---:|---:|---:|
+| Combined | 1.000 | 0.929 | 0 | 0 | 2/2 |
+| Email alone | 0.250 | 0.810 | 0 | 0 | 0/2 |
+| Credential alone | 0.125 | 1.000 | 0 | 0 | 1/2 |
+| Connection-string alone | 0.125 | 1.000 | 0 | 0 | 1/2 |
+| Phone/IPv4/date/address/record alone | 0.125 each | 1.000 | 0 | 0 | 0/2 |
+
+## Recheck uncertain spans
+
+`ner.recheck` configures a bounded second pass on tokens whose active category
+probability falls in the `margin` band below its threshold (defaults:
+`enabled=true`, `margin=0.1`, `max_fragments=4`, `context_chars=128`,
+`timeout_ms=50`). Up to `max_fragments` fragments are re-evaluated in a context
+snippet around the fragment; only active predictions overlapping the fragment
+are added. The wall-clock deadline is checked before starting each fragment: on
+timeout the remaining fragments are skipped and the first-pass decision is kept
+(no request failure); the deadline cannot interrupt an already running ONNX
+inference. `/metrics` exposes `camoai_ner_recheck_fragments_total`,
+`camoai_ner_recheck_timeouts_total` and `camoai_ner_recheck_detections_total`.
+`scripts/measure_recheck.py` runs the real proxy with recheck disabled and
+enabled on `tests/fixtures/recheck_probe.json`. On the pinned local PrivAiTe
+MiniLM fixture (4 cases, 2 requests each) it reported 0 additional detections,
+0 additional false positives, 0 lost detections and 0 recheck fragments
+(no token fell inside the uncertain band), with baseline p50/p95/p99
+5.357/5.795/5.795 ms versus recheck 4.590/6.282/6.282 ms (+0.252 ms mean).

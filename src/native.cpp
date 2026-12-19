@@ -12,29 +12,54 @@ struct PathPop {
     ~PathPop() { path.pop_back(); }
 };
 
+bool is_media_object(const Json& value) {
+    if (!value.is_object()) return false;
+    if (value.contains("inlineData") || value.contains("fileData") ||
+        value.contains("inline_data") || value.contains("file_data") ||
+        value.contains("image_url")) return true;
+    const auto type = value.find("type");
+    if (type == value.end() || !type->is_string()) return false;
+    const auto& kind = type->get_ref<const std::string&>();
+    return kind == "image" || kind == "document" || kind == "input_image" ||
+        kind == "input_file" || kind == "input_audio" || kind == "image_url" ||
+        kind == "audio" || kind == "video" || kind == "file";
+}
+
 void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
-                      bool tool_result, bool data_object, std::vector<std::string>& path) {
+                      bool tool_result, bool data_object, bool& saw_media,
+                      std::vector<std::string>& path) {
     if (value.is_string()) {
         if (tool_result) masking.check_tool(value.get_ref<const std::string&>());
         value = masking.mask(value.get_ref<const std::string&>());
     } else if (value.is_array()) {
         if (tool_result) check_tool_blocks(value, masking);
+        const bool had_items = !value.empty();
+        Json kept = Json::array();
         for (std::size_t index = 0; index < value.size(); ++index) {
+            Json item = std::move(value[index]);
+            if (is_media_object(item)) {
+                saw_media = true;
+                if (masking.privacy.media == PrivacySettings::Media::strip) continue;
+                kept.push_back(std::move(item));
+                continue;
+            }
             path.push_back(std::to_string(index));
             PathPop guard{path};
-            mask_values_impl(value[index], masking, decode_tools, tool_result, data_object, path);
+            mask_values_impl(item, masking, decode_tools, tool_result, data_object, saw_media, path);
+            kept.push_back(std::move(item));
         }
+        value = std::move(kept);
+        if (had_items && value.empty())
+            throw std::invalid_argument("Unsupported media-only content");
     } else if (value.is_object()) {
+        if (is_media_object(value)) {
+            saw_media = true;
+            return;
+        }
         auto type = value.find("type");
-        if (value.contains("inlineData") || value.contains("fileData") || value.contains("inline_data") ||
-            value.contains("file_data")) throw std::invalid_argument("Unsupported media");
         tool_result = tool_result || value.contains("functionResponse") || value.contains("function_response") || (type != value.end() && (*type == "tool_result" ||
             *type == "function_call_output" || *type == "custom_tool_call_output" ||
             *type == "mcp_call_output")) || (value.contains("role") && value.at("role") == "tool");
-        if (type != value.end() && (*type == "image" || *type == "document" ||
-            *type == "input_image" || *type == "input_file" || *type == "input_audio")) {
-            throw std::invalid_argument("Unsupported media");
-        }
         if (signed_block(value)) {
             // Editing signed history invalidates the provider's signature.
             for (const auto& [key, field] : value.items()) {
@@ -44,7 +69,13 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
             }
             return;
         }
+        std::vector<std::string> erase_keys;
         for (auto& [key, item] : value.items()) {
+            if (is_media_object(item)) {
+                saw_media = true;
+                if (masking.privacy.media == PrivacySettings::Media::strip) erase_keys.push_back(key);
+                continue;
+            }
             if (tool_result) masking.check_tool(key);
             masking.protect_field(key,ProtectedField::Kind::key);
             if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
@@ -89,7 +120,7 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
                     }
                     if (embedded.is_structured()) {
                         std::vector<std::string> embedded_path;
-                        mask_values_impl(embedded, masking, false, tool_result, true, embedded_path);
+                        mask_values_impl(embedded, masking, false, tool_result, true, saw_media, embedded_path);
                         item = embedded.dump();
                         continue;
                     }
@@ -102,14 +133,20 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
                 key == "inputSchema" || key == "outputSchema" ||
                 key == "capabilities" || (key == "input" && item.is_object()) ||
                 (key == "content" && tool_result);
-            mask_values_impl(item, masking, decode_tools, tool_result, nested_data, path);
+            const bool collection = item.is_array() && !item.empty();
+            mask_values_impl(item, masking, decode_tools, tool_result, nested_data, saw_media, path);
+            if (collection && item.empty() && (key == "content" || key == "parts"))
+                throw std::invalid_argument("Unsupported media-only content");
         }
+        for (const auto& key : erase_keys) value.erase(key);
     }
 }
 
-void mask_values(Json& value, Masking& masking) {
+bool mask_values(Json& value, Masking& masking) {
     std::vector<std::string> path;
-    mask_values_impl(value, masking, true, false, false, path);
+    bool saw_media = false;
+    mask_values_impl(value, masking, true, false, false, saw_media, path);
+    return saw_media;
 }
 
 } // namespace
@@ -121,7 +158,8 @@ void mask_tool_fields(Json& value, Masking& masking) {
 bool mask_native(Json& body, Masking& masking, Api api) {
     if (api == Api::gemini) {
         if (!body.at("contents").is_array()) throw std::invalid_argument("Missing contents");
-        mask_values(body, masking);
+        if (mask_values(body, masking) && masking.privacy.media == PrivacySettings::Media::reject)
+            throw std::invalid_argument("Unsupported media");
         return false;
     }
     if (!body.is_object() || !body.at("model").is_string() || body.at("model").get_ref<const std::string&>().empty()) {
@@ -132,7 +170,8 @@ bool mask_native(Json& body, Masking& masking, Api api) {
     if (!input.is_array() && !(api == Api::responses && input.is_string())) {
         throw std::invalid_argument("Unsupported input");
     }
-    mask_values(body, masking);
+    if (mask_values(body, masking) && masking.privacy.media == PrivacySettings::Media::reject)
+        throw std::invalid_argument("Unsupported media");
     return body.value("stream", false);
 }
 

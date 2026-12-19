@@ -49,6 +49,16 @@ PatternAction builtin_default_action(std::string_view name) {
     return name == "email" ? PatternAction::mask : PatternAction::redact;
 }
 
+bool is_word_byte(unsigned char c) {
+    return std::isalnum(c) != 0 || c == '_' || c >= 0x80;
+}
+
+bool entity_boundaries(std::string_view text, std::size_t start, std::size_t end) {
+    if (start && is_word_byte(static_cast<unsigned char>(text[start - 1]))) return false;
+    if (end < text.size() && is_word_byte(static_cast<unsigned char>(text[end]))) return false;
+    return true;
+}
+
 std::string lowercase(std::string_view value) {
     std::string result(value);
     for (auto& c : result) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -934,6 +944,15 @@ GuardPtr builtin_prefilter(std::string_view name) {
         return guard([matcher](std::string_view text, std::string_view lowered) {
             if (!has_ascii_digit(text) || !has_ascii_alpha(text)) return false;
             if (has_postal_code_shape(text)) return true;
+            for (std::size_t i = 0; i + 6 < text.size(); ++i) {
+                if (i && std::isdigit(static_cast<unsigned char>(text[i - 1]))) continue;
+                std::size_t digits = 0;
+                while (i + digits < text.size() &&
+                       std::isdigit(static_cast<unsigned char>(text[i + digits]))) ++digits;
+                if (digits == 5 && std::isspace(static_cast<unsigned char>(text[i + 5])) &&
+                    (std::isalpha(static_cast<unsigned char>(text[i + 6])) != 0 ||
+                     static_cast<unsigned char>(text[i + 6]) >= 0x80)) return true;
+            }
             bool found = false;
             matcher->scan(lowered, [&](std::size_t start, std::size_t end) {
                 if (found) return;
@@ -1172,6 +1191,27 @@ bool validate_postal_address(std::string_view text, std::size_t start, std::size
     // English matches always begin with the house number. Require the street
     // portion to read like a proper name rather than a sentence fragment:
     // reject lowercase function words in the street name and legal court names.
+    if (!std::isdigit(static_cast<unsigned char>(raw.front()))) {
+        bool has_postal = false;
+        for (std::size_t i = 0; i + 6 < raw.size(); ++i) {
+            if (i && std::isdigit(static_cast<unsigned char>(raw[i - 1]))) continue;
+            std::size_t digits = 0;
+            while (i + digits < raw.size() && std::isdigit(static_cast<unsigned char>(raw[i + digits]))) ++digits;
+            if (digits == 5 && i + 5 < raw.size() &&
+                std::isspace(static_cast<unsigned char>(raw[i + 5])) &&
+                std::isalpha(static_cast<unsigned char>(raw[i + 6]))) {
+                has_postal = true;
+                break;
+            }
+            const bool polish = digits == 2 && i + 5 < raw.size() && raw[i + 2] == '-' &&
+                std::isdigit(static_cast<unsigned char>(raw[i + 3])) &&
+                std::isdigit(static_cast<unsigned char>(raw[i + 4])) &&
+                std::isdigit(static_cast<unsigned char>(raw[i + 5])) &&
+                i + 6 < raw.size() && std::isspace(static_cast<unsigned char>(raw[i + 6]));
+            if (polish) { has_postal = true; break; }
+        }
+        if (!has_postal) return false;
+    }
     if (std::isdigit(static_cast<unsigned char>(raw.front()))) {
         const auto line_end = raw.find_first_of("\r\n");
         const auto first_line = raw.substr(0, line_end == std::string_view::npos ? raw.size() : line_end);
@@ -1468,6 +1508,32 @@ bool validate_ssn(std::string_view text, std::size_t start, std::size_t end) {
     return true;
 }
 
+bool validate_finnish_id(std::string_view text, std::size_t start, std::size_t end) {
+    if (!token_boundaries(text, start, end)) return false;
+    const auto raw = text.substr(start, end - start);
+    if (raw.size() != 11) return false;
+    if (!all_digits(raw.substr(0, 6)) || !all_digits(raw.substr(7, 3))) return false;
+    const auto marker = raw[6];
+    int century = 1900;
+    if (marker == '+') century = 1800;
+    else if (marker == 'A' || marker == 'B' || marker == 'C' || marker == 'D' ||
+             marker == 'E' || marker == 'F') century = 2000;
+    else if (marker == '-' || marker == 'Y' || marker == 'X' || marker == 'W' ||
+             marker == 'V' || marker == 'U') century = 1900;
+    else return false;
+    const int day = parse_digits(raw.substr(0, 2));
+    const int month = parse_digits(raw.substr(2, 2));
+    const int year = century + parse_digits(raw.substr(4, 2));
+    if (year < 1800 || year > current_year() || !valid_calendar_date(year, month, day)) return false;
+    const int individual = parse_digits(raw.substr(7, 3));
+    if (individual < 2 || individual > 899) return false;
+    static constexpr std::string_view checksum = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    std::string number(raw.substr(0, 6));
+    number += raw.substr(7, 3);
+    const int index = static_cast<int>(std::stoll(number) % 31);
+    return raw[10] == checksum[static_cast<std::size_t>(index)];
+}
+
 std::string date_of_birth_expression() {
     const std::string months =
         "january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|"
@@ -1490,7 +1556,9 @@ std::string postal_address_expression() {
         R"REG(\b\d{1,6}[A-Za-z]?(?:-\d{1,6})?[ \t]+(?:[A-Za-z][A-Za-z'.-]*[ \t]+){1,5}(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Court|Ct\.?|Way|Place|Pl\.?|Square|Sq\.?|Terrace|Ter\.?|Crescent|Cres\.?|Circle|Cir\.?|Parkway|Pkwy\.?)\b(?:[ \t]*(?:,|\r?\n)[ \t]*(?:Suite|Ste\.?|Apt\.?|Apartment|Unit|#)[ \t]*[A-Za-z0-9-]+)?(?:[ \t]*(?:,|\r?\n)[ \t]*(?:[A-Za-z](?:[A-Za-z .'-]*[A-Za-z])?,[ \t]*[A-Z]{2}[ \t]+\d{5}(?:-\d{4})?|(?-i:[A-Z][A-Za-z.'-]*(?:[ \t]+[A-Z][A-Za-z.'-]*)*)))?)REG";
     const std::string polish =
         R"REG(\b(?:(?:ul\.|al\.|aleja|os\.|plac|pl\.)[ \t]*)?[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż][A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż'.-]*(?:[ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż'.-]+){0,3}[ \t]+\d{1,4}[A-Za-z]?(?:[/\\]\d{1,4})?\b(?:[ \t]*(?:,|\r?\n)[ \t]*(?:m\.|lok\.?)?[ \t]*\d+[A-Za-z]?)?[ \t]*(?:,|\r?\n)[ \t]*\d{2}-\d{3}[ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż](?:[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż .'-]*[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])?)REG";
-    return "(?i:(?:" + english + "|" + polish + "))";
+    const std::string finnish =
+        R"REG(\b[A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö'.-]*(?:[ \t]+[A-Za-zÅÄÖåäö'.-]+){0,3}[ \t]+\d{1,4}[A-Za-z]?(?:[ \t]+[A-Za-z])?(?:[ \t]*,[ \t]*|\r?\n)\d{5}[ \t]+[A-Za-zÅÄÖåäö](?:[A-Za-zÅÄÖåäö .'-]*[A-Za-zÅÄÖåäö])?)REG";
+    return "(?i:(?:" + english + "|" + polish + "|" + finnish + "))";
 }
 
 std::string record_id_expression() {
@@ -1532,6 +1600,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
         {"nip", {}},
         {"regon", {}},
         {"ssn", {}},
+        {"finnish_id", {}},
         {"bearer", {}},
         {"prose_secret", {}},
         {"payment_code", {}},
@@ -1550,6 +1619,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
         {"nip", {R"(\b(?:\d{3}-\d{3}-\d{2}-\d{2}|\d{3}-\d{2}-\d{2}-\d{3}|\d{10})\b)", validate_nip}},
         {"regon", {R"(\b(?:\d{14}|\d{9})\b)", validate_regon}},
         {"ssn", {R"(\b\d{3}-\d{2}-\d{4}\b)", validate_ssn}},
+        {"finnish_id", {R"(\b\d{6}[-+A-FUVWXY]\d{3}[0-9A-Z]\b)", validate_finnish_id}},
         {"bearer", {
             R"RE((?i:(\bBearer\s+([A-Za-z0-9._~+/=-]{12,}))))RE",
             validate_bearer_token, PatternAction::redact, 2, {2}
@@ -2066,6 +2136,58 @@ void build_json_context_index(JsonContextSettings& settings) {
             settings.alias_index.emplace(alias, index);
 }
 
+void resolve_detections(std::vector<Detection>& spans) {
+    auto source_rank = [](DetectionSource source) {
+        switch (source) {
+            case DetectionSource::validator: return 5;
+            case DetectionSource::regex: return 4;
+            case DetectionSource::context: return 3;
+            case DetectionSource::ner: return 2;
+            case DetectionSource::repeated: return 1;
+        }
+        return 0;
+    };
+    auto outranks = [&](const Detection& a, const Detection& b) {
+        if (a.block != b.block) return a.block;
+        if (a.redact != b.redact) return a.redact;
+        if (a.confidence != b.confidence) return a.confidence > b.confidence;
+        if (source_rank(a.source) != source_rank(b.source))
+            return source_rank(a.source) > source_rank(b.source);
+        if (a.end != b.end) return a.end > b.end;
+        return a.group < b.group;
+    };
+    std::ranges::sort(spans, [&](const Detection& a, const Detection& b) {
+        if (a.start != b.start) return a.start < b.start;
+        if (a.end != b.end) return a.end > b.end;
+        if (a.block != b.block) return a.block;
+        if (a.redact != b.redact) return a.redact;
+        if (a.confidence != b.confidence) return a.confidence > b.confidence;
+        if (source_rank(a.source) != source_rank(b.source))
+            return source_rank(a.source) > source_rank(b.source);
+        return a.group < b.group;
+    });
+    std::vector<Detection> resolved;
+    resolved.reserve(spans.size());
+    for (auto span : spans) {
+        if (span.start >= span.end) continue;
+        if (!resolved.empty() && span.start < resolved.back().end) {
+            auto& current = resolved.back();
+            const auto prefer_span = outranks(span, current);
+            Detection preferred = prefer_span ? span : current;
+            current.start = std::min(current.start, span.start);
+            current.end = std::max(current.end, span.end);
+            current.block = current.block || span.block;
+            current.redact = current.redact || span.redact;
+            current.confidence = std::max(current.confidence, span.confidence);
+            current.source = preferred.source;
+            current.group = preferred.group;
+        } else {
+            resolved.push_back(span);
+        }
+    }
+    spans = std::move(resolved);
+}
+
 const JsonContextField* JsonContextSettings::match(std::string_view key,
                                                    const std::vector<std::string>& path) const {
     std::string fallback;
@@ -2362,6 +2484,61 @@ void Masking::check_tool(std::string_view text) const {
     if (RE2::PartialMatch(normalized,commands)) throw ToolInjection();
 }
 
+void Masking::remember_entities(std::string_view text, const std::vector<Detection>& spans) {
+    if (!privacy.repeated_mentions) return;
+    constexpr double minimum_confidence = 0.9;
+    constexpr std::size_t max_entity_bytes = 128;
+    constexpr std::size_t max_entries = 256;
+    for (const auto& span : spans) {
+        if (span.source != DetectionSource::ner || span.block ||
+            span.confidence < minimum_confidence || span.end <= span.start ||
+            span.end > text.size()) continue;
+        const auto value = text.substr(span.start, span.end - span.start);
+        if (value.size() < 2 || value.size() > max_entity_bytes) continue;
+        if (value.find_first_of("\r\n\t") != std::string_view::npos) continue;
+        if (std::none_of(value.begin(), value.end(), [](unsigned char c) { return std::isalpha(c) != 0 || c >= 0x80; }))
+            continue;
+        auto found = std::find_if(remembered_.begin(), remembered_.end(),
+            [&](const RememberedEntity& entry) { return entry.text == value; });
+        if (found != remembered_.end()) {
+            found->redact = found->redact || span.redact;
+            found->confidence = std::max(found->confidence, static_cast<double>(span.confidence));
+            continue;
+        }
+        if (remembered_.size() >= max_entries) continue;
+        remembered_.push_back({std::string(value), span.redact, span.confidence});
+    }
+}
+
+void Masking::apply_repeated_mentions(std::string_view text, std::vector<Detection>& spans) const {
+    if (!privacy.repeated_mentions || remembered_.empty()) return;
+    for (const auto& entity : remembered_) {
+        if (entity.text.empty() || entity.text.size() > text.size()) continue;
+        std::size_t position = 0;
+        while ((position = text.find(entity.text, position)) != std::string_view::npos) {
+            const auto end = position + entity.text.size();
+            if (entity_boundaries(text, position, end)) {
+                spans.emplace_back(position, end, entity.redact, false, 0,
+                                   entity.confidence, DetectionSource::repeated);
+            }
+            position += 1;
+        }
+    }
+}
+
+bool Masking::mentions_remembered(std::string_view text) const {
+    if (!privacy.repeated_mentions) return false;
+    for (const auto& entity : remembered_) {
+        if (entity.text.empty() || entity.text.size() > text.size()) continue;
+        std::size_t position = 0;
+        while ((position = text.find(entity.text, position)) != std::string_view::npos) {
+            if (entity_boundaries(text, position, position + entity.text.size())) return true;
+            position += 1;
+        }
+    }
+    return false;
+}
+
 bool Masking::contains_secret(std::string_view text, bool inspect_entities) const {
     // Keys, signed history and opaque values cannot safely be rewritten.
     if (inspect_entities && detector_) {
@@ -2373,6 +2550,7 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
         const auto entities = cache_ ? cache_->detect(text, true, detect, nullptr, true) : detect();
         if (!entities.empty()) throw PolicyBlocked();
     }
+    if (mentions_remembered(text)) return true;
     if ((literal_count() || entropy_threshold) && !discover(*this, text, nullptr).empty()) return true;
     GuardPassCache guards;
     std::vector<CredentialMatch> credential_matches;
@@ -2525,6 +2703,7 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
             auto& span = matches.emplace_back(start, end);
             span.redact = pattern.action == PatternAction::redact;
             span.block = pattern.action == PatternAction::block;
+            span.source = pattern.validate ? DetectionSource::validator : DetectionSource::regex;
             if (classified) {
                 for (unsigned i = 1; i < captures.size(); ++i) {
                     if (!parts[i].empty()) { span.group = pattern.group_offset + i; break; }
@@ -2605,33 +2784,25 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         };
         auto entities = cache_ ? cache_->detect(text, true, ner, &counts, true) : ner();
         counts.ner += entities.size();
+        for (auto& entity : entities) entity.source = DetectionSource::ner;
+        remember_entities(text, entities);
         spans.insert(spans.end(), entities.begin(), entities.end());
     }
+    if (privacy.repeated_mentions) apply_repeated_mentions(text, spans);
     // A custom match can overlap an email or credential. Cover the entire union.
     auto local = discover(*this, text, &counts);
     spans.insert(spans.end(), local.begin(), local.end());
-    if (spans.size() > 1) {
-        const auto by_start = [](const Detection& a, const Detection& b) {
-            return a.start < b.start;
-        };
-        if (!std::is_sorted(spans.begin(), spans.end(), by_start))
-            std::sort(spans.begin(), spans.end(), by_start);
-    }
+    resolve_detections(spans);
+    if (std::ranges::any_of(spans, &Detection::block)) throw PolicyBlocked();
     std::size_t offset = 0;
-    for (std::size_t i = 0; i < spans.size();) {
-        auto span = spans[i++];
-        auto start = span.start;
-        auto end = span.end;
-        auto redact = span.redact;
-        while (i < spans.size() && spans[i].start < end) {
-            redact |= spans[i].redact;
-            end = std::max(end, spans[i++].end);
-        }
+    for (const auto& span : spans) {
+        const auto start = span.start;
+        const auto end = span.end;
         const auto match = text.substr(start, end - start);
         output.append(text.substr(offset, start - offset));
-        if (redact) ++counts.redacted;
+        if (span.redact) ++counts.redacted;
         else ++counts.masked;
-        if (redact) {
+        if (span.redact) {
             output += "[REDACTED]";
             offset = end;
             continue;

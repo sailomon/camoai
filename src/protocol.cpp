@@ -20,6 +20,16 @@ bool allowed_role(const Json& role) {
     return role == "system" || role == "developer" || role == "user" || role == "assistant";
 }
 
+bool media_part_type(const Json& part) {
+    if (!part.is_object()) return false;
+    const auto type = part.find("type");
+    if (type == part.end() || !type->is_string()) return false;
+    const auto& kind = type->get_ref<const std::string&>();
+    return kind == "image_url" || kind == "input_image" || kind == "input_file" ||
+        kind == "input_audio" || kind == "image" || kind == "document" ||
+        kind == "audio" || kind == "file";
+}
+
 void mask_string(Json& value, Masking& masking) {
     require(value.is_string());
     value = masking.mask(value.get_ref<const std::string&>());
@@ -103,6 +113,8 @@ bool mask_request(Json& request, Masking& masking) {
         }
     }
 
+    bool saw_media = false;
+    bool media_only = false;
     for (auto& message : messages) {
         require(message.is_object());
         const auto& role = message.at("role");
@@ -114,8 +126,24 @@ bool mask_request(Json& request, Masking& masking) {
         if (message.contains("tool_calls")) require(message.at("tool_calls").is_array());
         if (!message.contains("content") || message.at("content").is_null()) require(message.contains("tool_calls"));
         else if (message.at("content").is_array()) {
-            for (const auto& part : message.at("content"))
-                require(part.at("type") == "text" && part.at("text").is_string());
+            auto& content = message.at("content");
+            const bool had_parts = !content.empty();
+            Json kept = Json::array();
+            for (const auto& part : content) {
+                require(part.is_object() && part.contains("type") && part.at("type").is_string());
+                if (part.at("type") == "text") {
+                    require(part.at("text").is_string());
+                    kept.push_back(part);
+                } else if (media_part_type(part)) {
+                    saw_media = true;
+                    if (masking.privacy.media == PrivacySettings::Media::strip) continue;
+                    kept.push_back(part);
+                } else {
+                    require(false);
+                }
+            }
+            content = std::move(kept);
+            if (had_parts && content.empty()) media_only = true;
         } else require(message.at("content").is_string());
         if (role == "tool") mask_tool_fields(message, masking);
         else {
@@ -123,6 +151,9 @@ bool mask_request(Json& request, Masking& masking) {
             if (message.contains("tool_calls")) mask_tool_fields(message.at("tool_calls"), masking);
         }
     }
+    if (media_only) throw std::invalid_argument("Unsupported media-only content");
+    if (saw_media && masking.privacy.media == PrivacySettings::Media::reject)
+        throw std::invalid_argument("Unsupported media");
     return streaming;
 }
 

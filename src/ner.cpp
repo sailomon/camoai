@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -36,7 +37,7 @@ const std::set<std::string_view> ner_option_keys{
     "model", "vocab", "config", "tokenizer", "architecture", "labels",
     "inputs", "output", "outputs", "threshold", "verified_samples",
     "exceptions", "thresholds", "max_tokens", "intra_op_threads",
-    "actions", "default_action"
+    "actions", "default_action", "recheck"
 };
 
 void validate_ner_options(const Json& options) {
@@ -657,6 +658,7 @@ struct WindowToken {
     std::size_t end = 0;
     std::size_t label = 0;
     bool active = false;
+    double probability = 0;
 };
 
 class WindowCache {
@@ -778,6 +780,14 @@ class BertDetector final : public EntityDetector {
     std::shared_ptr<WorkSharing> workers_;
     mutable std::atomic_size_t inferences_{0};
     mutable WindowCache window_cache_;
+    bool recheck_enabled_ = true;
+    std::size_t recheck_max_fragments_ = 4;
+    std::size_t recheck_context_chars_ = 128;
+    unsigned recheck_timeout_ms_ = 50;
+    double recheck_margin_ = 0.1;
+    mutable std::atomic_size_t recheck_fragments_{0};
+    mutable std::atomic_size_t recheck_timeouts_{0};
+    mutable std::atomic_size_t recheck_detections_{0};
 
     struct Probe {
         std::size_t start, end;
@@ -821,7 +831,8 @@ class BertDetector final : public EntityDetector {
             if (!std::isfinite(sum)) throw InferenceFailed();
             const auto label_index = static_cast<std::size_t>(best - scores);
             const auto& label = labels_[label_index];
-            const bool active = label.action != Action::allow && 1.0 / sum >= label.threshold &&
+            const double probability = 1.0 / sum;
+            const bool active = label.action != Action::allow && probability >= label.threshold &&
                 !label.exceptions.contains(pieces[i].word);
             if (probe) {
                 if (active && pieces[i].start < probe->end && pieces[i].end > probe->start &&
@@ -831,7 +842,7 @@ class BertDetector final : public EntityDetector {
             }
             if (active && label.action == Action::block) throw PolicyBlocked();
             if (pieces[i].start == pieces[i].end) continue;
-            tokens.push_back({pieces[i].start, pieces[i].end, label_index, active});
+            tokens.push_back({pieces[i].start, pieces[i].end, label_index, active, probability});
         }
     }
 
@@ -917,7 +928,12 @@ class BertDetector final : public EntityDetector {
     }
 
 public:
-    std::string quality_metrics() const override { return quality_; }
+    std::string quality_metrics() const override {
+        return quality_ +
+            "camoai_ner_recheck_fragments_total " + std::to_string(recheck_fragments_.load()) + "\n" +
+            "camoai_ner_recheck_timeouts_total " + std::to_string(recheck_timeouts_.load()) + "\n" +
+            "camoai_ner_recheck_detections_total " + std::to_string(recheck_detections_.load()) + "\n";
+    }
 
     BertDetector(const Json& options, const std::filesystem::path& directory,
                  std::shared_ptr<WorkSharing> workers, std::string_view profile)
@@ -941,6 +957,37 @@ public:
         const auto actions = options.value("actions", Json::object());
         if (!actions.is_object() || window_ < 8 || window_ > 512 || threshold_ < 0 || threshold_ > 1) {
             throw std::invalid_argument("Invalid NER options");
+        }
+        if (options.contains("recheck")) {
+            const auto& recheck = options.at("recheck");
+            if (!recheck.is_object()) throw std::invalid_argument("Expected ner.recheck object");
+            for (const auto& [key, value] : recheck.items()) {
+                (void)value;
+                if (key != "enabled" && key != "max_fragments" && key != "context_chars" &&
+                    key != "timeout_ms" && key != "margin")
+                    throw std::invalid_argument("Unknown ner.recheck setting: " + key);
+            }
+            if (recheck.contains("enabled")) {
+                if (!recheck.at("enabled").is_boolean())
+                    throw std::invalid_argument("Expected ner.recheck.enabled boolean");
+                recheck_enabled_ = recheck.at("enabled").get<bool>();
+            }
+            auto read_size = [&](const char* name, std::size_t fallback, std::size_t minimum, std::size_t maximum) {
+                if (!recheck.contains(name)) return fallback;
+                const auto& value = recheck.at(name);
+                if (!value.is_number_unsigned() || value < minimum || value > maximum)
+                    throw std::invalid_argument(std::string("Invalid ner.recheck.") + name);
+                return value.get<std::size_t>();
+            };
+            recheck_max_fragments_ = read_size("max_fragments", 4, 0, 64);
+            recheck_context_chars_ = read_size("context_chars", 128, 16, 2048);
+            recheck_timeout_ms_ = static_cast<unsigned>(read_size("timeout_ms", 50, 1, 5000));
+            if (recheck.contains("margin")) {
+                const auto& value = recheck.at("margin");
+                if (!value.is_number() || value <= 0 || value > 0.5)
+                    throw std::invalid_argument("Expected ner.recheck.margin between 0 and 0.5");
+                recheck_margin_ = value.get<double>();
+            }
         }
         static const std::set<std::string_view> architectures{
             "token_classification", "bert", "bert_token_classification",
@@ -1287,10 +1334,13 @@ public:
             std::string_view category;
             std::size_t span_start = 0, span_end = 0;
             bool span_redact = false;
+            float span_confidence = 0;
             auto flush = [&]() {
                 if (!open) return;
-                decoded.push_back({span_start, span_end, span_redact, false, 0});
+                decoded.push_back({span_start, span_end, span_redact, false, 0,
+                                   span_confidence, DetectionSource::ner});
                 open = false;
+                span_confidence = 0;
             };
             for (const auto& token : stitched) {
                 if (!token.active) { flush(); continue; }
@@ -1302,7 +1352,8 @@ public:
                 const bool redact = label.action == Action::redact;
                 if (prefix == 'S') {
                     flush();
-                    decoded.push_back({token.start, token.end, redact, false, 0});
+                    decoded.push_back({token.start, token.end, redact, false, 0,
+                                       static_cast<float>(token.probability), DetectionSource::ner});
                     continue;
                 }
                 if (prefix == 'B') {
@@ -1312,12 +1363,14 @@ public:
                     span_start = token.start;
                     span_end = token.end;
                     span_redact = redact;
+                    span_confidence = static_cast<float>(token.probability);
                     continue;
                 }
                 if (open && category == entity) {
                     span_start = std::min(span_start, token.start);
                     span_end = std::max(span_end, token.end);
                     span_redact = span_redact || redact;
+                    span_confidence = std::max(span_confidence, static_cast<float>(token.probability));
                     if (prefix == 'E') flush();
                 } else {
                     flush();
@@ -1326,10 +1379,82 @@ public:
                     span_start = token.start;
                     span_end = token.end;
                     span_redact = redact;
+                    span_confidence = static_cast<float>(token.probability);
                 }
             }
             flush();
             for (auto& span : decoded) extend_span(text, span);
+            // Bounded second pass for low-confidence fragments near the active
+            // threshold. Only a limited number of fragments are re-evaluated
+            // with surrounding context and the deadline stops additional work;
+            // timeout keeps the first-pass decision instead of failing the request.
+            if (recheck_enabled_ && recheck_max_fragments_ > 0) {
+                struct Fragment {
+                    std::size_t start = 0;
+                    std::size_t end = 0;
+                    std::string_view category;
+                };
+                std::vector<Fragment> fragments;
+                for (const auto& token : stitched) {
+                    if (fragments.size() >= recheck_max_fragments_) break;
+                    if (token.active) continue;
+                    const auto& label = labels_[token.label];
+                    if (label.action == Action::allow) continue;
+                    const auto probability = token.probability;
+                    if (probability < label.threshold - recheck_margin_ ||
+                        probability >= label.threshold) continue;
+                    if (!label.exceptions.empty()) {
+                        const auto surface = text.substr(token.start, token.end - token.start);
+                        if (label.exceptions.contains(surface)) continue;
+                    }
+                    const auto entity = std::string_view(label.tag).substr(2);
+                    if (!fragments.empty() && token.start <= fragments.back().end + 2 &&
+                        fragments.back().category == entity) {
+                        fragments.back().end = std::max(fragments.back().end, token.end);
+                    } else {
+                        fragments.push_back({token.start, token.end, entity});
+                    }
+                }
+                const auto deadline = std::chrono::steady_clock::now() +
+                    std::chrono::milliseconds(recheck_timeout_ms_);
+                for (const auto& fragment : fragments) {
+                    ++recheck_fragments_;
+                    if (std::chrono::steady_clock::now() >= deadline) {
+                        ++recheck_timeouts_;
+                        break;
+                    }
+                    auto context_start = fragment.start > recheck_context_chars_ ?
+                        fragment.start - recheck_context_chars_ : 0;
+                    while (context_start > 0 && context_start < text.size() &&
+                           (static_cast<unsigned char>(text[context_start]) & 0xC0) == 0x80)
+                        --context_start;
+                    auto context_end = std::min(text.size(), fragment.end + recheck_context_chars_);
+                    while (context_end < text.size() &&
+                           (static_cast<unsigned char>(text[context_end]) & 0xC0) == 0x80)
+                        ++context_end;
+                    const auto context = text.substr(context_start, context_end - context_start);
+                    const auto context_pieces = tokenizer_->tokenize(context);
+                    if (context_pieces.empty()) continue;
+                    std::vector<WindowToken> rechecked;
+                    ++inferences_;
+                    run_window(context_pieces, 0, context_pieces.size(), rechecked, nullptr);
+                    bool added = false;
+                    for (const auto& token : rechecked) {
+                        if (!token.active) continue;
+                        const auto start = token.start + context_start;
+                        const auto end = token.end + context_start;
+                        if (start >= fragment.end || end <= fragment.start) continue;
+                        const auto& label = labels_[token.label];
+                        if (label.action == Action::allow || label.action == Action::block) continue;
+                        Detection detection{start, end, label.action == Action::redact, false, 0,
+                                            static_cast<float>(token.probability), DetectionSource::ner};
+                        extend_span(text, detection);
+                        decoded.push_back(detection);
+                        added = true;
+                    }
+                    if (added) ++recheck_detections_;
+                }
+            }
             std::sort(decoded.begin(), decoded.end(), [](const Detection& a, const Detection& b) {
                 return a.start < b.start || (a.start == b.start && a.end < b.end);
             });

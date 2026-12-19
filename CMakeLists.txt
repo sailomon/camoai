@@ -236,6 +236,31 @@ if(BUILD_TESTING)
             --detector email --iterations 20 --repeats 1 --cold-runs 1 --requests 5
             --output ${CMAKE_CURRENT_BINARY_DIR}/detector_profile_smoke.json)
         set_tests_properties(detector_profile_smoke PROPERTIES TIMEOUT 120)
+        add_test(NAME multilingual_local_pii COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_multilingual_coverage.py
+            --binary $<TARGET_FILE:camoai>
+            --output ${CMAKE_CURRENT_BINARY_DIR}/multilingual_local_pii.json)
+        set_tests_properties(multilingual_local_pii PROPERTIES TIMEOUT 120)
+        add_test(NAME multimodal_synthetic COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark_multimodal.py
+            --binary $<TARGET_FILE:camoai>
+            --output ${CMAKE_CURRENT_BINARY_DIR}/multimodal_synthetic.json)
+        set_tests_properties(multimodal_synthetic PROPERTIES TIMEOUT 120)
+        add_test(NAME detector_evidence_synthetic COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_detector_evidence.py
+            --binary $<TARGET_FILE:camoai>
+            --output ${CMAKE_CURRENT_BINARY_DIR}/detector_evidence.json)
+        set_tests_properties(detector_evidence_synthetic PROPERTIES TIMEOUT 120)
+        add_test(NAME proxy_comparison_smoke COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_proxies.py
+            --binary $<TARGET_FILE:camoai> --sizes 256 --concurrency 1,2 --requests 3
+            --output ${CMAKE_CURRENT_BINARY_DIR}/proxy_comparison_smoke.json)
+        set_tests_properties(proxy_comparison_smoke PROPERTIES TIMEOUT 120)
+        add_test(NAME agent_workflow_replay COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark_agents.py
+            --binary $<TARGET_FILE:camoai>
+            --output ${CMAKE_CURRENT_BINARY_DIR}/agent_workflow_replay.json)
+        set_tests_properties(agent_workflow_replay PROPERTIES TIMEOUT 120)
     endif()
 
     option(CAMOAI_BROWSER_TESTS "Run local dashboard checks in Chrome with playwright-core" OFF)

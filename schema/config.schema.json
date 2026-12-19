@@ -108,7 +108,9 @@
       "additionalProperties": false,
       "properties": {
         "unknown_fields": {"type": "string", "enum": ["inspect", "reject"], "description": "Inspect unknown fields recursively or reject them with HTTP 400."},
-        "profile": {"type": "string", "enum": ["balanced", "strict", "maximum"], "description": "Default NER action policy for direct and indirect identifiers; explicit ner.actions and ner.default_action override it."}
+        "profile": {"type": "string", "enum": ["balanced", "strict", "maximum"], "description": "Default NER action policy for direct and indirect identifiers; explicit ner.actions and ner.default_action override it."},
+        "media": {"type": "string", "enum": ["reject", "strip"], "description": "Handling for uninspectable multimodal media parts after sibling text is inspected; reject returns HTTP 400 and strip removes media parts."},
+        "repeated_mentions": {"type": "boolean", "description": "Reuse high-confidence entity matches within one request across fields and repeated tool results."}
       }
     },
     "secrets": {
@@ -228,6 +230,18 @@
         "default_action": {"type": "string", "enum": ["allow", "mask", "redact", "block"], "description": "Action for unlisted entity classes."},
         "actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["allow", "mask", "redact", "block"]}, "description": "Per-category NER actions."},
         "thresholds": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}, "description": "Per-category confidence thresholds."},
+        "recheck": {
+          "type": "object",
+          "description": "Bounded second pass on low-confidence NER fragments with surrounding context.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean", "description": "Enable the bounded recheck pass."},
+            "max_fragments": {"type": "integer", "minimum": 0, "maximum": 64, "description": "Maximum low-confidence fragments rechecked per window."},
+            "context_chars": {"type": "integer", "minimum": 16, "maximum": 2048, "description": "Surrounding context characters included per recheck fragment."},
+            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "Wall-clock budget for starting additional recheck fragments; timeout keeps first-pass decisions."},
+            "margin": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.5, "description": "Confidence band below the active threshold considered uncertain."}
+          }
+        },
         "exceptions": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1, "maxItems": 1024, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "description": "Exact case-sensitive tokenizer word exceptions per active category."},
         "verified_samples": {
           "type": "array", "minItems": 1, "maxItems": 128,
@@ -444,6 +458,18 @@
         "default_action": {"type": "string", "enum": ["allow", "mask", "redact", "block"], "description": "Action for unlisted entity classes."},
         "actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["allow", "mask", "redact", "block"]}, "description": "Per-category NER actions."},
         "thresholds": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}, "description": "Per-category confidence thresholds."},
+        "recheck": {
+          "type": "object",
+          "description": "Bounded second pass on low-confidence NER fragments with surrounding context.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean", "description": "Enable the bounded recheck pass."},
+            "max_fragments": {"type": "integer", "minimum": 0, "maximum": 64, "description": "Maximum low-confidence fragments rechecked per window."},
+            "context_chars": {"type": "integer", "minimum": 16, "maximum": 2048, "description": "Surrounding context characters included per recheck fragment."},
+            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "Wall-clock budget for starting additional recheck fragments; timeout keeps first-pass decisions."},
+            "margin": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.5, "description": "Confidence band below the active threshold considered uncertain."}
+          }
+        },
         "exceptions": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1, "maxItems": 1024, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 256}}, "description": "Exact case-sensitive tokenizer word exceptions per active category."},
         "verified_samples": {
           "type": "array", "minItems": 1, "maxItems": 128,

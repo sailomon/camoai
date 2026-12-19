@@ -225,7 +225,7 @@ struct Fixture {
             const auto rejected = recorded("overloaded");
             BOOST_CHECK(rejected.at("status") == 503);
             BOOST_CHECK(rejected.at("decision") == "failed");
-            BOOST_CHECK(rejected.at("rules") == Json::parse(R"({"builtin":30,"custom":2,"ner":0,"total":32})"));
+            BOOST_CHECK(rejected.at("rules") == Json::parse(R"({"builtin":31,"custom":2,"ner":0,"total":33})"));
             BOOST_CHECK(recorded("overloaded", "/logs").at("request_id") == rejected.at("request_id"));
             BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 200u);
             held.write("data: [DONE]\n\n");
@@ -1377,7 +1377,7 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     auto events = json("/audit?provider=default&since=0&limit=1").at("events");
     BOOST_REQUIRE_EQUAL(events.size(), 1u);
     BOOST_CHECK(events[0].at("request_id") == "2");
-    BOOST_CHECK(events[0].at("rules").at("total") == 31);
+    BOOST_CHECK(events[0].at("rules").at("total") == 32);
     BOOST_CHECK(!events[0].contains("error_code"));
     BOOST_CHECK(events[0].at("cache_hits") >= 2);
     BOOST_CHECK(events[0].at("detections").at("email") == 2);

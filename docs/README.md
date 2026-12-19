@@ -25,7 +25,8 @@ before connecting an application.
 | Compare BERT with the selected specialist PII model | [Specialist model comparison](specialist-model.md) | [Specialist JSON](../camoai.ner.privaite.example.json) |
 | Review secret-format coverage and benign lookalikes | [Secret-format coverage](secret-detection.md) | [Secret fixtures](../tests/fixtures/secret_formats.json) |
 | Review prose postal-address and date-of-birth coverage | [Prose PII coverage](prose-pii.md) | [Prose fixtures](../tests/fixtures/prose_pii.json) |
-| Review detection quality, calibration, profiles and record IDs | [Detection quality](detection-quality.md) | [Calibration fixtures](../tests/fixtures/ner_calibration_validation.json) |
+| Review detection quality, calibration, profiles, record IDs, repeats, evidence and rechecks | [Detection quality](detection-quality.md) | [Calibration fixtures](../tests/fixtures/ner_calibration_validation.json) |
+| Review multimodal handling, proxy comparison and agent replay | [Agent benchmarks](agent-benchmarks.md) | [Detector evidence](../tests/fixtures/detector_evidence.json) |
 | Profile detectors and the full proxy | [Detector performance](performance.md) | [Performance input](../tests/fixtures/performance_input.txt) |
 
 ## Combine settings

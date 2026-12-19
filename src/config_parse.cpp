@@ -157,6 +157,20 @@ PrivacySettings parse_privacy(Json options) {
         privacy.profile = value.get<std::string>();
         options.erase("profile");
     }
+    if (options.contains("media")) {
+        const auto& value = options.at("media");
+        if (!value.is_string() || (value != "reject" && value != "strip"))
+            throw std::invalid_argument("Expected privacy.media reject or strip");
+        privacy.media = value == "strip" ? PrivacySettings::Media::strip : PrivacySettings::Media::reject;
+        options.erase("media");
+    }
+    if (options.contains("repeated_mentions")) {
+        const auto& value = options.at("repeated_mentions");
+        if (!value.is_boolean())
+            throw std::invalid_argument("Expected privacy.repeated_mentions boolean");
+        privacy.repeated_mentions = value.get<bool>();
+        options.erase("repeated_mentions");
+    }
     if (!options.empty()) throw std::invalid_argument("Unknown privacy setting");
     return privacy;
 }
