@@ -652,10 +652,17 @@ struct Label {
     std::set<std::string, std::less<>> exceptions{};
 };
 
+struct WindowToken {
+    std::size_t start = 0;
+    std::size_t end = 0;
+    std::size_t label = 0;
+    bool active = false;
+};
+
 class WindowCache {
     struct Entry {
         std::string key;
-        std::vector<Detection> spans;
+        std::vector<WindowToken> tokens;
         std::size_t charge = 0;
     };
     static constexpr std::size_t max_entries = 4096;
@@ -666,17 +673,17 @@ class WindowCache {
     mutable std::size_t bytes_ = 0;
 
 public:
-    bool find(const std::string& key, std::vector<Detection>& spans) const {
+    bool find(const std::string& key, std::vector<WindowToken>& tokens) const {
         std::lock_guard lock(mutex_);
         auto found = index_.find(key);
         if (found == index_.end()) return false;
         entries_.splice(entries_.begin(), entries_, found->second);
-        spans = found->second->spans;
+        tokens = found->second->tokens;
         return true;
     }
 
-    void store(std::string key, std::vector<Detection> spans) const {
-        const auto charge = sizeof(Entry) + 2 * key.size() + spans.capacity() * sizeof(Detection);
+    void store(std::string key, std::vector<WindowToken> tokens) const {
+        const auto charge = sizeof(Entry) + 2 * key.size() + tokens.capacity() * sizeof(WindowToken);
         if (charge > max_bytes) return;
         std::lock_guard lock(mutex_);
         if (index_.contains(key)) return;
@@ -685,7 +692,7 @@ public:
             index_.erase(entries_.back().key);
             entries_.pop_back();
         }
-        entries_.push_front(Entry{std::move(key), std::move(spans), charge});
+        entries_.push_front(Entry{std::move(key), std::move(tokens), charge});
         index_.emplace(entries_.front().key, entries_.begin());
         bytes_ += charge;
     }
@@ -772,11 +779,6 @@ class BertDetector final : public EntityDetector {
     mutable std::atomic_size_t inferences_{0};
     mutable WindowCache window_cache_;
 
-    void classify(const std::vector<Piece>& pieces, std::size_t begin, std::size_t end,
-                  std::vector<Detection>& matches) const {
-        infer(pieces, begin, end, matches, nullptr);
-    }
-
     struct Probe {
         std::size_t start, end;
         std::string_view category;
@@ -784,8 +786,8 @@ class BertDetector final : public EntityDetector {
     };
     std::string quality_;
 
-    void infer(const std::vector<Piece>& pieces, std::size_t begin, std::size_t end,
-               std::vector<Detection>& matches, Probe* probe) const {
+    void run_window(const std::vector<Piece>& pieces, std::size_t begin, std::size_t end,
+                    std::vector<WindowToken>& tokens, Probe* probe) const {
         const auto count = end - begin + 2;
         std::vector<int64_t> ids{tokenizer_->cls()};
         ids.reserve(count);
@@ -811,39 +813,25 @@ class BertDetector final : public EntityDetector {
             dims[0] != 1 || dims[1] != static_cast<int64_t>(count) ||
             dims[2] != static_cast<int64_t>(labels_.size())) throw InferenceFailed();
         const auto* logits = result.front().GetTensorData<float>();
-        std::string previous;
         for (auto i = begin; i < end; ++i) {
             const auto* scores = logits + (i - begin + 1) * labels_.size();
             const auto* best = std::max_element(scores, scores + labels_.size());
             double sum = 0;
             for (std::size_t j = 0; j < labels_.size(); ++j) sum += std::exp(scores[j] - *best);
             if (!std::isfinite(sum)) throw InferenceFailed();
-            const auto& label = labels_[best - scores];
-            if (label.action == Action::allow || 1.0 / sum < label.threshold ||
-                label.exceptions.contains(pieces[i].word)) {
-                previous.clear();
-                continue;
-            }
+            const auto label_index = static_cast<std::size_t>(best - scores);
+            const auto& label = labels_[label_index];
+            const bool active = label.action != Action::allow && 1.0 / sum >= label.threshold &&
+                !label.exceptions.contains(pieces[i].word);
             if (probe) {
-                if (pieces[i].start < probe->end && pieces[i].end > probe->start &&
+                if (active && pieces[i].start < probe->end && pieces[i].end > probe->start &&
                     std::string_view(label.tag).substr(2) == probe->category)
                     probe->detected = true;
                 continue;
             }
-            if (label.action == Action::block) throw PolicyBlocked();
-            if (pieces[i].start == pieces[i].end) {
-                previous.clear();
-                continue;
-            }
-            const auto category = label.tag.substr(2);
-            const auto prefix = label.tag[0];
-            if (prefix == 'I' && previous == category) {
-                matches.back().end = pieces[i].end;
-            } else {
-                matches.push_back({pieces[i].start, pieces[i].end, label.action == Action::redact});
-            }
-            if (prefix == 'E' || prefix == 'S') previous.clear();
-            else previous = category;
+            if (active && label.action == Action::block) throw PolicyBlocked();
+            if (pieces[i].start == pieces[i].end) continue;
+            tokens.push_back({pieces[i].start, pieces[i].end, label_index, active});
         }
     }
 
@@ -895,8 +883,8 @@ class BertDetector final : public EntityDetector {
             if (occurrences != 1 || pieces.size()>window_-2)
                 throw std::invalid_argument("Expected one unique review word in a single NER window");
             Probe probe{occurrence, occurrence + word.size(), category};
-            std::vector<Detection> unused;
-            infer(pieces,0,pieces.size(),unused,&probe);
+            std::vector<WindowToken> unused;
+            run_window(pieces,0,pieces.size(),unused,&probe);
             auto& group = groups[{language, category}];
             if (sample.at("expected").get<bool>()) {
                 if (probe.detected) { ++tp; ++group.tp; } else { ++fn; ++group.fn; }
@@ -1097,8 +1085,8 @@ public:
                 throw std::invalid_argument("Unknown NER output tensor: " + configured_output);
             output_name_ = configured_output;
         }
-        std::vector<Detection> warmup;
-        classify({}, 0, 0, warmup);
+        std::vector<WindowToken> warmup;
+        run_window({}, 0, 0, warmup, nullptr);
         if (options.contains("verified_samples")) evaluate(options.at("verified_samples"));
     }
 
@@ -1112,15 +1100,79 @@ public:
 
     std::size_t inferences() const override { return inferences_; }
 
+    static bool is_word_char(uint32_t cp) {
+        if (cp < 0x80) return std::isalnum(static_cast<unsigned char>(cp)) != 0;
+        if (is_unicode_space(cp) || is_combining_mark(cp)) return !is_unicode_space(cp);
+        if ((cp >= 0x80 && cp <= 0xBF) || cp == 0xD7 || cp == 0xF7) return false;
+        if (cp >= 0x2000 && cp <= 0x2BFF) return false;
+        if (cp >= 0x3000 && cp <= 0x303F) return false;
+        if (cp >= 0xFF01 && cp <= 0xFF0F) return false;
+        if (cp >= 0xFF1A && cp <= 0xFF20) return false;
+        if (cp >= 0xFF3B && cp <= 0xFF40) return false;
+        if (cp >= 0xFF5B && cp <= 0xFF65) return false;
+        return true;
+    }
+
+    static std::size_t previous_char_start(std::string_view text, std::size_t position) {
+        auto start = position;
+        while (start > 0 && (static_cast<unsigned char>(text[start - 1]) & 0xC0) == 0x80) --start;
+        if (start > 0) --start;
+        return start;
+    }
+
+    static void extend_span(std::string_view text, Detection& span) {
+        while (span.end < text.size()) {
+            const auto [cp, length] = decode_utf8(text, span.end);
+            if (cp < 0x300 || cp == 0x200D || (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
+                !is_combining_mark(cp)) break;
+            span.end += length;
+        }
+        auto count_chars = [](std::string_view value, std::size_t begin, std::size_t end) {
+            std::size_t count = 0;
+            while (begin < end) {
+                ++count;
+                begin += decode_utf8(value, begin).second;
+            }
+            return count;
+        };
+        if (span.start > 0 && span.start < text.size()) {
+            const auto previous = previous_char_start(text, span.start);
+            if (is_word_char(decode_utf8(text, previous).first) &&
+                is_word_char(decode_utf8(text, span.start).first)) {
+                auto candidate = span.start;
+                while (candidate > 0) {
+                    const auto start = previous_char_start(text, candidate);
+                    if (!is_word_char(decode_utf8(text, start).first)) break;
+                    candidate = start;
+                }
+                if (count_chars(text, candidate, span.start) <= 64) span.start = candidate;
+            }
+        }
+        if (span.end > 0 && span.end < text.size()) {
+            const auto previous = previous_char_start(text, span.end);
+            if (is_word_char(decode_utf8(text, previous).first) &&
+                is_word_char(decode_utf8(text, span.end).first)) {
+                auto candidate = span.end;
+                while (candidate < text.size()) {
+                    const auto [cp, length] = decode_utf8(text, candidate);
+                    if (!is_word_char(cp)) break;
+                    candidate += length;
+                }
+                if (count_chars(text, span.end, candidate) <= 64) span.end = candidate;
+            }
+        }
+    }
+
     void detect(std::string_view text, std::vector<Detection>& matches) const override {
         const auto pieces = tokenizer_->tokenize(text);
         const auto capacity = window_ - 2;
-        const auto overlap = std::min<std::size_t>(32, capacity / 4);
+        // Mirror the reference geometry: a 256-token window shares 64 tokens.
+        const auto overlap = std::min<std::size_t>(window_ / 4, capacity / 2);
         if (pieces.empty()) return;
         const auto stride = capacity - overlap;
         const auto count = pieces.size() <= capacity ? 1 : 1 + (pieces.size() - capacity + stride - 1) / stride;
         try {
-            std::vector<std::vector<Detection>> windows(count);
+            std::vector<std::vector<WindowToken>> windows(count);
             const bool use_cache = count > 1;
             auto process = [&](std::size_t i) {
                 const auto begin = i * stride;
@@ -1132,27 +1184,134 @@ public:
                     (end == pieces.size() || pieces[end].start != pieces[end - 1].start);
                 if (!aligned) {
                     ++inferences_;
-                    classify(pieces, begin, end, windows[i]);
+                    run_window(pieces, begin, end, windows[i], nullptr);
                     return;
                 }
                 std::string key(text.substr(base, stop - base));
-                std::vector<Detection> cached;
+                std::vector<WindowToken> cached;
                 if (window_cache_.find(key, cached)) {
-                    for (const auto& span : cached)
-                        windows[i].push_back({span.start + base, span.end + base, span.redact, span.block, span.group});
+                    for (auto token : cached) {
+                        token.start += base;
+                        token.end += base;
+                        windows[i].push_back(token);
+                    }
                     return;
                 }
                 ++inferences_;
-                classify(pieces, begin, end, windows[i]);
-                std::vector<Detection> relative;
+                run_window(pieces, begin, end, windows[i], nullptr);
+                std::vector<WindowToken> relative;
                 relative.reserve(windows[i].size());
-                for (const auto& span : windows[i])
-                    relative.push_back({span.start - base, span.end - base, span.redact, span.block, span.group});
+                for (const auto& token : windows[i])
+                    relative.push_back({token.start - base, token.end - base, token.label, token.active});
                 try { window_cache_.store(std::move(key), std::move(relative)); } catch (...) {}
             };
             if (workers_) workers_->run(count, text.size(), true, process);
             else for (std::size_t i = 0; i < count; ++i) process(i);
-            for (const auto& window : windows) matches.insert(matches.end(), window.begin(), window.end());
+            auto same_offsets = [](const WindowToken& a, const WindowToken& b) {
+                return a.start == b.start && a.end == b.end;
+            };
+            auto shared_run = [&](const std::vector<WindowToken>& previous,
+                                  const std::vector<WindowToken>& current, std::size_t expected) {
+                const auto limit = std::min(previous.size(), current.size());
+                expected = std::min(expected, limit);
+                if (expected) {
+                    bool equal = true;
+                    for (std::size_t i = 0; i < expected; ++i)
+                        if (!same_offsets(previous[previous.size() - expected + i], current[i])) {
+                            equal = false;
+                            break;
+                        }
+                    if (equal) return expected;
+                }
+                for (std::size_t run = limit; run > 0; --run) {
+                    bool equal = true;
+                    for (std::size_t i = 0; i < run; ++i)
+                        if (!same_offsets(previous[previous.size() - run + i], current[i])) {
+                            equal = false;
+                            break;
+                        }
+                    if (equal) return run;
+                }
+                return std::size_t{0};
+            };
+            std::vector<WindowToken> stitched;
+            if (windows.size() == 1) {
+                stitched = windows.front();
+            } else if (!windows.empty()) {
+                std::vector<std::size_t> shared(windows.size() - 1);
+                for (std::size_t r = 0; r + 1 < windows.size(); ++r)
+                    shared[r] = shared_run(windows[r], windows[r + 1], overlap);
+                for (std::size_t r = 0; r < windows.size(); ++r) {
+                    const auto head = r > 0 ? shared[r - 1] / 2 : 0;
+                    auto tail = windows[r].size();
+                    if (r + 1 < windows.size()) tail -= shared[r] - shared[r] / 2;
+                    if (head < tail)
+                        stitched.insert(stitched.end(), windows[r].begin() + head, windows[r].begin() + tail);
+                }
+            }
+            std::vector<Detection> decoded;
+            bool open = false;
+            std::string_view category;
+            std::size_t span_start = 0, span_end = 0;
+            bool span_redact = false;
+            auto flush = [&]() {
+                if (!open) return;
+                decoded.push_back({span_start, span_end, span_redact, false, 0});
+                open = false;
+            };
+            for (const auto& token : stitched) {
+                if (!token.active) { flush(); continue; }
+                const auto& label = labels_[token.label];
+                if (label.action == Action::allow) { flush(); continue; }
+                if (label.action == Action::block) throw PolicyBlocked();
+                const auto prefix = label.tag[0];
+                const auto entity = std::string_view(label.tag).substr(2);
+                const bool redact = label.action == Action::redact;
+                if (prefix == 'S') {
+                    flush();
+                    decoded.push_back({token.start, token.end, redact, false, 0});
+                    continue;
+                }
+                if (prefix == 'B') {
+                    flush();
+                    open = true;
+                    category = entity;
+                    span_start = token.start;
+                    span_end = token.end;
+                    span_redact = redact;
+                    continue;
+                }
+                if (open && category == entity) {
+                    span_start = std::min(span_start, token.start);
+                    span_end = std::max(span_end, token.end);
+                    span_redact = span_redact || redact;
+                    if (prefix == 'E') flush();
+                } else {
+                    flush();
+                    open = true;
+                    category = entity;
+                    span_start = token.start;
+                    span_end = token.end;
+                    span_redact = redact;
+                }
+            }
+            flush();
+            for (auto& span : decoded) extend_span(text, span);
+            std::sort(decoded.begin(), decoded.end(), [](const Detection& a, const Detection& b) {
+                return a.start < b.start || (a.start == b.start && a.end < b.end);
+            });
+            std::vector<Detection> merged;
+            for (auto span : decoded) {
+                if (span.start >= span.end) continue;
+                if (!merged.empty() && span.start < merged.back().end) {
+                    merged.back().end = std::max(merged.back().end, span.end);
+                    merged.back().redact = merged.back().redact || span.redact;
+                    merged.back().block = merged.back().block || span.block;
+                } else {
+                    merged.push_back(span);
+                }
+            }
+            matches.insert(matches.end(), merged.begin(), merged.end());
         } catch (const Ort::Exception&) {
             throw InferenceFailed();
         }
