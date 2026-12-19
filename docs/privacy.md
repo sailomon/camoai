@@ -85,6 +85,52 @@ attention mask and optionally token type IDs, with float logits shaped
 `[1, sequence, labels]`. The example uses an English model trained on CoNLL-2003.
 [Model card](https://huggingface.co/dslim/bert-base-NER) · [ONNX weights](https://huggingface.co/Xenova/bert-base-NER)
 
+Multiple local models can run together under `ner.models`. Each named model
+validates its own paths, tokenizer, inputs, outputs, labels, thresholds and
+actions at startup. Predictions from all models are merged with the normal
+overlap policy: the union is masked once, redaction wins over masking, blocking
+wins over both, and offsets remain exact UTF-8 byte offsets for accented text,
+emoji and inflected names.
+
+```json
+{
+  "ner": {
+    "models": {
+      "english": {
+        "model": "models/bert/model_quantized.onnx",
+        "tokenizer": {"type": "wordpiece", "vocab": "models/bert/vocab.txt"},
+        "config": "models/bert/config.json",
+        "architecture": "bert",
+        "max_tokens": 256,
+        "thresholds": {"PER": 0.85},
+        "actions": {"PER": "mask", "ORG": "redact", "LOC": "mask", "MISC": "allow"}
+      },
+      "multilingual": {
+        "model": "models/privaite/model_int8.onnx",
+        "tokenizer": {"type": "unigram", "path": "models/privaite/tokenizer.json"},
+        "config": "models/privaite/config.json",
+        "architecture": "xlm-roberta",
+        "max_tokens": 256,
+        "threshold": 0.5,
+        "default_action": "mask",
+        "actions": {"SECRET": "redact", "DATE": "allow"}
+      }
+    }
+  }
+}
+```
+
+A model accepts a legacy `vocab` WordPiece file, a tokenizer path string, or a
+`tokenizer` object (`wordpiece` with `vocab`; `unigram`, `tokenizer_json`,
+`xlm-r` or `sentencepiece` with a Hugging Face `tokenizer.json` path). `labels`
+can be an ordered array or contiguous id map, overriding `id2label` metadata;
+BIO and BIOES tags are decoded. `inputs` maps `input_ids`, `attention_mask` and
+`token_type_ids` roles to ONNX tensor names; `output` (or `outputs.logits`)
+selects the logits output. The service rejects unknown architectures,
+tokenizer settings, label schemes, missing or duplicate input mappings,
+missing output names and logits/label dimension mismatches at startup. Adapter
+examples and model notes are in [model evaluation](model-evaluation.md).
+
 | Setting | Meaning |
 |---|---|
 | `model`, `vocab`, `config` | ONNX file, WordPiece vocabulary and BERT metadata with `id2label`. |

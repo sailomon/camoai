@@ -81,6 +81,18 @@ def docs(schema):
             path = f"{prefix}.<name>"
             if "$ref" in extra:
                 ref_name = extra["$ref"].rsplit("/", 1)[-1]
+                if ref_name == "ner_model":
+                    resolved = schema["$defs"][ref_name]
+                    description = (resolved.get("description") or "").replace("|", "\\|")
+                    lines.append(f"| `{path}` | object | {description} |")
+                    for name, child in resolved.get("properties", {}).items():
+                        if "$ref" in child:
+                            child = schema["$defs"][child["$ref"].rsplit("/", 1)[-1]]
+                        child_path = f"{path}.{name}"
+                        child_description = (child.get("description") or "").replace("|", "\\|")
+                        lines.append(f"| `{child_path}` | {constraints(child)} | {child_description} |")
+                        flatten(child, child_path, depth + 1)
+                    return
                 description = f"Rule entry ({ref_name})."
                 lines.append(f"| `{path}` | object | {description} |")
                 return
