@@ -1,6 +1,7 @@
 #define BOOST_TEST_MODULE CamoAI_HTTP
 #include "proxy_process.hpp"
 #include "ner.hpp"
+#include "masking.hpp"
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/write.hpp>
@@ -1420,6 +1421,129 @@ BOOST_FIXTURE_TEST_CASE(stable, Fixture) {
 }
 
 #ifdef CAMOAI_TEST_NER_DIR
+BOOST_AUTO_TEST_CASE(ner_multiple_models_overlapping_predictions_and_unicode) {
+    const std::string folder = CAMOAI_TEST_NER_DIR;
+    Json common = {
+        {"model", folder + "/model_quantized.onnx"},
+        {"tokenizer", {{"type", "wordpiece"}, {"vocab", folder + "/vocab.txt"}}},
+        {"architecture", "bert"},
+        {"labels", Json::array({"O", "B-MISC", "I-MISC", "B-PER", "I-PER", "B-ORG", "I-ORG", "B-LOC", "I-LOC"})},
+        {"inputs", {{"input_ids", "input_ids"}, {"attention_mask", "attention_mask"}, {"token_type_ids", "token_type_ids"}}},
+        {"output", "logits"},
+        {"threshold", 0.8}, {"max_tokens", 64u}, {"intra_op_threads", 1}
+    };
+    Json masking_model = common;
+    masking_model["actions"] = {{"PER", "mask"}, {"ORG", "mask"}, {"LOC", "mask"}, {"MISC", "allow"}};
+    Json redacting_model = common;
+    redacting_model["actions"] = {{"PER", "mask"}, {"ORG", "redact"}, {"LOC", "mask"}, {"MISC", "allow"}};
+    auto detector = camo::load_ner(Json{{"models", {{"masking", masking_model}, {"redacting", redacting_model}}}}, folder);
+    BOOST_CHECK_EQUAL(detector->active_rules(), 6u);
+    const std::string text = "🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.";
+    std::vector<camo::Detection> spans;
+    detector->detect(text, spans);
+    BOOST_CHECK(!spans.empty());
+    for (const auto& span : spans) {
+        BOOST_CHECK_LE(span.start, span.end);
+        BOOST_CHECK_LE(span.end, text.size());
+        if (span.start < text.size()) BOOST_CHECK((static_cast<unsigned char>(text[span.start]) & 0xC0) != 0x80);
+        if (span.end < text.size()) BOOST_CHECK((static_cast<unsigned char>(text[span.end]) & 0xC0) != 0x80);
+    }
+    camo::DetectionPolicy policy;
+    policy.patterns.clear();
+    policy.detector = detector;
+    camo::Masking masking(policy);
+    const std::string simple = "🙂 — My name is Wolfgang and I work for Microsoft.";
+    const auto masked = masking.mask(simple);
+    BOOST_CHECK(masked.starts_with("🙂 — My name is "));
+    BOOST_CHECK(masked.ends_with(" and I work for [REDACTED]."));
+    BOOST_CHECK(!masked.contains("Wolfgang") && !masked.contains("Microsoft"));
+    BOOST_CHECK(masked.contains("CAMO_"));
+    BOOST_CHECK_EQUAL(masking.restore(masked), "🙂 — My name is Wolfgang and I work for [REDACTED].");
+    const auto polish_masked = masking.mask("🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.");
+    BOOST_CHECK_EQUAL(masking.restore(polish_masked), "🙂 Café — dzień dobry. My name is Wolfgang and I work for [REDACTED].");
+
+    const std::vector<Json> invalid = {
+        Json{{"architecture", "gliner"}},
+        Json{{"output", "missing"}},
+        Json{{"outputs", {{"logits", "logits"}}}, {"output", "logits"}},
+        Json{{"inputs", {{"input_ids", "input_ids"}, {"attention_mask", "input_ids"}}}},
+        Json{{"inputs", {{"input_ids", "input_ids"}}}},
+        Json{{"labels", Json::array({"PER", "B-PER"})}},
+        Json{{"labels", Json::array({"O", "O"})}},
+        Json{{"labels", Json::array({"O"})}}
+    };
+    for (const auto& change : invalid) {
+        auto options = common;
+        options.update(change);
+        BOOST_TEST_CONTEXT(change.dump()) BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+    }
+    for (const auto& invalid_tokenizer : {
+             Json{{"tokenizer", {{"type", "unknown"}, {"path", folder + "/vocab.txt"}}}},
+             Json{{"tokenizer", 7}},
+             Json{{"tokenizer", folder + "/missing.json"}}
+         }) {
+        auto options = common;
+        options.update(invalid_tokenizer);
+        BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+    }
+    auto missing_model = common;
+    missing_model.erase("tokenizer");
+    BOOST_CHECK_THROW(camo::load_ner(missing_model, folder), std::exception);
+}
+
+BOOST_AUTO_TEST_CASE(ner_unigram_tokenizer_unicode_offsets) {
+    const std::string folder = CAMOAI_TEST_NER_DIR;
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("camo-ner-unigram-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(directory);
+    struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code ec; std::filesystem::remove_all(path, ec); } } cleanup{directory};
+    Json tokenizer = {
+        {"version", "1.0"},
+        {"added_tokens", Json::array({
+            {{"id", 0}, {"content", "<s>"}, {"special", true}},
+            {{"id", 1}, {"content", "<pad>"}, {"special", true}},
+            {{"id", 2}, {"content", "</s>"}, {"special", true}},
+            {{"id", 3}, {"content", "<unk>"}, {"special", true}}
+        })},
+        {"normalizer", Json::object()},
+        {"pre_tokenizer", {{"type", "Metaspace"}, {"replacement", "▁"}, {"prepend_scheme", "always"}}},
+        {"model", {{"type", "Unigram"}, {"unk_id", 3}, {"byte_fallback", true}, {"vocab", Json::array({
+            Json::array({"<s>", 0.0}), Json::array({"<pad>", 0.0}), Json::array({"</s>", 0.0}), Json::array({"<unk>", 0.0}),
+            Json::array({"▁", -5.0}), Json::array({"▁Hello", -1.0}), Json::array({"▁Café", -1.0}), Json::array({"▁Warszawie", -1.0}),
+            Json::array({",", -2.0}), Json::array({"!", -2.0}), Json::array({"🙂", -2.0}), Json::array({"é", -2.0})
+        })}}}
+    };
+    {
+        std::ofstream output(directory / "tokenizer.json");
+        output << tokenizer.dump();
+    }
+    Json options = {
+        {"model", folder + "/model_quantized.onnx"},
+        {"config", folder + "/config.json"},
+        {"tokenizer", {{"type", "unigram"}, {"path", (directory / "tokenizer.json").string()}}},
+        {"threshold", 0.8}, {"max_tokens", 64u}, {"intra_op_threads", 1},
+        {"actions", {{"PER", "mask"}, {"ORG", "mask"}, {"LOC", "mask"}, {"MISC", "mask"}}}
+    };
+    auto detector = camo::load_ner(options, folder);
+    const std::string text = "🙂 Café, Hello Warszawie!";
+    std::vector<camo::Detection> spans;
+    detector->detect(text, spans);
+    for (const auto& span : spans) {
+        BOOST_CHECK_LE(span.start, span.end);
+        BOOST_CHECK_LE(span.end, text.size());
+        if (span.start < text.size()) BOOST_CHECK((static_cast<unsigned char>(text[span.start]) & 0xC0) != 0x80);
+        if (span.end < text.size()) BOOST_CHECK((static_cast<unsigned char>(text[span.end]) & 0xC0) != 0x80);
+    }
+    Json unsupported = tokenizer;
+    unsupported["model"]["type"] = "BPE";
+    {
+        std::ofstream output(directory / "bpe.json");
+        output << unsupported.dump();
+    }
+    options["tokenizer"] = {{"type", "unigram"}, {"path", (directory / "bpe.json").string()}};
+    BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+}
+
 BOOST_AUTO_TEST_CASE(ner_window_cache_reuses_prefix_windows) {
     const std::string folder = CAMOAI_TEST_NER_DIR;
     Json options = {
@@ -1488,7 +1612,7 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     BOOST_REQUIRE_EQUAL(local(send(body)).result_int(), 403u);
     const auto blocked = recorded("policy_blocked");
     BOOST_CHECK(blocked.at("rules").at("ner") == 3);
-    BOOST_CHECK(blocked.at("rules").at("total") == 16);
+    BOOST_CHECK(blocked.at("rules").at("total") == 26);
     body["messages"][0]["content"] = "My name is Wolfgang and I work for Microsoft.";
     auto client = send(body);
     Exchange upstream(listener);

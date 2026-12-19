@@ -91,10 +91,50 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `cache.detectors` | object, no extra keys |  |
 | `cache.detectors.regex` | boolean | Cache regex detections. |
 | `cache.detectors.ner` | boolean | Cache NER detections. |
-| `ner` | object, no extra keys | Local ONNX BERT token classification policy. |
+| `ner` | object, no extra keys | Local ONNX token classification policy, single model or named models. |
+| `ner.models` | object, extra keys: #/$defs/ner_model | Named local NER models combined into one detector. |
+| `ner.models.<name>` | object | Named local ONNX token classification model. |
+| `ner.models.<name>.model` | string | ONNX model path relative to configuration. |
+| `ner.models.<name>.vocab` | string | WordPiece vocabulary path. |
+| `ner.models.<name>.config` | string | Model metadata JSON path providing model_type and id2label. |
+| `ner.models.<name>.tokenizer` | — | Tokenizer configuration. |
+| `ner.models.<name>.architecture` | string, enum: token_classification, bert, bert_token_classification, xlmr, xlm-r, xlm-roberta, roberta, deberta, deberta-v2, openai_privacy_filter | Tokenizer-classification architecture compatibility family. |
+| `ner.models.<name>.labels` | — | Explicit ordered token labels (array or contiguous id map), overriding id2label metadata. |
+| `ner.models.<name>.inputs` | object, no extra keys | Optional role-to-tensor mapping for ONNX model inputs. |
+| `ner.models.<name>.inputs.input_ids` | string, min length: 1 | ONNX input name for token ids. |
+| `ner.models.<name>.inputs.attention_mask` | string, min length: 1 | ONNX input name for attention mask. |
+| `ner.models.<name>.inputs.token_type_ids` | string, min length: 1 | ONNX input name for segment ids. |
+| `ner.models.<name>.output` | string, min length: 1 | ONNX logits output tensor name; defaults to the first output. |
+| `ner.models.<name>.outputs` | object, no extra keys | Named ONNX output mapping. |
+| `ner.models.<name>.outputs.logits` | string, min length: 1 |  |
+| `ner.models.<name>.threshold` | number, minimum: 0, maximum: 1 | Default per-token confidence threshold. |
+| `ner.models.<name>.max_tokens` | integer, minimum: 8, maximum: 512 | Token window size including special tokens. |
+| `ner.models.<name>.intra_op_threads` | integer, minimum: 1, maximum: 64 | ONNX intra-op threads for local NER inference; defaults to up to four. |
+| `ner.models.<name>.default_action` | string, enum: allow, mask, redact, block | Action for unlisted entity classes. |
+| `ner.models.<name>.actions` | object, extra keys: string | Per-category NER actions. |
+| `ner.models.<name>.actions.<name>` | string, enum: allow, mask, redact, block |  |
+| `ner.models.<name>.thresholds` | object, extra keys: number | Per-category confidence thresholds. |
+| `ner.models.<name>.thresholds.<name>` | number, minimum: 0, maximum: 1 |  |
+| `ner.models.<name>.exceptions` | object, extra keys: array | Exact case-sensitive tokenizer word exceptions per active category. |
+| `ner.models.<name>.exceptions.<name>` | array, minimum items: 1, maximum items: 1024, unique items: True |  |
+| `ner.models.<name>.verified_samples` | array, minimum items: 1, maximum items: 128 | Reviewed word/category samples evaluated locally at model load. |
+| `ner.models.<name>.verified_samples[].text` | string | Sample sentence within one model window. |
+| `ner.models.<name>.verified_samples[].word` | string, min length: 1 | Unique tokenizer word to evaluate. |
+| `ner.models.<name>.verified_samples[].category` | string | Active entity category. |
+| `ner.models.<name>.verified_samples[].expected` | boolean | Whether the policy should detect the word. |
 | `ner.model` | string | ONNX model path relative to configuration. |
 | `ner.vocab` | string | WordPiece vocabulary path. |
-| `ner.config` | string | BERT metadata JSON path. |
+| `ner.config` | string | Model metadata JSON path providing model_type and id2label. |
+| `ner.tokenizer` | — | Tokenizer configuration. |
+| `ner.architecture` | string, enum: token_classification, bert, bert_token_classification, xlmr, xlm-r, xlm-roberta, roberta, deberta, deberta-v2, openai_privacy_filter | Tokenizer-classification architecture compatibility family. |
+| `ner.labels` | — | Explicit ordered token labels (array or contiguous id map), overriding id2label metadata. |
+| `ner.inputs` | object, no extra keys | Optional role-to-tensor mapping for ONNX model inputs. |
+| `ner.inputs.input_ids` | string, min length: 1 | ONNX input name for token ids. |
+| `ner.inputs.attention_mask` | string, min length: 1 | ONNX input name for attention mask. |
+| `ner.inputs.token_type_ids` | string, min length: 1 | ONNX input name for segment ids. |
+| `ner.output` | string, min length: 1 | ONNX logits output tensor name; defaults to the first output. |
+| `ner.outputs` | object, no extra keys | Named ONNX output mapping. |
+| `ner.outputs.logits` | string, min length: 1 |  |
 | `ner.threshold` | number, minimum: 0, maximum: 1 | Default per-token confidence threshold. |
 | `ner.max_tokens` | integer, minimum: 8, maximum: 512 | Token window size including special tokens. |
 | `ner.intra_op_threads` | integer, minimum: 1, maximum: 64 | ONNX intra-op threads for local NER inference; defaults to up to four. |
