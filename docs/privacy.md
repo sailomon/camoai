@@ -215,7 +215,8 @@ to message text and stop sequences. A matching model ID causes HTTP 400.
 To disable individual built-ins, set e.g. `"disabled": ["aws", "slack"]`.
 Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
-`google`, `stripe`, `connection_string` and `credential`. These match selected formats such
+`google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,
+`prose_secret`, `payment_code` and `credential`. These match selected formats such
 as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
 keys, Stripe secret and webhook keys, credential-bearing database URLs and
 password assignments. Detection depends on the text format. Custom names
@@ -254,8 +255,12 @@ for context-detected credentials is `redact`.
 }
 ```
 
-Default fields cover common password, secret, token, API key, authorization and
-cookie names, including `presented_key` and `smtp_secret`.
+Default fields cover common password, secret, token, API key, authorization,
+cookie, PIN, CVV/CVC and security-code names, including `presented_key`,
+`smtp_secret`, `account_pin`, `credit_card_security_code`, `otp_secret_key`,
+`backup_api_key` and `http_cookie`. The default minimum value length is 3; see
+[secret-format coverage](secret-detection.md) for the expanded formats and
+benign lookalikes.
 
 ### Deterministic PII detection
 

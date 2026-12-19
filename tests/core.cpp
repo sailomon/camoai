@@ -2,6 +2,7 @@
 
 #define BOOST_TEST_MODULE CamoAI_Core
 #include <boost/test/unit_test.hpp>
+#include <fstream>
 #include <stdexcept>
 #include <vector>
 
@@ -169,6 +170,28 @@ BOOST_AUTO_TEST_CASE(credentials_redacted_by_default_with_explicit_overrides) {
     BOOST_CHECK(!restored.contains(smtp));
     BOOST_CHECK(!restored.contains(db_password));
     BOOST_CHECK(reversible.restore(restored) == text);
+}
+
+BOOST_AUTO_TEST_CASE(secret_format_fixture) {
+    std::ifstream input(std::string(CAMOAI_TEST_FIXTURES_DIR) + "/secret_formats.json");
+    BOOST_REQUIRE(input.good());
+    const auto fixture = Json::parse(input);
+    for (const auto& sample : fixture.at("cases")) {
+        const auto text = sample.at("text").get<std::string>();
+        BOOST_TEST_CONTEXT(sample.at("id").get<std::string>()) {
+            camo::Masking masking;
+            const auto masked = masking.mask(text);
+            if (sample.at("expected").get<bool>()) {
+                const auto secret = sample.at("secret").get<std::string>();
+                BOOST_CHECK(!masked.contains(secret));
+                BOOST_CHECK(masked.contains("[REDACTED]"));
+                BOOST_CHECK(masking.restore(masked) == masked);
+            } else {
+                BOOST_CHECK_EQUAL(masked, text);
+                BOOST_CHECK_EQUAL(masking.restore(masked), text);
+            }
+        }
+    }
 }
 
 BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {

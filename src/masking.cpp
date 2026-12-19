@@ -130,7 +130,20 @@ bool match_context_path(const std::vector<std::string>& pattern, std::size_t pi,
 struct Deterministic {
     std::string expression;
     std::function<bool(std::string_view, std::size_t, std::size_t)> validate;
+    PatternAction default_action = PatternAction::mask;
+    unsigned capture_count = 0;
+    std::vector<unsigned> target_groups;
 };
+
+bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t end) {
+    const auto token = text.substr(start, end - start);
+    if (token.size() < 12) return false;
+    if (token.size() >= 20) return true;
+    return std::any_of(token.begin(), token.end(), [](unsigned char c) {
+        return std::isdigit(c) || c == '.' || c == '_' || c == '~' || c == '+' ||
+               c == '/' || c == '=' || c == '-';
+    });
+}
 
 bool all_digits(std::string_view value) {
     return !value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isdigit(c); });
@@ -395,7 +408,9 @@ Patterns build_patterns(const Json& config, bool classify = false,
         {"github", R"(\bgh[pousr]_[A-Za-z0-9]{20,})"},
         {"gitlab", R"(\bgl(?:pat|rt|dt|ptt|cbt|ft|soat|agent)-[A-Za-z0-9_-]{16,})"},
         {"azure", R"((?i:\b(?:accountkey|sharedaccesskey)\s*=\s*[A-Za-z0-9+/]{20,}={0,2}|\b[A-Za-z0-9]{75}AZDO[A-Za-z0-9]{5}\b|\b[?&]sig=[A-Za-z0-9%_+/.=-]{20,}))"},
-        {"google", R"(\b(?:AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_.-]{16,}|GOCSPX-[0-9A-Za-z_-]{16,}))"},
+        {"google", R"(\b(?:AIza[0-9A-Za-z_-]{20,}|ya29\.[0-9A-Za-z_.-]{16,}|GOCSPX-[0-9A-Za-z_-]{16,}))"},
+        {"api_key", R"RE((?i:\b(?:sl\.[A-Za-z0-9_-]{16,}|lnkd-[A-Za-z0-9_-]{16,}|fb-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|(?:pk|rk)_(?:live|test)_[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,})))RE"},
+        {"cookie_header", R"RE((?i:\b(?:set-)?cookie\s*[:=]\s*[^\r\n]*=[^\r\n]+))RE"},
         {"stripe", R"(\b(?:[sr]k_(?:test|live)_|whsec_)[0-9a-zA-Z]{16,})"},
         {"connection_string", R"((?i:\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql)://[^\s/"'<>]*:[^\s"'<>]+@[^\s"'<>]+|\b(?:password|pwd)\s*=\s*(?:"[^"]+"|'[^']+'|[^;\s"']+)))"},
         {"github_pat", R"(\bgithub_pat_[A-Za-z0-9_]{20,})"},
@@ -410,6 +425,9 @@ Patterns build_patterns(const Json& config, bool classify = false,
         {"nip", {}},
         {"regon", {}},
         {"ssn", {}},
+        {"bearer", {}},
+        {"prose_secret", {}},
+        {"payment_code", {}},
         {"credential", {}},
     };
     std::map<std::string, Deterministic> deterministic = {
@@ -422,6 +440,18 @@ Patterns build_patterns(const Json& config, bool classify = false,
         {"nip", {R"(\b(?:\d{3}-\d{3}-\d{2}-\d{2}|\d{3}-\d{2}-\d{2}-\d{3}|\d{10})\b)", validate_nip}},
         {"regon", {R"(\b(?:\d{14}|\d{9})\b)", validate_regon}},
         {"ssn", {R"(\b\d{3}-\d{2}-\d{4}\b)", validate_ssn}},
+        {"bearer", {
+            R"RE((?i:(\bBearer\s+([A-Za-z0-9._~+/=-]{12,}))))RE",
+            validate_bearer_token, PatternAction::redact, 2, {2}
+        }},
+        {"prose_secret", {
+            R"RE((?i:((?:\b(?:password|passwd|pwd|passphrase|passcode|pin|account[ _-]?pin|card[ _-]?pin|cvv|cvc|security[ _-]?code|secret)\b\s+(?:is\s+)?(?:"((?:[^"\\\r\n]|\\.){3,})"|'([^'\r\n]{3,})'))|(?:(?:"((?:[^"\\\r\n]|\\.){3,})"|'([^'\r\n]{3,})')\s+(?:as\s+|is\s+)?(?:your\s+)?\b(?:password|passwd|pwd|passphrase|passcode|pin|account[ _-]?pin|card[ _-]?pin|cvv|cvc|security[ _-]?code|secret)\b))))RE",
+            {}, PatternAction::redact, 5, {2, 3, 4, 5}
+        }},
+        {"payment_code", {
+            R"RE((?i:(\b(?:pin|pin code|account[ _-]?pin|card[ _-]?pin|card pin|security[ _-]?code|card security code|cvv|cvc|cvv2|cvc2)\b\s*(?:is\s+)?(?::|=)?\s*(\d{3,6})\b)))RE",
+            {}, PatternAction::redact, 2, {2}
+        }},
     };
     if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
     for (const auto& key : config.items()) {
@@ -501,15 +531,20 @@ Patterns build_patterns(const Json& config, bool classify = false,
     }
     for (const auto& [name, rule] : deterministic) {
         if (!builtins.contains(name)) continue;
-        const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : PatternAction::mask;
+        const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : rule.default_action;
         const auto offset = static_cast<unsigned>(groups->size());
         auto expression = rule.expression;
-        if (classify) {
-            groups->push_back(name);
+        if (classify) groups->push_back(name);
+        if (!rule.target_groups.empty()) {
+            // Expressions with a target capture already carry a classification
+            // capture group 1 around the full match.
+        } else if (classify) {
             expression = "(" + expression + ")";
         }
         Pattern pattern{compile(name, expression), groups, 1, action, offset};
         pattern.validate = rule.validate;
+        pattern.capture_count = rule.capture_count;
+        pattern.target_groups = rule.target_groups;
         if (builtin_allow.contains(name))
             pattern.exceptions = exceptions(builtin_allow.at(name), action);
         patterns.push_back(std::move(pattern));
@@ -694,9 +729,17 @@ CredentialSettings default_credentials() {
         "smtp_secret", "smtp_password", "secret_key", "secret_access_key",
         "aws_secret_access_key", "token", "access_token", "refresh_token",
         "auth_token", "id_token", "session_token", "bearer_token", "api_token",
-        "api_key", "apikey", "access_key", "private_key", "presented_key",
-        "signing_key", "master_key", "credential", "credentials", "authorization",
-        "auth_header", "cookie", "session_cookie"
+        "api_key", "apikey", "api key", "backup_api_key", "access_key", "private_key",
+        "presented_key", "signing_key", "master_key", "credential", "credentials",
+        "authorization", "auth_header", "cookie", "session_cookie", "http_cookie",
+        "http cookie", "set_cookie", "set-cookie",
+        "pin", "pin_code", "pin code", "account_pin", "account pin", "card_pin",
+        "card pin", "atm_pin", "passcode", "cvv", "cvc", "cvv2", "cvc2", "card_cvv",
+        "card_cvc", "cvv code", "cvc code", "security_code", "security code",
+        "card_security_code", "card security code", "credit_card_security_code",
+        "otp", "otp_secret", "otp_secret_key", "mot_de_passe", "passwort",
+        "contrasena", "contraseña", "senha", "parola", "wachtwoord", "haslo", "hasło",
+        "api_nyckel", "api-nyckel"
     }) {
         credentials.fields.emplace(field);
     }

@@ -23,6 +23,7 @@ before connecting an application.
 | Run synthetic or full privaite-bench scoring | [Benchmark integration](benchmark.md) | |
 | Measure Polish, English and mixed-language NER samples | [Multilingual coverage](multilingual.md) | [Samples](../tests/fixtures/multilingual_ner_samples.json) |
 | Compare BERT with the selected specialist PII model | [Specialist model comparison](specialist-model.md) | [Specialist JSON](../camoai.ner.privaite.example.json) |
+| Review secret-format coverage and benign lookalikes | [Secret-format coverage](secret-detection.md) | [Secret fixtures](../tests/fixtures/secret_formats.json) |
 
 ## Combine settings
 
