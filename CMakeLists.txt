@@ -157,6 +157,7 @@ if(BUILD_TESTING)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scan.txt" "person@example.org")
     check_cli(offline 1)
     add_executable(camo_core_tests tests/discovery.cpp tests/core.cpp tests/cache.cpp tests/protocol_edges.cpp tests/adapters.cpp tests/streaming.cpp)
+    target_compile_definitions(camo_core_tests PRIVATE CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework)
     add_test(NAME core COMMAND camo_core_tests)
 
@@ -210,6 +211,11 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/privaite_bench_synthetic.json)
         set_tests_properties(privaite_bench_synthetic PROPERTIES TIMEOUT 120)
+        add_test(NAME secret_formats_synthetic COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_secret_formats.py
+            --binary $<TARGET_FILE:camoai>
+            --output ${CMAKE_CURRENT_BINARY_DIR}/secret_formats.json)
+        set_tests_properties(secret_formats_synthetic PROPERTIES TIMEOUT 120)
     endif()
 
     option(CAMOAI_BROWSER_TESTS "Run local dashboard checks in Chrome with playwright-core" OFF)

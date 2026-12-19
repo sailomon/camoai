@@ -42,7 +42,7 @@ using Patterns = std::vector<Pattern>;
 struct CredentialSettings {
     std::set<std::string, std::less<>> fields;
     PatternAction action = PatternAction::mask;
-    std::size_t min_length = 4;
+    std::size_t min_length = 3;
     bool enabled = true;
     bool matches(std::string_view key) const;
 };
