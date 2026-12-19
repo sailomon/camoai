@@ -37,7 +37,7 @@ Local baseline at `03f3cf2` against [privaite-bench](https://github.com/crp4222/
 - [x] **B05 · Integrate privaite-bench into P0.13** — Maintain a pinned local HTTP adapter and reproducible scoring for text, structured inputs and agent secrets. Run synthetic regressions in CI and the full corpus on demand. Separate blocked and unsupported cases from successful masking. Retain aggregate results without raw PII.
 - [x] **B06 · Measure multilingual PII coverage** — Extend P1.20 with labeled Polish, English and mixed-language samples. Track missed entities and false positives by language and category, including diacritics and inflected names.
 - [x] **B07 · Detect PII using JSON context** — Use configurable field paths and aliases for record IDs, dates of birth and addresses in nested JSON, serialized tool arguments and results. Preserve protocol IDs, types and structure. Test unrelated dates and IDs.
-- [ ] **B08 · Redact credentials irreversibly by default** — Keep detected credentials out of restoration maps. Test `presented_key`, database URI passwords and SMTP secrets through JSON, SSE and tool calls. Document migration and explicit overrides for existing policies.
+- [x] **B08 · Redact credentials irreversibly by default** — Keep detected credentials out of restoration maps. Test `presented_key`, database URI passwords and SMTP secrets through JSON, SSE and tool calls. Document migration and explicit overrides for existing policies.
 
 ### Agent workflows and release tasks
 

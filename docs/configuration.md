@@ -203,7 +203,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `disabled` | array, unique items: True | Built-in detector names to disable. |
 | `patterns` | object, extra keys: #/$defs/rule | Named custom regex, literal or source rules. |
 | `patterns.<name>` | object | Rule entry (rule). |
-| `builtin_actions` | object, extra keys: string | Per-built-in action overrides. |
+| `builtin_actions` | object, extra keys: string | Per-built-in action overrides; credential built-ins default to redact, email/PII to mask. |
 | `builtin_actions.<name>` | string, enum: mask, redact, block |  |
 | `allowlist` | object, no extra keys | Exact match exceptions for reversible mask rules. |
 | `allowlist.builtin` | object, extra keys: array | Allowlisted built-in matches. |

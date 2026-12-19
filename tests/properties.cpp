@@ -28,6 +28,16 @@ std::string random_text(std::mt19937& rng, std::size_t pieces) {
     return text;
 }
 
+std::string expected_restore(std::string text) {
+    const std::string credential = "AKIA0000000000000000";
+    std::size_t position = 0;
+    while ((position = text.find(credential, position)) != std::string::npos) {
+        text.replace(position, credential.size(), "[REDACTED]");
+        position += 10;
+    }
+    return text;
+}
+
 std::string build_frames(Api api, const std::string& token) {
     auto event = [](const Json& value) { return "data: " + value.dump() + "\n\n"; };
     const std::string first = token.substr(0, 17);
@@ -69,7 +79,7 @@ BOOST_AUTO_TEST_CASE(masking_and_redaction_properties) {
         const auto text = random_text(rng, 1 + rng() % 12);
         Masking masking;
         const auto masked = masking.mask(text);
-        BOOST_TEST_CONTEXT(text) BOOST_CHECK_EQUAL(masking.restore(masked), text);
+        BOOST_TEST_CONTEXT(text) BOOST_CHECK_EQUAL(masking.restore(masked), expected_restore(text));
     }
     const auto redact = camo::load_patterns(Json{
         {"builtin_actions", {{"email", "redact"}}},
@@ -175,7 +185,7 @@ BOOST_AUTO_TEST_CASE(blocked_and_invalid_inputs_never_escape) {
         const auto masked = body.at("messages").at(0).at("content").get<std::string>();
         BOOST_CHECK(!masked.contains("mail@example.org"));
         BOOST_CHECK(!masked.contains("AKIA0000000000000000"));
-        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+        BOOST_CHECK_EQUAL(masking.restore(masked), expected_restore(text));
     }
     const auto deny = camo::load_patterns(Json{{"patterns", {{"deny", {{"literal", "DENY"}, {"action", "block"}}}}}});
     Masking blocked(deny);

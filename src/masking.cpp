@@ -42,6 +42,10 @@ PatternAction pattern_action(const Json& value) {
     throw std::invalid_argument("Expected mask, redact or block");
 }
 
+PatternAction builtin_default_action(std::string_view name) {
+    return name == "email" ? PatternAction::mask : PatternAction::redact;
+}
+
 std::string lowercase(std::string_view value) {
     std::string result(value);
     for (auto& c : result) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -471,7 +475,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
         std::size_t count = 0;
         for (const auto& [name, pattern] : builtins) {
             if (name == "credential" || deterministic.contains(name)) continue;
-            const auto selected = actions.contains(name) ? pattern_action(actions.at(name)) : PatternAction::mask;
+            const auto selected = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
             if (selected != action || builtin_allow.contains(name)) continue;
             ++count;
             if (!combined.empty()) combined += '|';
@@ -520,7 +524,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
             groups->push_back(name);
             expression = "(" + expression + ")";
         }
-        const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : PatternAction::mask;
+        const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
         patterns.push_back({compile(name, expression), groups, 1, action, offset, exceptions(values, action)});
     }
     for (const auto& [name, values] : custom_allow.items()) {
@@ -684,6 +688,7 @@ JsonContextSettings load_json_context(const Json& settings) {
 
 CredentialSettings default_credentials() {
     CredentialSettings credentials;
+    credentials.action = PatternAction::redact;
     for (const auto* field : {
         "password", "passwd", "pwd", "passphrase", "secret", "client_secret",
         "smtp_secret", "smtp_password", "secret_key", "secret_access_key",

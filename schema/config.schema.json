@@ -383,7 +383,7 @@
     },
     "disabled": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Built-in detector names to disable."},
     "patterns": {"type": "object", "additionalProperties": {"$ref": "#/$defs/rule"}, "description": "Named custom regex, literal or source rules."},
-    "builtin_actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["mask", "redact", "block"]}, "description": "Per-built-in action overrides."},
+    "builtin_actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["mask", "redact", "block"]}, "description": "Per-built-in action overrides; credential built-ins default to redact, email/PII to mask."},
     "allowlist": {
       "type": "object",
       "description": "Exact match exceptions for reversible mask rules.",
