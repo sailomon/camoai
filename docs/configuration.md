@@ -58,6 +58,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `restore.fields.<name>` | object, extra keys: boolean |  |
 | `privacy` | object, no extra keys | Shared JSON field policy settings. |
 | `privacy.unknown_fields` | string, enum: inspect, reject | Inspect unknown fields recursively or reject them with HTTP 400. |
+| `privacy.profile` | string, enum: balanced, strict, maximum | Default NER action policy for direct and indirect identifiers; explicit ner.actions and ner.default_action override it. |
 | `secrets` | object, no extra keys | Secret discovery sources refreshed by masking contexts. |
 | `secrets.env` | array, maximum items: 32 | Environment variable names to read as literal secrets. |
 | `secrets.files` | array, maximum items: 32 | Config-relative secret source file paths. |

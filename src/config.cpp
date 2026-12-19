@@ -182,7 +182,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     settings.erase("parallelism");
     settings.erase("cache");
     if (settings.contains("ner")) {
-        policy.detector = load_ner(settings.at("ner"), std::filesystem::path(path).parent_path(), policy.workers);
+        policy.detector = load_ner(settings.at("ner"), std::filesystem::path(path).parent_path(), policy.workers, policy.privacy.profile);
         settings.erase("ner");
     }
     auto scoped_rules = [&](const char* key) {

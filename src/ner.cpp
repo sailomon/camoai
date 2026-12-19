@@ -920,10 +920,24 @@ public:
     std::string quality_metrics() const override { return quality_; }
 
     BertDetector(const Json& options, const std::filesystem::path& directory,
-                 std::shared_ptr<WorkSharing> workers)
+                 std::shared_ptr<WorkSharing> workers, std::string_view profile)
         : tokenizer_(load_tokenizer(options, directory)),
           window_(options.value("max_tokens", std::size_t{512})), threshold_(options.value("threshold", 0.85)),
           workers_(std::move(workers)) {
+        static const std::set<std::string_view> profiles{"balanced", "strict", "maximum"};
+        if (!profile.empty() && !profiles.contains(profile))
+            throw std::invalid_argument("Unknown privacy profile");
+        auto category_kind = [](std::string_view category) {
+            if (category == "PERSON" || category == "PER" || category == "CONTACT" ||
+                category == "ADDRESS" || category == "GOV_ID" || category == "FINANCIAL" ||
+                category == "NETWORK_ID" || category == "RECORD_ID" || category == "DATE_OF_BIRTH" ||
+                category == "SECRET") return 1;
+            if (category == "ORGANIZATION" || category == "ORGANISATION" || category == "ORG" ||
+                category == "LOCATION" || category == "LOC" || category == "DATE" ||
+                category == "AGE" || category == "DEMOGRAPHIC" || category == "OTHER" ||
+                category == "MISC") return 2;
+            return 0;
+        };
         const auto actions = options.value("actions", Json::object());
         if (!actions.is_object() || window_ < 8 || window_ > 512 || threshold_ < 0 || threshold_ > 1) {
             throw std::invalid_argument("Invalid NER options");
@@ -938,7 +952,10 @@ public:
                 !architectures.contains(options.at("architecture").get_ref<const std::string&>()))
                 throw std::invalid_argument("Unsupported NER architecture");
         }
-        const auto fallback = parse_action(options.value("default_action", "mask"));
+        Action profile_fallback = profile == "strict" || profile == "maximum" ? Action::mask : Action::allow;
+        const auto fallback = options.contains("default_action")
+            ? parse_action(options.value("default_action", "mask"))
+            : (profile.empty() ? Action::mask : profile_fallback);
         Json metadata;
         bool has_metadata = false;
         const auto tags = read_label_tags(options, directory, metadata, has_metadata);
@@ -969,8 +986,24 @@ public:
                 thresholds.erase(category);
             }
             unused.erase(category);
-            labels_.push_back({tag, actions.contains(category) ?
-                parse_action(actions.at(category).get<std::string>()) : fallback, cutoff});
+            Action action = fallback;
+            if (actions.contains(category)) {
+                action = parse_action(actions.at(category).get<std::string>());
+            } else if (!profile.empty()) {
+                const auto kind = category_kind(category);
+                if (profile == "balanced") {
+                    if (kind == 1) action = category == "SECRET" ? Action::redact : Action::mask;
+                    else if (kind == 2) action = Action::allow;
+                } else if (profile == "strict") {
+                    if (category == "SECRET") action = Action::redact;
+                    else if (kind == 1) action = Action::mask;
+                    else if (kind == 2) action = category == "OTHER" || category == "MISC" ? Action::allow : Action::mask;
+                } else if (profile == "maximum") {
+                    if (category == "SECRET") action = Action::redact;
+                    else if (kind == 1 || kind == 2) action = Action::mask;
+                }
+            }
+            labels_.push_back({tag, action, cutoff});
             if (options.contains("exceptions") && options.at("exceptions").contains(category)) {
                 const auto& words = options.at("exceptions").at(category);
                 if (!words.is_array() || words.empty() || words.size() > 1024 || labels_.back().action == Action::allow)
@@ -1347,21 +1380,21 @@ public:
 };
 
 Detector load_single_model(const Json& options, const std::filesystem::path& directory,
-                           std::shared_ptr<WorkSharing> workers) {
+                           std::shared_ptr<WorkSharing> workers, std::string_view profile) {
     if (options.contains("max_tokens") && !options.at("max_tokens").is_number_unsigned())
         throw std::invalid_argument("Expected an integer ner.max_tokens");
     if (options.contains("threshold") && !options.at("threshold").is_number())
         throw std::invalid_argument("Expected ner.threshold number");
     if (options.contains("model") && !options.at("model").is_string())
         throw std::invalid_argument("Expected ner.model path");
-    return std::make_shared<BertDetector>(options, directory, std::move(workers));
+    return std::make_shared<BertDetector>(options, directory, std::move(workers), profile);
 }
 
 } // namespace
 #endif
 
 Detector load_ner(const Json& options, const std::filesystem::path& directory,
-                  std::shared_ptr<WorkSharing> workers) {
+                  std::shared_ptr<WorkSharing> workers, std::string_view profile) {
     if (!options.is_object()) throw std::invalid_argument("Expected a ner object");
     if (options.contains("models")) {
         if (options.size() != 1) throw std::invalid_argument("ner.models cannot be combined with other ner options");
@@ -1380,7 +1413,7 @@ Detector load_ner(const Json& options, const std::filesystem::path& directory,
         detectors.reserve(models.size());
         for (const auto& [name, spec] : models.items()) {
             (void)name;
-            detectors.push_back(load_single_model(spec, directory, workers));
+            detectors.push_back(load_single_model(spec, directory, workers, profile));
         }
         if (detectors.size() == 1) return detectors.front();
         return std::make_shared<CompositeDetector>(std::move(detectors));
@@ -1390,7 +1423,7 @@ Detector load_ner(const Json& options, const std::filesystem::path& directory,
     }
     validate_ner_options(options);
 #ifdef CAMOAI_WITH_ONNX
-    return load_single_model(options, directory, std::move(workers));
+    return load_single_model(options, directory, std::move(workers), profile);
 #else
     throw std::runtime_error("NER requires a build with CAMOAI_ONNXRUNTIME_ROOT");
 #endif

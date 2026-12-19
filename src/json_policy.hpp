@@ -9,6 +9,7 @@ namespace camo {
 struct PrivacySettings {
     enum class UnknownFields { inspect, reject };
     UnknownFields unknown_fields = UnknownFields::inspect;
+    std::string profile;
     bool operator==(const PrivacySettings&) const = default;
 };
 

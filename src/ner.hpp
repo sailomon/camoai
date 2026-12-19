@@ -52,7 +52,7 @@ public:
 
 using Detector = std::shared_ptr<const EntityDetector>;
 Detector load_ner(const nlohmann::json& options, const std::filesystem::path& directory,
-                  std::shared_ptr<WorkSharing> workers = {});
+                  std::shared_ptr<WorkSharing> workers = {}, std::string_view profile = {});
 
 struct NerToken {
     std::int64_t id;
