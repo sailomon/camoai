@@ -508,7 +508,8 @@ class BertDetector final : public EntityDetector {
     }
 
     struct Probe {
-        std::string_view word, category;
+        std::size_t start, end;
+        std::string_view category;
         bool detected = false;
     };
     std::string quality_;
@@ -554,7 +555,8 @@ class BertDetector final : public EntityDetector {
                 continue;
             }
             if (probe) {
-                if (pieces[i].word == probe->word && std::string_view(label.tag).substr(2) == probe->category)
+                if (pieces[i].start < probe->end && pieces[i].end > probe->start &&
+                    std::string_view(label.tag).substr(2) == probe->category)
                     probe->detected = true;
                 continue;
             }
@@ -579,27 +581,58 @@ class BertDetector final : public EntityDetector {
     void evaluate(const Json& samples) {
         if (!samples.is_array() || samples.empty() || samples.size() > 128)
             throw std::invalid_argument("Expected 1-128 verified NER samples");
+        struct Stats { std::size_t tp = 0, fp = 0, tn = 0, fn = 0; };
         std::size_t tp = 0, fp = 0, tn = 0, fn = 0;
+        std::map<std::pair<std::string, std::string>, Stats> groups;
         std::set<std::array<std::string,3>> seen;
         for (const auto& sample : samples) {
+            if (!sample.is_object() || !sample.contains("text") || !sample.contains("word") ||
+                !sample.contains("category") || !sample.contains("expected"))
+                throw std::invalid_argument("Invalid or duplicate verified NER sample");
+            std::string language = "unspecified";
+            if (sample.contains("language")) {
+                if (!sample.at("language").is_string())
+                    throw std::invalid_argument("Expected verified NER sample language string");
+                language = sample.at("language").get<std::string>();
+                if (language.empty() || language.size() > 32 ||
+                    language.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos)
+                    throw std::invalid_argument("Invalid verified NER sample language");
+            }
             const auto text = sample.at("text").get<std::string>();
             const auto word = sample.at("word").get<std::string>();
             const auto category = sample.at("category").get<std::string>();
-            if (sample.size()!=4 || !sample.at("expected").is_boolean() || text.size()>2048 || word.empty() ||
+            const auto allowed_size = sample.contains("language") ? 5u : 4u;
+            if (sample.size()!=allowed_size || !sample.at("expected").is_boolean() || text.size()>2048 || word.empty() ||
                 !seen.insert({text,word,category}).second ||
                 std::none_of(labels_.begin(),labels_.end(),[&](const auto& label) {
                     return label.action != Action::allow && label.tag.substr(2)==category;
                 })) throw std::invalid_argument("Invalid or duplicate verified NER sample");
             const auto pieces = tokenizer_->tokenize(text);
-            std::set<std::size_t> offsets;
-            for (const auto& piece : pieces) if (piece.word==word) offsets.insert(piece.start);
-            if (offsets.size()!=1 || pieces.size()>window_-2)
+            auto word_char = [](unsigned char c) {
+                return std::isalnum(c) != 0 || c >= 0x80 || c == '_';
+            };
+            std::size_t occurrence = std::string::npos;
+            std::size_t occurrences = 0;
+            for (auto position = text.find(word); position != std::string::npos;
+                 position = text.find(word, position + 1)) {
+                const auto end = position + word.size();
+                if ((position && word_char(static_cast<unsigned char>(text[position - 1]))) ||
+                    (end < text.size() && word_char(static_cast<unsigned char>(text[end]))))
+                    continue;
+                occurrence = position;
+                ++occurrences;
+            }
+            if (occurrences != 1 || pieces.size()>window_-2)
                 throw std::invalid_argument("Expected one unique review word in a single NER window");
-            Probe probe{word,category};
+            Probe probe{occurrence, occurrence + word.size(), category};
             std::vector<Detection> unused;
             infer(pieces,0,pieces.size(),unused,&probe);
-            if (sample.at("expected").get<bool>()) probe.detected ? ++tp : ++fn;
-            else probe.detected ? ++fp : ++tn;
+            auto& group = groups[{language, category}];
+            if (sample.at("expected").get<bool>()) {
+                if (probe.detected) { ++tp; ++group.tp; } else { ++fn; ++group.fn; }
+            } else {
+                if (probe.detected) { ++fp; ++group.fp; } else { ++tn; ++group.tn; }
+            }
         }
         quality_ = "camoai_ner_verified_samples " + std::to_string(samples.size()) + "\n" +
             "camoai_ner_verified_false_positives " + std::to_string(fp) + "\n" +
@@ -608,6 +641,21 @@ class BertDetector final : public EntityDetector {
             "camoai_ner_verified_false_negatives " + std::to_string(fn) + "\n";
         if (fp+tn) quality_ += "camoai_ner_verified_false_positive_ratio " +
             std::to_string(static_cast<double>(fp)/(fp+tn)) + "\n";
+        if (tp+fn) quality_ += "camoai_ner_verified_false_negative_ratio " +
+            std::to_string(static_cast<double>(fn)/(tp+fn)) + "\n";
+        for (const auto& [key, stats] : groups) {
+            const auto suffix = "{language=\"" + key.first + "\",category=\"" + key.second + "\"}";
+            const auto count = stats.tp + stats.fn + stats.fp + stats.tn;
+            quality_ += "camoai_ner_verified_samples" + suffix + " " + std::to_string(count) + "\n" +
+                "camoai_ner_verified_false_positives" + suffix + " " + std::to_string(stats.fp) + "\n" +
+                "camoai_ner_verified_true_negatives" + suffix + " " + std::to_string(stats.tn) + "\n" +
+                "camoai_ner_verified_true_positives" + suffix + " " + std::to_string(stats.tp) + "\n" +
+                "camoai_ner_verified_false_negatives" + suffix + " " + std::to_string(stats.fn) + "\n";
+            if (stats.fp + stats.tn) quality_ += "camoai_ner_verified_false_positive_ratio" + suffix + " " +
+                std::to_string(static_cast<double>(stats.fp)/(stats.fp+stats.tn)) + "\n";
+            if (stats.tp + stats.fn) quality_ += "camoai_ner_verified_false_negative_ratio" + suffix + " " +
+                std::to_string(static_cast<double>(stats.fn)/(stats.tp+stats.fn)) + "\n";
+        }
     }
 
 public:

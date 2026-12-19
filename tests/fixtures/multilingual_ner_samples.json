@@ -1,0 +1,128 @@
+[
+  {
+    "text": "Pani Anna Kowalska mieszka w Warszawie.",
+    "word": "Kowalska",
+    "category": "PER",
+    "expected": true,
+    "language": "pl"
+  },
+  {
+    "text": "Pani Anna Kowalska mieszka w Warszawie.",
+    "word": "Warszawie",
+    "category": "LOC",
+    "expected": true,
+    "language": "pl"
+  },
+  {
+    "text": "Marek pracuje w Łodzi i Gdańsku.",
+    "word": "Łodzi",
+    "category": "LOC",
+    "expected": true,
+    "language": "pl"
+  },
+  {
+    "text": "Marek pracuje w Łodzi i Gdańsku.",
+    "word": "Gdańsku",
+    "category": "LOC",
+    "expected": true,
+    "language": "pl"
+  },
+  {
+    "text": "Firma Wrocław Tech zatrudnia Zofię Nowak.",
+    "word": "Zofię",
+    "category": "PER",
+    "expected": true,
+    "language": "pl"
+  },
+  {
+    "text": "Mieszkam w Krakowie od wielu lat.",
+    "word": "Krakowie",
+    "category": "LOC",
+    "expected": true,
+    "language": "pl"
+  },
+  {
+    "text": "🙂 Café — dzień dobry.",
+    "word": "dzień",
+    "category": "LOC",
+    "expected": false,
+    "language": "pl"
+  },
+  {
+    "text": "My name is Sarah Johnson and I live in London.",
+    "word": "Johnson",
+    "category": "PER",
+    "expected": true,
+    "language": "en"
+  },
+  {
+    "text": "My name is Sarah Johnson and I live in London.",
+    "word": "London",
+    "category": "LOC",
+    "expected": true,
+    "language": "en"
+  },
+  {
+    "text": "Wolfgang works for Microsoft in Berlin.",
+    "word": "Microsoft",
+    "category": "ORG",
+    "expected": true,
+    "language": "en"
+  },
+  {
+    "text": "Wolfgang works for Microsoft in Berlin.",
+    "word": "Berlin",
+    "category": "LOC",
+    "expected": true,
+    "language": "en"
+  },
+  {
+    "text": "I live in the city center.",
+    "word": "live",
+    "category": "LOC",
+    "expected": false,
+    "language": "en"
+  },
+  {
+    "text": "Pani Anna works in Warszawie for Microsoft.",
+    "word": "Anna",
+    "category": "PER",
+    "expected": true,
+    "language": "mixed"
+  },
+  {
+    "text": "Pani Anna works in Warszawie for Microsoft.",
+    "word": "Warszawie",
+    "category": "LOC",
+    "expected": true,
+    "language": "mixed"
+  },
+  {
+    "text": "Pani Anna works in Warszawie for Microsoft.",
+    "word": "Microsoft",
+    "category": "ORG",
+    "expected": true,
+    "language": "mixed"
+  },
+  {
+    "text": "🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.",
+    "word": "Wolfgang",
+    "category": "PER",
+    "expected": true,
+    "language": "mixed"
+  },
+  {
+    "text": "🙂 Café — dzień dobry. My name is Wolfgang and I work for Microsoft.",
+    "word": "Microsoft",
+    "category": "ORG",
+    "expected": true,
+    "language": "mixed"
+  },
+  {
+    "text": "Zespół z Krakowa pracuje nad projektem Warsaw API.",
+    "word": "Krakowa",
+    "category": "LOC",
+    "expected": true,
+    "language": "mixed"
+  }
+]

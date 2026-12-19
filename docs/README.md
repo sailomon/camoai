@@ -21,6 +21,7 @@ before connecting an application.
 | Inspect logs, audit decisions, live events and metrics | [Operations](operations.md) | [Management JSON](../camoai.management.example.json) |
 | Compare local PII models, licenses and resource needs | [Model evaluation](model-evaluation.md) | |
 | Run synthetic or full privaite-bench scoring | [Benchmark integration](benchmark.md) | |
+| Measure Polish, English and mixed-language NER samples | [Multilingual coverage](multilingual.md) | [Samples](../tests/fixtures/multilingual_ner_samples.json) |
 
 ## Combine settings
 
