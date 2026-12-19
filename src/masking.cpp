@@ -136,9 +136,40 @@ bool has_postal_code_shape(std::string_view text) {
 }
 
 using LiteralList = std::vector<std::pair<std::string, bool>>;
+
+struct GuardPassCache {
+    std::string lowered_storage;
+    bool lowered_ready = false;
+    std::vector<std::pair<const GuardIndex*, std::vector<unsigned char>>> cache;
+
+    std::string_view lowered(std::string_view text) {
+        if (!lowered_ready) {
+            lowered_storage = ascii_lower(text);
+            lowered_ready = true;
+        }
+        return lowered_storage;
+    }
+
+    bool passes(const Pattern& pattern, std::string_view text) {
+        if (!pattern.guard) return true;
+        const auto* index = pattern.guard_index.get();
+        if (!index) return true;
+        for (const auto& [cached, values] : cache)
+            if (cached == index)
+                return pattern.guard_slot < values.size() && values[pattern.guard_slot] != 0;
+        auto values = index->evaluate(text, lowered(text));
+        const bool result = pattern.guard_slot < values.size() && values[pattern.guard_slot] != 0;
+        cache.emplace_back(index, std::move(values));
+        return result;
+    }
+};
+
+
 using GuardPtr = std::shared_ptr<const PatternGuard>;
 
 GuardPtr any_literal(LiteralList literals) {
+    // Guards always scan the case-folded text, so they are deliberately
+    // case-insensitive over-approximations; the flag documents intent at call sites.
     auto result = std::make_shared<PatternGuard>();
     GuardClause clause;
     clause.literals.reserve(literals.size());
@@ -165,16 +196,6 @@ GuardPtr combine_guards(std::vector<GuardPtr> guards) {
         if (item) result->clauses.insert(result->clauses.end(), item->clauses.begin(), item->clauses.end());
     return result;
 }
-
-std::string date_of_birth_context_expression() {
-    return "\\b(?:date\\s+of\\s+birth|dob|born(?:\\s+on)?|birth\\s*(?:date|day)|birthday|"
-           "data\\s+urodzenia|urodzony|urodzona|urodził\\s+się|urodziła\\s+się|ur\\.)";
-}
-
-std::string record_id_keyword_expression() {
-    return "(?:customer|invoice|patient|case|record|policy|member|claim|order)";
-}
-
 
 bool fast_word(unsigned char c) {
     return std::isalnum(c) != 0 || c == '_';
@@ -209,7 +230,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
         });
     }
     if (name == "regon") {
-        return make([](std::string_view text, std::string_view lowered, std::vector<Detection>& out) {
+        return make([](std::string_view text, std::string_view, std::vector<Detection>& out) {
             const auto n = text.size();
             for (std::size_t i = 0; i < n;) {
                 if (std::isdigit(static_cast<unsigned char>(text[i])) == 0 ||
@@ -231,7 +252,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
         });
     }
     if (name == "ssn") {
-        return make([](std::string_view text, std::string_view lowered, std::vector<Detection>& out) {
+        return make([](std::string_view text, std::string_view, std::vector<Detection>& out) {
             const auto n = text.size();
             for (std::size_t i = 0; i < n;) {
                 if (std::isdigit(static_cast<unsigned char>(text[i])) == 0 ||
@@ -292,7 +313,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
         });
     }
     if (name == "ipv4") {
-        return make([](std::string_view text, std::string_view lowered, std::vector<Detection>& out) {
+        return make([](std::string_view text, std::string_view, std::vector<Detection>& out) {
             const auto n = text.size();
             for (std::size_t i = 0; i < n;) {
                 if (std::isdigit(static_cast<unsigned char>(text[i])) == 0 ||
@@ -336,7 +357,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
         });
     }
     if (name == "payment_card") {
-        return make([](std::string_view text, std::string_view lowered, std::vector<Detection>& out) {
+        return make([](std::string_view text, std::string_view, std::vector<Detection>& out) {
             const auto n = text.size();
             for (std::size_t i = 0; i < n;) {
                 if (std::isdigit(static_cast<unsigned char>(text[i])) == 0 ||
@@ -378,7 +399,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
         });
     }
     if (name == "phone") {
-        return make([](std::string_view text, std::string_view lowered, std::vector<Detection>& out) {
+        return make([](std::string_view text, std::string_view, std::vector<Detection>& out) {
             const auto n = text.size();
             auto allowed = [](unsigned char c) {
                 return std::isdigit(c) != 0 || c == ' ' || c == '(' || c == ')' ||
@@ -419,7 +440,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
         });
     }
     if (name == "iban") {
-        return make([](std::string_view text, std::string_view lowered, std::vector<Detection>& out) {
+        return make([](std::string_view text, std::string_view, std::vector<Detection>& out) {
             const auto n = text.size();
             auto alnum = [](unsigned char c) {
                 return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
@@ -476,7 +497,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
         });
     }
     if (name == "email") {
-        return make([](std::string_view text, std::string_view lowered, std::vector<Detection>& out) {
+        return make([](std::string_view text, std::string_view, std::vector<Detection>& out) {
             const auto n = text.size();
             auto local = [](unsigned char c) {
                 return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
@@ -532,7 +553,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
         });
     }
     if (name == "bearer") {
-        return make([](std::string_view text, std::string_view lowered, std::vector<Detection>& out) {
+        return make([](std::string_view text, std::string_view, std::vector<Detection>& out) {
             const auto n = text.size();
             static constexpr char word[] = "bearer";
             auto token_char = [](unsigned char c) {
@@ -904,27 +925,27 @@ GuardPtr builtin_prefilter(std::string_view name) {
                                                     {"security", true}});
     if (name == "payment_code") return any_literal({{"pin", true}, {"security", true}, {"cvv", true},
                                                     {"cvc", true}});
-    if (name == "postal_address") return guard([](std::string_view text, std::string_view lowered) {
-        if (!has_ascii_digit(text) || !has_ascii_alpha(text)) return false;
-        if (has_postal_code_shape(text)) return true;
-        static constexpr std::string_view designators[] = {
+    if (name == "postal_address") {
+        auto matcher = std::make_shared<LiteralMatcher>(std::vector<std::string>{
             "street", "st", "avenue", "ave", "road", "rd", "boulevard", "blvd", "lane", "ln",
             "drive", "dr", "court", "ct", "way", "place", "pl", "square", "sq", "terrace",
             "ter", "crescent", "cres", "circle", "cir", "parkway", "pkwy", "ul.", "al.", "aleja",
-            "os.", "plac"
-        };
-        for (auto designator : designators) {
-            std::size_t position = 0;
-            while ((position = lowered.find(designator, position)) != std::string_view::npos) {
-                const auto end = position + designator.size();
-                const bool before = position == 0 || !fast_word(static_cast<unsigned char>(lowered[position - 1]));
-                const bool after = end == lowered.size() || !fast_word(static_cast<unsigned char>(lowered[end]));
-                if (before && after) return true;
-                position = end;
-            }
-        }
-        return false;
-    });
+            "os.", "plac"}, true);
+        return guard([matcher](std::string_view text, std::string_view lowered) {
+            if (!has_ascii_digit(text) || !has_ascii_alpha(text)) return false;
+            if (has_postal_code_shape(text)) return true;
+            bool found = false;
+            matcher->scan(lowered, [&](std::size_t start, std::size_t end) {
+                if (found) return;
+                const bool before = start == 0 ||
+                    !fast_word(static_cast<unsigned char>(lowered[start - 1]));
+                const bool after = end == lowered.size() ||
+                    !fast_word(static_cast<unsigned char>(lowered[end]));
+                if (before && after) found = true;
+            });
+            return found;
+        });
+    }
     if (name == "date_of_birth") return any_literal({{"date of birth", true}, {"dob", true}, {"born", true},
                                                      {"birth", true}, {"urodzen", true}, {"urodz", true},
                                                      {"ur.", true}});
@@ -1484,20 +1505,6 @@ std::string record_id_expression() {
     return "(?i:(" + label + separator + value + "))";
 }
 
-std::string credential_expression(const CredentialSettings& credentials) {
-    std::string names;
-    for (const auto& field : credentials.fields) {
-        if (!names.empty()) names += '|';
-        names += RE2::QuoteMeta(field);
-    }
-    if (names.empty()) return {};
-    const auto minimum = std::to_string(std::max<std::size_t>(1, credentials.min_length));
-    // Capture field values only: preserve log formatting and quoting. The outer
-    // group keeps capture 1 aligned with the other built-in classifiers.
-    return "(?i:(\\b(?:" + names + ")\\b[\"']?\\s*(?:=|:=|=>|:)\\s*(?:\"((?:[^\"\\\\\\r\\n]|\\\\.){" +
-           minimum + ",})\"|'([^'\\r\\n]{" + minimum + ",})'|([^\\s,;}\\]&\"'<>]{" + minimum + ",}))))";
-}
-
 Patterns build_patterns(const Json& config, bool classify = false,
                         const CredentialSettings* configured = nullptr) {
     std::map<std::string, std::string> builtins = {
@@ -1634,12 +1641,11 @@ Patterns build_patterns(const Json& config, bool classify = false,
         }
     }
     if (builtins.contains("credential") && credentials.enabled && !credentials.fields.empty()) {
-        const auto expression = credential_expression(credentials);
         const auto action = actions.contains("credential")
             ? pattern_action(actions.at("credential")) : credentials.action;
         const auto offset = static_cast<unsigned>(groups->size());
         if (classify) groups->push_back("credential");
-        Pattern pattern{compile("credential", expression), groups, 1, action, offset};
+        Pattern pattern{nullptr, groups, 1, action, offset};
         pattern.credential_scanner = std::make_shared<CredentialScanner>(
             credentials.fields, credentials.min_length);
         pattern.capture_count = 4;
@@ -1660,12 +1666,15 @@ Patterns build_patterns(const Json& config, bool classify = false,
         } else if (classify) {
             expression = "(" + expression + ")";
         }
-        Pattern pattern{compile(name, expression), groups, 1, action, offset};
+        auto fast_scanner = fast_scanner_for(name);
+        std::shared_ptr<const re2::RE2> compiled;
+        if (!fast_scanner) compiled = compile(name, expression);
+        Pattern pattern{compiled, groups, 1, action, offset};
         pattern.validate = rule.validate;
         pattern.capture_count = rule.capture_count;
         pattern.target_groups = rule.target_groups;
         pattern.guard = builtin_prefilter(name);
-        pattern.fast_scanner = fast_scanner_for(name);
+        pattern.fast_scanner = std::move(fast_scanner);
         if (builtin_allow.contains(name))
             pattern.exceptions = exceptions(builtin_allow.at(name), action);
         patterns.push_back(std::move(pattern));
@@ -2315,6 +2324,10 @@ Patterns extra_patterns(const Json& rules) {
     if (!rules.is_object() || rules.empty()) throw std::invalid_argument("Expected additional named rules");
     auto patterns = build_patterns({{"patterns", rules}});
     std::erase_if(patterns, [](const auto& pattern) { return pattern.builtin_count != 0; });
+    for (auto& pattern : patterns) {
+        pattern.guard_index.reset();
+        pattern.guard_slot = 0;
+    }
     return patterns;
 }
 
@@ -2361,34 +2374,14 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
         if (!entities.empty()) throw PolicyBlocked();
     }
     if ((literal_count() || entropy_threshold) && !discover(*this, text, nullptr).empty()) return true;
-    std::string lowered;
-    bool lowered_ready = false;
-    auto get_lowered = [&]() -> std::string_view {
-        if (!lowered_ready) {
-            lowered = ascii_lower(text);
-            lowered_ready = true;
-        }
-        return lowered;
-    };
-    std::vector<std::pair<const GuardIndex*, std::vector<unsigned char>>> guard_cache;
-    auto guard_passes = [&](const Pattern& pattern) -> bool {
-        if (!pattern.guard) return true;
-        const auto* index = pattern.guard_index.get();
-        for (const auto& [cached, values] : guard_cache)
-            if (cached == index) return values[pattern.guard_slot] != 0;
-        if (!index) return true;
-        auto values = index->evaluate(text, get_lowered());
-        const bool result = pattern.guard_slot < values.size() && values[pattern.guard_slot] != 0;
-        guard_cache.emplace_back(index, std::move(values));
-        return result;
-    };
+    GuardPassCache guards;
     std::vector<CredentialMatch> credential_matches;
     std::vector<Detection> fast_matches;
     for (const auto& pattern : patterns_) {
-        if (!guard_passes(pattern)) continue;
+        if (!guards.passes(pattern, text)) continue;
         if (pattern.credential_scanner) {
             credential_matches.clear();
-            pattern.credential_scanner->scan(text, get_lowered(), credential_matches);
+            pattern.credential_scanner->scan(text, guards.lowered(text), credential_matches);
             for (const auto& entry : credential_matches) {
                 const auto full = text.substr(entry.start, entry.end - entry.start);
                 if (pattern.allows(full)) continue;
@@ -2398,7 +2391,7 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
         }
         if (pattern.fast_scanner) {
             fast_matches.clear();
-            (*pattern.fast_scanner)(text, get_lowered(), fast_matches);
+            (*pattern.fast_scanner)(text, guards.lowered(text), fast_matches);
             for (const auto& span : fast_matches) {
                 const auto match = text.substr(span.start, span.end - span.start);
                 if (pattern.allows(match)) continue;
@@ -2496,28 +2489,8 @@ std::string Masking::mask_credential(std::string_view text) {
 std::string Masking::mask(std::string_view text, bool inspect_entities) {
     std::string output;
     output.reserve(text.size());
-    std::string lowered;
-    bool lowered_ready = false;
-    auto get_lowered = [&]() -> std::string_view {
-        if (!lowered_ready) {
-            lowered = ascii_lower(text);
-            lowered_ready = true;
-        }
-        return lowered;
-    };
+    GuardPassCache guards;
     std::vector<unsigned char> guard_pass;
-    std::vector<std::pair<const GuardIndex*, std::vector<unsigned char>>> guard_cache;
-    auto guard_passes = [&](const Pattern& pattern) -> bool {
-        if (!pattern.guard) return true;
-        const auto* index = pattern.guard_index.get();
-        if (!index) return true;
-        for (const auto& [cached, values] : guard_cache)
-            if (cached == index) return pattern.guard_slot < values.size() && values[pattern.guard_slot] != 0;
-        auto values = index->evaluate(text, get_lowered());
-        const bool result = pattern.guard_slot < values.size() && values[pattern.guard_slot] != 0;
-        guard_cache.emplace_back(index, std::move(values));
-        return result;
-    };
     auto scan = [&](std::size_t slot, const auto& pattern, Detections& matches) {
         if (slot < guard_pass.size() && !guard_pass[slot]) return;
         std::string_view single;
@@ -2560,7 +2533,7 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         };
         if (pattern.credential_scanner) {
             std::vector<CredentialMatch> credential_matches;
-            pattern.credential_scanner->scan(text, get_lowered(), credential_matches);
+            pattern.credential_scanner->scan(text, guards.lowered(text), credential_matches);
             for (const auto& entry : credential_matches) {
                 if (pattern.allows(std::string_view(text.data() + entry.value_start,
                                                     entry.value_end - entry.value_start))) continue;
@@ -2573,7 +2546,7 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         }
         if (pattern.fast_scanner) {
             std::vector<Detection> candidates;
-            (*pattern.fast_scanner)(text, get_lowered(), candidates);
+            (*pattern.fast_scanner)(text, guards.lowered(text), candidates);
             for (const auto& candidate : candidates) {
                 const auto target = std::string_view(text.data() + candidate.start,
                                                      candidate.end - candidate.start);
@@ -2602,8 +2575,8 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         // Pre-lowercase and evaluate guards before helper threads read the shared views.
         for (std::size_t i = 0; i < patterns_.size(); ++i) {
             const auto& pattern = patterns_[i];
-            if (pattern.guard) guard_pass[i] = guard_passes(pattern) ? 1 : 0;
-            if (pattern.credential_scanner || pattern.fast_scanner) (void)get_lowered();
+            if (pattern.guard) guard_pass[i] = guards.passes(pattern, text) ? 1 : 0;
+            if (pattern.credential_scanner || pattern.fast_scanner) (void)guards.lowered(text);
         }
         if (workers_ && patterns_.size() > 1) {
             std::vector<Detections> results(patterns_.size());
