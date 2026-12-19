@@ -98,6 +98,13 @@ bool has_ascii_alpha(std::string_view text) {
     return false;
 }
 
+bool has_ascii_hex(std::string_view text) {
+    for (unsigned char c : text)
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))
+            return true;
+    return false;
+}
+
 std::size_t count_ascii_digits(std::string_view text) {
     std::size_t count = 0;
     for (unsigned char c : text) count += std::isdigit(c) != 0;
@@ -547,7 +554,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
                         std::size_t p = i + 6;
                         while (p < n) {
                             const auto s = static_cast<unsigned char>(text[p]);
-                            if (s != ' ' && s != '\t' && s != '\n' && s != '\r' && s != '\f' && s != '\v')
+                            if (s != ' ' && s != '\t' && s != '\n' && s != '\r' && s != '\f')
                                 break;
                             ++p;
                         }
@@ -578,7 +585,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
             auto skip_space = [&](std::size_t p) {
                 while (p < n) {
                     const auto c = static_cast<unsigned char>(folded[p]);
-                    if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != '\v')
+                    if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f')
                         break;
                     ++p;
                 }
@@ -588,20 +595,10 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
                 return p + literal.size() <= n &&
                        std::string_view(folded).substr(p, literal.size()) == literal;
             };
-            std::vector<std::pair<std::size_t, std::size_t>> candidates;
-            matcher->scan(folded, [&](std::size_t start, std::size_t end) {
-                if ((start == 0 || !fast_word(static_cast<unsigned char>(folded[start - 1]))) &&
-                    (end == n || !fast_word(static_cast<unsigned char>(folded[end]))))
-                    candidates.emplace_back(start, end);
-            });
-            if (candidates.empty()) return;
-            std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
-                return a.first != b.first ? a.first < b.first : a.second > b.second;
-            });
-            std::size_t cursor = 0;
-            for (const auto& [keyword_start, keyword_end] : candidates) {
-                (void)keyword_start;
-                if (keyword_start < cursor) continue;
+            struct Found { std::size_t start; std::size_t keyword_end; std::size_t value_start; std::size_t value_end; };
+            std::vector<Found> found;
+            auto parse_after = [&](std::size_t keyword_end, std::size_t& value_start,
+                                   std::size_t& value_end) -> bool {
                 auto p = skip_space(keyword_end);
                 if (p + 2 < n && starts(p, "is")) {
                     const auto after = skip_space(p + 2);
@@ -612,11 +609,32 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
                 std::size_t q = p;
                 while (q < n && std::isdigit(static_cast<unsigned char>(folded[q])) != 0) ++q;
                 const auto run = q - p;
-                if (run >= 3 && run <= 6 &&
-                    (q == n || !fast_word(static_cast<unsigned char>(folded[q])))) {
-                    out.emplace_back(p, q);
-                    cursor = q;
+                if (run < 3 || run > 6 ||
+                    (q < n && fast_word(static_cast<unsigned char>(folded[q]))))
+                    return false;
+                value_start = p;
+                value_end = q;
+                return true;
+            };
+            matcher->scan(folded, [&](std::size_t start, std::size_t end) {
+                if ((start == 0 || !fast_word(static_cast<unsigned char>(folded[start - 1]))) &&
+                    (end == n || !fast_word(static_cast<unsigned char>(folded[end])))) {
+                    std::size_t value_start = 0, value_end = 0;
+                    if (parse_after(end, value_start, value_end))
+                        found.push_back({start, end, value_start, value_end});
                 }
+            });
+            if (found.empty()) return;
+            const auto before = [](const Found& a, const Found& b) {
+                return a.start != b.start ? a.start < b.start : a.keyword_end > b.keyword_end;
+            };
+            if (!std::is_sorted(found.begin(), found.end(), before))
+                std::sort(found.begin(), found.end(), before);
+            std::size_t cursor = 0;
+            for (const auto& entry : found) {
+                if (entry.start < cursor) continue;
+                out.emplace_back(entry.value_start, entry.value_end);
+                cursor = entry.value_end;
             }
         });
     }
@@ -631,7 +649,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
             auto skip = [&](std::size_t position) {
                 while (position < n) {
                     const auto c = static_cast<unsigned char>(folded[position]);
-                    if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != '\v')
+                    if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f')
                         break;
                     ++position;
                 }
@@ -721,7 +739,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
                             (folded[p + run2] == '-' || folded[p + run2] == '/' || folded[p + run2] == '.')) {
                             p += run2 + 1;
                             const auto run3 = digits_run(p);
-                            if (run3 >= 1 && run3 <= 2) return p + run3;
+                            if (run3 >= 1) return p + std::min<std::size_t>(2, run3);
                         }
                     }
                     if (run1 >= 1 && run1 <= 2 && position + run1 < n &&
@@ -768,11 +786,10 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
                 const auto end = parse_date(date_start);
                 if (!end) return false;
                 date_end = end;
-                auto suffix = skip(date_end);
+                const auto suffix = skip(date_end);
                 if (suffix > date_end && suffix + 1 < n && folded[suffix] == 'r' &&
-                    folded[suffix + 1] == '.') {
+                    folded[suffix + 1] == '.')
                     date_end = suffix + 2;
-                }
                 return true;
             };
             std::vector<std::size_t> context_ends;
@@ -800,9 +817,11 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
                                 static_cast<unsigned char>(folded[p + 2]) == 0x94)) {
                         p += 3;
                     } else if (p + 2 <= n && starts(p, "is") &&
+                               (p == 0 || !fast_word(static_cast<unsigned char>(folded[p - 1]))) &&
                                (p + 2 == n || !fast_word(static_cast<unsigned char>(folded[p + 2])))) {
                         p += 2;
                     } else if (p + 3 <= n && starts(p, "was") &&
+                               (p == 0 || !fast_word(static_cast<unsigned char>(folded[p - 1]))) &&
                                (p + 3 == n || !fast_word(static_cast<unsigned char>(folded[p + 3])))) {
                         p += 3;
                     }
@@ -858,7 +877,7 @@ GuardPtr builtin_prefilter(std::string_view name) {
         return text.find('.') != std::string_view::npos && has_ascii_digit(text);
     });
     if (name == "ipv6") return guard([](std::string_view text, std::string_view) {
-        return text.find(':') != std::string_view::npos && has_ascii_digit(text);
+        return text.find(':') != std::string_view::npos && has_ascii_hex(text);
     });
     if (name == "payment_card") return guard([](std::string_view text, std::string_view) {
         return count_ascii_digits(text) >= 13;
@@ -1801,7 +1820,7 @@ std::vector<unsigned char> GuardIndex::evaluate(std::string_view text,
 namespace {
 
 bool credential_space(unsigned char c) {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
 
 bool credential_word(unsigned char c) {
@@ -1810,11 +1829,19 @@ bool credential_word(unsigned char c) {
 
 std::size_t credential_rune_length(std::string_view text, std::size_t position) {
     const auto first = static_cast<unsigned char>(text[position]);
+    if (first < 0xC2 || first > 0xF4) return 1;
     std::size_t length = 1;
-    if ((first & 0xE0) == 0xC0) length = 2;
-    else if ((first & 0xF0) == 0xE0) length = 3;
-    else if ((first & 0xF8) == 0xF0) length = 4;
-    return std::min(length, text.size() - position);
+    if (first < 0xE0) length = 2;
+    else if (first < 0xF0) length = 3;
+    else length = 4;
+    if (position + length > text.size()) return 1;
+    for (std::size_t i = 1; i < length; ++i)
+        if ((static_cast<unsigned char>(text[position + i]) & 0xC0) != 0x80) return 1;
+    if (first == 0xE0 && static_cast<unsigned char>(text[position + 1]) < 0xA0) return 1;
+    if (first == 0xED && static_cast<unsigned char>(text[position + 1]) >= 0xA0) return 1;
+    if (first == 0xF0 && static_cast<unsigned char>(text[position + 1]) < 0x90) return 1;
+    if (first == 0xF4 && static_cast<unsigned char>(text[position + 1]) >= 0x90) return 1;
+    return length;
 }
 
 std::size_t credential_skip_space(std::string_view text, std::size_t position) {
@@ -1922,7 +1949,7 @@ bool parse_credential_value(std::string_view text, std::size_t position, std::si
 
 CredentialScanner::CredentialScanner(const std::set<std::string, std::less<>>& fields,
                                      std::size_t min_length)
-    : min_length_(min_length) {
+    : min_length_(std::max<std::size_t>(1, min_length)) {
     std::vector<std::string> ascii_fields;
     std::vector<std::string> unicode_fields;
     auto expand_field = [](const std::string& field, std::vector<std::string>& output) {
@@ -1976,11 +2003,24 @@ CredentialScanner::CredentialScanner(const std::set<std::string, std::less<>>& f
 
 void CredentialScanner::scan(std::string_view text, std::string_view lowered,
                              std::vector<CredentialMatch>& matches) const {
-    struct Field { std::size_t start; std::size_t end; };
-    std::vector<Field> candidates;
+    std::vector<CredentialMatch> found;
+    auto consider = [&](std::size_t start, std::size_t end) {
+        if (start >= end) return;
+        const bool before = start > 0 &&
+            credential_word(static_cast<unsigned char>(text[start - 1]));
+        const bool after = end < text.size() &&
+            credential_word(static_cast<unsigned char>(text[end]));
+        const bool at_start_word = credential_word(static_cast<unsigned char>(text[start]));
+        const bool at_end_word = credential_word(static_cast<unsigned char>(text[end - 1]));
+        if (before == at_start_word || after == at_end_word) return;
+        std::size_t full_end = 0, value_start = 0, value_end = 0;
+        if (!parse_credential_value(text, end, min_length_, full_end, value_start, value_end))
+            return;
+        found.push_back({start, full_end, value_start, value_end});
+    };
     if (fields_) {
         fields_->scan(lowered, [&](std::size_t start, std::size_t end) {
-            candidates.push_back({start, end});
+            consider(start, end);
         });
     }
     if (unicode_fields_) {
@@ -1989,29 +2029,23 @@ void CredentialScanner::scan(std::string_view text, std::string_view lowered,
         while (unicode_fields_->Match(text, cursor, text.size(), RE2::UNANCHORED, &part, 1)) {
             if (part.empty()) throw std::invalid_argument("Zero-width match");
             const auto start = static_cast<std::size_t>(part.data() - text.data());
-            candidates.push_back({start, start + part.size()});
+            consider(start, start + part.size());
             cursor = start + part.size();
         }
     }
-    if (candidates.empty()) return;
-    std::sort(candidates.begin(), candidates.end(), [](const Field& a, const Field& b) {
-        return a.start != b.start ? a.start < b.start : a.end > b.end;
-    });
+    if (found.empty()) return;
+    const auto before = [](const CredentialMatch& a, const CredentialMatch& b) {
+        if (a.start != b.start) return a.start < b.start;
+        if (a.end != b.end) return a.end > b.end;
+        return a.value_start > b.value_start;
+    };
+    if (!std::is_sorted(found.begin(), found.end(), before))
+        std::sort(found.begin(), found.end(), before);
     std::size_t cursor = 0;
-    for (const auto& field : candidates) {
-        if (field.start < cursor) continue;
-        const bool before = field.start > 0 &&
-            credential_word(static_cast<unsigned char>(text[field.start - 1]));
-        const bool after = field.end < text.size() &&
-            credential_word(static_cast<unsigned char>(text[field.end]));
-        const bool at_start_word = credential_word(static_cast<unsigned char>(text[field.start]));
-        const bool at_end_word = credential_word(static_cast<unsigned char>(text[field.end - 1]));
-        if (before == at_start_word || after == at_end_word) continue;
-        std::size_t full_end = 0, value_start = 0, value_end = 0;
-        if (!parse_credential_value(text, field.end, min_length_, full_end, value_start, value_end))
-            continue;
-        matches.push_back({field.start, full_end, value_start, value_end});
-        cursor = full_end;
+    for (const auto& entry : found) {
+        if (entry.start < cursor) continue;
+        matches.push_back(entry);
+        cursor = entry.end;
     }
 }
 
@@ -2037,11 +2071,12 @@ const JsonContextField* JsonContextSettings::match(std::string_view key,
     }
     const auto normalized = fits ? std::string_view(buffer, length)
                                  : std::string_view(fallback = normalize_field_name(key));
-    if (auto found = alias_index.find(normalized); found != alias_index.end())
-        return &fields[found->second];
-    for (const auto& field : fields)
-        for (const auto& pattern : field.paths)
-            if (match_context_path(pattern, 0, path, 0)) return &field;
+    const auto alias = alias_index.find(normalized);
+    const auto alias_field = alias != alias_index.end() ? alias->second : fields.size();
+    for (std::size_t index = 0; index < alias_field; ++index)
+        for (const auto& pattern : fields[index].paths)
+            if (match_context_path(pattern, 0, path, 0)) return &fields[index];
+    if (alias_field < fields.size()) return &fields[alias_field];
     return nullptr;
 }
 
@@ -2087,6 +2122,7 @@ JsonContextSettings load_json_context(const Json& settings) {
         if (!options.at("enabled").is_boolean()) throw std::invalid_argument("Expected json_context.enabled boolean");
         if (!options.at("enabled").get<bool>()) {
             result.fields.clear();
+            build_json_context_index(result);
             return result;
         }
     }
