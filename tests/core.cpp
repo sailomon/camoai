@@ -218,6 +218,47 @@ BOOST_AUTO_TEST_CASE(prose_pii_fixture) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(record_id_detection) {
+    camo::Masking masking;
+    const std::string text =
+        "Customer reference CUST-48392, invoice number INV-2026-0147, "
+        "patient record MRN-77831, case file CASE-2026-778 and record number REC-10294.";
+    const auto masked = masking.mask(text);
+    for (const auto* value : {"CUST-48392", "INV-2026-0147", "MRN-77831", "CASE-2026-778", "REC-10294"}) {
+        BOOST_TEST_CONTEXT(value) {
+            BOOST_CHECK(!masked.contains(value));
+            BOOST_CHECK(masked.contains("CAMO_"));
+        }
+    }
+    BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    const std::string untouched =
+        "Order 42 ships on Tuesday in version 1.2.3; request id req-12345 stays intact.";
+    BOOST_CHECK_EQUAL(masking.mask(untouched), untouched);
+    Json request = camo::parse_json(R"({
+        "model":"example",
+        "messages":[
+            {"role":"user","content":"Save the record."},
+            {"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function",
+              "function":{"name":"save","arguments":"{\"invoice\":{\"id\":\"INV-70031\"},\"safe\":\"keep\"}"}}]}
+        ]
+    })");
+    camo::mask_request(request, masking);
+    const auto serialized = request.dump();
+    BOOST_CHECK(!serialized.contains("INV-70031"));
+    BOOST_CHECK(serialized.contains("\"id\":\"call_1\""));
+    const auto sent = camo::parse_json(request.at("messages")[1].at("tool_calls")[0].at("function").at("arguments").get<std::string>());
+    BOOST_CHECK(sent.at("invoice").at("id").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(sent.at("safe") == "keep");
+    const std::vector<std::string> invoice_path{"invoice", "id"};
+    const auto* field = masking.json_context_field("id", invoice_path);
+    BOOST_REQUIRE(field != nullptr);
+    BOOST_CHECK_EQUAL(field->name, "record_id");
+    const std::vector<std::string> request_path{"request", "id"};
+    BOOST_CHECK(masking.json_context_field("id", request_path) == nullptr);
+    const std::vector<std::string> alias_path{"invoice_number"};
+    BOOST_CHECK(masking.json_context_field("invoice_number", alias_path) != nullptr);
+}
+
 BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
     camo::Masking masking;
     const std::vector<std::string> valid = {

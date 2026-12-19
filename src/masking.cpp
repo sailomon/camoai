@@ -328,6 +328,17 @@ bool all_digits(std::string_view value) {
     return !value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isdigit(c); });
 }
 
+bool validate_record_id(std::string_view text, std::size_t start, std::size_t end) {
+    const auto value = text.substr(start, end - start);
+    if (value.size() < 3 || value.size() > 64) return false;
+    bool digit = false;
+    for (unsigned char c : value) {
+        if (std::isdigit(c)) digit = true;
+        else if (!std::isalpha(c) && c != '-' && c != '_' && c != '.' && c != '/') return false;
+    }
+    return digit;
+}
+
 bool token_boundaries(std::string_view text, std::size_t start, std::size_t end) {
     if (start && (std::isalnum(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '_')) return false;
     if (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '_')) return false;
@@ -588,6 +599,18 @@ std::string postal_address_expression() {
     return "(?i:(?:" + english + "|" + polish + "))";
 }
 
+std::string record_id_expression() {
+    const std::string keyword = "(?:customer|invoice|patient|case|record|policy|member|claim)";
+    const std::string qualifier =
+        "(?:number|no\\.?|id|identifier|reference|ref\\.?|code|file|record)";
+    const std::string label =
+        "(?:" + keyword + "\\s+" + qualifier + "(?:\\s+(?:number|no\\.?|id))?|" +
+        keyword + "\\s*(?:#|no\\.)\\s*)";
+    const std::string separator = "\\s*(?:[:=#]\\s*)?";
+    const std::string value = "([A-Za-z0-9][A-Za-z0-9._/-]{1,61}[A-Za-z0-9])";
+    return "(?i:(" + label + separator + value + "))";
+}
+
 std::string credential_expression(const CredentialSettings& credentials) {
     std::string names;
     for (const auto& field : credentials.fields) {
@@ -634,6 +657,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
         {"payment_code", {}},
         {"postal_address", {}},
         {"date_of_birth", {}},
+        {"record_id", {}},
         {"credential", {}},
     };
     std::map<std::string, Deterministic> deterministic = {
@@ -660,6 +684,7 @@ Patterns build_patterns(const Json& config, bool classify = false,
         }},
         {"postal_address", {postal_address_expression(), validate_postal_address}},
         {"date_of_birth", {date_of_birth_expression(), validate_date_of_birth, PatternAction::mask, 2, {2}}},
+        {"record_id", {record_id_expression(), validate_record_id, PatternAction::mask, 2, {2}}},
     };
     if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
     for (const auto& key : config.items()) {
@@ -838,10 +863,20 @@ JsonContextSettings default_json_context() {
         settings.fields.push_back(std::move(field));
     };
     add("record_id", {"recordId", "record-id", "patient_id", "customer_id", "employee_id",
-                      "member_id", "account_id", "policy_id", "user_id"});
+                      "member_id", "account_id", "policy_id", "user_id", "customer_number",
+                      "customer_no", "invoice_id", "invoice_number", "invoice_no", "case_id",
+                      "case_number", "case_no", "patient_number", "patient_no", "record_number",
+                      "record_no", "claim_id", "claim_number", "claim_no"});
     add("date_of_birth", {"dateOfBirth", "date-of-birth", "dob", "birth_date", "birthDate", "birthday"});
     add("address", {"street_address", "mailing_address", "home_address", "billing_address",
                     "shipping_address", "postal_address"});
+    for (auto& field : settings.fields) {
+        if (field.name != "record_id") continue;
+        for (const auto* root : {"customer", "invoice", "patient", "case", "record", "claim"}) {
+            field.paths.push_back({"**", root, "id"});
+            field.paths.push_back({"**", root, "number"});
+        }
+    }
     return settings;
 }
 
