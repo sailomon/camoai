@@ -7,14 +7,23 @@ namespace {
 using json_policy::opaque_field;
 using json_policy::signed_block;
 
-void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool tool_result = false,
-                 bool data_object = false) {
+struct PathPop {
+    std::vector<std::string>& path;
+    ~PathPop() { path.pop_back(); }
+};
+
+void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
+                      bool tool_result, bool data_object, std::vector<std::string>& path) {
     if (value.is_string()) {
         if (tool_result) masking.check_tool(value.get_ref<const std::string&>());
         value = masking.mask(value.get_ref<const std::string&>());
     } else if (value.is_array()) {
         if (tool_result) check_tool_blocks(value, masking);
-        for (auto& item : value) mask_values(item, masking, decode_tools, tool_result, data_object);
+        for (std::size_t index = 0; index < value.size(); ++index) {
+            path.push_back(std::to_string(index));
+            PathPop guard{path};
+            mask_values_impl(value[index], masking, decode_tools, tool_result, data_object, path);
+        }
     } else if (value.is_object()) {
         auto type = value.find("type");
         if (value.contains("inlineData") || value.contains("fileData") || value.contains("inline_data") ||
@@ -54,6 +63,16 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool t
                     continue;
                 }
             }
+            path.push_back(key);
+            PathPop path_guard{path};
+            if ((data_object || tool_result) && (item.is_string() || item.is_number())) {
+                if (const auto* field = masking.json_context_field(key, path)) {
+                    const auto raw = item.is_string() ? item.get<std::string>() : item.dump();
+                    if (tool_result) masking.check_tool(raw);
+                    item = masking.mask_context(raw, field->action, field->name);
+                    continue;
+                }
+            }
             // Tool input can itself be a serialized JSON document. Decode once so
             // escaped characters cannot hide secrets from the detectors.
             if (decode_tools && item.is_string() && (key == "arguments" || key == "output" ||
@@ -69,7 +88,8 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool t
                         if (key == "arguments") throw;
                     }
                     if (embedded.is_structured()) {
-                        mask_values(embedded, masking, false, tool_result, true);
+                        std::vector<std::string> embedded_path;
+                        mask_values_impl(embedded, masking, false, tool_result, true, embedded_path);
                         item = embedded.dump();
                         continue;
                     }
@@ -82,9 +102,14 @@ void mask_values(Json& value, Masking& masking, bool decode_tools = true, bool t
                 key == "inputSchema" || key == "outputSchema" ||
                 key == "capabilities" || (key == "input" && item.is_object()) ||
                 (key == "content" && tool_result);
-            mask_values(item, masking, decode_tools, tool_result, nested_data);
+            mask_values_impl(item, masking, decode_tools, tool_result, nested_data, path);
         }
     }
+}
+
+void mask_values(Json& value, Masking& masking) {
+    std::vector<std::string> path;
+    mask_values_impl(value, masking, true, false, false, path);
 }
 
 } // namespace

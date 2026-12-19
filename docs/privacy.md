@@ -273,6 +273,49 @@ Built-in names are `phone`, `ipv4`, `ipv6`, `payment_card`, `iban`, `pesel`,
 layer alongside PESEL, NIP, REGON and IBAN rules, so the same country
 rules can be reused by future detectors.
 
+### JSON field context
+
+Use `json_context` to protect record IDs, dates of birth and addresses in
+nested JSON, decoded tool arguments, tool results and MCP data objects. Defaults
+cover common aliases for `record_id`, `date_of_birth` and `address` (for example
+`recordId`, `patient_id`, `dob`, `dateOfBirth`, `mailing_address`). Matching is
+case-insensitive and ignores `_`/`-` separators. `fields` replaces the default
+groups; `additional_fields` appends or merges aliases, paths and actions; set
+`enabled: false` to disable JSON-context matching.
+
+```json
+{
+  "json_context": {
+    "fields": {
+      "record_id": {
+        "aliases": ["recordId", "patient_id"],
+        "paths": ["customer.record_id", "records[*].id"]
+      },
+      "date_of_birth": {
+        "aliases": ["dob"],
+        "paths": ["customer.dob"],
+        "action": "redact"
+      },
+      "address": {
+        "aliases": ["mailing_address"],
+        "paths": ["customer.addresses[*].line1", "**.shipping.address"]
+      }
+    }
+  }
+}
+```
+
+`paths` are dotted paths from the JSON root with bracket array segments
+(`records[*].id`, `addresses[0].line1`), `*` matching one segment and `**`
+matching any depth. Paths are evaluated relative to the decoded document inside
+serialized `arguments`/`output`/tool-result content. Aliases match any data
+object key; paths match without needing the key to be an alias. Matched scalar
+values are replaced according to the group action (`mask`, `redact` or
+`block`) while keys, JSON structure and unrelated fields—including dates,
+unrelated IDs, counts and protocol fields such as `id`, `type`, `call_id`,
+`tool_call_id`, `name` and schema definitions—are preserved. Serialized tool
+arguments remain valid JSON after masking and restore normally on responses.
+
 ### Choose a rule action
 
 The [rule example](../camoai.rules.example.json) masks customer IDs, removes

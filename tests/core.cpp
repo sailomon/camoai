@@ -142,6 +142,103 @@ BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
                       "call +1-415-555-0134 from 203.0.113.10");
 }
 
+BOOST_AUTO_TEST_CASE(json_context_field_paths_aliases_and_protocol_ids) {
+    const auto context = std::make_shared<camo::JsonContextSettings>(camo::load_json_context(Json::parse(R"({
+        "json_context": {
+            "fields": {
+                "record_id": {
+                    "aliases": ["recordId", "patient_id"],
+                    "paths": ["records[*].id", "**.employee.record"]
+                },
+                "date_of_birth": {
+                    "aliases": ["dob"],
+                    "paths": ["customer.dob"],
+                    "action": "redact"
+                },
+                "address": {
+                    "aliases": ["mailing_address"],
+                    "paths": ["customer.addresses[*].line1"]
+                }
+            }
+        }
+    })")));
+    camo::DetectionPolicy policy;
+    policy.patterns.clear();
+    policy.json_context = context;
+    camo::Masking masking(policy);
+    Json arguments = {
+        {"customer", {{"record_id", "REC-123"}, {"dob", "1990-01-02"},
+                      {"addresses", Json::array({{{"line1", "12 Oak Street"}}})}}},
+        {"records", Json::array({{{"id", "R-1"}, {"type", "invoice"}, {"created_at", "2024-05-06"}}})},
+        {"order_id", "ORD-9"}, {"count", 42}, {"type", "record"}
+    };
+    Json body = {
+        {"model", "mock"},
+        {"input", Json::array({
+            Json{{"type", "function_call"}, {"id", "fc_protocol_1"}, {"call_id", "call_protocol_1"},
+                 {"name", "lookup"}, {"arguments", arguments.dump()}},
+            Json{{"type", "function_call_output"}, {"call_id", "call_protocol_1"},
+                 {"output", Json{{"customer", {{"recordId", "REC-456"}}}, {"safe_id", "SAFE-1"},
+                                 {"created_at", "2024-05-06"}}.dump()}}
+        })}
+    };
+    BOOST_CHECK(!camo::mask_native(body, masking, camo::Api::responses));
+    const auto outbound = body.dump();
+    for (const auto* forbidden : {"REC-123", "REC-456", "R-1", "12 Oak Street", "1990-01-02"})
+        BOOST_CHECK_MESSAGE(!outbound.contains(forbidden), forbidden);
+    for (const auto* preserved : {"\"call_id\":\"call_protocol_1\"", "\"id\":\"fc_protocol_1\"",
+             "\"name\":\"lookup\"", "\"type\":\"function_call\"", "\"type\":\"function_call_output\""})
+        BOOST_CHECK_MESSAGE(outbound.contains(preserved), preserved);
+    auto sent_args = Json::parse(body.at("input")[0].at("arguments").get<std::string>());
+    BOOST_CHECK(sent_args.at("customer").at("record_id").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(sent_args.at("customer").at("dob") == "[REDACTED]");
+    BOOST_CHECK(sent_args.at("customer").at("addresses")[0].at("line1").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(sent_args.at("records")[0].at("id").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(sent_args.at("records")[0].at("type") == "invoice");
+    BOOST_CHECK(sent_args.at("records")[0].at("created_at") == "2024-05-06");
+    BOOST_CHECK(sent_args.at("order_id") == "ORD-9");
+    BOOST_CHECK(sent_args.at("count") == 42);
+    BOOST_CHECK(sent_args.at("type") == "record");
+    auto sent_output = Json::parse(body.at("input")[1].at("output").get<std::string>());
+    BOOST_CHECK(sent_output.at("customer").at("recordId").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(sent_output.at("safe_id") == "SAFE-1");
+    BOOST_CHECK(sent_output.at("created_at") == "2024-05-06");
+    camo::restore_native(body, masking);
+    const auto restored_args = Json::parse(body.at("input")[0].at("arguments").get<std::string>());
+    BOOST_CHECK(restored_args.at("customer").at("record_id") == "REC-123");
+    BOOST_CHECK(restored_args.at("customer").at("dob") == "[REDACTED]");
+    BOOST_CHECK(restored_args.at("customer").at("addresses")[0].at("line1") == "12 Oak Street");
+    BOOST_CHECK(restored_args.at("records")[0].at("id") == "R-1");
+    const auto restored_output = Json::parse(body.at("input")[1].at("output").get<std::string>());
+    BOOST_CHECK(restored_output.at("customer").at("recordId") == "REC-456");
+
+    camo::Masking defaults;
+    Json chat = camo::parse_json(R"({
+        "model":"mock",
+        "messages":[
+            {"role":"user","content":"Save the record."},
+            {"role":"assistant","content":null,"tool_calls":[{"id":"call_chat","type":"function",
+              "function":{"name":"save","arguments":"{\"recordId\":\"REC-CHAT\",\"address\":\"1 Main St\",\"order_id\":\"ORD-CHAT\",\"created_at\":\"2024-01-01\"}"}}]},
+            {"role":"tool","tool_call_id":"call_chat","content":"{\"dob\":\"1980-02-03\",\"patient_id\":\"PAT-9\",\"safe\":\"ok\"}"}
+        ]
+    })");
+    camo::mask_request(chat, defaults);
+    const auto chat_out = chat.dump();
+    for (const auto* forbidden : {"REC-CHAT", "1 Main St", "1980-02-03", "PAT-9"})
+        BOOST_CHECK_MESSAGE(!chat_out.contains(forbidden), forbidden);
+    for (const auto* preserved : {"\"id\":\"call_chat\"", "\"tool_call_id\":\"call_chat\"", "ORD-CHAT", "2024-01-01"})
+        BOOST_CHECK_MESSAGE(chat_out.contains(preserved), preserved);
+    const auto chat_args = Json::parse(chat.at("messages")[1].at("tool_calls")[0].at("function").at("arguments").get<std::string>());
+    BOOST_CHECK(chat_args.at("recordId").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(chat_args.at("address").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(chat_args.at("order_id") == "ORD-CHAT");
+    BOOST_CHECK(chat_args.at("created_at") == "2024-01-01");
+    const auto tool_result = Json::parse(chat.at("messages")[2].at("content").get<std::string>());
+    BOOST_CHECK(tool_result.at("dob").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(tool_result.at("patient_id").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(tool_result.at("safe") == "ok");
+}
+
 BOOST_AUTO_TEST_CASE(requests) {
     camo::Masking masking;
     auto request = camo::parse_json(R"({"model":"gpt-4.1-mini","messages":[{"role":"user","content":"ala@example.org"}],"stop":["ala@example.org"],"stream":true,"stream_options":{"include_usage":true}})");
