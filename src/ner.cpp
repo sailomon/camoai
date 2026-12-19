@@ -142,18 +142,18 @@ std::size_t utf8_length(unsigned char first) {
 std::string decode_base64(std::string_view input) {
     std::string output;
     output.reserve(input.size() * 3 / 4);
-    int value = 0;
+    unsigned value = 0;
     int bits = -8;
     for (unsigned char c : input) {
         if (c == '=') break;
-        int digit;
+        unsigned digit;
         if (c >= 'A' && c <= 'Z') digit = c - 'A';
         else if (c >= 'a' && c <= 'z') digit = c - 'a' + 26;
         else if (c >= '0' && c <= '9') digit = c - '0' + 52;
         else if (c == '+') digit = 62;
         else if (c == '/') digit = 63;
         else throw std::invalid_argument("Invalid NER normalizer charsmap");
-        value = (value << 6) + digit;
+        value = ((value << 6) | digit) & 0xFFFFFFu;
         bits += 6;
         if (bits >= 0) {
             output.push_back(static_cast<char>((value >> bits) & 0xFF));
@@ -877,17 +877,16 @@ class BertDetector final : public EntityDetector {
                     return label.action != Action::allow && label.tag.substr(2)==category;
                 })) throw std::invalid_argument("Invalid or duplicate verified NER sample");
             const auto pieces = tokenizer_->tokenize(text);
-            auto word_char = [](unsigned char c) {
-                return std::isalnum(c) != 0 || c >= 0x80 || c == '_';
-            };
             std::size_t occurrence = std::string::npos;
             std::size_t occurrences = 0;
             for (auto position = text.find(word); position != std::string::npos;
                  position = text.find(word, position + 1)) {
                 const auto end = position + word.size();
-                if ((position && word_char(static_cast<unsigned char>(text[position - 1]))) ||
-                    (end < text.size() && word_char(static_cast<unsigned char>(text[end]))))
-                    continue;
+                if (position) {
+                    const auto previous = previous_char_start(text, position);
+                    if (is_word_char(decode_utf8(text, previous).first)) continue;
+                }
+                if (end < text.size() && is_word_char(decode_utf8(text, end).first)) continue;
                 occurrence = position;
                 ++occurrences;
             }
@@ -1424,15 +1423,19 @@ public:
                         ++recheck_timeouts_;
                         break;
                     }
-                    auto context_start = fragment.start > recheck_context_chars_ ?
-                        fragment.start - recheck_context_chars_ : 0;
-                    while (context_start > 0 && context_start < text.size() &&
-                           (static_cast<unsigned char>(text[context_start]) & 0xC0) == 0x80)
+                    std::size_t context_start = fragment.start;
+                    for (std::size_t count = 0; count < recheck_context_chars_ && context_start > 0; ++count) {
                         --context_start;
-                    auto context_end = std::min(text.size(), fragment.end + recheck_context_chars_);
-                    while (context_end < text.size() &&
-                           (static_cast<unsigned char>(text[context_end]) & 0xC0) == 0x80)
-                        ++context_end;
+                        while (context_start > 0 &&
+                               (static_cast<unsigned char>(text[context_start]) & 0xC0) == 0x80)
+                            --context_start;
+                    }
+                    std::size_t context_end = fragment.end;
+                    for (std::size_t count = 0; count < recheck_context_chars_ && context_end < text.size(); ++count) {
+                        const auto [cp, length] = decode_utf8(text, context_end);
+                        (void)cp;
+                        context_end += std::max<std::size_t>(1, length);
+                    }
                     const auto context = text.substr(context_start, context_end - context_start);
                     const auto context_pieces = tokenizer_->tokenize(context);
                     if (context_pieces.empty()) continue;

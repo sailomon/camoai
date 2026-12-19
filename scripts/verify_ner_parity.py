@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import subprocess
 import sys
 import unicodedata
@@ -178,7 +179,7 @@ def _reference_spans(text: str, tokenizer, session, labels: dict, actions: dict,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build" / "camoai")
-    parser.add_argument("--tokens-helper", type=Path, default=ROOT / "build" / "camo_ner_tokens")
+    parser.add_argument("--tokens-helper", type=Path, default=None)
     parser.add_argument("--model-dir", type=Path, default=DEFAULT_MODEL_DIR)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
@@ -192,8 +193,16 @@ def main() -> int:
     except ImportError as error:
         print(f"verify_ner_parity requires tokenizers and onnxruntime: {error}", file=sys.stderr)
         return 2
+    if args.tokens_helper is None:
+        candidates = []
+        if os.environ.get("CAMOAI_BUILD_DIR"):
+            candidates.append(Path(os.environ["CAMOAI_BUILD_DIR"]) / "camo_ner_tokens")
+        candidates.append(ROOT / "build" / "camo_ner_tokens")
+        candidates.extend(sorted(ROOT.glob("build*/camo_ner_tokens")))
+        args.tokens_helper = next((path for path in candidates if path.exists()),
+                                  ROOT / "build" / "camo_ner_tokens")
     if not args.tokens_helper.exists():
-        print(f"Tokenizer helper missing: {args.tokens_helper}", file=sys.stderr)
+        print(f"Tokenizer helper missing: {args.tokens_helper}; pass --tokens-helper or set CAMOAI_BUILD_DIR", file=sys.stderr)
         return 2
     model_dir = args.model_dir.resolve()
     tokenizer_path = model_dir / "tokenizer.json"

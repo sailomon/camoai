@@ -928,7 +928,7 @@ GuardPtr builtin_prefilter(std::string_view name) {
     if (name == "github") return any_literal({{"gh", false}});
     if (name == "gitlab") return any_literal({{"gl", false}});
     if (name == "azure") return any_literal({{"accountkey", true}, {"sharedaccesskey", true},
-                                             {"AZDO", false}, {"sig=", false}});
+                                             {"azdo", true}, {"sig=", true}});
     if (name == "google") return any_literal({{"AIza", false}, {"ya29.", false}, {"GOCSPX-", false}});
     if (name == "api_key") return any_literal({{"sl.", true}, {"lnkd-", true}, {"fb-", true},
                                                {"sk-ant-", true}, {"pk_live_", true}, {"pk_test_", true},
@@ -1128,7 +1128,7 @@ int parse_digits(std::string_view value) {
 }
 
 std::optional<int> month_number(std::string_view value) {
-    std::string name = lowercase(value);
+    std::string name = ascii_lower(value);
     if (name.ends_with(".")) name.pop_back();
     static const std::map<std::string_view, int> months{
         {"january", 1}, {"jan", 1}, {"february", 2}, {"feb", 2},
@@ -2414,11 +2414,11 @@ bool CredentialSettings::matches(std::string_view key) const {
         for (const unsigned char value : key) {
             if (value >= 'A' && value <= 'Z') buffer[length++] = static_cast<char>(value - 'A' + 'a');
             else if (value < 0x80) buffer[length++] = static_cast<char>(value);
-            else { return fields.contains(lowercase(key)); }
+            else { return fields.contains(ascii_lower(key)); }
         }
         return fields.contains(std::string_view(buffer, length));
     }
-    return fields.contains(lowercase(key));
+    return fields.contains(ascii_lower(key));
 }
 
 CredentialSettings load_credentials(const Json& settings) {
@@ -2442,7 +2442,7 @@ CredentialSettings load_credentials(const Json& settings) {
                 if (!entry.is_string()) throw std::invalid_argument("Expected credential field name string");
                 const auto name = entry.get_ref<const std::string&>();
                 if (!valid_field(name)) throw std::invalid_argument("Invalid credential field name");
-                const auto normalized = lowercase(name);
+                const auto normalized = ascii_lower(name);
                 if (!fields.insert(normalized).second)
                     throw std::invalid_argument("Duplicate credential field name");
             }
@@ -2530,15 +2530,25 @@ void Masking::check_tool(std::string_view text) const {
     if (RE2::PartialMatch(normalized,commands)) throw ToolInjection();
 }
 
-void Masking::remember_entities(std::string_view text, const std::vector<Detection>& spans) {
+void Masking::remember_entities(std::string_view text, const std::vector<Detection>& ner_spans,
+                                const std::vector<Detection>& resolved) {
     if (!privacy.repeated_mentions) return;
     constexpr double minimum_confidence = 0.9;
     constexpr std::size_t max_entity_bytes = 128;
     constexpr std::size_t max_entries = 256;
-    for (const auto& span : spans) {
+    for (const auto& span : ner_spans) {
         if (span.source != DetectionSource::ner || span.block ||
             span.confidence < minimum_confidence || span.end <= span.start ||
             span.end > text.size()) continue;
+        bool redacted = span.redact;
+        bool blocked = false;
+        for (const auto& other : resolved) {
+            if (other.start < span.end && span.start < other.end) {
+                redacted = redacted || other.redact;
+                blocked = blocked || other.block;
+            }
+        }
+        if (blocked) continue;
         const auto value = text.substr(span.start, span.end - span.start);
         if (value.size() < 2 || value.size() > max_entity_bytes) continue;
         if (value.find_first_of("\r\n\t") != std::string_view::npos) continue;
@@ -2547,12 +2557,12 @@ void Masking::remember_entities(std::string_view text, const std::vector<Detecti
         auto found = std::find_if(remembered_.begin(), remembered_.end(),
             [&](const RememberedEntity& entry) { return entry.text == value; });
         if (found != remembered_.end()) {
-            found->redact = found->redact || span.redact;
+            found->redact = found->redact || redacted;
             found->confidence = std::max(found->confidence, static_cast<double>(span.confidence));
             continue;
         }
         if (remembered_.size() >= max_entries) continue;
-        remembered_.push_back({std::string(value), span.redact, span.confidence});
+        remembered_.push_back({std::string(value), redacted, span.confidence});
     }
 }
 
@@ -2607,8 +2617,8 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
             credential_matches.clear();
             pattern.credential_scanner->scan(text, guards.lowered(text), credential_matches);
             for (const auto& entry : credential_matches) {
-                const auto full = text.substr(entry.start, entry.end - entry.start);
-                if (pattern.allows(full)) continue;
+                const auto value = text.substr(entry.value_start, entry.value_end - entry.value_start);
+                if (pattern.allows(value)) continue;
                 return true;
             }
             continue;
@@ -2624,14 +2634,37 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
             }
             continue;
         }
-        std::string_view match;
+        const bool classified = pattern.groups && !pattern.groups->empty();
+        const std::size_t capture_groups = pattern.capture_count ? pattern.capture_count :
+            classified ? pattern.builtin_count : 0;
+        std::string_view single;
+        std::vector<std::string_view> captures;
+        if (capture_groups) captures.resize(capture_groups + 1);
+        auto* parts = captures.empty() ? &single : captures.data();
+        const int count = captures.empty() ? 1 : static_cast<int>(captures.size());
         std::size_t cursor = 0;
-        while (pattern.expression->Match(text, cursor, text.size(), RE2::UNANCHORED, &match, 1)) {
-            if (match.empty()) throw std::invalid_argument("Zero-width match");
-            const auto start = static_cast<std::size_t>(match.data() - text.data());
-            const auto end = start + match.size();
-            cursor = end;
-            if (pattern.allows(match)) continue;
+        while (pattern.expression->Match(text, cursor, text.size(), RE2::UNANCHORED, parts, count)) {
+            const auto full = parts[0];
+            if (full.empty()) throw std::invalid_argument("Zero-width match");
+            const auto full_start = static_cast<std::size_t>(full.data() - text.data());
+            cursor = full_start + full.size();
+            std::size_t start = full_start;
+            std::size_t end = cursor;
+            std::string_view target = full;
+            if (!pattern.target_groups.empty()) {
+                bool found = false;
+                for (const auto group : pattern.target_groups) {
+                    if (group < captures.size() && !parts[group].empty()) {
+                        target = parts[group];
+                        start = static_cast<std::size_t>(target.data() - text.data());
+                        end = start + target.size();
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) continue;
+            }
+            if (pattern.allows(target)) continue;
             if (pattern.validate && !pattern.validate(text, start, end)) continue;
             return true;
         }
@@ -2676,8 +2709,9 @@ bool Masking::is_credential_field(std::string_view key) const {
 }
 
 bool Masking::is_mapped_token(std::string_view text) const {
-    if (text.empty() || prefix_.empty()) return false;
+    if (text.empty()) return false;
     if (text == "[REDACTED]") return true;
+    if (prefix_.empty()) return false;
     const auto token_length = prefix_.size() + (key_ ? key_->size() * 2 : token::index_hex_digits) + 1;
     return text.size() == token_length && lookup(text).has_value();
 }
@@ -2696,7 +2730,8 @@ std::string Masking::mask_context(std::string_view text, PatternAction action, s
 }
 
 std::string Masking::mask_credential(std::string_view text) {
-    if (text.empty() || (credentials_ && text.size() < credentials_->min_length))
+    if (text.empty() || text == "[REDACTED]" || is_mapped_token(text) ||
+        (credentials_ && text.size() < credentials_->min_length))
         return std::string(text);
     const auto action = credential_action();
     if (action == PatternAction::block) throw PolicyBlocked();
@@ -2822,23 +2857,28 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         }
     }
     if (std::ranges::any_of(spans, &Detection::block)) throw PolicyBlocked();
+    Detections ner_entities;
     if (detector_ && inspect_entities) {
         auto ner = [&] {
             Detections matches;
             detector_->detect(text, matches);
             return matches;
         };
-        auto entities = cache_ ? cache_->detect(text, true, ner, &counts, true) : ner();
-        counts.ner += entities.size();
-        for (auto& entity : entities) entity.source = DetectionSource::ner;
-        remember_entities(text, entities);
-        spans.insert(spans.end(), entities.begin(), entities.end());
+        ner_entities = cache_ ? cache_->detect(text, true, ner, &counts, true) : ner();
+        counts.ner += ner_entities.size();
+        for (auto& entity : ner_entities) entity.source = DetectionSource::ner;
+        spans.insert(spans.end(), ner_entities.begin(), ner_entities.end());
     }
     if (privacy.repeated_mentions) apply_repeated_mentions(text, spans);
     // A custom match can overlap an email or credential. Cover the entire union.
     auto local = discover(*this, text, &counts);
     spans.insert(spans.end(), local.begin(), local.end());
     resolve_detections(spans);
+    if (privacy.repeated_mentions && !ner_entities.empty()) {
+        remember_entities(text, ner_entities, spans);
+        apply_repeated_mentions(text, spans);
+        resolve_detections(spans);
+    }
     if (std::ranges::any_of(spans, &Detection::block)) throw PolicyBlocked();
     std::size_t offset = 0;
     for (const auto& span : spans) {

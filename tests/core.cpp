@@ -1025,6 +1025,78 @@ BOOST_AUTO_TEST_CASE(multimodal_text_inspection_and_media_policy) {
     BOOST_CHECK(mcp_schema_result.dump().find("\"blob\"") != std::string::npos);
 }
 
+BOOST_AUTO_TEST_CASE(autoreview_round2_evidence_and_context_fixes) {
+    camo::Masking masking;
+    // contains_secret must validate the record_id captured value, not the label.
+    BOOST_CHECK(masking.contains_secret("Customer reference CUST-48392"));
+    Json nested_credentials = camo::parse_json(R"({
+        "credentials": ["hunter2x"],
+        "password": {"value": "hunter2x"},
+        "safe": "keep-me"
+    })");
+    camo::mask_tool_fields(nested_credentials, masking);
+    BOOST_CHECK(nested_credentials.dump().find("hunter2x") == std::string::npos);
+    BOOST_CHECK(nested_credentials.dump().contains("[REDACTED]"));
+    BOOST_CHECK(nested_credentials.at("safe") == "keep-me");
+
+    // Case-insensitive non-ASCII credential field names.
+    BOOST_CHECK(masking.is_credential_field("CONTRASEÑA"));
+    camo::Json accented_args = {{"CONTRASEÑA", "hunter2x"}};
+    camo::mask_tool_fields(accented_args, masking);
+    BOOST_CHECK(accented_args.dump().find("hunter2x") == std::string::npos);
+
+    Json mcp_nested = camo::parse_json(R"({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"save","arguments":{"credentials":["hunter2x"]}}
+    })");
+    BOOST_CHECK(!camo::prepare_mcp(mcp_nested, masking));
+    BOOST_CHECK(mcp_nested.dump().find("hunter2x") == std::string::npos);
+
+    // Uppercase accented Polish month names; IPv6 hex-letter-only; fresh redaction guard.
+    camo::Masking fresh;
+    const std::string dob = "Data urodzenia: 12 WRZEŚNIA 1990.";
+    const auto masked_dob = fresh.mask(dob);
+    BOOST_CHECK(masked_dob.find("1990") == std::string::npos);
+    BOOST_CHECK_EQUAL(fresh.restore(masked_dob), dob);
+    const std::string ipv6 = "dead:beef::cafe";
+    const auto masked_ipv6 = fresh.mask(ipv6);
+    BOOST_CHECK(!masked_ipv6.contains(ipv6));
+    BOOST_CHECK_EQUAL(fresh.restore(masked_ipv6), ipv6);
+    const std::string azure = "https://example.org?SIG=ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const auto masked_azure = fresh.mask(azure);
+    BOOST_CHECK(!masked_azure.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ"));
+    BOOST_CHECK(masked_azure.contains("[REDACTED]"));
+    BOOST_CHECK_EQUAL(fresh.restore(masked_azure), masked_azure);
+    const auto disabled_context = camo::load_json_context(Json{{"json_context", {{"enabled", false}}}});
+    BOOST_CHECK(disabled_context.match("patient_id", {"patient_id"}) == nullptr);
+    Json nested_media = camo::parse_json(R"({"images":[{"type":"input_image","image_url":"x"}]})");
+    BOOST_CHECK_THROW(camo::mask_tool_fields(nested_media, masking), std::invalid_argument);
+    camo::Masking untouched;
+    BOOST_CHECK_EQUAL(untouched.mask_context("[REDACTED]", camo::PatternAction::block, "date_of_birth"),
+                      "[REDACTED]");
+    BOOST_CHECK_EQUAL(untouched.mask_credential("[REDACTED]"), "[REDACTED]");
+
+    // Remembered entity inherits merged irreversible redaction from an overlapping rule.
+    struct NamedDetector final : camo::EntityDetector {
+        void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {
+            if (text.find("Alice Smith") == std::string_view::npos) return;
+            const auto position = text.find("Alice");
+            matches.push_back({position, position + 5, false, false, 0, 0.99,
+                               camo::DetectionSource::ner});
+        }
+    };
+    const auto patterns = camo::load_patterns(Json{{"patterns", {{"person", {{"literal", "Alice Smith"},
+                                                                      {"action", "redact"}}}}}});
+    camo::DetectionPolicy policy{patterns};
+    policy.detector = std::make_shared<NamedDetector>();
+    camo::Masking remembered(policy);
+    const auto first = remembered.mask("Alice Smith came in.");
+    BOOST_CHECK(first.contains("[REDACTED]"));
+    const auto later = remembered.mask("Alice left early.");
+    BOOST_CHECK_EQUAL(later, "[REDACTED] left early.");
+    BOOST_CHECK_EQUAL(remembered.restore(later), later);
+}
+
 BOOST_AUTO_TEST_CASE(restore_rules_separate_text_and_tool_arguments) {
     camo::Masking masking;
     const std::string secret = "synthetic@example.org";

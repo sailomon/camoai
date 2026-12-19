@@ -194,12 +194,14 @@ inference. `/metrics` exposes `camoai_ner_recheck_fragments_total`,
 `camoai_ner_recheck_timeouts_total` and `camoai_ner_recheck_detections_total`.
 `scripts/measure_recheck.py` runs the real proxy with recheck disabled and
 enabled on `tests/fixtures/recheck_probe.json` and fails on lost detections,
-new false positives or (with `--min-fragments`) an unexercised pass. With the
+new false positives or (with `--min-fragments`) an unexercised pass. Latency is measured on the raw proxy HTTP request
+(excluding client-side span alignment) over 4 cases × 3 requests. With the
 default threshold no token fell inside the uncertain band (0 fragments,
-0 additional detections/0 false positives/0 lost, +0.252 ms mean over 4 cases).
-With a widened probe (`--threshold 0.99 --margin 0.49`, 1 request per case) the
-pass evaluated 3 fragments, added no detections or false positives, lost 0
-detections, and baseline p50/p95/p99 6.315/7.662/7.662 ms versus recheck
-6.955/15.751/15.751 ms (+2.196 ms mean). The optional `recheck_probe` CTest
+0 additional detections/0 false positives/0 lost, -0.012 ms mean; baseline
+p50/p95/p99 4.511/5.723/6.017 ms versus recheck 4.490/6.029/6.981 ms). With a
+widened probe (`--threshold 0.99 --margin 0.49`) the pass evaluated 12
+fragments (3 per request), added no detections or false positives, lost 0
+detections, and baseline p50/p95/p99 4.246/6.361/7.287 ms versus recheck
+5.155/6.604/6.654 ms (+0.063 ms mean). The optional `recheck_probe` CTest
 runs this widened probe when ONNX Runtime and the local PrivAiTe model are
 present.
