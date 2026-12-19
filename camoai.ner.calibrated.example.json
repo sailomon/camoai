@@ -1,0 +1,49 @@
+{
+  "ner": {
+    "models": {
+      "privaite": {
+        "model": "build-assets/privaite/model_int8.onnx",
+        "tokenizer": {
+          "type": "unigram",
+          "path": "build-assets/privaite/tokenizer.json"
+        },
+        "config": "build-assets/privaite/config.json",
+        "architecture": "xlm-roberta",
+        "max_tokens": 256,
+        "threshold": 0.5,
+        "thresholds": {
+          "ADDRESS": 0.5,
+          "CONTACT": 0.45,
+          "DATE_OF_BIRTH": 0.5,
+          "FINANCIAL": 0.5,
+          "GOV_ID": 0.5,
+          "LOCATION": 0.5,
+          "NETWORK_ID": 0.4,
+          "ORGANIZATION": 0.5,
+          "PERSON": 0.4,
+          "RECORD_ID": 0.5,
+          "SECRET": 0.5
+        },
+        "intra_op_threads": 4,
+        "default_action": "allow",
+        "actions": {
+          "PERSON": "mask",
+          "ORGANIZATION": "redact",
+          "LOCATION": "mask",
+          "CONTACT": "mask",
+          "ADDRESS": "mask",
+          "GOV_ID": "mask",
+          "FINANCIAL": "mask",
+          "NETWORK_ID": "mask",
+          "RECORD_ID": "mask",
+          "DATE_OF_BIRTH": "mask",
+          "SECRET": "redact",
+          "DATE": "allow",
+          "AGE": "allow",
+          "DEMOGRAPHIC": "allow",
+          "OTHER": "allow"
+        }
+      }
+    }
+  }
+}
