@@ -19,6 +19,7 @@ before connecting an application.
 | Route Codex and Claude through one port | [Providers and clients](providers.md) | [Providers](../camoai.providers.example.json) or [gateway](../camoai.gateway.example.json) |
 | Mask custom identifiers, enable stable pseudonyms or use local NER | [Privacy policy](privacy.md) | [Rule actions](../camoai.rules.example.json) or [NER JSON](../camoai.ner.example.json) |
 | Inspect logs, audit decisions, live events and metrics | [Operations](operations.md) | [Management JSON](../camoai.management.example.json) |
+| Compare local PII models, licenses and resource needs | [Model evaluation](model-evaluation.md) | |
 
 ## Combine settings
 
