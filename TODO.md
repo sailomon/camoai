@@ -75,7 +75,7 @@ At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for th
 
 ## P1 — Extend agent protection and compatibility
 
-### Detection and agent benchmarks (B22–B28)
+### Detection and agent benchmarks (B22–B31)
 
 - [ ] **B22 · Protect repeated mentions** — Reuse high-confidence entity matches within one request when context supports the match. Test ambiguous names, repeated tool results and isolation across requests.
 - [ ] **B23 · Combine detector evidence** — Resolve overlaps between regexes, NER, validators and context rules deterministically. Preserve blocking and irreversible redaction decisions. Compare combined results with each detector alone.
@@ -84,6 +84,9 @@ At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for th
 - [ ] **B26 · Protect multimodal requests** — Inspect text parts alongside images and define safe handling of uninspectable media. Test mixed inputs and report unsupported requests, policy blocks and successful masking separately.
 - [ ] **B27 · Compare proxies on identical hardware** — Extend P0.13 with a shared local upstream, fixed payload sizes, concurrency levels and cold and warm caches. Measure throughput, p50/p95/p99 latency, CPU, memory and protection quality together.
 - [ ] **B28 · Build an independent coding-agent benchmark** — Replay synthetic Codex, Claude Code, Cursor and MCP workflows against a local provider. Check outbound leaks, tool-call validity, streaming restoration and irreversible redaction. Distinguish replay results from verified client runs.
+- [ ] **B29 · Analyze prediction differences** — Automatically report labeled spans that a competing system fully protects and CamoAI misses or masks partially. Group by corpus, language, entity type and likely cause. Use case IDs and offsets without retaining raw PII.
+- [ ] **B30 · Build an independent evaluation corpus** — Collect and label multilingual examples outside privaite-bench and the known MiniLM training sources. Document provenance, check for overlap and reserve a held-out set for measuring generalization after tuning.
+- [ ] **B31 · Measure exact masking spans** — Add a test-only interface that returns original byte offsets for masks and irreversible redactions. Convert offsets to benchmark character indices and compare them with B21 reconstruction on Unicode, adjacent replacements and repeated delimiters.
 
 ### Agent protection and compatibility tasks
 
