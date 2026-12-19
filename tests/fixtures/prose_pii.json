@@ -106,6 +106,41 @@
       "unrelated": []
     },
     {
+      "id": "address_en_court_locality",
+      "category": "postal_address",
+      "text": "She works at 12 Elm Court, London on weekdays.",
+      "gold": ["12 Elm Court, London"],
+      "unrelated": ["on weekdays."]
+    },
+    {
+      "id": "address_benign_legal_prose",
+      "category": "postal_address",
+      "text": "In 2020 the Supreme Court issued a ruling in the case.",
+      "gold": [],
+      "unrelated": ["2020 the Supreme Court", "issued a ruling"]
+    },
+    {
+      "id": "address_benign_legal_determiner",
+      "category": "postal_address",
+      "text": "In 2021 a federal appeals Court upheld the decision.",
+      "gold": [],
+      "unrelated": ["2021 a federal appeals Court", "upheld"]
+    },
+    {
+      "id": "address_benign_ambiguous_suffix",
+      "category": "postal_address",
+      "text": "The review board discussed 2022 the only Way to proceed.",
+      "gold": [],
+      "unrelated": ["2022 the only Way", "proceed."]
+    },
+    {
+      "id": "address_benign_court_phrase",
+      "category": "postal_address",
+      "text": "Judges of the 100 District Court heard the motion.",
+      "gold": [],
+      "unrelated": ["100 District Court", "motion."]
+    },
+    {
       "id": "address_benign_prose",
       "category": "postal_address",
       "text": "The main street is busy and the cookie recipe is on page 42.",

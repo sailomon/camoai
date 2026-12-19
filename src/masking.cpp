@@ -272,7 +272,56 @@ bool validate_postal_address(std::string_view text, std::size_t start, std::size
     if (raw.size() < 8 || raw.size() > 512) return false;
     const bool has_digit = std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
     if (!has_digit) return false;
-    return std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isalpha(c) != 0; });
+    if (!std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isalpha(c) != 0; })) return false;
+    // The English expression is case-insensitive, so prose such as
+    // "In 2020 the Supreme Court issued a ruling" looks like a street address.
+    // English matches always begin with the house number. Require the street
+    // portion to read like a proper name rather than a sentence fragment:
+    // reject lowercase function words in the street name and legal court names.
+    if (std::isdigit(static_cast<unsigned char>(raw.front()))) {
+        const auto line_end = raw.find_first_of("\r\n");
+        const auto first_line = raw.substr(0, line_end == std::string_view::npos ? raw.size() : line_end);
+        // Parse the words between the house number and the designator suffix.
+        std::size_t position = 0;
+        while (position < first_line.size() && !std::isspace(static_cast<unsigned char>(first_line[position]))) ++position;
+        const auto first_number = first_line.substr(0, position);
+        const bool year_like = first_number.size() == 4 && all_digits(first_number) &&
+            parse_digits(first_number) >= 1800 && parse_digits(first_number) <= 2100;
+        std::vector<std::string> words;
+        while (position < first_line.size()) {
+            while (position < first_line.size() && std::isspace(static_cast<unsigned char>(first_line[position]))) ++position;
+            const auto begin = position;
+            while (position < first_line.size() && !std::isspace(static_cast<unsigned char>(first_line[position])) &&
+                   first_line[position] != ',') ++position;
+            if (position > begin) words.emplace_back(first_line.substr(begin, position - begin));
+            if (position < first_line.size() && first_line[position] == ',') break;
+        }
+        if (words.size() < 2) return false;
+        // A lowercase determiner/preposition in the street portion indicates a
+        // sentence ("2020 the Supreme Court", "42 of the Court").
+        if (year_like && (lowercase(words.front()) == "the" || lowercase(words.front()) == "a" ||
+                          lowercase(words.front()) == "an"))
+            return false;
+        static const std::set<std::string, std::less<>> stopwords{
+            "the", "a", "an", "of", "in", "on", "at", "to", "for", "by", "and", "or"
+        };
+        for (std::size_t i = 0; i + 1 < words.size(); ++i)
+            if (stopwords.contains(lowercase(words[i]))) return false;
+        // Legal prose uses titles such as "Supreme Court" that are not streets.
+        const auto& designator = lowercase(words.back());
+        if (designator == "court" || designator == "ct" || designator == "ct.") {
+            static const std::set<std::string, std::less<>> legal{
+                "supreme", "district", "circuit", "federal", "appeal", "appeals",
+                "appellate", "high", "county", "municipal", "family", "tax",
+                "criminal", "civil", "constitutional", "administrative", "bankruptcy",
+                "international", "regional", "lower", "upper", "juvenile", "probate",
+                "magistrate", "tribunal", "commission", "arbitration"
+            };
+            for (std::size_t i = 0; i + 1 < words.size(); ++i)
+                if (legal.contains(lowercase(words[i]))) return false;
+        }
+    }
+    return true;
 }
 
 bool all_digits(std::string_view value) {
@@ -533,7 +582,7 @@ std::string date_of_birth_expression() {
 
 std::string postal_address_expression() {
     const std::string english =
-        R"REG(\b\d{1,6}[A-Za-z]?(?:-\d{1,6})?[ \t]+(?:[A-Za-z][A-Za-z'.-]*[ \t]+){1,5}(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Court|Ct\.?|Way|Place|Pl\.?|Square|Sq\.?|Terrace|Ter\.?|Crescent|Cres\.?|Circle|Cir\.?|Parkway|Pkwy\.?)\b(?:[ \t]*(?:,|\r?\n)[ \t]*(?:Suite|Ste\.?|Apt\.?|Apartment|Unit|#)[ \t]*[A-Za-z0-9-]+)?(?:[ \t]*(?:,|\r?\n)[ \t]*[A-Za-z](?:[A-Za-z .'-]*[A-Za-z])?,[ \t]*[A-Z]{2}[ \t]+\d{5}(?:-\d{4})?)?)REG";
+        R"REG(\b\d{1,6}[A-Za-z]?(?:-\d{1,6})?[ \t]+(?:[A-Za-z][A-Za-z'.-]*[ \t]+){1,5}(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Court|Ct\.?|Way|Place|Pl\.?|Square|Sq\.?|Terrace|Ter\.?|Crescent|Cres\.?|Circle|Cir\.?|Parkway|Pkwy\.?)\b(?:[ \t]*(?:,|\r?\n)[ \t]*(?:Suite|Ste\.?|Apt\.?|Apartment|Unit|#)[ \t]*[A-Za-z0-9-]+)?(?:[ \t]*(?:,|\r?\n)[ \t]*(?:[A-Za-z](?:[A-Za-z .'-]*[A-Za-z])?,[ \t]*[A-Z]{2}[ \t]+\d{5}(?:-\d{4})?|(?-i:[A-Z][A-Za-z.'-]*(?:[ \t]+[A-Z][A-Za-z.'-]*)*)))?)REG";
     const std::string polish =
         R"REG(\b(?:(?:ul\.|al\.|aleja|os\.|plac|pl\.)[ \t]*)?[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż][A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż'.-]*(?:[ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż'.-]+){0,3}[ \t]+\d{1,4}[A-Za-z]?(?:[/\\]\d{1,4})?\b(?:[ \t]*(?:,|\r?\n)[ \t]*(?:m\.|lok\.?)?[ \t]*\d+[A-Za-z]?)?[ \t]*(?:,|\r?\n)[ \t]*\d{2}-\d{3}[ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż](?:[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż .'-]*[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])?)REG";
     return "(?i:(?:" + english + "|" + polish + "))";
