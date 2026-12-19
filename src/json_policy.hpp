@@ -8,8 +8,11 @@ namespace camo {
 
 struct PrivacySettings {
     enum class UnknownFields { inspect, reject };
+    enum class Media { reject, strip };
     UnknownFields unknown_fields = UnknownFields::inspect;
+    Media media = Media::reject;
     std::string profile;
+    bool repeated_mentions = true;
     bool operator==(const PrivacySettings&) const = default;
 };
 

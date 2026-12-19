@@ -19,12 +19,22 @@ struct DetectionCounts {
     std::size_t hits{}, misses{}, waits{}, regex{}, ner{}, masked{}, redacted{};
 };
 
+enum class DetectionSource : unsigned char {
+    regex = 0,
+    validator = 1,
+    context = 2,
+    ner = 3,
+    repeated = 4
+};
+
 struct Detection {
     std::size_t start;
     std::size_t end;
     bool redact = false;
     bool block = false;
     unsigned group = 0;
+    float confidence = 1.0f;
+    DetectionSource source = DetectionSource::regex;
 };
 
 struct PolicyBlocked : std::runtime_error {

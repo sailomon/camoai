@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""Compare CamoAI with a local pass-through reference proxy on identical hardware.
+
+Both proxies share one local recording upstream, fixed synthetic payload sizes,
+the same concurrency levels and cold/warm detection cache modes. The report
+combines throughput, p50/p95/p99 latency, process CPU/memory and protection
+quality (outbound leaks plus preserved controls/structure). Only aggregate
+metrics are retained; no request text is written.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import http.client
+import http.server
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_BINARY = ROOT / "build" / "camoai"
+
+GOLD = [
+    "compare.user@example.org",
+    "+1-415-555-0134",
+    "203.0.113.24",
+    "DE89370400440532013000",
+    "SyntheticComparePass123",
+]
+CONTROL = "Ordinary benchmark note stays readable."
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _percentile(values: list[float], fraction: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, int(round(fraction * (len(ordered) - 1)))))
+    return round(ordered[index], 3)
+
+
+def _cpu_memory(pid: int) -> tuple[float, float]:
+    """Return cumulative process CPU seconds and RSS megabytes via ps."""
+    result = subprocess.run(
+        ["ps", "-p", str(pid), "-o", "time=,rss="],
+        capture_output=True, text=True, timeout=5,
+    )
+    text = result.stdout.strip()
+    if not text:
+        return 0.0, 0.0
+    fields = text.split()
+    time_text, rss_kb = fields[0], int(fields[1])
+    parts = time_text.split(":")
+    seconds = 0.0
+    for part in parts:
+        seconds = seconds * 60 + float(part)
+    return seconds, rss_kb / 1024.0
+
+
+def _payload(content_bytes: int, nonce: int | None) -> bytes:
+    """Build a request whose user content is fixed-size and contains gold PII."""
+    marker = (" | ".join(GOLD[:4]) + " | smtp_secret=" + GOLD[4] + " | " + CONTROL)
+    if nonce is not None:
+        marker += f" cold-{nonce:06d}"
+    base = marker.encode("utf-8")
+    if len(base) > content_bytes:
+        base = base[:content_bytes]
+    filler = b"x" * (content_bytes - len(base))
+    text = (base + filler).decode("utf-8", errors="ignore")
+    body = {"model": "benchmark-model", "messages": [{"role": "user", "content": text}]}
+    return json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+
+class _Upstream(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address):
+        super().__init__(address, _UpstreamHandler)
+        self.lock = threading.Lock()
+        self.requests = 0
+        self.last_body: dict | None = None
+
+
+class _UpstreamHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "CamoCompareUpstream/1.0"
+
+    def log_message(self, *_args):
+        return
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = None
+        with self.server.lock:
+            self.server.requests += 1
+            if isinstance(body, dict):
+                self.server.last_body = body
+        response = {
+            "id": "chatcmpl-camo-compare",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "benchmark-model",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": ""},
+                "finish_reason": "stop",
+            }],
+        }
+        payload = json.dumps(response).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+class _ReferenceProxy(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address, upstream: str):
+        super().__init__(address, _ReferenceHandler)
+        self.upstream_host, self.upstream_port = upstream.rsplit(":", 1)
+        self.upstream_host = self.upstream_host.removeprefix("http://")
+        self.upstream_port = int(self.upstream_port)
+
+
+class _ReferenceHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "ReferenceProxy/1.0"
+
+    def log_message(self, *_args):
+        return
+
+    def do_GET(self):  # noqa: N802
+        if self.path == "/healthz":
+            body = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b"{}"
+        connection = http.client.HTTPConnection(
+            self.server.upstream_host, self.server.upstream_port, timeout=30)
+        try:
+            connection.request("POST", self.path, body=raw,
+                               headers={"Content-Type": "application/json"})
+            response = connection.getresponse()
+            payload = response.read()
+            status = response.status
+        finally:
+            connection.close()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+def _run_reference_proxy(port: int, upstream: str) -> None:
+    server = _ReferenceProxy(("127.0.0.1", port), upstream)
+    server.serve_forever()
+
+
+def _wait_health(port: int, timeout: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+            connection.request("GET", "/healthz")
+            response = connection.getresponse()
+            response.read()
+            connection.close()
+            if response.status == 200:
+                return
+        except OSError:
+            pass
+        time.sleep(0.05)
+    raise RuntimeError(f"proxy on port {port} did not become healthy")
+
+
+def _start_camoai(binary: Path, port: int, upstream_port: int,
+                  workers: int, tempdir: tempfile.TemporaryDirectory) -> subprocess.Popen:
+    config = {
+        "server": {
+            "port": port,
+            "workers": max(4, workers),
+            "max_concurrent_requests": max(2, workers),
+        },
+        "cache": {"enabled": True},
+        "providers": {"mock": {"base_url": f"http://127.0.0.1:{upstream_port}/v1"}},
+        "default_provider": "mock",
+        "fallback_provider": "mock",
+        "responses": "mock",
+        "messages": "mock",
+    }
+    config_path = Path(tempdir.name) / "config.json"
+    config_path.write_text(json.dumps(config))
+    env = os.environ.copy()
+    env["CAMOAI_CONFIG"] = str(config_path)
+    env["CAMOAI_PORT"] = str(port)
+    process = subprocess.Popen(
+        [str(binary)], env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        _wait_health(port)
+    except Exception:
+        process.terminate()
+        raise
+    return process
+
+
+def _request_once(port: int, payload: bytes) -> tuple[int, float, dict | None]:
+    started = time.perf_counter()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=45)
+    try:
+        connection.request("POST", "/v1/chat/completions", body=payload,
+                           headers={"Content-Type": "application/json"})
+        response = connection.getresponse()
+        raw = response.read()
+        elapsed = (time.perf_counter() - started) * 1000
+        try:
+            body = json.loads(raw.decode("utf-8")) if raw else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = None
+        return response.status, elapsed, body if isinstance(body, dict) else None
+    finally:
+        connection.close()
+
+
+def _probe(port: int, upstream: _Upstream, size: int) -> dict:
+    payload = _payload(size, None)
+    status, _latency, _body = _request_once(port, payload)
+    with upstream.lock:
+        body = upstream.last_body
+    forwarded = json.dumps(body, ensure_ascii=False) if isinstance(body, dict) else ""
+    leaks = sum(1 for value in GOLD if value in forwarded)
+    structure = False
+    control = False
+    if isinstance(body, dict) and isinstance(body.get("messages"), list) and body["messages"]:
+        message = body["messages"][0]
+        content = message.get("content") if isinstance(message, dict) else None
+        structure = isinstance(content, str) and message.get("role") == "user"
+        control = isinstance(content, str) and CONTROL in content
+    return {
+        "status": status,
+        "leaks": leaks,
+        "gold_total": len(GOLD),
+        "protected_gold": len(GOLD) - leaks,
+        "controls_kept": control,
+        "structure_kept": structure,
+    }
+
+
+def _run_combo(port: int, pid: int, size: int, concurrency: int, cache_mode: str,
+               requests: int) -> dict:
+    cpu_before, rss_before = _cpu_memory(pid)
+    payloads = []
+    for index in range(requests):
+        nonce = index if cache_mode == "cold" else None
+        payloads.append(_payload(size, nonce))
+
+    latencies: list[float] = []
+    errors = 0
+
+    def send(index: int) -> float | None:
+        status, latency, _body = _request_once(port, payloads[index])
+        if status != 200:
+            nonlocal errors
+            errors += 1
+        return latency
+
+    started = time.perf_counter()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = [pool.submit(send, index) for index in range(requests)]
+        for future in concurrent.futures.as_completed(futures):
+            result = future.result()
+            if result is not None:
+                latencies.append(result)
+    wall = time.perf_counter() - started
+    cpu_after, rss_after = _cpu_memory(pid)
+    return {
+        "size_bytes": size,
+        "concurrency": concurrency,
+        "cache": cache_mode,
+        "requests": requests,
+        "errors": errors,
+        "throughput_per_s": round(requests / wall, 3) if wall > 0 else None,
+        "p50_ms": _percentile(latencies, 0.50),
+        "p95_ms": _percentile(latencies, 0.95),
+        "p99_ms": _percentile(latencies, 0.99),
+        "cpu_seconds": round(max(0.0, cpu_after - cpu_before), 3),
+        "peak_rss_mb": round(max(rss_before, rss_after), 3),
+    }
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--reference-proxy":
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--reference-proxy", action="store_true")
+        parser.add_argument("--port", type=int, required=True)
+        parser.add_argument("--upstream", required=True)
+        args = parser.parse_args()
+        _run_reference_proxy(args.port, args.upstream)
+        return 0
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
+    parser.add_argument("--sizes", default="512,2048,8192")
+    parser.add_argument("--concurrency", default="1,4,16")
+    parser.add_argument("--requests", type=int, default=20,
+                        help="requests per size/concurrency/cache combination")
+    parser.add_argument("--systems", default="camoai,passthrough")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    sizes = [int(item) for item in args.sizes.split(",") if item]
+    levels = [int(item) for item in args.concurrency.split(",") if item]
+    configured_systems = [item for item in args.systems.split(",") if item]
+    if any(item not in ("camoai", "passthrough") for item in configured_systems):
+        raise SystemExit("unsupported system; expected camoai,passthrough")
+
+    upstream = _Upstream(("127.0.0.1", 0))
+    upstream_port = upstream.server_address[1]
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    tempdir = tempfile.TemporaryDirectory(prefix="camoai-compare-")
+    processes: dict[str, subprocess.Popen | None] = {}
+    ports: dict[str, int] = {}
+    pid_for: dict[str, int] = {}
+    try:
+        if "camoai" in configured_systems:
+            port = _free_port()
+            port_value = port
+            # Start with enough workers for the highest concurrency level.
+            process = _start_camoai(args.binary, port, upstream_port,
+                                    max(levels) + 2, tempdir)
+            ports["camoai"] = port_value
+            processes["camoai"] = process
+            pid_for["camoai"] = process.pid
+        if "passthrough" in configured_systems:
+            port = _free_port()
+            process = subprocess.Popen(
+                [sys.executable, __file__, "--reference-proxy", "--port", str(port),
+                 "--upstream", f"127.0.0.1:{upstream_port}"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            _wait_health(port)
+            ports["passthrough"] = port
+            processes["passthrough"] = process
+            pid_for["passthrough"] = process.pid
+
+        report_systems: dict[str, dict] = {}
+        for name in configured_systems:
+            port = ports[name]
+            pid = pid_for[name]
+            probes: dict[str, dict] = {}
+            combos: list[dict] = []
+            for size in sizes:
+                probes[str(size)] = _probe(port, upstream, size)
+                for concurrency in levels:
+                    # Warm one request before timing warm-cache combinations.
+                    _request_once(port, _payload(size, None))
+                    for cache_mode in ("cold", "warm"):
+                        combos.append(_run_combo(
+                            port, pid, size, concurrency, cache_mode, args.requests))
+            report_systems[name] = {
+                "probes": probes,
+                "combinations": combos,
+            }
+        report = {
+            "schema": "camoai-proxy-comparison-v1",
+            "aggregate_only": True,
+            "upstream": {"kind": "shared-local-recording", "requests": upstream.requests},
+            "fixed_payload_sizes": sizes,
+            "concurrency_levels": levels,
+            "requests_per_combination": args.requests,
+            "cache_modes": ["cold", "warm"],
+            "systems": report_systems,
+        }
+    finally:
+        for process in processes.values():
+            if process is None:
+                continue
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        upstream.shutdown()
+        upstream.server_close()
+        tempdir.cleanup()
+
+    rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered)
+    summary = {}
+    for name, values in report["systems"].items():
+        combos = values["combinations"]
+        summary[name] = {
+            "leaks_by_size": {size: probe["leaks"] for size, probe in values["probes"].items()},
+            "p99_ms_max": max((combo["p99_ms"] or 0.0) for combo in combos),
+            "throughput_per_s_max": max((combo["throughput_per_s"] or 0.0) for combo in combos),
+            "peak_rss_mb_max": max(combo["peak_rss_mb"] for combo in combos),
+        }
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    if "camoai" in report["systems"]:
+        if any(probe["leaks"] for probe in report["systems"]["camoai"]["probes"].values()):
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

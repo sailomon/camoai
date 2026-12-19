@@ -59,6 +59,8 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `privacy` | object, no extra keys | Shared JSON field policy settings. |
 | `privacy.unknown_fields` | string, enum: inspect, reject | Inspect unknown fields recursively or reject them with HTTP 400. |
 | `privacy.profile` | string, enum: balanced, strict, maximum | Default NER action policy for direct and indirect identifiers; explicit ner.actions and ner.default_action override it. |
+| `privacy.media` | string, enum: reject, strip | Handling for uninspectable multimodal media parts after sibling text is inspected; reject returns HTTP 400 and strip removes media parts. |
+| `privacy.repeated_mentions` | boolean | Reuse high-confidence entity matches within one request across fields and repeated tool results. |
 | `secrets` | object, no extra keys | Secret discovery sources refreshed by masking contexts. |
 | `secrets.env` | array, maximum items: 32 | Environment variable names to read as literal secrets. |
 | `secrets.files` | array, maximum items: 32 | Config-relative secret source file paths. |
@@ -116,6 +118,12 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.models.<name>.actions.<name>` | string, enum: allow, mask, redact, block |  |
 | `ner.models.<name>.thresholds` | object, extra keys: number | Per-category confidence thresholds. |
 | `ner.models.<name>.thresholds.<name>` | number, minimum: 0, maximum: 1 |  |
+| `ner.models.<name>.recheck` | object, no extra keys | Bounded second pass on low-confidence NER fragments with surrounding context. |
+| `ner.models.<name>.recheck.enabled` | boolean | Enable the bounded recheck pass. |
+| `ner.models.<name>.recheck.max_fragments` | integer, minimum: 0, maximum: 64 | Maximum low-confidence fragments rechecked per window. |
+| `ner.models.<name>.recheck.context_chars` | integer, minimum: 16, maximum: 2048 | Surrounding context characters included per recheck fragment. |
+| `ner.models.<name>.recheck.timeout_ms` | integer, minimum: 1, maximum: 5000 | Wall-clock budget for starting additional recheck fragments; timeout keeps first-pass decisions. |
+| `ner.models.<name>.recheck.margin` | number, maximum: 0.5, exclusive minimum: 0 | Confidence band below the active threshold considered uncertain. |
 | `ner.models.<name>.exceptions` | object, extra keys: array | Exact case-sensitive tokenizer word exceptions per active category. |
 | `ner.models.<name>.exceptions.<name>` | array, minimum items: 1, maximum items: 1024, unique items: True |  |
 | `ner.models.<name>.verified_samples` | array, minimum items: 1, maximum items: 128 | Reviewed word/category samples evaluated locally at model load. |
@@ -145,6 +153,12 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.actions.<name>` | string, enum: allow, mask, redact, block |  |
 | `ner.thresholds` | object, extra keys: number | Per-category confidence thresholds. |
 | `ner.thresholds.<name>` | number, minimum: 0, maximum: 1 |  |
+| `ner.recheck` | object, no extra keys | Bounded second pass on low-confidence NER fragments with surrounding context. |
+| `ner.recheck.enabled` | boolean | Enable the bounded recheck pass. |
+| `ner.recheck.max_fragments` | integer, minimum: 0, maximum: 64 | Maximum low-confidence fragments rechecked per window. |
+| `ner.recheck.context_chars` | integer, minimum: 16, maximum: 2048 | Surrounding context characters included per recheck fragment. |
+| `ner.recheck.timeout_ms` | integer, minimum: 1, maximum: 5000 | Wall-clock budget for starting additional recheck fragments; timeout keeps first-pass decisions. |
+| `ner.recheck.margin` | number, maximum: 0.5, exclusive minimum: 0 | Confidence band below the active threshold considered uncertain. |
 | `ner.exceptions` | object, extra keys: array | Exact case-sensitive tokenizer word exceptions per active category. |
 | `ner.exceptions.<name>` | array, minimum items: 1, maximum items: 1024, unique items: True |  |
 | `ner.verified_samples` | array, minimum items: 1, maximum items: 128 | Reviewed word/category samples evaluated locally at model load. |

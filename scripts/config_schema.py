@@ -248,6 +248,8 @@ def check(proxy):
         {"server": {"stream_workers": 0}},
         {"management": {"level": "debug"}},
         {"privacy": {"unknown_fields": "skip"}},
+        {"privacy": {"media": "allow"}},
+        {"privacy": {"repeated_mentions": "yes"}},
         {"encoded": {"max_depth": 9}},
         {"cache": {"strategy": "other"}},
         {"notifications": {"target": "bad"}},
@@ -287,6 +289,7 @@ def check(proxy):
             return 1
     valid = [
         {"privacy": {"unknown_fields": "reject"}},
+        {"privacy": {"media": "strip", "repeated_mentions": False}},
         {"encoded": {"enabled": True, "max_depth": 2, "max_decoded_bytes": 1024}},
         {"restore": {"text": False, "arguments": True, "tools": {"Bash": False}, "fields": {"Write": {"content": False}}}},
         {"notifications": {"enabled": True, "target": "stderr", "interval_seconds": 5}},

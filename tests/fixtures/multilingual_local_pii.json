@@ -1,0 +1,100 @@
+{
+  "cases": [
+    {
+      "id": "pl_address_diacritics",
+      "language": "pl",
+      "category": "postal_address",
+      "text": "Adres: ul. Świętokrzyska 12/4, 00-001 Warszawa.",
+      "gold": ["ul. Świętokrzyska 12/4, 00-001 Warszawa"],
+      "unrelated": ["Adres:"]
+    },
+    {
+      "id": "pl_address_multiline",
+      "language": "pl",
+      "category": "postal_address",
+      "text": "Mieszkam przy:\nul. Łódzka 7\n90-001 Łódź\nDziękuję.",
+      "gold": ["ul. Łódzka 7\n90-001 Łódź"],
+      "unrelated": ["Dziękuję."]
+    },
+    {
+      "id": "pl_pesel",
+      "language": "pl",
+      "category": "pesel",
+      "text": "PESEL: 44051401359 (synthetic).",
+      "gold": ["44051401359"],
+      "unrelated": ["synthetic"]
+    },
+    {
+      "id": "pl_nip_formatted",
+      "language": "pl",
+      "category": "nip",
+      "text": "NIP firmy to 526-025-09-95.",
+      "gold": ["526-025-09-95"],
+      "unrelated": ["firmy"]
+    },
+    {
+      "id": "pl_regon",
+      "language": "pl",
+      "category": "regon",
+      "text": "REGON: 123456785 dla oddziału.",
+      "gold": ["123456785"],
+      "unrelated": ["oddziału"]
+    },
+    {
+      "id": "fi_hetu_dash",
+      "language": "fi",
+      "category": "finnish_id",
+      "text": "Henkilötunnus: 010190-123L.",
+      "gold": ["010190-123L"],
+      "unrelated": []
+    },
+    {
+      "id": "fi_hetu_century",
+      "language": "fi",
+      "category": "finnish_id",
+      "text": "Syntymätunnus 150385-1230 on synteettinen.",
+      "gold": ["150385-1230"],
+      "unrelated": ["synteettinen"]
+    },
+    {
+      "id": "fi_address_diacritics",
+      "language": "fi",
+      "category": "postal_address",
+      "text": "Osoite: Hämeenkatu 12 A, 33100 Tampere.",
+      "gold": ["Hämeenkatu 12 A, 33100 Tampere"],
+      "unrelated": ["Osoite:"]
+    },
+    {
+      "id": "fi_hetu_invalid_checksum",
+      "language": "fi",
+      "category": "finnish_id",
+      "text": "Virheellinen tunnus 010190-123K ei kelpaa.",
+      "gold": [],
+      "unrelated": ["010190-123K"]
+    },
+    {
+      "id": "fi_unrelated_date",
+      "language": "fi",
+      "category": "finnish_id",
+      "text": "Kokous pidettiin 1.1.1990 ja versio 1.2.3 julkaistiin.",
+      "gold": [],
+      "unrelated": ["1.1.1990", "1.2.3"]
+    },
+    {
+      "id": "mixed_pl_fi_ids",
+      "language": "mixed",
+      "category": "identifiers",
+      "text": "Płatność NIP 5260250995, Finnish ID 010190-002P, numer sprawy 42.",
+      "gold": ["5260250995", "010190-002P"],
+      "unrelated": ["numer sprawy", "42"]
+    },
+    {
+      "id": "en_control_numbers",
+      "language": "en",
+      "category": "finnish_id",
+      "text": "Order 42 ships on 2024-05-06 in version 1.2.3.",
+      "gold": [],
+      "unrelated": ["42", "2024-05-06", "1.2.3"]
+    }
+  ]
+}

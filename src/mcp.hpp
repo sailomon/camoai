@@ -4,8 +4,14 @@
 namespace camo {
 // Stateless MCP over HTTP. Treat results as untrusted tool output, never restore
 // arguments into a result or forward client credentials to the tool server.
+inline bool is_mcp_media(const Json& node) {
+    return node.is_object() && (node.contains("blob") ||
+        (node.contains("data") &&
+         (node.value("type", Json()) == "image" || node.value("type", Json()) == "audio")));
+}
+
 inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned depth,
-                        bool data_object, std::vector<std::string>& path) {
+                             bool data_object, bool& saw_media, std::vector<std::string>& path) {
     if (result && node.is_array()) check_tool_blocks(node, masking);
     if (depth > 64) throw std::invalid_argument("MCP nesting limit");
     if (node.is_string()) {
@@ -13,18 +19,34 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
         if (result) masking.check_tool(text);
         text = masking.mask(text);
     } else if (node.is_structured()) {
-        if (node.is_object() && (node.contains("blob") || node.contains("data") &&
-            (node.value("type",Json()) == "image" || node.value("type",Json()) == "audio")))
-            throw std::invalid_argument("Unsupported MCP binary content");
+        if (is_mcp_media(node)) { saw_media = true; return; }
         if (node.is_array()) {
+            const bool had_items = !node.empty();
+            Json kept = Json::array();
             for (std::size_t index = 0; index < node.size(); ++index) {
+                Json item = std::move(node[index]);
+                if (is_mcp_media(item)) {
+                    saw_media = true;
+                    if (masking.privacy.media == PrivacySettings::Media::strip) continue;
+                    kept.push_back(std::move(item));
+                    continue;
+                }
                 path.push_back(std::to_string(index));
                 struct Pop { std::vector<std::string>& path; ~Pop() { path.pop_back(); } } pop{path};
-                inspect_mcp_impl(node[index], masking, result, depth + 1, data_object, path);
+                inspect_mcp_impl(item, masking, result, depth + 1, data_object, saw_media, path);
+                kept.push_back(std::move(item));
             }
+            node = std::move(kept);
+            if (had_items && node.empty()) throw std::invalid_argument("Unsupported media-only content");
             return;
         }
+        std::vector<std::string> erase_keys;
         for (auto& [key,value] : node.items()) {
+            if (is_mcp_media(value)) {
+                saw_media = true;
+                if (masking.privacy.media == PrivacySettings::Media::strip) erase_keys.push_back(key);
+                continue;
+            }
             masking.protect_field(key,ProtectedField::Kind::key);
             if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
                 !json_policy::known_field(key))
@@ -62,20 +84,23 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
                         throw;
                     }
                     std::vector<std::string> embedded_path;
-                    inspect_mcp_impl(embedded, masking, result, depth + 1, true, embedded_path);
+                    inspect_mcp_impl(embedded, masking, result, depth + 1, true, saw_media, embedded_path);
                     value = embedded.dump();
                     continue;
                 }
             }
-            inspect_mcp_impl(value, masking, result, depth + 1, nested, path);
+            inspect_mcp_impl(value, masking, result, depth + 1, nested, saw_media, path);
         }
+        for (const auto& key : erase_keys) node.erase(key);
     }
 }
 
-inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned depth = 0,
+inline bool inspect_mcp(Json& node, Masking& masking, bool result, unsigned depth = 0,
                         bool data_object = false) {
     std::vector<std::string> path;
-    inspect_mcp_impl(node, masking, result, depth, data_object, path);
+    bool saw_media = false;
+    inspect_mcp_impl(node, masking, result, depth, data_object, saw_media, path);
+    return saw_media;
 }
 inline bool prepare_mcp(Json& body, Masking& masking) {
     if (!body.is_object() || body.at("jsonrpc") != "2.0" || body.size() > 4) throw std::invalid_argument("Invalid MCP request");
@@ -98,7 +123,9 @@ inline bool prepare_mcp(Json& body, Masking& masking) {
     }
     if (body.contains("params")) {
         if (!body.at("params").is_object()) throw std::invalid_argument("Invalid MCP params");
-        inspect_mcp(body.at("params"),masking,false);
+        if (inspect_mcp(body.at("params"), masking, false) &&
+            masking.privacy.media == PrivacySettings::Media::reject)
+            throw std::invalid_argument("Unsupported MCP binary content");
     }
     return false;
 }
@@ -107,7 +134,9 @@ inline void protect_mcp_result(Json& body, Masking& masking, const Json& id) {
         body.contains("result") == body.contains("error")) throw std::invalid_argument("Invalid MCP result");
     auto& result = body.at(body.contains("result") ? "result" : "error");
     if (!result.is_object()) throw std::invalid_argument("Invalid MCP result body");
-    inspect_mcp(result,masking,true);
+    if (inspect_mcp(result, masking, true) &&
+        masking.privacy.media == PrivacySettings::Media::reject)
+        throw std::invalid_argument("Unsupported MCP binary content");
     masking.inspect_encoded(result);
 }
 }

@@ -2,6 +2,7 @@
 
 #define BOOST_TEST_MODULE CamoAI_Core
 #include <boost/test/unit_test.hpp>
+#include <algorithm>
 #include <fstream>
 #include <stdexcept>
 #include <tuple>
@@ -219,6 +220,24 @@ BOOST_AUTO_TEST_CASE(prose_pii_fixture) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(multilingual_local_pii_fixture) {
+    std::ifstream input(std::string(CAMOAI_TEST_FIXTURES_DIR) + "/multilingual_local_pii.json");
+    BOOST_REQUIRE(input.good());
+    const auto fixture = Json::parse(input);
+    for (const auto& sample : fixture.at("cases")) {
+        const auto text = sample.at("text").get<std::string>();
+        BOOST_TEST_CONTEXT(sample.at("id").get<std::string>()) {
+            camo::Masking masking;
+            const auto masked = masking.mask(text);
+            for (const auto& value : sample.at("gold"))
+                BOOST_CHECK(!masked.contains(value.get<std::string>()));
+            for (const auto& value : sample.at("unrelated"))
+                BOOST_CHECK(masked.contains(value.get<std::string>()));
+            BOOST_CHECK_EQUAL(masking.restore(masked), text);
+        }
+    }
+}
+
 BOOST_AUTO_TEST_CASE(record_id_detection) {
     camo::Masking masking;
     const std::string text =
@@ -269,7 +288,8 @@ BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
         "DE89370400440532013000", "DE89 3704 0044 0532 0130 00",
         "GB29NWBK60161331926819", "PL61109010140000071219812874",
         "44051401359", "5260250995", "526-025-09-95", "123456785",
-        "12345678512347", "536-90-4399"
+        "12345678512347", "536-90-4399", "010190-123L", "150385-1230",
+        "010190-002P"
     };
     for (const auto& value : valid) {
         const auto masked = masking.mask(value);
@@ -286,7 +306,7 @@ BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
         "1234567890123456", "DE89370400440532013001", "PL61109010140000071219812875",
         "44051401358", "44051401359x", "5260250996", "123456786", "000-12-3456",
         "666-12-3456", "123-00-3456", "123-45-0000", "order-id=1234567850",
-        "version 2024-01-01"
+        "version 2024-01-01", "010190-123K", "010190-001P", "010190-123G"
     };
     for (const auto& value : invalid) {
         BOOST_TEST_CONTEXT(value) BOOST_CHECK_EQUAL(masking.mask(value), value);
@@ -765,6 +785,200 @@ BOOST_AUTO_TEST_CASE(streamed_field_rules) {
         args["path"] = "person@example.org";
         BOOST_TEST(out.find(Json(args.dump()).dump()) != std::string::npos);
     }
+}
+
+BOOST_AUTO_TEST_CASE(repeated_mentions_reuse_within_request) {
+    struct NameDetector final : camo::EntityDetector {
+        void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {
+            const std::string_view marker = "My name is ";
+            const auto position = text.find(marker);
+            if (position == std::string_view::npos) return;
+            const auto start = position + marker.size();
+            const auto end = text.find_first_of(" .,", start);
+            if (end == std::string_view::npos || end == start) return;
+            matches.push_back({start, end, false, false, 0, 0.97, camo::DetectionSource::ner});
+        }
+    };
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    policy.detector = std::make_shared<NameDetector>();
+    camo::Masking masking(policy);
+    const auto first = masking.mask("My name is Alice and I am here.");
+    BOOST_CHECK(!first.contains("Alice"));
+    const auto repeated = masking.mask("Alice met Alice at the desk; alice stayed lowercase.");
+    BOOST_CHECK(repeated.find("Alice") == std::string::npos);
+    BOOST_CHECK(repeated.find("alice stayed lowercase.") != std::string::npos);
+    BOOST_CHECK_EQUAL(masking.restore(repeated), "Alice met Alice at the desk; alice stayed lowercase.");
+
+    // Ambiguous common words are matched case-sensitively and only as whole entities.
+    const auto mark = masking.mask("My name is Mark.");
+    BOOST_CHECK(!mark.contains("Mark"));
+    const auto prose = masking.mask("Please mark the file; Markdown is unrelated.");
+    BOOST_CHECK(prose.contains("mark the file"));
+    BOOST_CHECK(prose.contains("Markdown"));
+    BOOST_CHECK(prose.find(" Mark ") == std::string::npos);
+
+    // A new request context never inherits entities from an earlier request.
+    camo::Masking isolated(policy);
+    BOOST_CHECK_EQUAL(isolated.mask("Alice met Alice."), "Alice met Alice.");
+
+    // The same request context applies repeated mentions across messages/tool results.
+    Json request = camo::parse_json(R"({
+        "model":"mock",
+        "messages":[
+            {"role":"user","content":"My name is Alice."},
+            {"role":"tool","tool_call_id":"call_1","content":"Alice wrote to Alice@example.org"}
+        ]
+    })");
+    camo::Masking request_masking(policy);
+    camo::mask_request(request, request_masking);
+    const auto serialized = request.dump();
+    BOOST_CHECK(serialized.find("My name is Alice") == std::string::npos);
+    BOOST_CHECK(serialized.find("Alice wrote") == std::string::npos);
+    BOOST_CHECK(serialized.find("Alice@example.org") == std::string::npos);
+
+    camo::DetectionPolicy disabled{camo::default_patterns()};
+    disabled.detector = std::make_shared<NameDetector>();
+    disabled.privacy.repeated_mentions = false;
+    camo::Masking no_reuse(disabled);
+    (void)no_reuse.mask("My name is Alice.");
+    BOOST_CHECK_EQUAL(no_reuse.mask("Alice is elsewhere."), "Alice is elsewhere.");
+}
+
+BOOST_AUTO_TEST_CASE(detection_overlap_resolution_is_deterministic) {
+    std::vector<camo::Detection> input;
+    input.push_back({7, 12, false, false, 1, 0.80, camo::DetectionSource::regex});
+    input.push_back({5, 10, true, false, 2, 0.95, camo::DetectionSource::ner});
+    input.push_back({10, 15, false, false, 3, 0.70, camo::DetectionSource::validator});
+    camo::resolve_detections(input);
+    BOOST_REQUIRE_EQUAL(input.size(), 1u);
+    BOOST_CHECK_EQUAL(input[0].start, 5u);
+    BOOST_CHECK_EQUAL(input[0].end, 15u);
+    BOOST_CHECK(input[0].redact);
+    BOOST_CHECK(!input[0].block);
+    BOOST_CHECK_CLOSE(static_cast<double>(input[0].confidence), 0.95, 0.1);
+
+    std::vector<camo::Detection> tied{
+        {0, 4, false, false, 9, 1.0, camo::DetectionSource::regex},
+        {0, 4, false, false, 4, 1.0, camo::DetectionSource::validator},
+        {0, 4, false, true, 7, 0.5, camo::DetectionSource::ner}
+    };
+    camo::resolve_detections(tied);
+    BOOST_REQUIRE_EQUAL(tied.size(), 1u);
+    BOOST_CHECK(tied[0].block);
+    BOOST_CHECK(!tied[0].redact);
+    BOOST_CHECK(tied[0].source == camo::DetectionSource::ner);
+    std::reverse(tied.begin(), tied.end());
+    // A single already-resolved span is stable and blocking wins on overlap.
+    std::vector<camo::Detection> block_mask{
+        {0, 5, false, false, 1, 1.0, camo::DetectionSource::regex},
+        {3, 8, false, true, 2, 0.99, camo::DetectionSource::validator}
+    };
+    camo::resolve_detections(block_mask);
+    BOOST_REQUIRE_EQUAL(block_mask.size(), 1u);
+    BOOST_CHECK(block_mask[0].block);
+    BOOST_CHECK_EQUAL(block_mask[0].start, 0u);
+    BOOST_CHECK_EQUAL(block_mask[0].end, 8u);
+
+    // Adjacent, non-overlapping spans stay separate tokens.
+    std::vector<camo::Detection> adjacent{
+        {0, 3, false, false, 0, 1.0, camo::DetectionSource::regex},
+        {3, 6, false, false, 0, 1.0, camo::DetectionSource::regex}
+    };
+    camo::resolve_detections(adjacent);
+    BOOST_CHECK_EQUAL(adjacent.size(), 2u);
+}
+
+BOOST_AUTO_TEST_CASE(multimodal_text_inspection_and_media_policy) {
+    const auto request = [&] {
+        return camo::parse_json(R"({
+            "model":"mock",
+            "messages":[{"role":"user","content":[
+                {"type":"text","text":"Contact alice@example.org"},
+                {"type":"image_url","image_url":{"url":"https://example.com/scan.png"}}
+            ]}]
+        })");
+    };
+
+    // Default reject mode inspects sibling text before returning unsupported.
+    auto rejected = request();
+    camo::Masking reject_masking;
+    BOOST_CHECK_THROW(camo::mask_request(rejected, reject_masking), std::invalid_argument);
+    const auto rejected_text = rejected.dump();
+    BOOST_CHECK(rejected_text.find("alice@example.org") == std::string::npos);
+    BOOST_CHECK(rejected_text.contains("CAMO_"));
+    BOOST_CHECK(rejected_text.contains("image_url"));
+
+    // A policy block in sibling text wins over unsupported media.
+    const auto deny = camo::load_patterns(Json{{"patterns", {{"deny", {{"literal", "DENY"}, {"action", "block"}}}}}});
+    camo::Masking deny_masking(deny);
+    Json blocked = camo::parse_json(R"({
+        "model":"mock",
+        "messages":[{"role":"user","content":[
+            {"type":"image_url","image_url":{"url":"https://example.com/scan.png"}},
+            {"type":"text","text":"DENY alice@example.org"}
+        ]}]
+    })");
+    BOOST_CHECK_THROW(camo::mask_request(blocked, deny_masking), camo::PolicyBlocked);
+
+    // Explicit strip mode removes uninspectable media and forwards masked text.
+    camo::DetectionPolicy strip_policy{camo::default_patterns()};
+    strip_policy.privacy.media = camo::PrivacySettings::Media::strip;
+    camo::Masking strip_masking(strip_policy);
+    auto stripped = request();
+    BOOST_CHECK(!camo::mask_request(stripped, strip_masking));
+    const auto outbound = stripped.dump();
+    BOOST_CHECK(outbound.find("image_url") == std::string::npos);
+    BOOST_CHECK(outbound.find("alice@example.org") == std::string::npos);
+    BOOST_CHECK(outbound.contains("CAMO_"));
+    const auto restored = camo::parse_json(outbound);
+    BOOST_CHECK_EQUAL(
+        strip_masking.restore(restored["messages"][0]["content"][0]["text"].get<std::string>()),
+        "Contact alice@example.org");
+
+    Json only_media = camo::parse_json(R"({
+        "model":"mock",
+        "messages":[{"role":"user","content":[
+            {"type":"image_url","image_url":{"url":"https://example.com/scan.png"}}
+        ]}]
+    })");
+    BOOST_CHECK_THROW(camo::mask_request(only_media, strip_masking), std::invalid_argument);
+
+    // Responses/Messages native blocks and Gemini inline media follow the same policy.
+    Json native = camo::parse_json(R"({
+        "model":"mock",
+        "input":[{"type":"message","role":"user","content":[
+            {"type":"input_text","text":"mail alice@example.org"},
+            {"type":"input_image","image_url":"data:image/png;base64,AAAA"}
+        ]}]
+    })");
+    camo::Masking native_reject;
+    BOOST_CHECK_THROW(camo::mask_native(native, native_reject, camo::Api::responses), std::invalid_argument);
+    BOOST_CHECK(native.dump().find("alice@example.org") == std::string::npos);
+    BOOST_CHECK(native.dump().contains("CAMO_"));
+
+    Json native_strip = camo::parse_json(R"({
+        "model":"mock",
+        "input":[{"type":"message","role":"user","content":[
+            {"type":"input_text","text":"mail alice@example.org"},
+            {"type":"input_image","image_url":"data:image/png;base64,AAAA"}
+        ]}]
+    })");
+    camo::Masking native_strip_masking(strip_policy);
+    BOOST_CHECK(!camo::mask_native(native_strip, native_strip_masking, camo::Api::responses));
+    BOOST_CHECK(native_strip.dump().find("input_image") == std::string::npos);
+    BOOST_CHECK(native_strip.dump().find("alice@example.org") == std::string::npos);
+
+    Json gemini = camo::parse_json(R"({
+        "contents":[{"role":"user","parts":[
+            {"text":"mail alice@example.org"},
+            {"inlineData":{"mimeType":"image/png","data":"AAAA"}}
+        ]}]
+    })");
+    camo::Masking gemini_strip(strip_policy);
+    BOOST_CHECK(!camo::mask_native(gemini, gemini_strip, camo::Api::gemini));
+    BOOST_CHECK(gemini.dump().find("inlineData") == std::string::npos);
+    BOOST_CHECK(gemini.dump().find("alice@example.org") == std::string::npos);
+    BOOST_CHECK(gemini.dump().contains("CAMO_"));
 }
 
 BOOST_AUTO_TEST_CASE(restore_rules_separate_text_and_tool_arguments) {

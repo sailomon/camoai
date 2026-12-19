@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "id": "pl_inflected_context",
+      "language": "pl",
+      "text": "Pani Anna Kowalska mieszka w Warszawie. Wczoraj rozmawiała z Anną Kowalską o projekcie.",
+      "gold": ["Anna Kowalska", "Warszawie", "Anną Kowalską"]
+    },
+    {
+      "id": "fi_name_context",
+      "language": "fi",
+      "text": "Matti Virtanen asuu Tampereella. Matti Virtanen työskentelee paikallisessa toimistossa.",
+      "gold": ["Matti Virtanen", "Tampereella", "Matti Virtanen"]
+    },
+    {
+      "id": "en_long_window_boundary",
+      "language": "en",
+      "text": "Quarterly notes: ordinary operation details fill the first paragraph with neutral planning text and routine status updates. Contact Alice Johnson at alice.johnson@example.org for the local record review scheduled tomorrow afternoon.",
+      "gold": ["Alice Johnson", "alice.johnson@example.org"]
+    },
+    {
+      "id": "benign_control",
+      "language": "en",
+      "text": "The meeting is on 2024-05-06 about ordinary release planning and version 1.2.3.",
+      "gold": []
+    }
+  ]
+}

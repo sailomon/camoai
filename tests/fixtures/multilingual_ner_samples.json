@@ -124,5 +124,82 @@
     "category": "LOC",
     "expected": true,
     "language": "mixed"
+  },
+  {
+    "text": "Matti Virtanen asuu Tampereella ja työskentelee Nokialla.",
+    "word": "Virtanen",
+    "category": "PER",
+    "expected": true,
+    "language": "fi"
+  },
+  {
+    "text": "Matti Virtanen asuu Tampereella ja työskentelee Nokialla.",
+    "word": "Tampereella",
+    "category": "LOC",
+    "expected": true,
+    "language": "fi"
+  },
+  {
+    "text": "Matti Virtanen asuu Tampereella ja työskentelee Nokialla.",
+    "word": "Nokialla",
+    "category": "LOC",
+    "expected": true,
+    "language": "fi"
+  },
+  {
+    "text": "Liisa Mäkinen lähetti viestin Åbo Akademille.",
+    "word": "Mäkinen",
+    "category": "PER",
+    "expected": true,
+    "language": "fi"
+  },
+  {
+    "text": "Liisa Mäkinen lähetti viestin Åbo Akademille.",
+    "word": "Åbo",
+    "category": "LOC",
+    "expected": true,
+    "language": "fi"
+  },
+  {
+    "text": "Kokous pidettiin tavallisessa toimistossa keskiviikkona.",
+    "word": "tavallisessa",
+    "category": "LOC",
+    "expected": false,
+    "language": "fi"
+  },
+  {
+    "text": "Pani Kowalska spotkała Matti Virtanen w Warszawie.",
+    "word": "Kowalska",
+    "category": "PER",
+    "expected": true,
+    "language": "mixed"
+  },
+  {
+    "text": "Pani Kowalska spotkała Matti Virtanen w Warszawie.",
+    "word": "Virtanen",
+    "category": "PER",
+    "expected": true,
+    "language": "mixed"
+  },
+  {
+    "text": "Pani Kowalska spotkała Matti Virtanen w Warszawie.",
+    "word": "Warszawie",
+    "category": "LOC",
+    "expected": true,
+    "language": "mixed"
+  },
+  {
+    "text": "Firma Łódź Tech zatrudnia Annę Nowak.",
+    "word": "Anną",
+    "category": "PER",
+    "expected": true,
+    "language": "pl"
+  },
+  {
+    "text": "Firma Łódź Tech zatrudnia Annę Nowak.",
+    "word": "Łódź",
+    "category": "LOC",
+    "expected": true,
+    "language": "pl"
   }
 ]
