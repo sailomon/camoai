@@ -150,6 +150,13 @@ PrivacySettings parse_privacy(Json options) {
                                                     : PrivacySettings::UnknownFields::inspect;
         options.erase("unknown_fields");
     }
+    if (options.contains("profile")) {
+        const auto& value = options.at("profile");
+        if (!value.is_string() || (value != "balanced" && value != "strict" && value != "maximum"))
+            throw std::invalid_argument("Expected privacy.profile balanced, strict or maximum");
+        privacy.profile = value.get<std::string>();
+        options.erase("profile");
+    }
     if (!options.empty()) throw std::invalid_argument("Unknown privacy setting");
     return privacy;
 }

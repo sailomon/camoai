@@ -1,0 +1,42 @@
+{
+  "documents": [
+    {
+      "id": "profiles_en",
+      "lang": "en",
+      "text": "Elena Petrova works for Brightline Analytics in Berlin. Email elena.petrova@example.invalid or call +44 20 7946 0958. Deliver to 12 Elm Court, London. National ID 123-45-6789. IBAN GB29NWBK60161331926819. Server 192.0.2.44. Customer reference CUST-48392 was updated. Customer DOB 1979-11-22 confirmed. The meeting is on 2024-05-06. Age 42 was recorded. She speaks Polish fluently. The red fox crossed the courtyard.",
+      "gold": [
+        {"value": "Elena Petrova", "category": "PERSON"},
+        {"value": "Brightline Analytics", "category": "ORGANIZATION"},
+        {"value": "Berlin", "category": "LOCATION"},
+        {"value": "elena.petrova@example.invalid", "category": "CONTACT"},
+        {"value": "+44 20 7946 0958", "category": "CONTACT"},
+        {"value": "12 Elm Court, London", "category": "ADDRESS"},
+        {"value": "123-45-6789", "category": "GOV_ID"},
+        {"value": "GB29NWBK60161331926819", "category": "FINANCIAL"},
+        {"value": "192.0.2.44", "category": "NETWORK_ID"},
+        {"value": "CUST-48392", "category": "RECORD_ID"},
+        {"value": "1979-11-22", "category": "DATE_OF_BIRTH"},
+        {"value": "2024-05-06", "category": "DATE"},
+        {"value": "42", "category": "AGE"},
+        {"value": "Polish", "category": "DEMOGRAPHIC"},
+        {"value": "red", "category": "OTHER"}
+      ]
+    },
+    {
+      "id": "profiles_pl",
+      "lang": "pl",
+      "text": "Jan Kowalski pracuje dla firmy Nordica w Gdańsku. Kontakt: jan.kowalski@example.invalid. Adres: ul. Marszałkowska 12/4, 00-001 Warszawa. PESEL 44051401359. Data urodzenia: 15 marca 1990. Spotkanie 2026-01-15. Wiek 35 lat.",
+      "gold": [
+        {"value": "Jan Kowalski", "category": "PERSON"},
+        {"value": "Nordica", "category": "ORGANIZATION"},
+        {"value": "Gdańsku", "category": "LOCATION"},
+        {"value": "jan.kowalski@example.invalid", "category": "CONTACT"},
+        {"value": "ul. Marszałkowska 12/4, 00-001 Warszawa", "category": "ADDRESS"},
+        {"value": "44051401359", "category": "GOV_ID"},
+        {"value": "15 marca 1990", "category": "DATE_OF_BIRTH"},
+        {"value": "2026-01-15", "category": "DATE"},
+        {"value": "35", "category": "AGE"}
+      ]
+    }
+  ]
+}

@@ -107,7 +107,8 @@
       "description": "Shared JSON field policy settings.",
       "additionalProperties": false,
       "properties": {
-        "unknown_fields": {"type": "string", "enum": ["inspect", "reject"], "description": "Inspect unknown fields recursively or reject them with HTTP 400."}
+        "unknown_fields": {"type": "string", "enum": ["inspect", "reject"], "description": "Inspect unknown fields recursively or reject them with HTTP 400."},
+        "profile": {"type": "string", "enum": ["balanced", "strict", "maximum"], "description": "Default NER action policy for direct and indirect identifiers; explicit ner.actions and ner.default_action override it."}
       }
     },
     "secrets": {

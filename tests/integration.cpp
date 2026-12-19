@@ -1994,4 +1994,24 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     visible.complete(outgoing);
     BOOST_CHECK(receive(contact).body().find("alice@example.org") != std::string::npos);
 }
+
+BOOST_AUTO_TEST_CASE(ner_privacy_profile_actions) {
+    const std::string folder = CAMOAI_TEST_NER_DIR;
+    Json base = {
+        {"model", folder + "/model_quantized.onnx"}, {"vocab", folder + "/vocab.txt"},
+        {"config", folder + "/config.json"}, {"threshold", 0.8}, {"max_tokens", 32u}
+    };
+    auto rules = [&](std::string_view profile, Json extra = Json::object()) {
+        auto options = base;
+        options.update(extra);
+        return camo::load_ner(options, folder, {}, profile)->active_rules();
+    };
+    BOOST_CHECK_EQUAL(rules("balanced"), 1u);
+    BOOST_CHECK_EQUAL(rules("strict"), 3u);
+    BOOST_CHECK_EQUAL(rules("maximum"), 4u);
+    BOOST_CHECK_EQUAL(rules(""), 4u);
+    BOOST_CHECK_EQUAL(rules("balanced", {{"actions", {{"PER", "allow"}, {"LOC", "mask"}}}}), 1u);
+    BOOST_CHECK_EQUAL(rules("strict", {{"actions", {{"MISC", "mask"}}}}), 4u);
+    BOOST_CHECK_THROW(rules("invalid"), std::exception);
+}
 #endif
