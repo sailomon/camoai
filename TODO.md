@@ -88,6 +88,17 @@ At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for th
 - [ ] **B30 · Build an independent evaluation corpus** — Collect and label multilingual examples outside privaite-bench and the known MiniLM training sources. Document provenance, check for overlap and reserve a held-out set for measuring generalization after tuning.
 - [ ] **B31 · Measure exact masking spans** — Add a test-only interface that returns original byte offsets for masks and irreversible redactions. Convert offsets to benchmark character indices and compare them with B21 reconstruction on Unicode, adjacent replacements and repeated delimiters.
 
+### Detection research and evaluation (B32–B39)
+
+- [ ] **B32 · Compare MiniLM predictions token by token** — Extend B16 using identical model weights and inputs. Identify the first difference in token IDs, window scores, labels or merged spans against the reference runtime.
+- [ ] **B33 · Recognize inflected names** — Cover surnames and proper names in Polish and Finnish. Test grammatical cases, diacritics and ambiguous common words.
+- [ ] **B34 · Detect European addresses in context** — Handle local street order, apartment numbers and postal codes, starting with Finland and Poland. Include legal prose and unrelated numbers as negative controls.
+- [ ] **B35 · Adapt confidence thresholds to context** — Compare context-sensitive thresholds with B18 on held-out data. Measure recall gains and precision losses by language and category.
+- [ ] **B36 · Infer record IDs from repeated document structure** — Use recurring labels, columns and field layouts to recognize identifiers. Preserve unrelated numbers and protocol IDs.
+- [ ] **B37 · Catch quality regressions in CI** — Compare versioned baselines by profile and category. Report new leaks and false positives by case ID and document how to review baseline changes.
+- [ ] **B38 · Run repeatable cross-proxy performance comparisons** — Use B27 to benchmark pinned competitors on the same host. Publish configurations, repeated measurements, variability and protection quality alongside latency and throughput.
+- [ ] **B39 · Train a CamoAI PII model for coding agents** — Build a licensed training set covering source code, logs, infrastructure configuration and tool results. Export a local ONNX model and evaluate against MiniLM on independent B30 data.
+
 ### Agent protection and compatibility tasks
 
 - [ ] **P1.8 · Desktop verification** — Confirm the network path from a managed Claude Desktop test profile to a local mock gateway. The synthetic HTTP probe is ready. Live calls are opt-in only.
