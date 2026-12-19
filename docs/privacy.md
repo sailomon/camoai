@@ -241,7 +241,8 @@ Configure the field list, minimum matched value length and action with
 `credentials`. `fields` replaces the default list; `additional_fields` appends
 to it. The built-in `credential` name also works in `disabled`,
 `builtin_actions` and `allowlist.builtin`; an explicit action in
-`builtin_actions.credential` overrides `credentials.action`.
+`builtin_actions.credential` overrides `credentials.action`. The default action
+for context-detected credentials is `redact`.
 
 ```json
 {
@@ -327,7 +328,7 @@ and results.
 
 | Action | Behavior |
 |---|---|
-| `mask` (default) | Replace with a reversible token for this request. |
+| `mask` (default for PII) | Replace with a reversible token for this request. |
 | `redact` | Replace with `[REDACTED]` and omit the original from the reversal map. |
 | `block` | Reject the request locally with HTTP 403. Look for `policy_blocked` in the [audit log](operations.md#active-rules-and-processing-errors). |
 
@@ -341,6 +342,47 @@ internal terms. Only use non-sensitive rule names in configuration errors.
 Blocking takes precedence over redaction, which covers the entire union of
 overlapping matches. Built-ins with the same action share a scan. Disabling
 a built-in and assigning it an action at the same time fails startup.
+
+### Credential redaction defaults and migration
+
+Detected credentials are redacted irreversibly by default. This covers
+`private_key`, `openai`, `aws`, `github`, `github_pat`, `gitlab`, `azure`,
+`google`, `stripe`, `connection_string`, `slack`, `jwt` and the context-based
+`credential` detector, including `presented_key`, database URI passwords and
+`SMTP_secret`/`smtp_secret` values in JSON, SSE requests, tool arguments and
+tool results. Their values are replaced with `[REDACTED]` and never enter the
+request/local reversal map, so a provider response or streamed delta cannot
+restore them. `email` and deterministic PII detectors remain reversible masks
+by default.
+
+Existing policies that depended on reversible tokens for credentials should
+migrate by accepting redaction, or opt in explicitly (for example):
+
+```json
+{
+  "builtin_actions": {
+    "private_key": "mask",
+    "openai": "mask",
+    "aws": "mask",
+    "github": "mask",
+    "github_pat": "mask",
+    "gitlab": "mask",
+    "azure": "mask",
+    "google": "mask",
+    "stripe": "mask",
+    "connection_string": "mask",
+    "slack": "mask",
+    "jwt": "mask",
+    "credential": "mask"
+  },
+  "credentials": {"action": "mask"}
+}
+```
+
+Allowlist exceptions require a mask action, so allowlisting a credential
+built-in also requires its explicit mask override. When a credential overlaps
+another detector with `mask`, redaction wins over the union; blocking wins over
+both.
 
 ## Exact exceptions
 

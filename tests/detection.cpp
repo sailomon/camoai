@@ -4,7 +4,7 @@
 #include <nlohmann/json.hpp>
 
 namespace {
-struct Sample { std::string kind, text, secret; };
+struct Sample { std::string kind, text, secret; bool reversible = true; };
 constexpr auto random_key = "Tr9Xa62jLp8Vuk4Fm0yGcN7WbQs5";
 constexpr auto literal = "private_fixture_value";
 constexpr auto email = "person@example.org";
@@ -22,17 +22,19 @@ std::vector<Sample> reference_samples() {
     {"tool_output", std::string("public_id=") + random_key, ""},
     {"prompt", "Explain recursion", ""}
     };
-    for (std::string value : {"first.last+tag@corp.example.org", "a@b.co", "support_17@sub.example.net",
-                              "git-user@team.example.com", "person@example.org", "DEV@EXAMPLE.ORG",
-                              "postgres://demo:fixture@localhost/db", "Password=fixture-only",
-                              "ghp_0123456789abcdefghijklmnop", "AKIA0123456789ABCDEF"}) {
+    for (std::pair<std::string, bool> entry : {
+             std::pair{"first.last+tag@corp.example.org", true}, std::pair{"a@b.co", true},
+             std::pair{"support_17@sub.example.net", true}, std::pair{"git-user@team.example.com", true},
+             std::pair{"person@example.org", true}, std::pair{"DEV@EXAMPLE.ORG", true},
+             std::pair{"postgres://demo:fixture@localhost/db", false}, std::pair{"Password=fixture-only", false},
+             std::pair{"ghp_0123456789abcdefghijklmnop", false}, std::pair{"AKIA0123456789ABCDEF", false}}) {
         for (std::string prefix : {"", "Contact: ", "\n", "\t", "日本語 ", "📂 ", "item = "})
-            corpus.push_back({"regex", prefix + value, value});
+            corpus.push_back({"regex", prefix + entry.first, entry.first, entry.second});
     }
     for (std::string value : {"plain text", "mail@localhost", "@example.org", "v1.2.3", "team@example.c",
                               "127.0.0.1", "import module", "AKIA1234", "request-id=123", "🌍", ""})
         for (std::string prefix : {"", "// ", "π "}) corpus.push_back({"control",prefix+value,""});
-    for (std::string prefix : {"secret: ", "\n", "\t", "value = ", "🧪 "})
+    for (std::string prefix : {"note: ", "\n", "\t", "value = ", "🧪 "})
         corpus.push_back({"project_secret",prefix+literal+" / "+literal,literal});
     return corpus;
 }
@@ -60,7 +62,7 @@ int main() {
                 auto masked = m.mask(sample.text);
                 elapsed += Clock::now() - start;
                 if (i) continue;
-                if (m.restore(masked) != sample.text) ++wrong;
+                if (sample.reversible ? m.restore(masked) != sample.text : m.restore(masked) != masked) ++wrong;
                 if (sample.secret.empty()) fp += masked != sample.text;
                 else if (masked.contains(sample.secret)) ++fn;
                 else ++tp;
