@@ -74,19 +74,30 @@ class _Provider(http.server.BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
-_TOKEN_PATTERN = re.compile(r"CAMO_[A-Za-z0-9_]+_|\[REDACTED\]")
+_TOKEN_PATTERN = re.compile(
+    r"CAMO_[0-9a-f]{32}_[0-9a-f]{4}_|CAMO_[0-9a-f]{64}_|CAMO_[A-Za-z0-9]+_|\[REDACTED\]"
+)
 
 
-def _align_masked_spans(text: str, masked: str) -> list[tuple[int, int, str]]:
+def _align_masked_spans_detailed(text: str, masked: str) -> tuple[list[tuple[int, int, str]], dict]:
     """Map advisory tokens/redaction markers in `masked` back to original spans.
 
     Tokens are atomic replacements; surrounding untouched literal chunks are
     matched in order against original text, with the final literal anchored to
     the end so repeated punctuation inside replacement spans cannot confuse it.
+    The returned report flags ambiguous mappings (more than one valid literal
+    alignment) and fallback diff alignments so benchmark scoring can quantify
+    them separately.
     """
     tokens = [match for match in _TOKEN_PATTERN.finditer(masked)]
+    report = {
+        "tokens": len(tokens),
+        "ambiguous": False,
+        "solutions": 1,
+        "fallback": False,
+    }
     if not tokens or not masked:
-        return []
+        return [], report
     groups: list[tuple[int, int]] = []
     for match in tokens:
         if groups and groups[-1][1] == match.start():
@@ -102,35 +113,53 @@ def _align_masked_spans(text: str, masked: str) -> list[tuple[int, int, str]]:
 
     from functools import lru_cache
 
+    def candidates_for(index: int, minimum: int) -> list[int]:
+        chunk = chunks[index]
+        if index == 0:
+            return [0] if (not chunk or text.startswith(chunk)) else []
+        if index == len(chunks) - 1:
+            if not chunk:
+                return [len(text)] if len(text) >= minimum else []
+            position = len(text) - len(chunk)
+            return [position] if position >= minimum and text.endswith(chunk) else []
+        found = []
+        position = text.find(chunk, minimum)
+        while position >= 0:
+            found.append(position)
+            position = text.find(chunk, position + 1)
+        return found
+
     @lru_cache(maxsize=None)
     def solve(index: int, minimum: int) -> tuple[int, ...] | None:
         if index >= len(chunks):
             return ()
-        chunk = chunks[index]
-        if index == 0:
-            candidates = [0] if (not chunk or text.startswith(chunk)) else []
-        elif index == len(chunks) - 1:
-            if not chunk:
-                candidates = [len(text)] if len(text) >= minimum else []
-            else:
-                position = len(text) - len(chunk)
-                candidates = [position] if position >= minimum and text.endswith(chunk) else []
-        else:
-            candidates = []
-            position = text.find(chunk, minimum)
-            while position >= 0:
-                candidates.append(position)
-                position = text.find(chunk, position + 1)
-        for position in candidates:
+        for position in candidates_for(index, minimum):
             if index < len(chunks) - 1:
                 # A replacement token consumes at least one original character.
-                rest = solve(index + 1, position + len(chunk) + 1)
+                rest = solve(index + 1, position + len(chunks[index]) + 1)
             else:
-                rest = solve(index + 1, position + len(chunk))
+                rest = solve(index + 1, position + len(chunks[index]))
             if rest is not None:
                 return (position,) + rest
         return None
 
+    @lru_cache(maxsize=None)
+    def solution_count(index: int, minimum: int, cap: int = 2) -> int:
+        if index >= len(chunks):
+            return 1
+        total = 0
+        for position in candidates_for(index, minimum):
+            if index < len(chunks) - 1:
+                total += solution_count(index + 1, position + len(chunks[index]) + 1, cap)
+            else:
+                total += solution_count(index + 1, position + len(chunks[index]), cap)
+            if total >= cap:
+                return cap
+        return total
+
+    count = solution_count(0, 0)
+    report["solutions"] = count
+    report["ambiguous"] = count > 1
     positions = solve(0, 0)
     if positions is not None:
         spans = []
@@ -140,13 +169,20 @@ def _align_masked_spans(text: str, masked: str) -> list[tuple[int, int, str]]:
             if span_end > span_start:
                 spans.append((span_start, span_end, "direct"))
         if spans:
-            return spans
+            return spans, report
     # Safe fallback for unexpected literal remapping: character-level diff.
+    report["fallback"] = True
     spans = []
     matcher = difflib.SequenceMatcher(None, text, masked, autojunk=False)
     for tag, i1, i2, _j1, _j2 in matcher.get_opcodes():
         if tag in ("replace", "delete") and i2 > i1:
             spans.append((i1, i2, "direct"))
+    return spans, report
+
+
+def _align_masked_spans(text: str, masked: str) -> list[tuple[int, int, str]]:
+    """Compatibility wrapper returning only the aligned direct spans."""
+    spans, _report = _align_masked_spans_detailed(text, masked)
     return spans
 
 
@@ -299,7 +335,9 @@ class System:
                 if isinstance(content, str):
                     masked = content
                     break
-        return _align_masked_spans(text, masked)
+        spans, report = _align_masked_spans_detailed(text, masked)
+        self.last_span_report = report
+        return spans
 
     def info(self) -> dict:
         return {
