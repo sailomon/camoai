@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <memory>
@@ -52,5 +53,13 @@ public:
 using Detector = std::shared_ptr<const EntityDetector>;
 Detector load_ner(const nlohmann::json& options, const std::filesystem::path& directory,
                   std::shared_ptr<WorkSharing> workers = {});
+
+struct NerToken {
+    std::int64_t id;
+    std::size_t start;
+    std::size_t end;
+};
+std::vector<NerToken> tokenize_ner_file(const std::filesystem::path& tokenizer,
+                                        std::string_view text);
 
 } // namespace camo
