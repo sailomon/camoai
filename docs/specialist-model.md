@@ -1,0 +1,88 @@
+# Specialist PII model comparison
+
+[Documentation](README.md) · [Model evaluation](model-evaluation.md) · [Multilingual coverage](multilingual.md)
+
+This comparison runs the specialist selected in [model evaluation](model-evaluation.md), **PrivAiTe MiniLM
+int8 ONNX**, through the multi-model/tokenizer path and compares it with the
+generic **bert-base-NER** profile on the same pinned text documents and
+structured request carriers.
+
+## Model settings
+
+Both profiles use the real CamoAI HTTP proxy, disable the detection cache and
+run with 4 ONNX intra-op threads on the same machine (Apple ARM64 laptop, CPU
+only). The comparison fixture is
+[`tests/fixtures/specialist_ner_comparison.json`](../tests/fixtures/specialist_ner_comparison.json).
+
+| Setting | Generic BERT | Specialist PrivAiTe MiniLM |
+|---|---|---|
+| Model | `build-assets/bert/model_quantized.onnx` (109 MB) | `build-assets/privaite/model_int8.onnx` (118 MB, revision `e5f6a01d465c9a2489a74a95ff1151359b759213`) |
+| Tokenizer | WordPiece `build-assets/bert/vocab.txt` | XLM-R Unigram `build-assets/privaite/tokenizer.json` (`build-assets/privaite/config.json`) |
+| Architecture | `bert` (BIO, 4 labels) | `xlm-roberta` (BIO, 15 categories, 31 labels) |
+| Threshold / window | `0.8`, `max_tokens: 256` | `0.5`, `max_tokens: 256` |
+| Actions | PER mask, ORG redact, LOC mask, MISC allow | PERSON/LOCATION/CONTACT/ADDRESS/GOV_ID/FINANCIAL/NETWORK_ID/RECORD_ID/DATE_OF_BIRTH mask; ORGANIZATION/SECRET redact; DATE/AGE/DEMOGRAPHIC/OTHER allow |
+| Cache | disabled | disabled |
+
+Fetch the pinned specialist files (SHA-256 verified) with:
+
+```sh
+python3 scripts/fetch_privaite_model.py --dest build-assets/privaite
+```
+
+The ready-to-use configuration is
+[`camoai.ner.privaite.example.json`](../camoai.ner.privaite.example.json).
+
+Reproduce the comparison (aggregate output only):
+
+```sh
+python3 scripts/compare_ner_models.py --binary build/camoai --repeats 3 \
+  --output build/specialist-comparison.json
+```
+
+## Free-text results
+
+Pinned text fixture: 4 English/Polish/mixed synthetic documents, 26 gold spans
+(5 PER, 3 ORG, 4 LOC, 7 CONTACT, 4 ADDRESS, 3 DOB). Whitespace is ignored when
+checking full protection; precision is masked characters inside gold spans
+divided by all masked non-whitespace characters.
+
+| Category | BERT protected | PrivAiTe protected |
+|---|---:|---:|
+| PER / PERSON | 4/5 (80%) | 3/5 (60%) |
+| ORG / ORGANIZATION | 2/3 (67%) | 3/3 (100%) |
+| LOC / LOCATION | 4/4 (100%) | 3/4 (75%) |
+| CONTACT | 7/7 (100%) | 7/7 (100%) |
+| ADDRESS | 0/4 (0%) | 2/4 (50%) |
+| DATE_OF_BIRTH | 0/3 (0%) | 0/3 (0%) |
+| **Precision** | **100.0%** | **99.7%** |
+| **Latency p50 / p95** | **14.9 / 18.4 ms** | **6.3 / 7.0 ms** |
+| **Cold startup** | **176 ms** | **293 ms** |
+| **Peak RSS after warm-up** | **282 MiB** | **399 MiB** |
+
+## Structured request carriers
+
+Each of the 4 pinned documents is placed in five carriers shaped like agent
+traffic: user message, system prompt, tool-call arguments, nested tool-call
+arguments and tool result (20 requests per profile). All 20 requests were
+successful, kept their structure, preserved valid tool JSON and were not
+blocked or failed closed.
+
+| Category | BERT protected | PrivAiTe protected |
+|---|---:|---:|
+| PER / PERSON | 20/25 (80%) | 15/25 (60%) |
+| ORG / ORGANIZATION | 10/15 (67%) | 15/15 (100%) |
+| LOC / LOCATION | 19/20 (95%) | 15/20 (75%) |
+| CONTACT | 35/35 (100%) | 35/35 (100%) |
+| ADDRESS | 0/20 (0%) | 11/20 (55%) |
+| DATE_OF_BIRTH | 0/15 (0%) | 0/15 (0%) |
+| Overall protected spans | 64.6% | 70.0% |
+| Structured p50 / p95 | 46.7 / 59.2 ms | 17.8 / 23.7 ms |
+
+On this small mixed fixture the specialist has better organization and address
+coverage, lower proxy latency (roughly 2.4× faster text p50) and higher overall
+structured protection, while the generic BERT profile has slightly better
+recall on some names/locations and lower memory. Neither model reliably catches
+prose dates of birth, which motivates the deterministic prose coverage work in
+prose coverage. The specialist's larger-picture quality advantage (90.4% direct protection
+vs 80.2% for the best GLiNER candidate, and far above generic BERT's limited
+four-class English taxonomy) is documented in [model evaluation](model-evaluation.md).

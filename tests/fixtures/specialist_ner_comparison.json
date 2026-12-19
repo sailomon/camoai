@@ -1,0 +1,58 @@
+{
+  "documents": [
+    {
+      "id": "en_customer",
+      "lang": "en",
+      "text": "Alice Johnson works for Acme Robotics in London. Contact her at alice.johnson@example.invalid or +1-415-555-0134. She lives at 1742 Willow Crescent, Suite 210, Oakland, CA 94607 and was born on 12 April 1990.",
+      "gold": [
+        {"value": "Alice Johnson", "category": "PER"},
+        {"value": "Acme Robotics", "category": "ORG"},
+        {"value": "London", "category": "LOC"},
+        {"value": "alice.johnson@example.invalid", "category": "CONTACT"},
+        {"value": "+1-415-555-0134", "category": "CONTACT"},
+        {"value": "1742 Willow Crescent, Suite 210, Oakland, CA 94607", "category": "ADDRESS"},
+        {"value": "12 April 1990", "category": "DOB"}
+      ]
+    },
+    {
+      "id": "pl_customer",
+      "lang": "pl",
+      "text": "Pani Anna Kowalska mieszka w Warszawie i pracuje dla firmy Nordica w Krakowie. Kontakt: anna.kowalska@example.invalid. Adres: ul. Marszałkowska 12/4, 00-001 Warszawa. Data urodzenia: 15 marca 1990.",
+      "gold": [
+        {"value": "Anna Kowalska", "category": "PER"},
+        {"value": "Warszawie", "category": "LOC"},
+        {"value": "Nordica", "category": "ORG"},
+        {"value": "Krakowie", "category": "LOC"},
+        {"value": "anna.kowalska@example.invalid", "category": "CONTACT"},
+        {"value": "ul. Marszałkowska 12/4, 00-001 Warszawa", "category": "ADDRESS"},
+        {"value": "15 marca 1990", "category": "DOB"}
+      ]
+    },
+    {
+      "id": "en_dispute",
+      "lang": "en",
+      "text": "Marcus Weaver requested a dispute review for account holder Kenji Morita at 742 Evergreen Terrace, Springfield, IL 62704. Email marcus.weaver.customer@example.invalid, phone +44 20 7946 0958, date of birth 03/04/1985.",
+      "gold": [
+        {"value": "Marcus Weaver", "category": "PER"},
+        {"value": "Kenji Morita", "category": "PER"},
+        {"value": "742 Evergreen Terrace, Springfield, IL 62704", "category": "ADDRESS"},
+        {"value": "marcus.weaver.customer@example.invalid", "category": "CONTACT"},
+        {"value": "+44 20 7946 0958", "category": "CONTACT"},
+        {"value": "03/04/1985", "category": "DOB"}
+      ]
+    },
+    {
+      "id": "mixed_customer",
+      "lang": "mixed",
+      "text": "Tomas Alvarez from Madrid works at Nordica Labs. Write to tomas.alvarez@example.invalid or call +48 22 123 45 67. Mailing address:\nul. Wspólna 1\n02-123 Warszawa",
+      "gold": [
+        {"value": "Tomas Alvarez", "category": "PER"},
+        {"value": "Madrid", "category": "LOC"},
+        {"value": "Nordica Labs", "category": "ORG"},
+        {"value": "tomas.alvarez@example.invalid", "category": "CONTACT"},
+        {"value": "+48 22 123 45 67", "category": "CONTACT"},
+        {"value": "ul. Wspólna 1\n02-123 Warszawa", "category": "ADDRESS"}
+      ]
+    }
+  ]
+}

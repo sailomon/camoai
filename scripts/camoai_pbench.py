@@ -17,6 +17,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import socket
 import subprocess
 import tempfile
@@ -71,6 +72,65 @@ class _Provider(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(payload)
+
+
+_TOKEN_PATTERN = re.compile(r"CAMO_[A-Za-z0-9_]+_|\[REDACTED\]")
+
+
+def _align_masked_spans(text: str, masked: str) -> list[tuple[int, int, str]]:
+    """Map advisory tokens/redaction markers in `masked` back to original spans.
+
+    Tokens are atomic replacements; aligning the untouched literal chunks around
+    them avoids diffing token characters against original text characters.
+    """
+    tokens = list(_TOKEN_PATTERN.finditer(masked))
+    if not tokens or not masked:
+        return []
+    spans: list[tuple[int, int, str]] = []
+    original_cursor = 0
+    masked_cursor = 0
+    index = 0
+    complete = True
+    while index < len(tokens):
+        token = tokens[index]
+        literal = masked[masked_cursor:token.start()]
+        if literal:
+            position = text.find(literal, original_cursor)
+            if position < 0:
+                complete = False
+                break
+            original_cursor = position + len(literal)
+        span_start = original_cursor
+        end_index = index
+        while end_index + 1 < len(tokens):
+            between = masked[tokens[end_index].end():tokens[end_index + 1].start()]
+            if between:
+                break
+            end_index += 1
+        token_end = tokens[end_index].end()
+        next_start = tokens[end_index + 1].start() if end_index + 1 < len(tokens) else len(masked)
+        following = masked[token_end:next_start]
+        if following:
+            position = text.find(following, span_start)
+            if position < 0:
+                complete = False
+                break
+            span_end = position
+        else:
+            span_end = len(text)
+        spans.append((span_start, span_end, "direct"))
+        original_cursor = span_end
+        masked_cursor = token_end
+        index = end_index + 1
+    if complete and spans:
+        return spans
+    # Safe fallback for unexpected literal remapping: character-level diff.
+    spans = []
+    matcher = difflib.SequenceMatcher(None, text, masked, autojunk=False)
+    for tag, i1, i2, _j1, _j2 in matcher.get_opcodes():
+        if tag in ("replace", "delete") and i2 > i1:
+            spans.append((i1, i2, "direct"))
+    return spans
 
 
 class _ProviderServer(http.server.ThreadingHTTPServer):
@@ -222,12 +282,7 @@ class System:
                 if isinstance(content, str):
                     masked = content
                     break
-        spans: list[tuple[int, int, str]] = []
-        matcher = difflib.SequenceMatcher(None, text, masked, autojunk=False)
-        for tag, i1, i2, _j1, _j2 in matcher.get_opcodes():
-            if tag in ("replace", "delete") and i2 > i1:
-                spans.append((i1, i2, "direct"))
-        return spans
+        return _align_masked_spans(text, masked)
 
     def info(self) -> dict:
         return {
