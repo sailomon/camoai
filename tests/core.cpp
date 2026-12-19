@@ -362,6 +362,45 @@ BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
     BOOST_CHECK(disabled.match("invoice_id", path) == nullptr);
     BOOST_CHECK(disabled.match("id", path) == nullptr);
 
+    for (const auto* value : {"526-02-50-995", "4111 1111-1111 1111", "+44 (20) 7946-0958"}) {
+        const auto masked = masking.mask(value);
+        BOOST_TEST_CONTEXT(value) {
+            BOOST_CHECK(masked != value);
+            BOOST_CHECK(!masked.contains(value));
+            BOOST_CHECK_EQUAL(masking.restore(masked), value);
+        }
+    }
+    for (const auto* text : {"PIN is 1234", "PIN: 1234"}) {
+        const auto payment_code = masking.mask(text);
+        BOOST_TEST_CONTEXT(text) {
+            BOOST_CHECK(payment_code.contains("[REDACTED]"));
+            BOOST_CHECK(!payment_code.contains("1234"));
+            BOOST_CHECK_EQUAL(masking.restore(payment_code), payment_code);
+        }
+    }
+
+    const auto credential_settings = std::make_shared<camo::CredentialSettings>(
+        camo::load_credentials(Json{{"credentials", {{"fields", Json::array({"smtp_secret"})}}}}));
+    const auto credential_allow = camo::load_patterns(Json::parse(R"({
+        "builtin_actions":{"credential":"mask"},
+        "allowlist":{"builtin":{"credential":["AbCdEfGhIjKlMn"]}}
+    })"), false, credential_settings.get());
+    camo::Masking allowed_credentials(credential_allow);
+    const std::string allowed_credential_text = "smtp_secret=AbCdEfGhIjKlMn";
+    BOOST_CHECK_EQUAL(allowed_credentials.mask(allowed_credential_text), allowed_credential_text);
+    BOOST_CHECK(!allowed_credentials.contains_secret(allowed_credential_text));
+    BOOST_CHECK_NO_THROW(allowed_credentials.protect_field(allowed_credential_text,
+                                                           camo::ProtectedField::Kind::key));
+
+    const auto bearer_allow = camo::load_patterns(Json::parse(R"({
+        "builtin_actions":{"bearer":"mask"},
+        "allowlist":{"builtin":{"bearer":["51aAAB5AF28a9AacF77E9D4c6BB88D7cF21A"]}}
+    })"));
+    camo::Masking allowed_bearer(bearer_allow);
+    const std::string allowed_bearer_text = "Bearer 51aAAB5AF28a9AacF77E9D4c6BB88D7cF21A";
+    BOOST_CHECK_EQUAL(allowed_bearer.mask(allowed_bearer_text), allowed_bearer_text);
+    BOOST_CHECK(!allowed_bearer.contains_secret(allowed_bearer_text));
+
     const auto custom = camo::load_json_context(Json::parse(R"({
         "json_context":{"additional_fields":{"identifier":{"aliases":["id"],"action":"redact"}}}
     })"));
@@ -385,6 +424,49 @@ BOOST_AUTO_TEST_CASE(literal_matcher_dense_ids_parity) {
     });
     BOOST_CHECK(sparse_matches == dense_matches);
     BOOST_CHECK(!sparse_matches.empty());
+
+    const std::vector<std::string> binary_patterns{
+        std::string("\xC3\xA9") + "clair", std::string("\xC4\x85") + "bc",
+        std::string("\xFF\xFE"), "abc"
+    };
+    const std::string binary_text = "x" + binary_patterns[0] + binary_patterns[1] + "abc" +
+                                    binary_patterns[2] + "x";
+    auto collect = [&](const camo::LiteralMatcher& matcher, std::string_view text, auto&& report) {
+        matcher.scan_ids(text, report);
+    };
+    std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t>> sparse_binary, dense_binary;
+    camo::LiteralMatcher binary_sparse(binary_patterns, false), binary_dense(binary_patterns, true);
+    collect(binary_sparse, binary_text, [&](std::size_t s, std::size_t e, std::uint32_t id) {
+        sparse_binary.emplace_back(s, e, id);
+    });
+    collect(binary_dense, binary_text, [&](std::size_t s, std::size_t e, std::uint32_t id) {
+        dense_binary.emplace_back(s, e, id);
+    });
+    BOOST_CHECK(sparse_binary == dense_binary);
+    BOOST_CHECK(!sparse_binary.empty());
+
+    std::vector<std::string> large_patterns;
+    for (int i = 0; i < 600; ++i) {
+        int value = i;
+        std::string suffix(4, 'a');
+        for (int j = 0; j < 4; ++j) {
+            suffix[j] = static_cast<char>('a' + value % 26);
+            value /= 26;
+        }
+        large_patterns.push_back("k" + std::to_string(i) + suffix);
+    }
+    std::string large_text;
+    for (const auto& pattern : large_patterns) large_text += pattern + ":";
+    camo::LiteralMatcher large_sparse(large_patterns, false), large_dense(large_patterns, true);
+    std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t>> sparse_large, dense_large;
+    collect(large_sparse, large_text, [&](std::size_t s, std::size_t e, std::uint32_t id) {
+        sparse_large.emplace_back(s, e, id);
+    });
+    collect(large_dense, large_text, [&](std::size_t s, std::size_t e, std::uint32_t id) {
+        dense_large.emplace_back(s, e, id);
+    });
+    BOOST_CHECK(sparse_large == dense_large);
+    BOOST_CHECK_EQUAL(sparse_large.size(), large_patterns.size());
 }
 
 BOOST_AUTO_TEST_CASE(json_context_field_paths_aliases_and_protocol_ids) {
