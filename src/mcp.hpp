@@ -4,8 +4,8 @@
 namespace camo {
 // Stateless MCP over HTTP. Treat results as untrusted tool output, never restore
 // arguments into a result or forward client credentials to the tool server.
-inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned depth = 0,
-                        bool data_object = false) {
+inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned depth,
+                        bool data_object, std::vector<std::string>& path) {
     if (result && node.is_array()) check_tool_blocks(node, masking);
     if (depth > 64) throw std::invalid_argument("MCP nesting limit");
     if (node.is_string()) {
@@ -16,28 +16,66 @@ inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned dept
         if (node.is_object() && (node.contains("blob") || node.contains("data") &&
             (node.value("type",Json()) == "image" || node.value("type",Json()) == "audio")))
             throw std::invalid_argument("Unsupported MCP binary content");
+        if (node.is_array()) {
+            for (std::size_t index = 0; index < node.size(); ++index) {
+                path.push_back(std::to_string(index));
+                struct Pop { std::vector<std::string>& path; ~Pop() { path.pop_back(); } } pop{path};
+                inspect_mcp_impl(node[index], masking, result, depth + 1, data_object, path);
+            }
+            return;
+        }
         for (auto& [key,value] : node.items()) {
-            if (node.is_object()) {
-                masking.protect_field(key,ProtectedField::Kind::key);
-                if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
-                    !json_policy::known_field(key))
-                    throw std::invalid_argument("Unsupported MCP field");
-                if ((value.is_string() || value.is_number()) && masking.is_credential_field(key)) {
-                    const auto raw = value.is_string() ? value.get<std::string>() : value.dump();
-                    if (result) masking.check_tool(raw);
-                    const auto protected_value = masking.mask_credential(raw);
-                    if (protected_value != raw) {
-                        value = protected_value;
-                        continue;
-                    }
+            masking.protect_field(key,ProtectedField::Kind::key);
+            if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
+                !json_policy::known_field(key))
+                throw std::invalid_argument("Unsupported MCP field");
+            if ((value.is_string() || value.is_number()) && masking.is_credential_field(key)) {
+                const auto raw = value.is_string() ? value.get<std::string>() : value.dump();
+                if (result) masking.check_tool(raw);
+                const auto protected_value = masking.mask_credential(raw);
+                if (protected_value != raw) {
+                    value = protected_value;
+                    continue;
                 }
             }
-            inspect_mcp(value,masking,result,depth+1,
-                        data_object || key == "arguments" || key == "structuredContent" ||
-                        key == "metadata" || key == "_meta" || key == "capabilities" ||
-                        key == "inputSchema" || key == "outputSchema" || key == "schema");
+            path.push_back(key);
+            struct Pop { std::vector<std::string>& path; ~Pop() { path.pop_back(); } } pop{path};
+            if ((data_object || result) && (value.is_string() || value.is_number())) {
+                if (const auto* field = masking.json_context_field(key, path)) {
+                    const auto raw = value.is_string() ? value.get<std::string>() : value.dump();
+                    if (result) masking.check_tool(raw);
+                    value = masking.mask_context(raw, field->action, field->name);
+                    continue;
+                }
+            }
+            const bool nested = data_object || key == "arguments" || key == "structuredContent" ||
+                key == "metadata" || key == "_meta" || key == "capabilities" ||
+                key == "inputSchema" || key == "outputSchema" || key == "schema";
+            if (key == "arguments" && value.is_string()) {
+                const auto& text = value.get_ref<const std::string&>();
+                const auto first = text.find_first_not_of(" \t\n\r");
+                if (first != std::string::npos && (text[first] == '{' || text[first] == '[')) {
+                    Json embedded;
+                    try {
+                        embedded = parse_json(text);
+                    } catch (const Json::parse_error&) {
+                        throw;
+                    }
+                    std::vector<std::string> embedded_path;
+                    inspect_mcp_impl(embedded, masking, result, depth + 1, true, embedded_path);
+                    value = embedded.dump();
+                    continue;
+                }
+            }
+            inspect_mcp_impl(value, masking, result, depth + 1, nested, path);
         }
     }
+}
+
+inline void inspect_mcp(Json& node, Masking& masking, bool result, unsigned depth = 0,
+                        bool data_object = false) {
+    std::vector<std::string> path;
+    inspect_mcp_impl(node, masking, result, depth, data_object, path);
 }
 inline bool prepare_mcp(Json& body, Masking& masking) {
     if (!body.is_object() || body.at("jsonrpc") != "2.0" || body.size() > 4) throw std::invalid_argument("Invalid MCP request");

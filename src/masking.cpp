@@ -48,6 +48,81 @@ std::string lowercase(std::string_view value) {
     return result;
 }
 
+std::string normalize_field_name(std::string_view value) {
+    auto result = lowercase(value);
+    std::erase_if(result, [](char c) { return c == '_' || c == '-' || c == ' '; });
+    return result;
+}
+
+std::vector<std::string> parse_context_path(std::string_view raw) {
+    if (raw.empty() || raw.size() > 256) throw std::invalid_argument("Invalid JSON context path");
+    std::vector<std::string> segments;
+    std::string current, bracket;
+    bool in_bracket = false;
+    bool bracket_closed = false;
+    auto push = [&](std::string segment) {
+        if (segment.empty() || segments.size() >= 32) throw std::invalid_argument("Invalid JSON context path");
+        segments.push_back(std::move(segment));
+    };
+    for (auto c : raw) {
+        if (in_bracket) {
+            if (c == ']') {
+                if (bracket.empty() || bracket == "*") push("*");
+                else if (std::all_of(bracket.begin(), bracket.end(), [](unsigned char x) { return std::isdigit(x); }))
+                    push(bracket);
+                else throw std::invalid_argument("Invalid JSON context path");
+                bracket.clear();
+                in_bracket = false;
+                bracket_closed = true;
+            } else if (std::isalnum(static_cast<unsigned char>(c)) || c == '*' || c == '-') {
+                bracket += c;
+            } else {
+                throw std::invalid_argument("Invalid JSON context path");
+            }
+            continue;
+        }
+        if (c == '.') {
+            if (current.empty() && bracket_closed) {
+                bracket_closed = false;
+                continue;
+            }
+            if (current.empty()) throw std::invalid_argument("Invalid JSON context path");
+            push(current);
+            current.clear();
+            bracket_closed = false;
+        } else if (c == '[') {
+            if (!current.empty()) push(current);
+            current.clear();
+            in_bracket = true;
+            bracket_closed = false;
+        } else if (c == ']') {
+            throw std::invalid_argument("Invalid JSON context path");
+        } else if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '*') {
+            current += c;
+            bracket_closed = false;
+        } else {
+            throw std::invalid_argument("Invalid JSON context path");
+        }
+    }
+    if (in_bracket || bracket.size()) throw std::invalid_argument("Invalid JSON context path");
+    if (!current.empty()) push(current);
+    if (segments.empty()) throw std::invalid_argument("Invalid JSON context path");
+    return segments;
+}
+
+bool match_context_path(const std::vector<std::string>& pattern, std::size_t pi,
+                        const std::vector<std::string>& path, std::size_t si) {
+    if (pi == pattern.size()) return si == path.size();
+    if (pattern[pi] == "**") {
+        for (auto next = si; next <= path.size(); ++next)
+            if (match_context_path(pattern, pi + 1, path, next)) return true;
+        return false;
+    }
+    if (si >= path.size()) return false;
+    if (pattern[pi] != "*" && pattern[pi] != path[si]) return false;
+    return match_context_path(pattern, pi + 1, path, si + 1);
+}
+
 struct Deterministic {
     std::string expression;
     std::function<bool(std::string_view, std::size_t, std::size_t)> validate;
@@ -495,6 +570,118 @@ std::string random_prefix() {
 
 } // namespace
 
+const JsonContextField* JsonContextSettings::match(std::string_view key,
+                                                   const std::vector<std::string>& path) const {
+    const auto normalized = normalize_field_name(key);
+    for (const auto& field : fields) {
+        if (field.aliases.contains(normalized)) return &field;
+        for (const auto& pattern : field.paths)
+            if (match_context_path(pattern, 0, path, 0)) return &field;
+    }
+    return nullptr;
+}
+
+JsonContextSettings default_json_context() {
+    JsonContextSettings settings;
+    auto add = [&](const char* name, std::initializer_list<const char*> aliases) {
+        JsonContextField field;
+        field.name = name;
+        field.aliases.insert(normalize_field_name(name));
+        for (auto* alias : aliases) field.aliases.insert(normalize_field_name(alias));
+        settings.fields.push_back(std::move(field));
+    };
+    add("record_id", {"recordId", "record-id", "patient_id", "customer_id", "employee_id",
+                      "member_id", "account_id", "policy_id", "user_id"});
+    add("date_of_birth", {"dateOfBirth", "date-of-birth", "dob", "birth_date", "birthDate", "birthday"});
+    add("address", {"street_address", "mailing_address", "home_address", "billing_address",
+                    "shipping_address", "postal_address"});
+    return settings;
+}
+
+JsonContextSettings load_json_context(const Json& settings) {
+    auto result = default_json_context();
+    if (!settings.contains("json_context")) return result;
+    const auto& options = settings.at("json_context");
+    if (!options.is_object()) throw std::invalid_argument("Expected json_context object");
+    for (const auto& [key, value] : options.items()) {
+        (void)value;
+        if (key != "fields" && key != "additional_fields" && key != "enabled")
+            throw std::invalid_argument("Unknown json_context setting: " + key);
+    }
+    if (options.contains("enabled")) {
+        if (!options.at("enabled").is_boolean()) throw std::invalid_argument("Expected json_context.enabled boolean");
+        if (!options.at("enabled").get<bool>()) {
+            result.fields.clear();
+            return result;
+        }
+    }
+    auto valid_field_name = [](const std::string& name) {
+        return !name.empty() && name.size() <= 64 &&
+            std::all_of(name.begin(), name.end(), [](unsigned char c) {
+                return std::isalnum(c) || c == '_' || c == '-' || c == '.';
+            });
+    };
+    auto parse_map = [&](const Json& map, bool replace) {
+        if (!map.is_object()) throw std::invalid_argument("Expected json_context field map");
+        if (replace) result.fields.clear();
+        for (const auto& [name, value] : map.items()) {
+            if (!valid_field_name(name) || normalize_field_name(name).empty())
+                throw std::invalid_argument("Invalid json_context field name");
+            JsonContextField parsed;
+            parsed.name = name;
+            parsed.aliases.insert(normalize_field_name(name));
+            bool action_set = false;
+            auto read_aliases = [&](const Json& aliases) {
+                if (!aliases.is_array() || aliases.empty() || aliases.size() > 256)
+                    throw std::invalid_argument("Expected json_context aliases array");
+                for (const auto& alias : aliases) {
+                    if (!alias.is_string()) throw std::invalid_argument("Expected json_context alias string");
+                    const auto& text = alias.get_ref<const std::string&>();
+                    if (!valid_field_name(text) || normalize_field_name(text).empty())
+                        throw std::invalid_argument("Invalid json_context alias");
+                    parsed.aliases.insert(normalize_field_name(text));
+                }
+            };
+            auto read_paths = [&](const Json& paths) {
+                if (!paths.is_array() || paths.empty() || paths.size() > 256)
+                    throw std::invalid_argument("Expected json_context paths array");
+                for (const auto& path : paths) {
+                    if (!path.is_string()) throw std::invalid_argument("Expected json_context path string");
+                    parsed.paths.push_back(parse_context_path(path.get_ref<const std::string&>()));
+                }
+            };
+            if (value.is_array()) {
+                read_aliases(value);
+            } else if (value.is_object()) {
+                for (const auto& [key, child] : value.items()) {
+                    if (key == "aliases") read_aliases(child);
+                    else if (key == "paths") read_paths(child);
+                    else if (key == "action") {
+                        if (!child.is_string()) throw std::invalid_argument("Expected json_context action");
+                        parsed.action = pattern_action(child);
+                        action_set = true;
+                    } else throw std::invalid_argument("Unknown json_context field setting: " + key);
+                }
+            } else {
+                throw std::invalid_argument("Expected json_context field aliases or object");
+            }
+            auto existing = std::find_if(result.fields.begin(), result.fields.end(), [&](const auto& field) {
+                return field.name == parsed.name;
+            });
+            if (existing != result.fields.end() && !replace) {
+                existing->aliases.insert(parsed.aliases.begin(), parsed.aliases.end());
+                existing->paths.insert(existing->paths.end(), parsed.paths.begin(), parsed.paths.end());
+                if (action_set) existing->action = parsed.action;
+            } else {
+                result.fields.push_back(std::move(parsed));
+            }
+        }
+    };
+    if (options.contains("fields")) parse_map(options.at("fields"), true);
+    if (options.contains("additional_fields")) parse_map(options.at("additional_fields"), false);
+    return result;
+}
+
 CredentialSettings default_credentials() {
     CredentialSettings credentials;
     for (const auto* field : {
@@ -677,6 +864,26 @@ std::string Masking::mapping_token(std::string_view match) {
 
 bool Masking::is_credential_field(std::string_view key) const {
     return credentials_ && credentials_->matches(key);
+}
+
+bool Masking::is_mapped_token(std::string_view text) const {
+    if (text.empty() || prefix_.empty()) return false;
+    if (text == "[REDACTED]") return true;
+    const auto token_length = prefix_.size() + (key_ ? key_->size() * 2 : token::index_hex_digits) + 1;
+    return text.size() == token_length && lookup(text).has_value();
+}
+
+std::string Masking::mask_context(std::string_view text, PatternAction action, std::string_view name) {
+    if (text.empty() || is_mapped_token(text)) return std::string(text);
+    if (action == PatternAction::block) throw PolicyBlocked();
+    ++counts.regex;
+    ++counts.types[std::string(name)];
+    if (action == PatternAction::redact) {
+        ++counts.redacted;
+        return "[REDACTED]";
+    }
+    ++counts.masked;
+    return mapping_token(text);
 }
 
 std::string Masking::mask_credential(std::string_view text) {

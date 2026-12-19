@@ -59,6 +59,20 @@ class DetectionCache;
 struct ToolInjection : PolicyBlocked {};
 std::shared_ptr<const re2::RE2> load_tool_guard(const nlohmann::json& options);
 
+struct JsonContextField {
+    std::string name;
+    PatternAction action = PatternAction::mask;
+    std::set<std::string, std::less<>> aliases;
+    std::vector<std::vector<std::string>> paths;
+};
+
+struct JsonContextSettings {
+    std::vector<JsonContextField> fields;
+    const JsonContextField* match(std::string_view key, const std::vector<std::string>& path) const;
+};
+JsonContextSettings default_json_context();
+JsonContextSettings load_json_context(const nlohmann::json& settings);
+
 struct DetectionPolicy {
     Patterns patterns;
     Detector detector;
@@ -66,6 +80,7 @@ struct DetectionPolicy {
     std::shared_ptr<WorkSharing> workers;
     std::shared_ptr<const re2::RE2> tool_guard;
     std::shared_ptr<const CredentialSettings> credentials;
+    std::shared_ptr<const JsonContextSettings> json_context;
     std::function<void(class Masking&)> initialize;
     PrivacySettings privacy;
 };
@@ -91,6 +106,7 @@ public:
                      std::optional<PseudonymKey> key = {}, std::string scope = {})
         : patterns_(patterns), detector_(std::move(detector)), key_(key), scope_(std::move(scope)) {
         credentials_ = std::make_shared<CredentialSettings>(default_credentials());
+        json_context_ = std::make_shared<JsonContextSettings>(default_json_context());
     }
     explicit Masking(const DetectionPolicy& policy, std::optional<PseudonymKey> key = {}, std::string scope = {})
         : Masking(policy.patterns, policy.detector, key, std::move(scope)) {
@@ -100,6 +116,7 @@ public:
         workers_ = policy.workers;
         privacy = policy.privacy;
         if (policy.credentials) credentials_ = policy.credentials;
+        if (policy.json_context) json_context_ = policy.json_context;
     }
     DetectionCounts counts;
     RestoreRules restore_rules;
@@ -118,6 +135,12 @@ public:
     bool is_credential_field(std::string_view key) const;
     PatternAction credential_action() const { return credentials_ ? credentials_->action : PatternAction::mask; }
     std::string mask_credential(std::string_view text);
+    bool is_mapped_token(std::string_view text) const;
+    std::string mask_context(std::string_view text, PatternAction action, std::string_view name);
+    const JsonContextField* json_context_field(std::string_view key,
+                                               const std::vector<std::string>& path) const {
+        return json_context_ ? json_context_->match(key, path) : nullptr;
+    }
     void protect_field(std::string_view text, ProtectedField::Kind kind, bool inspect_entities = true) const {
         bool sensitive;
         try { sensitive = contains_secret(text, inspect_entities); }
@@ -139,6 +162,7 @@ private:
     std::shared_ptr<DetectionCache> cache_;
     std::shared_ptr<WorkSharing> workers_;
     std::shared_ptr<const CredentialSettings> credentials_;
+    std::shared_ptr<const JsonContextSettings> json_context_;
     std::string prefix_;
     std::vector<std::string> secrets_;
     std::optional<PseudonymKey> key_;

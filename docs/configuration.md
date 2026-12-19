@@ -194,6 +194,12 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `credentials.additional_fields` | array, minimum items: 1, maximum items: 256, unique items: True | Additional credential field names appended to the defaults. |
 | `credentials.action` | string, enum: mask, redact, block | Action for context-detected credential values. |
 | `credentials.min_length` | integer, minimum: 1, maximum: 256 | Minimum value length for a credential field match. |
+| `json_context` | object, no extra keys | Field-path and alias policy for PII in nested JSON, serialized tool arguments and results. |
+| `json_context.enabled` | boolean | Enable JSON-context field detection; false clears the fields. |
+| `json_context.fields` | object, extra keys: value | Named field groups replacing the default record_id/date_of_birth/address policy. |
+| `json_context.fields.<name>` | — |  |
+| `json_context.additional_fields` | object, extra keys: value | Field groups appended to or merged with the defaults or configured fields. |
+| `json_context.additional_fields.<name>` | — |  |
 | `disabled` | array, unique items: True | Built-in detector names to disable. |
 | `patterns` | object, extra keys: #/$defs/rule | Named custom regex, literal or source rules. |
 | `patterns.<name>` | object | Rule entry (rule). |

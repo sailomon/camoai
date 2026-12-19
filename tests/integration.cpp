@@ -1094,6 +1094,58 @@ BOOST_FIXTURE_TEST_CASE(credential_context_outbound_payload, Fixture) {
     proxy.terminate_cleanly();
 }
 
+BOOST_FIXTURE_TEST_CASE(json_context_outbound_payload, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+                  {"default_provider", "mock"},
+                  {"json_context", {{"fields", {
+                      {"record_id", {{"aliases", {"recordId", "patient_id"}},
+                                     {"paths", {"records[*].id"}}}},
+                      {"date_of_birth", {{"aliases", {"dob"}}, {"action", "redact"}}},
+                      {"address", {{"aliases", {"mailing_address"}}}}
+                  }}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    Json arguments = {
+        {"customer", {{"recordId", "REC-LIVE-123"}, {"dob", "1990-01-02"},
+                      {"mailing_address", "12 Oak Street"}}},
+        {"records", Json::array({{{"id", "R-LIVE-1"}, {"type", "invoice"}, {"created_at", "2024-05-06"}}})},
+        {"order_id", "ORD-LIVE-9"}
+    };
+    Json body = prompt("mock");
+    Json tool_call = {
+        {"id", "call_live_1"}, {"type", "function"},
+        {"function", {{"name", "save"}, {"arguments", arguments.dump()}}}
+    };
+    Json result = {{"patient_id", "PAT-LIVE-9"}, {"safe", "ok"}, {"created_at", "2024-05-06"}};
+    body["messages"] = Json::array({
+        Json{{"role", "user"}, {"content", "Save the record."}},
+        Json{{"role", "assistant"}, {"content", nullptr}, {"tool_calls", Json::array({tool_call})}},
+        Json{{"role", "tool"}, {"tool_call_id", "call_live_1"}, {"content", result.dump()}}
+    });
+    auto client = send(body);
+    Exchange upstream(listener);
+    const auto outbound = upstream.body.dump();
+    for (const auto* forbidden : {"REC-LIVE-123", "PAT-LIVE-9", "R-LIVE-1", "12 Oak Street", "1990-01-02"})
+        BOOST_CHECK_MESSAGE(!outbound.contains(forbidden), forbidden);
+    for (const auto* preserved : {"\"id\":\"call_live_1\"", "\"tool_call_id\":\"call_live_1\"",
+             "\"type\":\"function\""})
+        BOOST_CHECK_MESSAGE(outbound.contains(preserved), preserved);
+    const auto sent_args = Json::parse(upstream.body.at("messages").at(1).at("tool_calls").at(0).at("function").at("arguments").get<std::string>());
+    BOOST_CHECK(sent_args.at("customer").at("recordId").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(sent_args.at("customer").at("dob") == "[REDACTED]");
+    BOOST_CHECK(sent_args.at("records")[0].at("id").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(sent_args.at("records")[0].at("type") == "invoice");
+    BOOST_CHECK(sent_args.at("records")[0].at("created_at") == "2024-05-06");
+    BOOST_CHECK(sent_args.at("order_id") == "ORD-LIVE-9");
+    const auto sent_result = Json::parse(upstream.body.at("messages").at(2).at("content").get<std::string>());
+    BOOST_CHECK(sent_result.at("patient_id").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(sent_result.at("safe") == "ok");
+    BOOST_CHECK(sent_result.at("created_at") == "2024-05-06");
+    upstream.reply(R"({"choices":[{"message":{"role":"assistant","content":"ok"}}]})");
+    BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
+    proxy.terminate_cleanly();
+}
+
 BOOST_FIXTURE_TEST_CASE(stream_handoff_frees_http_worker, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     proxy.launch({{"management", {{"enabled", true}}},

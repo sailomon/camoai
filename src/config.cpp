@@ -171,6 +171,8 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     policy.initialize = [rules](Masking& masking) { masking.restore_rules = rules; };
     policy.credentials = std::make_shared<CredentialSettings>(load_credentials(settings));
     settings.erase("credentials");
+    policy.json_context = std::make_shared<JsonContextSettings>(load_json_context(settings));
+    settings.erase("json_context");
     configure_discovery(settings, std::filesystem::path(path).parent_path(), policy);
     policy.tool_guard = load_tool_guard(settings.value("tool_guard", Json::object()));
     settings.erase("tool_guard");

@@ -339,6 +339,48 @@
         "min_length": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Minimum value length for a credential field match."}
       }
     },
+    "json_context": {
+      "type": "object",
+      "description": "Field-path and alias policy for PII in nested JSON, serialized tool arguments and results.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "description": "Enable JSON-context field detection; false clears the fields."},
+        "fields": {
+          "type": "object",
+          "description": "Named field groups replacing the default record_id/date_of_birth/address policy.",
+          "additionalProperties": {
+            "oneOf": [
+              {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"}, "description": "Aliases for this field group."},
+              {
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                  "aliases": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"}, "description": "Case-insensitive field aliases; underscores/hyphens are normalized."},
+                  "paths": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9_.*\\-\\[\\]]+$"}, "description": "Dotted/bracketed paths from the JSON root, supporting * and ** wildcards."},
+                  "action": {"type": "string", "enum": ["mask", "redact", "block"], "description": "Action for matched scalar values."}
+                }
+              }
+            ]
+          }
+        },
+        "additional_fields": {
+          "type": "object",
+          "description": "Field groups appended to or merged with the defaults or configured fields.",
+          "additionalProperties": {
+            "oneOf": [
+              {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"}, "description": "Aliases for this field group."},
+              {
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                  "aliases": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"}, "description": "Case-insensitive field aliases; underscores/hyphens are normalized."},
+                  "paths": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9_.*\\-\\[\\]]+$"}, "description": "Dotted/bracketed paths from the JSON root, supporting * and ** wildcards."},
+                  "action": {"type": "string", "enum": ["mask", "redact", "block"], "description": "Action for matched scalar values."}
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
     "disabled": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Built-in detector names to disable."},
     "patterns": {"type": "object", "additionalProperties": {"$ref": "#/$defs/rule"}, "description": "Named custom regex, literal or source rules."},
     "builtin_actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["mask", "redact", "block"]}, "description": "Per-built-in action overrides."},
