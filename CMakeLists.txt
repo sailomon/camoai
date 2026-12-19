@@ -225,6 +225,11 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/prose_pii.json)
         set_tests_properties(prose_pii_synthetic PROPERTIES TIMEOUT 120)
+        add_test(NAME span_reconstruction COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/validate_span_reconstruction.py
+            --fixture ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/span_reconstruction.json
+            --output ${CMAKE_CURRENT_BINARY_DIR}/span_reconstruction.json)
+        set_tests_properties(span_reconstruction PROPERTIES TIMEOUT 60)
         add_test(NAME detector_profile_smoke COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/profile_detection.py
             --binary $<TARGET_FILE:camoai> --input ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/performance_input.txt

@@ -439,3 +439,27 @@ including supported embedded JSON. It runs locally before forwarding.
 
 This is a heuristic. Quoted examples can be blocked and indirect, obfuscated
 or fragmented instructions can pass. Keep tool approval controls enabled.
+
+## Privacy profiles
+
+`privacy.profile` selects NER defaults for three policies: `balanced` masks
+direct identifiers and allows indirect ones; `strict` also masks `DATE`,
+`AGE`, `DEMOGRAPHIC`, `LOCATION` and `ORGANIZATION` while allowing `OTHER`;
+`maximum` masks every indirect category including `OTHER`. Explicit
+`ner.actions.<category>` overrides the profile mapping,
+`ner.default_action` overrides the profile default for unlisted categories,
+and profile defaults override the built-in fallback. Profiles apply per model
+under `ner.models`. Measured character recall, precision and F2 per policy are
+in [detection quality](detection-quality.md).
+
+## Calibrated thresholds and record IDs
+
+Per-category `ner.thresholds` can be calibrated on a validation fixture before
+held-out evaluation; see
+[`camoai.ner.calibrated.example.json`](../camoai.ner.calibrated.example.json) and
+[detection quality](detection-quality.md). The deterministic `record_id`
+built-in recognizes explicitly labeled customer, invoice, patient, case,
+record, policy, member and claim identifiers in prose, while default JSON
+context adds matching aliases and paths such as `**.invoice.id`. Generic
+protocol fields (`id`, `request_id`, `order_id`, tool call IDs) remain
+unchanged.

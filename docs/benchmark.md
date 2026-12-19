@@ -63,3 +63,18 @@ refusals and `{"failed_closed": ...}` for unsupported/failed requests so the
 benchmark scores those cases separately from successful masking. An unpinned
 checkout is refused unless `--allow-unpinned` is passed explicitly for local
 experiments.
+
+## Span reconstruction validation
+
+`scripts/camoai_pbench.py` returns detailed alignment metadata through
+`_align_masked_spans_detailed` and stores it in `System.last_span_report`.
+Tokens are matched with exact CamoAI token shapes so adjacent tokens separated
+by alphanumeric text cannot collapse into one token, and the number of valid
+literal alignments is counted (capped at two). Ambiguous mappings and fallback
+character-diff alignments are flagged for separate benchmark accounting.
+`scripts/validate_span_reconstruction.py` checks known offsets for irreversible
+`[REDACTED]` spans, repeated delimiters, adjacent masks with and without
+punctuation, Unicode strings and a deliberately ambiguous repeated-delimiter
+case. On the pinned fixture (6 cases) it reports 0 offset mismatches, 1 expected
+ambiguous case, 0 fallback cases and 0 character-coverage delta. See
+[detection quality](detection-quality.md) for all detection-quality results.

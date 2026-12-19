@@ -52,13 +52,13 @@ Local baseline at `03f3cf2` against [privaite-bench](https://github.com/crp4222/
 
 At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for the [reference leader](https://github.com/crp4222/privaite-bench/blob/4d43921be09fc5870e6ad6276d6411d31ef122bb/RESULTS.md). Start with B15–B19 and B21. Validate improvements on independent data as well as the pinned benchmark.
 
-- [ ] **B15 · Fix address false positives** — Keep “In 2020 the Supreme Court issued a ruling” intact while masking “12 Elm Court, London”. Test other ambiguous street suffixes and measure precision on legal prose and recall on real addresses.
-- [ ] **B16 · Verify MiniLM parity** — Compare Unicode normalization, token IDs, offsets, window boundaries and ONNX predictions with the reference implementation using identical weights. Identify the first divergence for missed names in MAPA and Finnish Gretel.
-- [ ] **B17 · Recover complete entities** — Reconcile BIO tags, subwords and overlapping windows for compound names and partially masked entities. Test adjacent people, punctuation and unrelated words to prevent overmasking.
-- [ ] **B18 · Calibrate confidence by category** — Tune thresholds on an independent validation set. Freeze them before evaluation and report per-category precision, recall and false positives on held-out data.
-- [ ] **B19 · Add privacy profiles** — Define `balanced`, `strict` and `maximum` policies for direct and indirect identifiers, including DATE, AGE, DEMOGRAPHIC and OTHER. Document override precedence and compare character recall, precision and F2.
-- [ ] **B20 · Expand record ID detection** — Recognize customer, invoice, patient, case and record numbers in prose and structured inputs. Preserve unrelated numbers and protocol identifiers. Measure improvements over the 71.88% MiniLM baseline.
-- [ ] **B21 · Validate benchmark span reconstruction** — Compare adapter output with known offsets for irreversible redactions, repeated delimiters, adjacent masks and Unicode. Flag ambiguous mappings and quantify their effect on the [benchmark](docs/benchmark.md).
+- [x] **B15 · Fix address false positives** — Keep “In 2020 the Supreme Court issued a ruling” intact while masking “12 Elm Court, London”. Test other ambiguous street suffixes and measure precision on legal prose and recall on real addresses.
+- [x] **B16 · Verify MiniLM parity** — Compare Unicode normalization, token IDs, offsets, window boundaries and ONNX predictions with the reference implementation using identical weights. Identify the first divergence for missed names in MAPA and Finnish Gretel.
+- [x] **B17 · Recover complete entities** — Reconcile BIO tags, subwords and overlapping windows for compound names and partially masked entities. Test adjacent people, punctuation and unrelated words to prevent overmasking.
+- [x] **B18 · Calibrate confidence by category** — Tune thresholds on an independent validation set. Freeze them before evaluation and report per-category precision, recall and false positives on held-out data.
+- [x] **B19 · Add privacy profiles** — Define `balanced`, `strict` and `maximum` policies for direct and indirect identifiers, including DATE, AGE, DEMOGRAPHIC and OTHER. Document override precedence and compare character recall, precision and F2.
+- [x] **B20 · Expand record ID detection** — Recognize customer, invoice, patient, case and record numbers in prose and structured inputs. Preserve unrelated numbers and protocol identifiers. Measure improvements over the 71.88% MiniLM baseline.
+- [x] **B21 · Validate benchmark span reconstruction** — Compare adapter output with known offsets for irreversible redactions, repeated delimiters, adjacent masks and Unicode. Flag ambiguous mappings and quantify their effect on the [benchmark](docs/benchmark.md).
 
 ### Agent workflows and release tasks
 

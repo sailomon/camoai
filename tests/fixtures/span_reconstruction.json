@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "id": "redaction",
+      "text": "Contact alice@example.invalid now",
+      "masked": "Contact [REDACTED] now",
+      "expected": [[8, 29]],
+      "ambiguous": false,
+      "solutions": 1
+    },
+    {
+      "id": "repeated_delimiters",
+      "text": "Id: CUST-1 / CUST-2 / CUST-3",
+      "masked": "Id: CAMO_aaa_ / CAMO_bbb_ / CAMO_ccc_",
+      "expected": [[4, 10], [13, 19], [22, 28]],
+      "ambiguous": false,
+      "solutions": 1
+    },
+    {
+      "id": "adjacent_masks",
+      "text": "Alice Bob",
+      "masked": "CAMO_aaa_CAMO_bbb_",
+      "expected": [[0, 9]],
+      "ambiguous": false,
+      "solutions": 1
+    },
+    {
+      "id": "adjacent_with_punctuation",
+      "text": "Alice,Bob",
+      "masked": "CAMO_aaa_,CAMO_bbb_",
+      "expected": [[0, 5], [6, 9]],
+      "ambiguous": false,
+      "solutions": 1
+    },
+    {
+      "id": "unicode",
+      "text": "Proszę: Łódź 😀 CUST-1.",
+      "masked": "Proszę: CAMO_1234_ 😀 CAMO_abcd_.",
+      "expected": [[8, 12], [15, 21]],
+      "ambiguous": false,
+      "solutions": 1
+    },
+    {
+      "id": "ambiguous_repeated_delimiters",
+      "text": "aaaaaaaa",
+      "masked": "aCAMO_x_aCAMO_y_aCAMO_z_a",
+      "expected": [[1, 2], [3, 4], [5, 7]],
+      "ambiguous": true,
+      "solutions": 2
+    }
+  ]
+}

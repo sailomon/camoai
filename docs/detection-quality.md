@@ -1,0 +1,148 @@
+# Detection quality and benchmark accuracy
+
+[Documentation](README.md) · [Model evaluation](model-evaluation.md) · [Benchmark integration](benchmark.md)
+
+This note records the detection-quality follow-up to the pinned specialist-model
+comparison. All fixtures are synthetic and aggregate reports retain only counts,
+ratios, thresholds and span offsets; no fixture text or raw PII is emitted.
+
+## Postal-address false positives
+
+The English address expression is case-insensitive, so prose fragments such as
+`In 2020 the Supreme Court issued a ruling` previously matched the `Court`
+designator. `validate_postal_address` now rejects lowercase function words in
+the street portion and legal court titles (`Supreme`, `District`, `Circuit`,
+`Federal`, `Appeals`, ...), while retaining real addresses and the trailing
+city locality (`12 Elm Court, London`). `tests/fixtures/prose_pii.json` now has
+22 cases, including legal-prose and ambiguous-suffix controls.
+`scripts/measure_prose_pii.py` reports 100% coverage and 100% precision for both
+date of birth and postal address with zero false-positive cases.
+
+## MiniLM tokenizer, offsets and window parity
+
+The XLM-R Unigram path now applies the tokenizer's Precompiled Unicode
+normalizer (including grapheme combining sequences and control-character
+translation), maps normalized tokens back to original byte offsets with the
+same contraction/expansion alignment as Hugging Face `tokenizers`, emits
+standalone metaspace pieces with the first character's offsets, matches the
+reference unknown-token penalty, and uses 254 content tokens with 64-token
+window overlap (the reference geometry).
+
+`python3 scripts/verify_ner_parity.py` compares the C++ tokenizer helper
+(`camo_ner_tokens`) with `tokenizers` and evaluates proxy spans against a
+Python `tokenizers` + `onnxruntime` reference pipeline on
+`tests/fixtures/ner_parity.json` (Unicode normalization, combining marks,
+ligatures, controls and a multi-window document). The local run reports
+0 token mismatches, 0 offset mismatches and 0 prediction mismatches. On the
+pinned local MAPA (190 documents) and Finnish Gretel (180 documents) corpora,
+C++ token IDs and byte offsets matched the reference tokenizer on every
+document. Before the fix the first MAPA divergence was Unicode normalization
+of non-breaking hyphen characters (U+2011), which became `<unk>` instead of
+U+2010, followed by zero-length standalone metaspace offsets; window boundaries
+differed at 32 versus 64 overlap tokens. Cross-runtime int8 predictions can
+still differ slightly when C++ and Python link different ONNX Runtime versions.
+
+## Complete entities
+
+Window token predictions are now stitched by overlapping offsets before BIOES
+decoding, so an entity crossing a window edge is decoded once, subword BIO and
+BIOES continuations are reconciled, trailing combining marks are included, and
+spans cut inside a word extend to that word's edges (bounded to 64 characters).
+O second-person entities and adjacent spans remain separate at punctuation;
+whole-word extension stops at punctuation, spaces and underscores, preventing
+unrelated words from being masked. The parity fixture covers adjacent names,
+punctuation, combining marks and a multi-window entity.
+
+## Per-category threshold calibration
+
+`scripts/calibrate_ner_thresholds.py` sweeps thresholds on the independent
+synthetic validation fixture `tests/fixtures/ner_calibration_validation.json`,
+freezes one threshold per category (maximal F1, median of a flat optimum
+plateau) and then evaluates `tests/fixtures/ner_calibration_heldout.json`.
+Frozen thresholds are recorded in
+[`camoai.ner.calibrated.example.json`](../camoai.ner.calibrated.example.json):
+
+| Category | Frozen threshold | Held-out recall | Held-out precision | Held-out FP |
+|---|---:|---:|---:|---:|
+| ADDRESS | 0.50 | 1.000 | 1.000 | 0 |
+| CONTACT | 0.45 | 1.000 | 1.000 | 0 |
+| DATE_OF_BIRTH | 0.50 | 0.333 | 1.000 | 0 |
+| FINANCIAL | 0.50 | 1.000 | 1.000 | 0 |
+| GOV_ID | 0.50 | 0.667 | 1.000 | 0 |
+| LOCATION | 0.50 | 1.000 | 1.000 | 0 |
+| NETWORK_ID | 0.40 | 1.000 | 1.000 | 0 |
+| ORGANIZATION | 0.50 | 1.000 | 1.000 | 0 |
+| PERSON | 0.40 | 1.000 | 1.000 | 0 |
+| RECORD_ID | 0.50 | 1.000 | 1.000 | 0 |
+| SECRET | 0.50 | 1.000 | 1.000 | 0 |
+
+The frozen thresholds match the baseline 0.5 held-out protection on every
+category while keeping zero false positives; the fixture is synthetic and small,
+so recalibrate on a private valid set before production rollout.
+
+## Privacy profiles
+
+`privacy.profile` selects `balanced`, `strict` or `maximum` defaults for NER
+category actions (and indirect identifiers are explicitly classified):
+
+| Profile | Direct identifiers | Indirect identifiers | `default_action` |
+|---|---|---|---|
+| `balanced` | `PERSON`, `CONTACT`, `ADDRESS`, `GOV_ID`, `FINANCIAL`, `NETWORK_ID`, `RECORD_ID`, `DATE_OF_BIRTH` mask; `SECRET` redact | `DATE`, `AGE`, `DEMOGRAPHIC`, `LOCATION`, `ORGANIZATION`, `OTHER` allow | `allow` |
+| `strict` | direct mask; `SECRET` redact | `DATE`, `AGE`, `DEMOGRAPHIC`, `LOCATION`, `ORGANIZATION` mask; `OTHER` allow | `mask` |
+| `maximum` | direct mask; `SECRET` redact | all indirect including `OTHER` mask | `mask` |
+
+Override precedence: explicit `ner.actions.<category>` wins over the profile's
+category action, explicit `ner.default_action` wins over the profile's default
+action, and profile defaults win over the built-in fallback. `disabled`,
+`builtin_actions` and `allowlist` are unaffected. Profiles are applied per
+named model under `ner.models`.
+
+`python3 scripts/compare_privacy_profiles.py` runs the three policies on
+`tests/fixtures/privacy_profiles.json`:
+
+| Profile | Protected spans | Character recall | Character precision | F2 |
+|---|---:|---:|---:|---:|
+| `balanced` | 15/25 | 0.7500 | 0.9268 | 0.7798 |
+| `strict` | 21/25 | 0.9309 | 0.9371 | 0.9321 |
+| `maximum` | 21/25 | 0.9309 | 0.9371 | 0.9321 |
+
+`strict` and `maximum` tie on this fixture because no `OTHER` span was detected
+by the pinned model; their policies still differ for `OTHER`.
+
+## Record-ID detection
+
+The deterministic `record_id` built-in recognizes customer, invoice, patient,
+case, record, policy, member and claim identifiers in prose after an explicit
+label (`Customer reference CUST-48392`, `Invoice #INV-70031`, `Patient record
+MRN-77831`, ...), requires at least one digit and inverts separators/format in
+the same way as other PII built-ins. The default JSON field context adds
+aliases for customer/invoice/case/patient/record/claim numbers and wildcard
+paths such as `**.invoice.id`; generic `id`, `order_id`, `request_id` and
+protocol call/tool identifiers remain untouched.
+
+`python3 scripts/measure_record_ids.py` compares the enhanced policy with an
+NER-only baseline on `tests/fixtures/record_ids.json`:
+
+| Surface | Baseline protected | Enhanced protected | Notes |
+|---|---:|---:|---|
+| Prose | 7/9 (77.8%) | 9/9 (100%) | 14/14 unrelated snippets preserved, 0 false-positive cases |
+| Structured tool arguments | 6/6 | 6/6 | 14/14 protocol IDs preserved, 7/7 safe fields preserved |
+
+The prose baseline on this synthetic fixture is 77.8% (the pinned MiniLM
+benchmark average for record IDs at `44eaa9d` was 71.88%); the enhanced policy
+recovers the two missed prose formats without touching unrelated numbers or
+protocol identifiers.
+
+## Benchmark span reconstruction
+
+`scripts/camoai_pbench.py` now uses token patterns that cannot swallow literal
+alphanumeric text between adjacent tokens, counts valid literal alignments
+(capped at two), and returns an aggregate report flagging ambiguous mappings
+and fallback diffs. `System.detect` stores the report in `last_span_report`.
+`scripts/validate_span_reconstruction.py` validates irreversible `[REDACTED]`
+spans, repeated delimiters, adjacent masks with and without punctuation,
+Unicode offsets and one deliberately ambiguous repeated-delimiter case:
+
+| Cases | Offset mismatches | Ambiguous cases (expected) | Fallback cases | Character-coverage delta |
+|---:|---:|---:|---:|---:|
+| 6 | 0 | 1 (1) | 0 | 0 |
