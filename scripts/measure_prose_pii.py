@@ -54,6 +54,8 @@ def main() -> int:
         stats[category]["cases"] += 1
         text = case["text"]
         code, payload = scan(args.binary, text)
+        if code not in (0, 1) or payload.get("error") or "preview" not in payload:
+            raise SystemExit(f"scan failed for fixture case {case['id']}: {payload}")
         preview = payload.get("preview", "")
         spans = _align_masked_spans(text, preview) if preview != text else []
         masked = [False] * len(text)
@@ -111,8 +113,11 @@ def main() -> int:
                                  "precision": values["precision"],
                                  "false_positives": values["false_positives"]}
                       for category, values in report["by_category"].items()}, sort_keys=True))
-    failed = any(values["false_positives"] or values["unrelated_leaks"]
-                 for values in report["by_category"].values())
+    failed = any(
+        values["false_positives"] or values["unrelated_leaks"] or
+        (values["gold_spans"] and values["protected_spans"] != values["gold_spans"]) or
+        values["precision"] < 1.0
+        for values in report["by_category"].values())
     return 1 if failed else 0
 
 

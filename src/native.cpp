@@ -15,13 +15,12 @@ struct PathPop {
 bool is_media_object(const Json& value) {
     if (!value.is_object()) return false;
     if (value.contains("inlineData") || value.contains("fileData") ||
-        value.contains("inline_data") || value.contains("file_data") ||
-        value.contains("image_url")) return true;
+        value.contains("inline_data") || value.contains("file_data")) return true;
     const auto type = value.find("type");
     if (type == value.end() || !type->is_string()) return false;
     const auto& kind = type->get_ref<const std::string&>();
     return kind == "image" || kind == "document" || kind == "input_image" ||
-        kind == "input_file" || kind == "input_audio" || kind == "image_url" ||
+        kind == "input_file" || kind == "input_audio" ||
         kind == "audio" || kind == "video" || kind == "file";
 }
 
@@ -52,10 +51,7 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
         if (had_items && value.empty())
             throw std::invalid_argument("Unsupported media-only content");
     } else if (value.is_object()) {
-        if (is_media_object(value)) {
-            saw_media = true;
-            return;
-        }
+        if (is_media_object(value)) throw std::invalid_argument("Unsupported media");
         auto type = value.find("type");
         tool_result = tool_result || value.contains("functionResponse") || value.contains("function_response") || (type != value.end() && (*type == "tool_result" ||
             *type == "function_call_output" || *type == "custom_tool_call_output" ||

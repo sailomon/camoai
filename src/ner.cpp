@@ -1282,7 +1282,8 @@ public:
                 std::vector<WindowToken> relative;
                 relative.reserve(windows[i].size());
                 for (const auto& token : windows[i])
-                    relative.push_back({token.start - base, token.end - base, token.label, token.active});
+                    relative.push_back({token.start - base, token.end - base, token.label,
+                                        token.active, token.probability});
                 try { window_cache_.store(std::move(key), std::move(relative)); } catch (...) {}
             };
             if (workers_) workers_->run(count, text.size(), true, process);
@@ -1435,9 +1436,24 @@ public:
                     const auto context = text.substr(context_start, context_end - context_start);
                     const auto context_pieces = tokenizer_->tokenize(context);
                     if (context_pieces.empty()) continue;
+                    const auto frag_start = fragment.start - context_start;
+                    const auto frag_end = fragment.end - context_start;
+                    std::size_t first = 0;
+                    while (first < context_pieces.size() && context_pieces[first].end <= frag_start) ++first;
+                    std::size_t last = first;
+                    while (last < context_pieces.size() && context_pieces[last].start < frag_end) ++last;
+                    if (first >= last) continue;
+                    const auto capacity = window_ - 2;
+                    if (last - first > capacity) {
+                        const auto center = (first + last) / 2;
+                        first = center > capacity / 2 ? center - capacity / 2 : 0;
+                        if (first + capacity > context_pieces.size())
+                            first = context_pieces.size() > capacity ? context_pieces.size() - capacity : 0;
+                        last = std::min(context_pieces.size(), first + capacity);
+                    }
                     std::vector<WindowToken> rechecked;
                     ++inferences_;
-                    run_window(context_pieces, 0, context_pieces.size(), rechecked, nullptr);
+                    run_window(context_pieces, first, last, rechecked, nullptr);
                     bool added = false;
                     for (const auto& token : rechecked) {
                         if (!token.active) continue;

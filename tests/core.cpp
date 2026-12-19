@@ -1,4 +1,5 @@
 #include "protocol.hpp"
+#include "mcp.hpp"
 
 #define BOOST_TEST_MODULE CamoAI_Core
 #include <boost/test/unit_test.hpp>
@@ -808,6 +809,10 @@ BOOST_AUTO_TEST_CASE(repeated_mentions_reuse_within_request) {
     BOOST_CHECK(repeated.find("Alice") == std::string::npos);
     BOOST_CHECK(repeated.find("alice stayed lowercase.") != std::string::npos);
     BOOST_CHECK_EQUAL(masking.restore(repeated), "Alice met Alice at the desk; alice stayed lowercase.");
+    const std::string unicode_punct = "“Alice” — Alice，wrote Alice’s note.";
+    const auto punctuated = masking.mask(unicode_punct);
+    BOOST_CHECK(punctuated.find("Alice") == std::string::npos);
+    BOOST_CHECK_EQUAL(masking.restore(punctuated), unicode_punct);
 
     // Ambiguous common words are matched case-sensitively and only as whole entities.
     const auto mark = masking.mask("My name is Mark.");
@@ -979,6 +984,45 @@ BOOST_AUTO_TEST_CASE(multimodal_text_inspection_and_media_policy) {
     BOOST_CHECK(gemini.dump().find("inlineData") == std::string::npos);
     BOOST_CHECK(gemini.dump().find("alice@example.org") == std::string::npos);
     BOOST_CHECK(gemini.dump().contains("CAMO_"));
+
+    // Media-shaped root objects are rejected rather than bypassing sibling masking.
+    Json root_media = camo::parse_json(R"({
+        "model":"mock",
+        "input":[{"type":"message","role":"user","content":"mail alice@example.org"}],
+        "inlineData":{"mimeType":"image/png","data":"AAAA"}
+    })");
+    BOOST_CHECK_THROW(camo::mask_native(root_media, native_strip_masking, camo::Api::responses),
+                      std::invalid_argument);
+    Json embedded_media = camo::parse_json(R"({
+        "model":"mock",
+        "messages":[{"role":"user","content":null,"tool_calls":[{"id":"c","type":"function",
+          "function":{"name":"save","arguments":"{\"image_url\":\"x\",\"secret\":\"alice@example.org\"}"}}]}]
+    })");
+    BOOST_CHECK_THROW(camo::mask_request(embedded_media, strip_masking), std::invalid_argument);
+
+    Json mcp_root_media = camo::parse_json(R"({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"read_file","arguments":{"path":"alice@example.org"},
+                  "type":"image","data":"AAAA"}
+    })");
+    BOOST_CHECK_THROW(camo::prepare_mcp(mcp_root_media, strip_masking), std::invalid_argument);
+
+    Json schema_request = camo::parse_json(R"({
+        "model":"mock",
+        "input":[{"type":"message","role":"user","content":"mail alice@example.org"}],
+        "tools":[{"type":"function","name":"save","parameters":{
+            "type":"object","properties":{"image_url":{"type":"string"}}}}]
+    })");
+    BOOST_CHECK(!camo::mask_native(schema_request, native_strip_masking, camo::Api::responses));
+    BOOST_CHECK(schema_request.dump().find("alice@example.org") == std::string::npos);
+    BOOST_CHECK(schema_request.dump().find("\"image_url\"") != std::string::npos);
+
+    Json mcp_schema_result = camo::parse_json(R"({
+        "jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"save","inputSchema":{
+            "type":"object","properties":{"blob":{"type":"string"}}}}]}
+    })");
+    camo::protect_mcp_result(mcp_schema_result, strip_masking, Json(1));
+    BOOST_CHECK(mcp_schema_result.dump().find("\"blob\"") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(restore_rules_separate_text_and_tool_arguments) {

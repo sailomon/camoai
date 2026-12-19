@@ -40,9 +40,11 @@ and fails if an unsupported/blocked request reaches the upstream provider.
 proxy in front of one shared local recording upstream. It fixes payload sizes
 (`512`, `2048`, `8192` bytes by default), concurrency levels (`1`, `4`, `16`),
 records both cold unique-payload and warm repeated-payload detection-cache
-runs, and reports throughput, p50/p95/p99 latency, process CPU/RSS and
-protection quality (outbound gold leaks, preserved controls and request
-structure) together.
+runs, and reports throughput (successful requests only), p50/p95/p99 latency
+(successful requests only), process CPU and RSS sampled before/after each
+combination (`max_sampled_rss_mb`, not a continuous peak) plus protection
+quality (outbound gold leaks, preserved controls and request structure)
+together.
 
 ```sh
 python3 scripts/compare_proxies.py --binary build/camoai \
@@ -52,7 +54,7 @@ python3 scripts/compare_proxies.py --binary build/camoai \
 Measured on the local ARM64 laptop with the default sizes, concurrency levels
 and 20 requests per combination:
 
-| System | Outbound leaks (all sizes) | Max throughput (req/s) | Max p99 (ms) | Max peak RSS (MB) |
+| System | Outbound leaks (all sizes) | Max throughput (req/s) | Max p99 (ms) | Max sampled RSS (MB) |
 |---|---:|---:|---:|---:|
 | CamoAI | 0 / 5 | 4,326 | 3.7 | 13.8 |
 | Pass-through reference | 5 / 5 | 3,078 | 92.6 | 24.0 |

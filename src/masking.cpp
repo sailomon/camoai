@@ -49,13 +49,56 @@ PatternAction builtin_default_action(std::string_view name) {
     return name == "email" ? PatternAction::mask : PatternAction::redact;
 }
 
-bool is_word_byte(unsigned char c) {
-    return std::isalnum(c) != 0 || c == '_' || c >= 0x80;
+bool unicode_word_codepoint(uint32_t cp) {
+    if (cp < 0x80) return std::isalnum(static_cast<unsigned char>(cp)) != 0 || cp == '_';
+    if (cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) ||
+        cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F ||
+        cp == 0x3000) return false;
+    if (cp <= 0xBF) return false;
+    if (cp >= 0x2000 && cp <= 0x2BFF) return false;
+    if (cp >= 0x3000 && cp <= 0x303F) return false;
+    if (cp >= 0xFF01 && cp <= 0xFF0F) return false;
+    if (cp >= 0xFF1A && cp <= 0xFF20) return false;
+    if (cp >= 0xFF3B && cp <= 0xFF40) return false;
+    if (cp >= 0xFF5B && cp <= 0xFF65) return false;
+    return true;
+}
+
+std::size_t previous_codepoint_start(std::string_view text, std::size_t position) {
+    auto start = position;
+    while (start > 0 && (static_cast<unsigned char>(text[start - 1]) & 0xC0) == 0x80) --start;
+    if (start > 0) --start;
+    return start;
+}
+
+std::pair<uint32_t, std::size_t> decode_codepoint(std::string_view text, std::size_t position) {
+    const auto first = static_cast<unsigned char>(text[position]);
+    std::size_t length = 1;
+    if ((first & 0xE0) == 0xC0) length = 2;
+    else if ((first & 0xF0) == 0xE0) length = 3;
+    else if ((first & 0xF8) == 0xF0) length = 4;
+    if (length > text.size() - position) return {first, 1};
+    uint32_t cp = length == 1 ? first : (first & ((1u << (8 - length - 1)) - 1u));
+    for (std::size_t i = 1; i < length; ++i) {
+        const auto next = static_cast<unsigned char>(text[position + i]);
+        if ((next & 0xC0) != 0x80) return {first, 1};
+        cp = (cp << 6) | (next & 0x3F);
+    }
+    return {cp, length};
 }
 
 bool entity_boundaries(std::string_view text, std::size_t start, std::size_t end) {
-    if (start && is_word_byte(static_cast<unsigned char>(text[start - 1]))) return false;
-    if (end < text.size() && is_word_byte(static_cast<unsigned char>(text[end]))) return false;
+    if (start) {
+        const auto previous = previous_codepoint_start(text, start);
+        const auto [cp, length] = decode_codepoint(text, previous);
+        (void)length;
+        if (unicode_word_codepoint(cp)) return false;
+    }
+    if (end < text.size()) {
+        const auto [cp, length] = decode_codepoint(text, end);
+        (void)length;
+        if (unicode_word_codepoint(cp)) return false;
+    }
     return true;
 }
 
@@ -1185,7 +1228,9 @@ bool validate_postal_address(std::string_view text, std::size_t start, std::size
     if (raw.size() < 8 || raw.size() > 512) return false;
     const bool has_digit = std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
     if (!has_digit) return false;
-    if (!std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isalpha(c) != 0; })) return false;
+    if (!std::any_of(raw.begin(), raw.end(), [](unsigned char c) {
+            return std::isalpha(c) != 0 || c >= 0x80;
+        })) return false;
     // The English expression is case-insensitive, so prose such as
     // "In 2020 the Supreme Court issued a ruling" looks like a street address.
     // English matches always begin with the house number. Require the street
@@ -1199,7 +1244,8 @@ bool validate_postal_address(std::string_view text, std::size_t start, std::size
             while (i + digits < raw.size() && std::isdigit(static_cast<unsigned char>(raw[i + digits]))) ++digits;
             if (digits == 5 && i + 5 < raw.size() &&
                 std::isspace(static_cast<unsigned char>(raw[i + 5])) &&
-                std::isalpha(static_cast<unsigned char>(raw[i + 6]))) {
+                (std::isalpha(static_cast<unsigned char>(raw[i + 6])) != 0 ||
+                 static_cast<unsigned char>(raw[i + 6]) >= 0x80)) {
                 has_postal = true;
                 break;
             }

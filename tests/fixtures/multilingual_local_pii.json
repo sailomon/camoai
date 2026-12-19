@@ -65,6 +65,14 @@
       "unrelated": ["Osoite:"]
     },
     {
+      "id": "fi_address_umlaut_city",
+      "language": "fi",
+      "category": "postal_address",
+      "text": "Osoite: Hämeenkatu 12 A, 33100 Äänekoski.",
+      "gold": ["Hämeenkatu 12 A, 33100 Äänekoski"],
+      "unrelated": ["Osoite:"]
+    },
+    {
       "id": "fi_hetu_invalid_checksum",
       "language": "fi",
       "category": "finnish_id",
