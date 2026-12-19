@@ -48,6 +48,18 @@ Local baseline at `03f3cf2` against [privaite-bench](https://github.com/crp4222/
 - [x] **B13 · Recognize postal addresses and dates of birth in prose** — Cover Polish and English free text without JSON field hints. Test multiline addresses, ambiguous date formats and unrelated dates. Report precision and coverage separately for both categories.
 - [x] **B14 · Optimize detector performance** — Profile individual detectors and the full proxy on fixed inputs. Repeat cold and warm runs on the same machine, compare p50, p95, p99 and throughput, and check for changes in protection and precision.
 
+### Detection quality and benchmark accuracy (B15–B21)
+
+At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for the [reference leader](https://github.com/crp4222/privaite-bench/blob/4d43921be09fc5870e6ad6276d6411d31ef122bb/RESULTS.md). Start with B15–B19 and B21. Validate improvements on independent data as well as the pinned benchmark.
+
+- [ ] **B15 · Fix address false positives** — Keep “In 2020 the Supreme Court issued a ruling” intact while masking “12 Elm Court, London”. Test other ambiguous street suffixes and measure precision on legal prose and recall on real addresses.
+- [ ] **B16 · Verify MiniLM parity** — Compare Unicode normalization, token IDs, offsets, window boundaries and ONNX predictions with the reference implementation using identical weights. Identify the first divergence for missed names in MAPA and Finnish Gretel.
+- [ ] **B17 · Recover complete entities** — Reconcile BIO tags, subwords and overlapping windows for compound names and partially masked entities. Test adjacent people, punctuation and unrelated words to prevent overmasking.
+- [ ] **B18 · Calibrate confidence by category** — Tune thresholds on an independent validation set. Freeze them before evaluation and report per-category precision, recall and false positives on held-out data.
+- [ ] **B19 · Add privacy profiles** — Define `balanced`, `strict` and `maximum` policies for direct and indirect identifiers, including DATE, AGE, DEMOGRAPHIC and OTHER. Document override precedence and compare character recall, precision and F2.
+- [ ] **B20 · Expand record ID detection** — Recognize customer, invoice, patient, case and record numbers in prose and structured inputs. Preserve unrelated numbers and protocol identifiers. Measure improvements over the 71.88% MiniLM baseline.
+- [ ] **B21 · Validate benchmark span reconstruction** — Compare adapter output with known offsets for irreversible redactions, repeated delimiters, adjacent masks and Unicode. Flag ambiguous mappings and quantify their effect on the [benchmark](docs/benchmark.md).
+
 ### Agent workflows and release tasks
 
 - [ ] **P0.7 · License decision** — Review ownership, dependencies and model redistribution terms. Evaluate `AGPL-3.0-only` with an optional commercial license. Record the selected terms in `LICENSE` and `NOTICE` before publication.
@@ -62,6 +74,18 @@ Local baseline at `03f3cf2` against [privaite-bench](https://github.com/crp4222/
 - [ ] **P0.15 · Distribution** — Prepare release packages and dependency notices alongside P0.7. Publish signed macOS and Linux binaries for ARM64 and x86_64, checksums, verification instructions and a Homebrew formula. Test clean installation and upgrades.
 
 ## P1 — Extend agent protection and compatibility
+
+### Detection and agent benchmarks (B22–B28)
+
+- [ ] **B22 · Protect repeated mentions** — Reuse high-confidence entity matches within one request when context supports the match. Test ambiguous names, repeated tool results and isolation across requests.
+- [ ] **B23 · Combine detector evidence** — Resolve overlaps between regexes, NER, validators and context rules deterministically. Preserve blocking and irreversible redaction decisions. Compare combined results with each detector alone.
+- [ ] **B24 · Recheck uncertain spans** — Run a bounded second pass on low-confidence fragments with surrounding context. Define timeout behavior and measure additional detections, false positives and tail latency.
+- [ ] **B25 · Improve multilingual coverage** — Extend B06 with inflected names, diacritics, mixed-language inputs and local address and ID formats. Report results by language, starting with Polish and Finnish.
+- [ ] **B26 · Protect multimodal requests** — Inspect text parts alongside images and define safe handling of uninspectable media. Test mixed inputs and report unsupported requests, policy blocks and successful masking separately.
+- [ ] **B27 · Compare proxies on identical hardware** — Extend P0.13 with a shared local upstream, fixed payload sizes, concurrency levels and cold and warm caches. Measure throughput, p50/p95/p99 latency, CPU, memory and protection quality together.
+- [ ] **B28 · Build an independent coding-agent benchmark** — Replay synthetic Codex, Claude Code, Cursor and MCP workflows against a local provider. Check outbound leaks, tool-call validity, streaming restoration and irreversible redaction. Distinguish replay results from verified client runs.
+
+### Agent protection and compatibility tasks
 
 - [ ] **P1.8 · Desktop verification** — Confirm the network path from a managed Claude Desktop test profile to a local mock gateway. The synthetic HTTP probe is ready. Live calls are opt-in only.
 - [ ] **P1.13 · Native performance validation** — Run the [manual workflow](.github/workflows/linux-x86_64.yml) on an x64 runner. QEMU results are functional checks only.
