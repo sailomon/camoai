@@ -4,6 +4,7 @@
 #include <boost/test/unit_test.hpp>
 #include <fstream>
 #include <stdexcept>
+#include <tuple>
 #include <vector>
 
 using camo::Json;
@@ -299,6 +300,69 @@ BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
     camo::Masking disabled_masking(disabled);
     BOOST_CHECK_EQUAL(disabled_masking.mask("call +1-415-555-0134 from 203.0.113.10"),
                       "call +1-415-555-0134 from 203.0.113.10");
+}
+
+BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
+    camo::Masking masking;
+    const auto hex_ipv6 = masking.mask("host abcd::cafe");
+    BOOST_CHECK(!hex_ipv6.contains("abcd::cafe"));
+    const auto dated = "DOB: 1990-01-015";
+    const auto masked_date = masking.mask(dated);
+    BOOST_CHECK(masked_date != dated);
+    BOOST_CHECK_EQUAL(masking.restore(masked_date), dated);
+    for (const auto* untouched : {"dobis 1990-01-01", "dobwas 1990-01-01"})
+        BOOST_CHECK_EQUAL(masking.mask(untouched), untouched);
+    const auto compact_suffix = "dob 01.01.1990r.";
+    const auto masked_compact = masking.mask(compact_suffix);
+    BOOST_CHECK(masked_compact != compact_suffix);
+    BOOST_CHECK(!masked_compact.contains("1990"));
+    BOOST_CHECK(masked_compact.ends_with("r."));
+    BOOST_CHECK_EQUAL(masking.restore(masked_compact), compact_suffix);
+    const auto spaced_suffix = "dob 01.01.1990 r.";
+    const auto masked_spaced = masking.mask(spaced_suffix);
+    BOOST_CHECK(!masked_spaced.contains("1990"));
+    BOOST_CHECK(!masked_spaced.contains("r."));
+    BOOST_CHECK_EQUAL(masking.restore(masked_spaced), spaced_suffix);
+
+    const auto credential_only = camo::load_patterns(Json::parse(R"({"disabled":["connection_string"]})"));
+    camo::Masking credentials(credential_only);
+    const std::string vertical = std::string("password=abcdef") + '\v' + "ghijkl";
+    BOOST_CHECK_EQUAL(credentials.mask(vertical), "password=[REDACTED]");
+    const std::string short_vertical = std::string("password=ab") + '\v' + "cd";
+    BOOST_CHECK_EQUAL(credentials.mask(short_vertical), "password=[REDACTED]");
+    const std::string truncated_utf8 = std::string("password=\"abcdefgh") + "\xC3\"";
+    BOOST_CHECK_EQUAL(credentials.mask(truncated_utf8), "password=\"[REDACTED]\"");
+    const std::string non_separator = std::string("PIN") + '\v' + "1234";
+    BOOST_CHECK_EQUAL(credentials.mask(non_separator), non_separator);
+
+    const auto disabled = camo::load_json_context(Json::parse(R"({"json_context":{"enabled":false}})"));
+    const std::vector<std::string> path{"customer", "id"};
+    BOOST_CHECK(disabled.match("invoice_id", path) == nullptr);
+    BOOST_CHECK(disabled.match("id", path) == nullptr);
+
+    const auto custom = camo::load_json_context(Json::parse(R"({
+        "json_context":{"additional_fields":{"identifier":{"aliases":["id"],"action":"redact"}}}
+    })"));
+    const auto* precedence = custom.match("id", std::vector<std::string>{"customer", "id"});
+    BOOST_REQUIRE(precedence != nullptr);
+    BOOST_CHECK_EQUAL(precedence->name, "record_id");
+}
+
+BOOST_AUTO_TEST_CASE(literal_matcher_dense_ids_parity) {
+    const std::vector<std::string> patterns{"abcd", "bcx", "bc", "", "abcd", "xbc"};
+    camo::LiteralMatcher sparse(patterns, false);
+    camo::LiteralMatcher dense(patterns, true);
+    const std::string text = "xabcdxbcdbcxxabcd";
+    std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t>> sparse_matches;
+    std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t>> dense_matches;
+    sparse.scan_ids(text, [&](std::size_t start, std::size_t end, std::uint32_t id) {
+        sparse_matches.emplace_back(start, end, id);
+    });
+    dense.scan_ids(text, [&](std::size_t start, std::size_t end, std::uint32_t id) {
+        dense_matches.emplace_back(start, end, id);
+    });
+    BOOST_CHECK(sparse_matches == dense_matches);
+    BOOST_CHECK(!sparse_matches.empty());
 }
 
 BOOST_AUTO_TEST_CASE(json_context_field_paths_aliases_and_protocol_ids) {
