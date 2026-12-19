@@ -1,0 +1,67 @@
+[
+  {"text": "My colleague Zofia Nowak approved the request.", "word": "Nowak", "category": "PERSON", "expected": true, "language": "en"},
+  {"text": "Marek Wiśniewski signed the contract yesterday.", "word": "Wiśniewski", "category": "PERSON", "expected": true, "language": "pl"},
+  {"text": "Alice Johnson joined the team in spring.", "word": "Johnson", "category": "PERSON", "expected": true, "language": "en"},
+  {"text": "The window remained open all afternoon.", "word": "window", "category": "PERSON", "expected": false, "language": "en"},
+  {"text": "The report was archived by the clerk.", "word": "report", "category": "PERSON", "expected": false, "language": "en"},
+
+  {"text": "The invoice came from Northwind Robotics GmbH.", "word": "Northwind", "category": "ORGANIZATION", "expected": true, "language": "en"},
+  {"text": "Fundacja Wisła organized the charity event.", "word": "Wisła", "category": "ORGANIZATION", "expected": true, "language": "pl"},
+  {"text": "Acme Labs released a new toolkit.", "word": "Acme", "category": "ORGANIZATION", "expected": true, "language": "en"},
+  {"text": "The meeting ended early today.", "word": "meeting", "category": "ORGANIZATION", "expected": false, "language": "en"},
+  {"text": "The package arrived without damage.", "word": "package", "category": "ORGANIZATION", "expected": false, "language": "en"},
+
+  {"text": "Our office is located in Kraków, Poland.", "word": "Kraków", "category": "LOCATION", "expected": true, "language": "pl"},
+  {"text": "The train departs for Warszawa at noon.", "word": "Warszawa", "category": "LOCATION", "expected": true, "language": "pl"},
+  {"text": "She visited London during the conference.", "word": "London", "category": "LOCATION", "expected": true, "language": "en"},
+  {"text": "The coffee machine needs cleaning.", "word": "coffee", "category": "LOCATION", "expected": false, "language": "en"},
+  {"text": "The battery lasted until evening.", "word": "battery", "category": "LOCATION", "expected": false, "language": "en"},
+
+  {"text": "Write to zofia.nowak@example.invalid for details.", "word": "zofia.nowak@example.invalid", "category": "CONTACT", "expected": true, "language": "en"},
+  {"text": "Call our desk at +48 22 555 0142 tomorrow.", "word": "+48 22 555 0142", "category": "CONTACT", "expected": true, "language": "pl"},
+  {"text": "Reach partner support@northwind.example by mail.", "word": "support@northwind.example", "category": "CONTACT", "expected": true, "language": "en"},
+  {"text": "The printer is out of paper again.", "word": "printer", "category": "CONTACT", "expected": false, "language": "en"},
+  {"text": "Please bring a notebook to class.", "word": "notebook", "category": "CONTACT", "expected": false, "language": "en"},
+
+  {"text": "Deliver the parcel to ul. Marszałkowska 12/4 in the city.", "word": "Marszałkowska", "category": "ADDRESS", "expected": true, "language": "pl"},
+  {"text": "Our new studio is at 42 Baker Street, London.", "word": "Baker", "category": "ADDRESS", "expected": true, "language": "en"},
+  {"text": "The clinic moved to Aleje Jerozolimskie 55 last month.", "word": "Aleje", "category": "ADDRESS", "expected": true, "language": "pl"},
+  {"text": "The garden gate was painted blue.", "word": "garden", "category": "ADDRESS", "expected": false, "language": "en"},
+  {"text": "A lantern glowed beside the path.", "word": "lantern", "category": "ADDRESS", "expected": false, "language": "en"},
+
+  {"text": "The registry lists PESEL 44051401359 for the patient.", "word": "44051401359", "category": "GOV_ID", "expected": true, "language": "pl"},
+  {"text": "Tax identification number 5260250995 appears on the form.", "word": "5260250995", "category": "GOV_ID", "expected": true, "language": "pl"},
+  {"text": "Social security record 536-90-4399 was verified.", "word": "536-90-4399", "category": "GOV_ID", "expected": true, "language": "en"},
+  {"text": "The archive holds twenty boxes of files.", "word": "twenty", "category": "GOV_ID", "expected": false, "language": "en"},
+  {"text": "Please verify the total amount carefully.", "word": "total", "category": "GOV_ID", "expected": false, "language": "en"},
+
+  {"text": "Transfer funds to IBAN DE89370400440532013000 immediately.", "word": "DE89370400440532013000", "category": "FINANCIAL", "expected": true, "language": "en"},
+  {"text": "The corporate account PL61109010140000071219812874 is active.", "word": "PL61109010140000071219812874", "category": "FINANCIAL", "expected": true, "language": "pl"},
+  {"text": "Card 4111 1111 1111 1111 was charged once.", "word": "4111 1111 1111 1111", "category": "FINANCIAL", "expected": true, "language": "en"},
+  {"text": "The warehouse closes after sunset.", "word": "warehouse", "category": "FINANCIAL", "expected": false, "language": "en"},
+  {"text": "We reviewed the quarterly budget plan.", "word": "budget", "category": "FINANCIAL", "expected": false, "language": "en"},
+
+  {"text": "The server responded from 203.0.113.24 at noon.", "word": "203.0.113.24", "category": "NETWORK_ID", "expected": true, "language": "en"},
+  {"text": "Check firewall logs for 198.51.100.17 tonight.", "word": "198.51.100.17", "category": "NETWORK_ID", "expected": true, "language": "en"},
+  {"text": "Gateway 2001:db8::1 is unreachable.", "word": "2001:db8::1", "category": "NETWORK_ID", "expected": true, "language": "en"},
+  {"text": "The umbrella was left in the lobby.", "word": "umbrella", "category": "NETWORK_ID", "expected": false, "language": "en"},
+  {"text": "The river flows through the valley.", "word": "river", "category": "NETWORK_ID", "expected": false, "language": "en"},
+
+  {"text": "Customer reference CUST-48392 was updated.", "word": "CUST-48392", "category": "RECORD_ID", "expected": true, "language": "en"},
+  {"text": "Invoice number INV-2026-0147 is overdue.", "word": "INV-2026-0147", "category": "RECORD_ID", "expected": true, "language": "en"},
+  {"text": "Patient record MRN-77831 belongs to this case.", "word": "MRN-77831", "category": "RECORD_ID", "expected": true, "language": "en"},
+  {"text": "The chair beside the fireplace is empty.", "word": "chair", "category": "RECORD_ID", "expected": false, "language": "en"},
+  {"text": "A rainbow appeared after the storm.", "word": "rainbow", "category": "RECORD_ID", "expected": false, "language": "en"},
+
+  {"text": "Date of birth: 1985-04-03 for the account.", "word": "1985-04-03", "category": "DATE_OF_BIRTH", "expected": true, "language": "en"},
+  {"text": "Alice was born on 12 April 1990 in London.", "word": "12 April 1990", "category": "DATE_OF_BIRTH", "expected": true, "language": "en"},
+  {"text": "DOB 03/04/1985 confirmed by the clerk.", "word": "03/04/1985", "category": "DATE_OF_BIRTH", "expected": true, "language": "en"},
+  {"text": "The meeting is on 2024-05-06 and starts early.", "word": "2024-05-06", "category": "DATE_OF_BIRTH", "expected": false, "language": "en"},
+  {"text": "Release v1.2.3 ships later this week.", "word": "v1.2.3", "category": "DATE_OF_BIRTH", "expected": false, "language": "en"},
+
+  {"text": "The log printed password=Ex4mpl3SecretValue during startup.", "word": "Ex4mpl3SecretValue", "category": "SECRET", "expected": true, "language": "en"},
+  {"text": "Configuration contained token=sk_live_51H7ExampleSecretToken.", "word": "sk_live_51H7ExampleSecretToken", "category": "SECRET", "expected": true, "language": "en"},
+  {"text": "Backup used api_key=AKIAIOSFODNN7EXAMPLE for access.", "word": "AKIAIOSFODNN7EXAMPLE", "category": "SECRET", "expected": true, "language": "en"},
+  {"text": "The garden path was freshly paved.", "word": "path", "category": "SECRET", "expected": false, "language": "en"},
+  {"text": "The committee approved the annual schedule.", "word": "schedule", "category": "SECRET", "expected": false, "language": "en"}
+]
