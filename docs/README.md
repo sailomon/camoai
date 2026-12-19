@@ -20,6 +20,7 @@ before connecting an application.
 | Mask custom identifiers, enable stable pseudonyms or use local NER | [Privacy policy](privacy.md) | [Rule actions](../camoai.rules.example.json) or [NER JSON](../camoai.ner.example.json) |
 | Inspect logs, audit decisions, live events and metrics | [Operations](operations.md) | [Management JSON](../camoai.management.example.json) |
 | Compare local PII models, licenses and resource needs | [Model evaluation](model-evaluation.md) | |
+| Run synthetic or full privaite-bench scoring | [Benchmark integration](benchmark.md) | |
 
 ## Combine settings
 

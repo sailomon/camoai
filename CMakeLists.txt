@@ -205,6 +205,11 @@ if(BUILD_TESTING)
         else()
             message(STATUS "Skipping config_schema test: Python jsonschema module not found")
         endif()
+        add_test(NAME privaite_bench_synthetic COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/privaite_bench.py synthetic
+            --binary $<TARGET_FILE:camoai>
+            --output ${CMAKE_CURRENT_BINARY_DIR}/privaite_bench_synthetic.json)
+        set_tests_properties(privaite_bench_synthetic PROPERTIES TIMEOUT 120)
     endif()
 
     option(CAMOAI_BROWSER_TESTS "Run local dashboard checks in Chrome with playwright-core" OFF)

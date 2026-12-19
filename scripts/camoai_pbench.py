@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Pinned privaite-bench adapter for CamoAI.
+
+The adapter starts the real local CamoAI HTTP proxy in front of an in-process
+fake provider that records the forwarded request body. It exposes the four
+methods required by privaite-bench's System protocol (`setup`, `detect`,
+`payload`, `teardown`) and requires only the Python standard library, so it can
+be copied into `pbench/systems/camoai.py` of a pinned privaite-bench checkout.
+
+No benchmark text or raw PII is written by this module; the caller receives the
+forwarded messages or spans only in memory.
+"""
+from __future__ import annotations
+
+import difflib
+import http.client
+import http.server
+import json
+import os
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+PRIVAITE_BENCH_COMMIT = "4d43921be09fc5870e6ad6276d6411d31ef122bb"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_BINARY = REPO_ROOT / "build" / "camoai"
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class _Provider(http.server.BaseHTTPRequestHandler):
+    server_version = "CamoBenchProvider/1.0"
+
+    def log_message(self, *_args) -> None:  # keep worker stderr clean
+        return
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = None
+        with self.server.lock:  # type: ignore[attr-defined]
+            self.server.recorded.append(  # type: ignore[attr-defined]
+                {"path": self.path, "body": body, "headers": dict(self.headers)}
+            )
+            self.server.event.set()  # type: ignore[attr-defined]
+        response = {
+            "id": "chatcmpl-camo-bench",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "benchmark-model",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": ""},
+                "finish_reason": "stop",
+            }],
+        }
+        payload = json.dumps(response, ensure_ascii=False).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+class _ProviderServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address):
+        super().__init__(address, _Provider)
+        self.lock = threading.Lock()
+        self.recorded: list[dict] = []
+        self.event = threading.Event()
+
+
+class System:
+    """privaite-bench System implementation backed by the real CamoAI proxy."""
+
+    supports_text = True
+    supports_payload = True
+
+    def __init__(self, binary: str | Path | None = None, config: dict | None = None):
+        self.binary = Path(binary or os.environ.get("CAMOAI_BENCH_BINARY") or DEFAULT_BINARY)
+        self.config_override = config
+        self.process: subprocess.Popen | None = None
+        self.provider: _ProviderServer | None = None
+        self.tempdir: tempfile.TemporaryDirectory | None = None
+        self.port = 0
+        self.config_path: Path | None = None
+
+    def _proxy_config(self, mock_port: int, port: int) -> dict:
+        config: dict = {}
+        configured_path = os.environ.get("CAMOAI_BENCH_CONFIG")
+        if self.config_override is not None:
+            config = json.loads(json.dumps(self.config_override))
+        elif configured_path:
+            config = json.loads(Path(configured_path).read_text())
+        config.setdefault("server", {})
+        config["server"]["port"] = port
+        config["server"].setdefault("workers", 4)
+        config["server"].setdefault("max_concurrent_requests", 2)
+        config["providers"] = {"mock": {"base_url": f"http://127.0.0.1:{mock_port}/v1"}}
+        config["default_provider"] = "mock"
+        config["fallback_provider"] = "mock"
+        config["responses"] = "mock"
+        config["messages"] = "mock"
+        return config
+
+    def setup(self) -> None:
+        if not self.binary.exists():
+            raise RuntimeError(f"CamoAI binary not found: {self.binary}")
+        self.provider = _ProviderServer(("127.0.0.1", 0))
+        mock_port = self.provider.server_address[1]
+        thread = threading.Thread(target=self.provider.serve_forever, daemon=True)
+        thread.start()
+        self.port = _free_port()
+        self.tempdir = tempfile.TemporaryDirectory(prefix="camoai-pbench-")
+        self.config_path = Path(self.tempdir.name) / "config.json"
+        self.config_path.write_text(json.dumps(self._proxy_config(mock_port, self.port)))
+        env = os.environ.copy()
+        env["CAMOAI_CONFIG"] = str(self.config_path)
+        env["CAMOAI_PORT"] = str(self.port)
+        self.process = subprocess.Popen(
+            [str(self.binary)], env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise RuntimeError(f"CamoAI exited during startup with code {self.process.returncode}")
+            try:
+                status, _, _ = self._request("GET", "/healthz")
+                if status == 200:
+                    return
+            except OSError:
+                pass
+            time.sleep(0.05)
+        self.teardown()
+        raise RuntimeError("CamoAI health check timed out")
+
+    def _request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict, bytes]:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=45)
+        try:
+            payload = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+            headers = {"Content-Type": "application/json"} if payload is not None else {}
+            connection.request(method, path, body=payload, headers=headers)
+            response = connection.getresponse()
+            data = response.read()
+            try:
+                parsed = json.loads(data.decode("utf-8")) if data else {}
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                parsed = {}
+            return response.status, parsed if isinstance(parsed, dict) else {}, data
+        finally:
+            connection.close()
+
+    def _classify_error(self, status: int, parsed: dict) -> dict:
+        error = parsed.get("error") if isinstance(parsed, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        if status == 403:
+            return {"blocked": {"status": status, "code": code}}
+        if status in (400, 404, 405, 413, 415, 422):
+            return {"failed_closed": {"kind": "unsupported", "status": status, "code": code}}
+        return {"failed_closed": {"kind": "error", "status": status, "code": code}}
+
+    def payload(self, messages, lang: str):
+        del lang
+        if self.provider is None or self.process is None:
+            self.setup()
+        with self.provider.lock:
+            self.provider.recorded.clear()
+        self.provider.event.clear()
+        request = {"model": "benchmark-model", "messages": messages}
+        status, parsed, _ = self._request("POST", "/v1/chat/completions", request)
+        if status != 200:
+            return self._classify_error(status, parsed)
+        if not self.provider.event.wait(timeout=5):
+            return {"failed_closed": {"kind": "no_upstream", "status": status}}
+        with self.provider.lock:
+            recorded = list(self.provider.recorded)
+        for event in recorded:
+            body = event.get("body")
+            if isinstance(body, dict) and isinstance(body.get("messages"), list):
+                return body["messages"]
+        return {"failed_closed": {"kind": "no_upstream", "status": status}}
+
+    def detect(self, text: str, lang: str):
+        del lang
+        if self.provider is None or self.process is None:
+            self.setup()
+        with self.provider.lock:
+            self.provider.recorded.clear()
+        self.provider.event.clear()
+        request = {
+            "model": "benchmark-model",
+            "messages": [{"role": "user", "content": text}],
+        }
+        status, parsed, _ = self._request("POST", "/v1/chat/completions", request)
+        if status != 200:
+            error = self._classify_error(status, parsed)
+            raise RuntimeError(f"CamoAI detection request failed: {error}")
+        if not self.provider.event.wait(timeout=5):
+            raise RuntimeError("CamoAI did not forward the detection request")
+        with self.provider.lock:
+            recorded = list(self.provider.recorded)
+        masked = text
+        for event in recorded:
+            body = event.get("body")
+            if isinstance(body, dict) and body.get("messages"):
+                content = body["messages"][0].get("content")
+                if isinstance(content, str):
+                    masked = content
+                    break
+        spans: list[tuple[int, int, str]] = []
+        matcher = difflib.SequenceMatcher(None, text, masked, autojunk=False)
+        for tag, i1, i2, _j1, _j2 in matcher.get_opcodes():
+            if tag in ("replace", "delete") and i2 > i1:
+                spans.append((i1, i2, "direct"))
+        return spans
+
+    def info(self) -> dict:
+        return {
+            "system": "camoai",
+            "pinned_privaite_bench": PRIVAITE_BENCH_COMMIT,
+            "binary": str(self.binary),
+            "config": str(self.config_path) if self.config_path else None,
+            "transport": "local HTTP proxy over fake provider",
+        }
+
+    def teardown(self) -> None:
+        if self.process is not None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=5)
+            self.process = None
+        if self.provider is not None:
+            self.provider.shutdown()
+            self.provider.server_close()
+            self.provider = None
+        if self.tempdir is not None:
+            self.tempdir.cleanup()
+            self.tempdir = None
+            self.config_path = None
+
+
+# Registry entry that scripts/privaite_bench.py installs into a pinned checkout.
+REGISTRY_ENTRY = (
+    '    System("camoai", "CamoAI local HTTP proxy", "harness", "integration", '
+    'True, True, "local", '
+    '"local HTTP adapter; pinned in the CamoAI repository"),'
+)
