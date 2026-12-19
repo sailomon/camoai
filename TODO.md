@@ -41,7 +41,7 @@ Local baseline at `03f3cf2` against [privaite-bench](https://github.com/crp4222/
 
 ### Next benchmark priorities (B09–B14)
 
-- [ ] **B09 · Run a specialist PII model** — Use B04 to run a compatible local model selected in B03. Compare it with BERT on the same pinned text and structured inputs. Publish model settings, per-category protection, precision, latency and memory.
+- [x] **B09 · Run a specialist PII model** — Use B04 to run a compatible local model selected in B03. Compare it with BERT on the same pinned text and structured inputs. Publish model settings, per-category protection, precision, latency and memory.
 - [x] **B10 · JSON field context** — Implemented in B07 (`20e1236`). At `ae9fec1`, all 2,544 structured requests retained their previous leak outcomes across both profiles. Keep targeted field tests alongside the public benchmark.
 - [ ] **B11 · Expand secret detection** — Review missed SECRET labels (6 of 97 protected at `2455ef1`). Add synthetic fixtures for missed formats and benign lookalikes. Measure category coverage and false positives separately from the SMTP replay.
 - [x] **B12 · Irreversible credential redaction** — Implemented in B08 (`ae9fec1`). In three replays per profile, the provider received no original key, SMTP secret or database password, and echo responses restored none.
