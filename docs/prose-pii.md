@@ -5,9 +5,10 @@
 This coverage adds deterministic prose recognition without JSON field hints for free-text
 postal addresses and dates of birth in Polish, English and mixed-language text.
 The pinned synthetic fixture
-[`tests/fixtures/prose_pii.json`](../tests/fixtures/prose_pii.json) contains 17
+[`tests/fixtures/prose_pii.json`](../tests/fixtures/prose_pii.json) contains 22
 cases: single-line and multiline English/Polish postal addresses, ambiguous and
-named-month date formats, invalid calendar dates and unrelated date/number
+named-month date formats, invalid calendar dates, legal-prose controls
+(`2020 the Supreme Court`), ambiguous street suffixes and unrelated date/number
 lookalikes.
 
 ## Built-in detectors
@@ -43,7 +44,7 @@ python3 scripts/measure_prose_pii.py --binary build/camoai \
 | Category | Positive gold spans | Protected | Coverage | Masked chars | In-gold chars | Precision | Benign false positives | Unrelated leaks |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Date of birth | 6 | 6 | 100% | 64 | 64 | 100% | 0/3 negative cases | 0 |
-| Postal address | 6 | 6 | 100% | 202 | 202 | 100% | 0/2 negative cases | 0 |
+| Postal address | 7 | 7 | 100% | 219 | 219 | 100% | 0/6 negative cases | 0 |
 
 Measured on the pinned fixture with the default policy: both categories protect
 all positive spans including multiline addresses and ambiguous date formats,
