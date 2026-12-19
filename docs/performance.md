@@ -75,6 +75,11 @@ into the report.
 | `date_of_birth` | 14.1 | 8.5 | 10.3 | 10.8 | 115,721 |
 | `credential` | 20.9 | 15.4 | 17.8 | 20.0 | 63,691 |
 
+The table records the original 30-detector baseline; `finnish_id`
+and `record_id` were added to the built-ins afterwards and are measured
+by the same profiling command when included (the script's `BUILTINS` list
+covers all 32 detectors).
+
 The remaining slowest detectors are dominated by their intentionally broad
 context/phrase alternatives (`credential` credential-field expressions,
 `date_of_birth`, `postal_address`); still, all per-detector p50s are below 16 µs

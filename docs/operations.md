@@ -197,7 +197,7 @@ Example fields from a request rejected at the concurrency limit with the
   "status": 503,
   "decision": "failed",
   "error_code": "overloaded",
-  "rules": {"builtin": 13, "custom": 2, "ner": 0, "total": 15}
+  "rules": {"builtin": 32, "custom": 2, "ner": 0, "total": 34}
 }
 ```
 

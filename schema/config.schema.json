@@ -383,14 +383,15 @@
         "fields": {
           "type": "object",
           "description": "Named field groups replacing the default record_id/date_of_birth/address policy.",
+          "propertyNames": {"pattern": "^(?:[A-Za-z0-9]|[_.-]+[A-Za-z0-9])[A-Za-z0-9_.-]{0,63}$"},
           "additionalProperties": {
             "oneOf": [
-              {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"}, "description": "Aliases for this field group."},
+              {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?:[A-Za-z0-9]|[_.-]+[A-Za-z0-9])[A-Za-z0-9_.-]{0,63}$"}, "description": "Aliases for this field group."},
               {
                 "type": "object", "additionalProperties": false,
                 "properties": {
-                  "aliases": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"}, "description": "Case-insensitive field aliases; underscores/hyphens are normalized."},
-                  "paths": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9_.*\\-\\[\\]]+$"}, "description": "Dotted/bracketed paths from the JSON root, supporting * and ** wildcards."},
+                  "aliases": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?:[A-Za-z0-9]|[_.-]+[A-Za-z0-9])[A-Za-z0-9_.-]{0,63}$"}, "description": "Case-insensitive field aliases; underscores/hyphens are normalized."},
+                  "paths": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^(?:\\[(?:[0-9]+|\\*)\\]|(?:[A-Za-z0-9_*-]+|\\*\\*)(?:\\[(?:[0-9]+|\\*)\\])*)(?:\\.(?:[A-Za-z0-9_*-]+|\\*\\*)(?:\\[(?:[0-9]+|\\*)\\])*)*$"}, "description": "Dotted/bracketed paths from the JSON root, supporting * and ** wildcards."},
                   "action": {"type": "string", "enum": ["mask", "redact", "block"], "description": "Action for matched scalar values."}
                 }
               }
@@ -400,14 +401,15 @@
         "additional_fields": {
           "type": "object",
           "description": "Field groups appended to or merged with the defaults or configured fields.",
+          "propertyNames": {"pattern": "^(?:[A-Za-z0-9]|[_.-]+[A-Za-z0-9])[A-Za-z0-9_.-]{0,63}$"},
           "additionalProperties": {
             "oneOf": [
-              {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"}, "description": "Aliases for this field group."},
+              {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?:[A-Za-z0-9]|[_.-]+[A-Za-z0-9])[A-Za-z0-9_.-]{0,63}$"}, "description": "Aliases for this field group."},
               {
                 "type": "object", "additionalProperties": false,
                 "properties": {
-                  "aliases": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"}, "description": "Case-insensitive field aliases; underscores/hyphens are normalized."},
-                  "paths": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9_.*\\-\\[\\]]+$"}, "description": "Dotted/bracketed paths from the JSON root, supporting * and ** wildcards."},
+                  "aliases": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^(?:[A-Za-z0-9]|[_.-]+[A-Za-z0-9])[A-Za-z0-9_.-]{0,63}$"}, "description": "Case-insensitive field aliases; underscores/hyphens are normalized."},
+                  "paths": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^(?:\\[(?:[0-9]+|\\*)\\]|(?:[A-Za-z0-9_*-]+|\\*\\*)(?:\\[(?:[0-9]+|\\*)\\])*)(?:\\.(?:[A-Za-z0-9_*-]+|\\*\\*)(?:\\[(?:[0-9]+|\\*)\\])*)*$"}, "description": "Dotted/bracketed paths from the JSON root, supporting * and ** wildcards."},
                   "action": {"type": "string", "enum": ["mask", "redact", "block"], "description": "Action for matched scalar values."}
                 }
               }

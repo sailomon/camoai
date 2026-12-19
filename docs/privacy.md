@@ -364,13 +364,16 @@ a built-in and assigning it an action at the same time fails startup.
 
 Detected credentials are redacted irreversibly by default. This covers
 `private_key`, `openai`, `aws`, `github`, `github_pat`, `gitlab`, `azure`,
-`google`, `stripe`, `connection_string`, `slack`, `jwt` and the context-based
+`google`, `api_key`, `cookie_header`, `stripe`, `connection_string`, `slack`,
+`jwt`, `bearer`, `prose_secret`, `payment_code` and the context-based
 `credential` detector, including `presented_key`, database URI passwords and
 `SMTP_secret`/`smtp_secret` values in JSON, SSE requests, tool arguments and
 tool results. Their values are replaced with `[REDACTED]` and never enter the
 request/local reversal map, so a provider response or streamed delta cannot
-restore them. `email` and deterministic PII detectors remain reversible masks
-by default.
+restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
+`ipv6`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`,
+`postal_address`, `date_of_birth` and `record_id` remain reversible masks by
+default.
 
 Existing policies that depended on reversible tokens for credentials should
 migrate by accepting redaction, or opt in explicitly (for example):
@@ -386,10 +389,15 @@ migrate by accepting redaction, or opt in explicitly (for example):
     "gitlab": "mask",
     "azure": "mask",
     "google": "mask",
+    "api_key": "mask",
+    "cookie_header": "mask",
     "stripe": "mask",
     "connection_string": "mask",
     "slack": "mask",
     "jwt": "mask",
+    "bearer": "mask",
+    "prose_secret": "mask",
+    "payment_code": "mask",
     "credential": "mask"
   },
   "credentials": {"action": "mask"}

@@ -44,8 +44,8 @@
       "id": "fi_hetu_dash",
       "language": "fi",
       "category": "finnish_id",
-      "text": "Henkilötunnus: 010190-123L.",
-      "gold": ["010190-123L"],
+      "text": "Henkilötunnus: 010190-123M.",
+      "gold": ["010190-123M"],
       "unrelated": []
     },
     {
@@ -92,8 +92,8 @@
       "id": "mixed_pl_fi_ids",
       "language": "mixed",
       "category": "identifiers",
-      "text": "Płatność NIP 5260250995, Finnish ID 010190-002P, numer sprawy 42.",
-      "gold": ["5260250995", "010190-002P"],
+      "text": "Płatność NIP 5260250995, Finnish ID 010190-002R, numer sprawy 42.",
+      "gold": ["5260250995", "010190-002R"],
       "unrelated": ["numer sprawy", "42"]
     },
     {

@@ -189,14 +189,14 @@
     "language": "mixed"
   },
   {
-    "text": "Firma Łódź Tech zatrudnia Annę Nowak.",
+    "text": "Firma Łódź Tech spotkała się z Anną Nowak.",
     "word": "Anną",
     "category": "PER",
     "expected": true,
     "language": "pl"
   },
   {
-    "text": "Firma Łódź Tech zatrudnia Annę Nowak.",
+    "text": "Firma Łódź Tech spotkała się z Anną Nowak.",
     "word": "Łódź",
     "category": "LOC",
     "expected": true,

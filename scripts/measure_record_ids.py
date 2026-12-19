@@ -36,7 +36,9 @@ def _scan(binary: Path, config_path: Path, text: str) -> str:
     try:
         payload = json.loads(result.stdout)
     except json.JSONDecodeError:
-        payload = {}
+        payload = {"error": result.stdout + result.stderr}
+    if result.returncode not in (0, 1) or payload.get("error") or "preview" not in payload:
+        raise SystemExit(f"scan failed: {payload}")
     return payload.get("preview", "")
 
 
