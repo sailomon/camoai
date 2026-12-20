@@ -14,7 +14,10 @@ BOOST_AUTO_TEST_CASE(european_postal_addresses) {
     for (const std::string address : {"ul. 3 Maja 12, 00-001 Warszawa", "11 Listopada 7/2, 00-001 Warszawa",
                                       "ul. Zielona 12 m. 4, 00-001 Warszawa", "Żurawia 15/7, 00-515 Warszawa",
                                       "Hämeentie 12 B 34, 00530 Helsinki", "Kotikatu 6 A 2\n00100 Helsinki",
-                                      "Łąkowa 2A lok. 3, 90-001 Łódź", "Kotikatu 6 A2, FI-00100 Helsinki"}) {
+                                      "Łąkowa 2A lok. 3, 90-001 Łódź", "Kotikatu 6 A2, FI-00100 Helsinki",
+                                      "Musterstraße 123, 12345 Berlin", "Luisenstr. 8A\nDE-80333 München",
+                                      "Calle Mayor 12, 28013 Madrid", "Avenida de la Paz, 7, 14001 Córdoba",
+                                      "Via Roma 123, 00100 Roma", "Piazza della Libertà, 4\n50129 Firenze"}) {
         camo::Masking masking;
         const auto text = "Address: " + address + ".";
         const auto masked = masking.mask(text);
@@ -32,6 +35,8 @@ BOOST_AUTO_TEST_CASE(european_postal_addresses) {
     for (const std::string text : {"Art. 3 z dnia 11 listopada 2024, 00-001 Warszawa.",
                                    "Versio 12 B 34, 00530 yksikköä.", "Section 12, 00530 Helsinki.",
                                    "Art. 12 ust. 3, 00-001 Warszawa.", "Section 12, 00-001 Warszawa.",
+                                   "Artikel 12, 12345 Berlin.", "Factura 12, 28013 Madrid.",
+                                   "Articolo 123, 00100 Roma.", "12, 28013 Madrid.",
                                    "Invoice 12, 00-001 Warszawa.", "In 2020 the Supreme Court ruled."}) {
         camo::Masking masking;
         BOOST_CHECK_EQUAL(masking.mask(text), text);
