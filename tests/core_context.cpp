@@ -10,6 +10,25 @@
 
 using camo::Json;
 
+BOOST_AUTO_TEST_CASE(european_postal_addresses) {
+    for (const std::string address : {"ul. Zielona 12 m. 4, 00-001 Warszawa", "Żurawia 15/7, 00-515 Warszawa",
+                                      "Hämeentie 12 B 34, 00530 Helsinki", "Kotikatu 6 A 2\n00100 Helsinki",
+                                      "Łąkowa 2A lok. 3, 90-001 Łódź", "Kotikatu 6 A2, FI-00100 Helsinki"}) {
+        camo::Masking masking;
+        const auto text = "Address: " + address + ".";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(masked.starts_with("Address: CAMO_") && masked.ends_with("_0000_.") &&
+                            masked.rfind(' ') == 8, masked);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    for (const std::string text : {"Versio 12 B 34, 00530 yksikköä.", "Section 12, 00530 Helsinki.",
+                                   "Art. 12 ust. 3, 00-001 Warszawa.", "Section 12, 00-001 Warszawa.",
+                                   "Invoice 12, 00-001 Warszawa.", "In 2020 the Supreme Court ruled."}) {
+        camo::Masking masking;
+        BOOST_CHECK_EQUAL(masking.mask(text), text);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(json_context_field_paths_aliases_and_protocol_ids) {
     const auto context = std::make_shared<camo::JsonContextSettings>(camo::load_json_context(Json::parse(R"({
         "json_context": {

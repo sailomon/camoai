@@ -92,7 +92,7 @@ At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for th
 
 - [x] **B32 · Compare MiniLM predictions token by token** — Extend B16 using identical model weights and inputs. Identify the first difference in token IDs, window scores, labels or merged spans against the reference runtime.
 - [x] **B33 · Recognize inflected names** — Cover surnames and proper names in Polish and Finnish. Test grammatical cases, diacritics and ambiguous common words.
-- [ ] **B34 · Detect European addresses in context** — Handle local street order, apartment numbers and postal codes, starting with Finland and Poland. Include legal prose and unrelated numbers as negative controls.
+- [x] **B34 · Detect European addresses in context** — Handle local street order, apartment numbers and postal codes, starting with Finland and Poland. Include legal prose and unrelated numbers as negative controls.
 - [x] **B35 · Adapt confidence thresholds to context** — Compare context-sensitive thresholds with B18 on held-out data. Measure recall gains and precision losses by language and category. Implemented `ner.continuation_margin` and `scripts/measure_context_thresholds.py`; see [detection quality](docs/detection-quality.md#b35--context-sensitive-thresholds).
 - [ ] **B36 · Infer record IDs from repeated document structure** — Use recurring labels, columns and field layouts to recognize identifiers. Preserve unrelated numbers and protocol IDs.
 - [ ] **B37 · Catch quality regressions in CI** — Compare versioned baselines by profile and category. Report new leaks and false positives by case ID and document how to review baseline changes.

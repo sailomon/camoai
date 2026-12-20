@@ -11,6 +11,19 @@ named-month date formats, invalid calendar dates, legal-prose controls
 (`2020 the Supreme Court`), ambiguous street suffixes, suffix-boundary controls
 (`dobis`, `bornwas`) and unrelated date/number lookalikes.
 
+## European address examples
+
+`postal_address` masks `ul. Zielona 12 m. 4, 00-001 Warszawa` and
+`Żurawia 15/7, 00-515 Warszawa` as complete addresses. Finnish addresses
+such as `Hämeentie 12 B 34, 00530 Helsinki` can include a staircase letter
+and apartment number. A line break can replace the comma before the postal
+code. The optional country prefixes are `PL-` and `FI-` respectively.
+
+These rules expect a capitalized locality and a postal code. Finnish streets
+use common endings such as `katu`, `tie` and `kuja`. Unusual street names
+and lowercase addresses may be missed. The detector checks the format only
+and does not verify that a postal code belongs to a locality.
+
 ## Built-in detectors
 
 - `postal_address` recognizes English street addresses with designators
