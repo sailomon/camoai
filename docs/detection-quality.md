@@ -105,6 +105,32 @@ The frozen thresholds match the baseline 0.5 held-out protection on every
 category while keeping zero false positives; the fixture is synthetic and small,
 so recalibrate on a private valid set before production rollout.
 
+## Context-sensitive thresholds
+
+`ner.continuation_margin` (and `ner.models.<name>.continuation_margin`) lowers
+the confidence cutoff (clamped at `0`) by a fixed margin in `[0, 1]` for an
+`I-` or `E-` token that continues the same category as the immediately
+preceding token. Only a token independently passing its own category threshold
+with a `B-` or `I-` tag can anchor the following token; `allow` actions,
+exceptions and empty tokens never anchor, and a rejected or intervening token
+clears the anchor. Anchors are per token, do not chain across relaxed
+continuations and reset at each inference window, so context adaptation never
+crosses window boundaries. The default `0` keeps the calibrated behaviour unchanged.
+
+`scripts/measure_context_thresholds.py` injects the calibration validation and
+held-out fixtures into the calibrated configuration, sweeps
+`continuation_margin` from `0` to `0.3` in `0.05` steps on validation, freezes
+the best macro-F1 margin and evaluates it on held-out data. With the pinned
+PrivAiTe model every margin tied on validation (30 true positives, 0 false
+positives, 3 false negatives), so `0.0` was frozen; the held-out result stayed
+identical to the calibrated baseline (30 true positives, 22 true negatives, 0 false positives,
+3 false negatives) and every per-language/per-category recall and precision
+delta across `en`, `pl` and `fr` and all 11 categories was zero. Continuation
+tokens of this model score above the category thresholds, so the relaxed
+cutoff only takes effect when thresholds are raised above the continuation
+confidence band; the unit tests cover acceptance, category mismatch, the
+anchor reset and the disabled (`0`) path.
+
 ## Privacy profiles
 
 `privacy.profile` selects `balanced`, `strict` or `maximum` defaults for NER

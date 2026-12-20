@@ -249,6 +249,7 @@
         "intra_op_threads": {"type": "integer", "minimum": 1, "maximum": 64, "description": "ONNX intra-op threads for local NER inference; defaults to up to four."},
         "default_action": {"type": "string", "enum": ["allow", "mask", "redact", "block"], "description": "Action for unlisted entity classes."},
         "actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["allow", "mask", "redact", "block"]}, "description": "Per-category NER actions."},
+        "continuation_margin": {"type": "number", "minimum": 0, "maximum": 1, "default": 0, "description": "Threshold reduction for same-category continuations after a confident token."},
         "thresholds": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}, "description": "Per-category confidence thresholds."},
         "recheck": {
           "type": "object",
@@ -495,6 +496,7 @@
         "intra_op_threads": {"type": "integer", "minimum": 1, "maximum": 64, "description": "ONNX intra-op threads for local NER inference; defaults to up to four."},
         "default_action": {"type": "string", "enum": ["allow", "mask", "redact", "block"], "description": "Action for unlisted entity classes."},
         "actions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["allow", "mask", "redact", "block"]}, "description": "Per-category NER actions."},
+        "continuation_margin": {"type": "number", "minimum": 0, "maximum": 1, "default": 0, "description": "Threshold reduction for same-category continuations after a confident token."},
         "thresholds": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}, "description": "Per-category confidence thresholds."},
         "recheck": {
           "type": "object",

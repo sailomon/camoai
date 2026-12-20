@@ -1,4 +1,5 @@
 #include "ner.hpp"
+#include "ner_context.hpp"
 #ifdef CAMOAI_TEST_NER_TRACE
 #include <iomanip>
 #include <iostream>
@@ -40,7 +41,7 @@ namespace {
 const std::set<std::string_view> ner_option_keys{
     "model", "vocab", "config", "tokenizer", "architecture", "labels",
     "inputs", "output", "outputs", "threshold", "verified_samples",
-    "exceptions", "thresholds", "max_tokens", "intra_op_threads",
+    "exceptions", "thresholds", "continuation_margin", "max_tokens", "intra_op_threads",
     "actions", "default_action", "recheck"
 };
 
@@ -781,6 +782,7 @@ class BertDetector final : public EntityDetector {
     std::string output_name_;
     std::size_t window_;
     double threshold_;
+    double continuation_margin_ = 0;
     std::shared_ptr<WorkSharing> workers_;
     mutable std::atomic_size_t inferences_{0};
     mutable WindowCache window_cache_;
@@ -827,6 +829,7 @@ class BertDetector final : public EntityDetector {
             dims[0] != 1 || dims[1] != static_cast<int64_t>(count) ||
             dims[2] != static_cast<int64_t>(labels_.size())) throw InferenceFailed();
         const auto* logits = result.front().GetTensorData<float>();
+        ::camoai::detail::ContinuationContext context;
         for (auto i = begin; i < end; ++i) {
             const auto* scores = logits + (i - begin + 1) * labels_.size();
             const auto* best = std::max_element(scores, scores + labels_.size());
@@ -840,8 +843,10 @@ class BertDetector final : public EntityDetector {
             if (!probe) std::cout << begin << ' ' << i << ' ' << label_index << ' '
                                   << std::setprecision(17) << probability << '\n';
 #endif
-            const bool active = label.action != Action::allow && probability >= label.threshold &&
-                !label.exceptions.contains(pieces[i].word);
+            const bool eligible = label.action != Action::allow && !label.exceptions.contains(pieces[i].word);
+            const bool active = continuation_margin_ == 0 ? eligible && probability >= label.threshold :
+                context.accept(label.tag, probability, label.threshold, continuation_margin_, eligible,
+                               pieces[i].start < pieces[i].end);
             if (probe) {
                 if (active && pieces[i].start < probe->end && pieces[i].end > probe->start &&
                     std::string_view(label.tag).substr(2) == probe->category)
@@ -1017,6 +1022,12 @@ public:
             const auto configured_window = metadata.value("max_position_embeddings", std::size_t{512});
             if (window_ > configured_window)
                 throw std::invalid_argument("NER max_tokens exceeds model position limit");
+        }
+        if (options.contains("continuation_margin")) {
+            const auto& margin = options.at("continuation_margin");
+            if (!margin.is_number() || !(margin >= 0 && margin <= 1))
+                throw std::invalid_argument("Expected ner.continuation_margin between 0 and 1");
+            continuation_margin_ = margin.get<double>();
         }
         auto thresholds = options.value("thresholds", Json::object());
         if (!thresholds.is_object()) throw std::invalid_argument("Expected ner.thresholds object");
