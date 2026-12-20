@@ -1,0 +1,24 @@
+en	# Ask [person:Mira Tallow] to review the retry loop.
+en	Alert routing failed for [email:maple71@example.org] on restart.
+en	Check if MaxRetries overrides the factory default.
+pl	Autorką poprawki była [person:Iga Wrzosik].
+pl	Dodaj [email:szyszka37@example.net] do listy testowej.
+pl	Czy wątek roboczy blokuje kolejkę?
+de	[person:Enna Torfeld] hat das Protokoll geprüft.
+de	Im Cache fehlt der Eintrag für [email:ufer28@example.com].
+de	Der Schlüssel bleibt bis zum Neustart leer.
+fr	Ce module appartient à [person:Lise Brumeau].
+fr	Compte suspendu après migration : [email:lilas32@example.net].
+fr	Le test ParisCache échoue le dimanche.
+es	La rama de [person:Aroa Marzal] ya compila.
+es	El bot responde a [email:nube85@example.org] con un error.
+es	El índice empieza en cero, incluso en modo seguro.
+ja	修正者は[person:月森紗希]です。
+ja	通知先を[email:sora29@example.com]に変更しました。
+ja	この関数は空の配列を返します。
+zh	请让[person:林沐舟]检查缓存配置。
+zh	测试账号[email:lan73@example.org]无法登录。
+zh	构建失败时保留日志。
+pt	[person:Lúcia Ventomar] aprovou a versão de teste.
+pt	Destino da fila: [email:onda68@example.net]
+pt	O relógio do servidor está adiantado.
