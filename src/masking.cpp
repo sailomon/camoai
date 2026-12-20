@@ -2567,9 +2567,51 @@ void Masking::remember_entities(std::string_view text, const std::vector<Detecti
     }
 }
 
+// Search each eligible stem once. Derived forms never occupy request memory or seed more forms.
+template<class Visit>
+static bool visit_inflections(std::string_view text, std::string_view seed, Visit visit) {
+    using View = std::string_view;
+    static const RE2 name(R"(^[A-ZĄĆĘŁŃÓŚŹŻÄÖÅ][a-ząćęłńóśźżäöå]{3,}$)");
+    const auto split = seed.rfind(' ');
+    const auto word = seed.substr(split == View::npos ? 0 : split + 1);
+    if (!RE2::FullMatch(word, name)) return false;
+    if (split != View::npos && !RE2::FullMatch(seed.substr(0, split), name)) return false;
+
+    const auto match = [&](View stem, std::initializer_list<View> endings) {
+        for (auto pos = text.find(stem); pos != View::npos; pos = text.find(stem, pos + 1)) {
+            const auto tail = text.substr(pos + stem.size());
+            for (const auto ending : endings) {
+                const auto end = pos + stem.size() + ending.size();
+                if (tail.starts_with(ending) && entity_boundaries(text, pos, end) && visit(pos, end))
+                    return true;
+            }
+        }
+        return false;
+    };
+    if (word.ends_with("ski") || word.ends_with("cki"))
+        return match(word.substr(0, word.size() - 1), {"iego", "iemu", "im"});
+    if (word.ends_with("ska") || word.ends_with("cka"))
+        return match(word.substr(0, word.size() - 1), {"iej", "ą"});
+    if (word.ends_with("ak") || word.ends_with("czyk"))
+        return match(word, {"a", "owi", "iem", "u"});
+    if (word.ends_with("nen") && word.size() >= 6)
+        return match(word.substr(0, word.size() - 3),
+                     {"sen", "stä", "sta", "selle", "sellä", "sella", "seltä", "selta", "seen", "sessa", "sessä", "sesta", "sestä"});
+    if (word.ends_with("lä") || word.ends_with("la"))
+        return match(word, {"n", "a", "ä", "lle", "lla", "llä", "sta", "stä", "ssa", "ssä"});
+    if (word == "Helsinki") return match("Helsing", {"in", "issä", "istä", "ille"});
+    if (word == "Warszawa") return match("Warszaw", {"y", "ie", "ę", "ą"});
+    return false;
+}
+
 void Masking::apply_repeated_mentions(std::string_view text, std::vector<Detection>& spans) const {
     if (!privacy.repeated_mentions || remembered_.empty()) return;
     for (const auto& entity : remembered_) {
+        visit_inflections(text, entity.text, [&](auto start, auto end) {
+            spans.emplace_back(start, end, entity.redact, false, 0,
+                               entity.confidence, DetectionSource::repeated);
+            return false;
+        });
         if (entity.text.empty() || entity.text.size() > text.size()) continue;
         std::size_t position = 0;
         while ((position = text.find(entity.text, position)) != std::string_view::npos) {
@@ -2586,6 +2628,7 @@ void Masking::apply_repeated_mentions(std::string_view text, std::vector<Detecti
 bool Masking::mentions_remembered(std::string_view text) const {
     if (!privacy.repeated_mentions) return false;
     for (const auto& entity : remembered_) {
+        if (visit_inflections(text, entity.text, [](auto, auto) { return true; })) return true;
         if (entity.text.empty() || entity.text.size() > text.size()) continue;
         std::size_t position = 0;
         while ((position = text.find(entity.text, position)) != std::string_view::npos) {

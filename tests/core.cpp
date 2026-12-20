@@ -871,6 +871,43 @@ BOOST_AUTO_TEST_CASE(streamed_field_rules) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(inflected_repeated_mentions) {
+    struct SeedDetector final : camo::EntityDetector {
+        void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {
+            if (text.starts_with("+") || text.starts_with("!") || text.starts_with("?"))
+                matches.push_back({1, text.size(), text.front() == '!', false, 0,
+                                   text.front() == '?' ? 0.8f : 0.97f, camo::DetectionSource::ner});
+        }
+    };
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    policy.detector = std::make_shared<SeedDetector>();
+    camo::Masking masking(policy);
+    for (auto seed : {"+Łukasz Wiśniewski", "+Michał Nowak", "+Kowalska", "+Warszawa",
+                      "+Lauri Mäkinen", "+Mäkelä", "+Helsinki", "+Kot", "+Kuusi", "?Virtanen"})
+        (void)masking.mask(seed);
+    for (std::string form : {"Wiśniewskiemu", "Wiśniewskiego", "Nowakowi", "Nowakiem",
+                             "Kowalską", "Warszawie", "Mäkisellä", "Mäkisen", "Mäkiselle",
+                             "Mäkelän", "Helsingissä"}) {
+        BOOST_TEST_CONTEXT(form) {
+            BOOST_CHECK(masking.contains_secret(form));
+            const auto masked = masking.mask(form);
+            BOOST_CHECK(!masked.contains(form));
+            BOOST_CHECK_EQUAL(masking.restore(masked), form);
+        }
+    }
+    const std::string prose = "kota Kota kuusen Kuusen nowaka XNowakowi Mäkiselläkin Virtasen";
+    BOOST_CHECK_EQUAL(masking.mask(prose), prose);
+    (void)masking.mask("!Virtanen");
+    const auto hidden = masking.mask("Virtasen");
+    BOOST_CHECK(!masking.restore(hidden).contains("Virtasen"));
+    camo::Masking isolated(policy);
+    BOOST_CHECK_EQUAL(isolated.mask("Nowakowi"), "Nowakowi");
+    policy.privacy.repeated_mentions = false;
+    camo::Masking disabled(policy);
+    (void)disabled.mask("+Nowak");
+    BOOST_CHECK_EQUAL(disabled.mask("Nowakowi"), "Nowakowi");
+}
+
 BOOST_AUTO_TEST_CASE(repeated_mentions_reuse_within_request) {
     struct NameDetector final : camo::EntityDetector {
         void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {
