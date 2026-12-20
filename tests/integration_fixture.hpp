@@ -41,6 +41,12 @@ Json prompt(std::string model = "mock", bool streaming = false) {
     })}};
 }
 
+std::size_t default_builtin_count() {
+    std::size_t count = 0;
+    for (const auto& pattern : camo::default_patterns()) count += pattern.builtin_count;
+    return count;
+}
+
 struct Exchange {
     tcp::socket socket;
     Request request;
@@ -226,7 +232,9 @@ struct Fixture {
             const auto rejected = recorded("overloaded");
             BOOST_CHECK(rejected.at("status") == 503);
             BOOST_CHECK(rejected.at("decision") == "failed");
-            BOOST_CHECK(rejected.at("rules") == Json::parse(R"({"builtin":31,"custom":2,"ner":0,"total":33})"));
+            const auto builtin = default_builtin_count() - 1; // Fixture disables aws.
+            const Json expected{{"builtin", builtin}, {"custom", 2}, {"ner", 0}, {"total", builtin + 2}};
+            BOOST_CHECK(rejected.at("rules") == expected);
             BOOST_CHECK(recorded("overloaded", "/logs").at("request_id") == rejected.at("request_id"));
             BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int(), 200u);
             held.write("data: [DONE]\n\n");

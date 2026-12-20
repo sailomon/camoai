@@ -38,7 +38,7 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     BOOST_REQUIRE_EQUAL(local(send(body)).result_int(), 403u);
     const auto blocked = recorded("policy_blocked");
     BOOST_CHECK(blocked.at("rules").at("ner") == 3);
-    BOOST_CHECK(blocked.at("rules").at("total") == 35);
+    BOOST_CHECK(blocked.at("rules").at("total") == default_builtin_count() + 3);
     body["messages"][0]["content"] = "My name is Wolfgang and I work for Microsoft.";
     auto client = send(body);
     Exchange upstream(listener);
