@@ -4,7 +4,7 @@
 
 ## Repeated record identifiers
 
-The built-in `record_id` detector recognizes two consecutive values under a
+The built-in `record_id` detector recognizes two values (ignoring empty cells) under a
 record header such as `customer_id` or `Record ID`. It also recognizes a
 repeated field such as `Patient: KX-101` in the same position on adjacent
 lines. Only the values are masked. Other columns such as `qty`, `year`,
