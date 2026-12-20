@@ -12,6 +12,29 @@
 
 using camo::Json;
 
+BOOST_AUTO_TEST_CASE(unicode_detection_views) {
+    camo::Masking m(camo::load_patterns({{"patterns", {
+        {"custom", "Café|office|ID-12345678|Q R|ﬂux"},
+        {"deny", {{"literal", "DENY"}, {"action", "block"}}},
+        {"hide", {{"literal", "HIDE"}, {"action", "redact"}}}
+    }}}));
+    const std::string before = "€ ﬀ, ", after = ", Łódź";
+    for (const auto* value : {"Cafe\u0301", "oﬃce", "Ｉ\u200bＤ—١٢٣٤\u202f５６７８",
+                              "ID-1234 5678", "Q\u2007R", "ﬂux"}) {
+        const auto text = before + value + after;
+        BOOST_CHECK(m.contains_secret(text));
+        const auto masked = m.mask(text);
+        BOOST_CHECK(masked.starts_with(before + "CAMO_"));
+        BOOST_CHECK(masked.ends_with(after));
+        BOOST_CHECK_EQUAL(masked.size(), before.size() + 43 + after.size());
+        BOOST_CHECK_EQUAL(m.restore(masked), text);
+    }
+    BOOST_CHECK_THROW(m.mask("ＤＥＮＹ"), camo::PolicyBlocked);
+    BOOST_CHECK_EQUAL(m.restore(m.mask("HI\u2060DE")), "[REDACTED]");
+    BOOST_CHECK_EQUAL(m.mask("ID-1234\n5678"), "ID-1234\n5678");
+    BOOST_CHECK_THROW(m.mask(std::string(262145, ' ') + "DENY"), camo::PolicyBlocked);
+}
+
 BOOST_AUTO_TEST_CASE(trusted_entity_boundaries) {
     struct Partial : camo::EntityDetector {
         std::string_view category, seed;

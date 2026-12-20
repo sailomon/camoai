@@ -1,0 +1,104 @@
+#pragma once
+
+#include <unicode/normalizer2.h>
+#include <unicode/utf8.h>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace camo::detail {
+
+struct UnicodeView {
+    struct Range { uint32_t start, end; };
+    std::string text;
+    std::vector<Range> bytes;
+
+    // Join only substantial digit runs with a single horizontal space between groups.
+    bool compact() {
+        std::size_t out = 0;
+        auto digit = [](char c) { return c >= '0' && c <= '9'; };
+        for (std::size_t i = 0; i < text.size();) {
+            auto end = i;
+            std::size_t digits = 0;
+            while (end < text.size() && digit(text[end])) {
+                ++digits;
+                ++end;
+                if (end + 1 < text.size() && text[end] == ' ' && digit(text[end + 1])) ++end;
+            }
+            if (end == i) ++end;
+            for (; i < end; ++i) {
+                if (digits >= 8 && digits <= 34 && text[i] == ' ') continue;
+                text[out] = text[i];
+                bytes[out++] = bytes[i];
+            }
+        }
+        if (out == text.size()) return false;
+        text.resize(out);
+        bytes.resize(out);
+        return true;
+    }
+};
+
+inline UnicodeView unicode_view(std::string_view input) {
+    constexpr std::size_t limit = 256 * 1024;
+    if (input.size() > limit) return {};
+    bool ascii = true, split = false;
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        if (static_cast<unsigned char>(input[i]) >= 128) { ascii = false; break; }
+        if (input[i] == ' ' && i && i + 1 < input.size() &&
+            input[i-1] >= '0' && input[i-1] <= '9' && input[i+1] >= '0' && input[i+1] <= '9') split = true;
+    }
+    if (ascii && !split) return {};
+    UnicodeView view;
+    view.bytes.reserve(input.size());
+    view.text.reserve(input.size());
+    if (ascii) {
+        view.text = input;
+        for (uint32_t i = 0; i < input.size(); ++i) view.bytes.push_back({i, i + 1});
+        return view;
+    }
+    UErrorCode status = U_ZERO_ERROR;
+    const auto* form = icu::Normalizer2::getNFKCInstance(status);
+    if (U_FAILURE(status)) return {};
+    icu::UnicodeString cluster, normalized;
+    UnicodeView::Range range{};
+    auto flush = [&] {
+        if (cluster.isEmpty()) return true;
+        form->normalize(cluster, normalized, status);
+        if (U_FAILURE(status)) return false;
+        for (int32_t j = 0; j < normalized.length();) {
+            auto c = normalized.char32At(j);
+            j += U16_LENGTH(c);
+            if (u_isdigit(c)) c = '0' + u_charDigitValue(c);
+            else if (u_charType(c) == U_SPACE_SEPARATOR) c = ' ';
+            else if (u_hasBinaryProperty(c, UCHAR_DASH)) c = '-';
+            char buffer[4];
+            int n = 0;
+            U8_APPEND_UNSAFE(buffer, n, c);
+            view.text.append(buffer, n);
+            if (view.text.size() > limit * 2) return false;
+            view.bytes.insert(view.bytes.end(), n, range);
+        }
+        cluster.remove();
+        return true;
+    };
+    // ICU boundaries keep combining marks and Hangul compositions together. Any
+    // match within an expansion covers the whole original normalization unit.
+    for (uint32_t i = 0; i < input.size();) {
+        const auto start = i;
+        UChar32 c;
+        U8_NEXT(input.data(), i, input.size(), c);
+        if (c < 0) return {};
+        if (u_hasBinaryProperty(c, UCHAR_DEFAULT_IGNORABLE_CODE_POINT)) continue;
+        if (form->hasBoundaryBefore(c) && !flush()) return {};
+        if (cluster.isEmpty()) range.start = start;
+        range.end = i;
+        cluster.append(c);
+        if (cluster.length() > 64) return {};
+    }
+    if (!flush()) return {};
+    return view;
+}
+
+} // namespace camo::detail
