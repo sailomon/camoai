@@ -1,0 +1,24 @@
+en	git author: [person:Reed Mallow] <[email:reeds9@example.net]>
+en	On call tonight — [person:Faye Alderwick] (storage).
+en	Skip the May release if the checksum differs.
+pl	Wynik wyszukiwania: [person:Łucja Błękit], login [email:blekit66@example.org].
+pl	Dyżur przejmuje [person:Olek Szarotek] o świcie.
+pl	W polu JanKowalskiTest brakuje wartości domyślnej.
+de	/* Rückfragen an [person:Jörg Lichtau] unter [email:licht45@example.net] */
+de	Beim Rollback half uns [person:Lea Dornbach].
+de	Bitte nur den Zweig Sommer löschen.
+fr	L’export contient « [person:Maël Ormeval] | [email:orme83@example.org] ».
+fr	Selon [person:Inès Boisclair], le correctif suffit.
+fr	Le paquet Rose est déjà signé.
+es	Revisor=[person:Iñaki Solbrío], buzón=[email:sol77@example.com]
+es	¿Puede [person:Alba Monteluz] reproducir el fallo?
+es	El campo correo acepta el símbolo @.
+ja	担当：[person:雪野光帆]（[email:yuki46@example.net]）
+ja	[person:星谷涼太]さんが障害を報告しました。
+ja	東京リージョンの負荷を測定してください。
+zh	提交人“[person:沈星遥]”的邮箱为[email:xing39@example.com]。
+zh	回滚后，[person:陆青帆]重新启动了服务。
+zh	字段名为用户姓名，值为空。
+pt	Acesso revogado para [email:rio13@example.org] ([person:Caio Rioclaro]).
+pt	Após a falha, falei com [person:Érica Valedouro].
+pt	A classe Lima não implementa esse método.
