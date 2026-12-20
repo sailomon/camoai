@@ -3,7 +3,7 @@
 BOOST_AUTO_TEST_SUITE(integration)
 BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     Json config = {{"management", {{"enabled", true}, {"buffer_size", 2}, {"max_streams", 2},
-                                   {"retention_minutes", 1}}},
+                                   {"retention_minutes", 1}, {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
                    {"server", {{"workers", 1}, {"max_connections", 4}}}, {"cache", {{"min_fragment_bytes", 0}}}};
     proxy.launch(config, "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
