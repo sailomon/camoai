@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "unicode_view.hpp"
+#include <map>
 #include <set>
 #include <tuple>
 
@@ -323,6 +324,45 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
     }();
 }
 
+// Surnames are weaker evidence than complete entities. Keep them local to this text.
+static void document_surnames(std::string_view text, const Detections& entities, Detections& spans) {
+    // Never decide uniqueness from a truncated list of candidates.
+    if (entities.size() > 256) return;
+    static const RE2 full_name(R"(\p{Lu}\p{Ll}{2,} (\p{Lu}\p{Ll}{4,}))");
+    static const RE2 common(R"(Black|White|Brown|Green|March|April|August|Young|North|South|Stone|Grant|Price|Field|House|Light|Power|Sales|Group|Trust|Support|Service|Services|Office|Street|London|Helsinki|Warszawa)");
+    struct Candidate {
+        std::string_view full;
+        double confidence;
+        bool redact;
+        bool ambiguous = false;
+    };
+    std::map<std::string_view, Candidate> names;
+    for (const auto& d : entities) {
+        if (d.block || d.end <= d.start || d.end > text.size() || d.end - d.start > 128 ||
+            !entity_boundaries(text, d.start, d.end)) continue;
+        const auto full = text.substr(d.start, d.end - d.start);
+        std::string_view surname;
+        if (!RE2::FullMatch(full, full_name, &surname) || RE2::FullMatch(surname, common)) continue;
+        auto [it, inserted] = names.try_emplace(surname, Candidate{full, d.confidence, d.redact});
+        auto& candidate = it->second;
+        if (!inserted && candidate.full != full) candidate.ambiguous = true;
+        if (d.confidence > candidate.confidence) candidate.confidence = d.confidence;
+        for (const auto& span : spans) {
+            if (span.start >= d.end) break;
+            if (span.end > d.start && span.redact) candidate.redact = true;
+        }
+    }
+    for (const auto& [surname, candidate] : names) {
+        if (candidate.ambiguous || !(candidate.confidence >= 0.9)) continue;
+        for (auto pos = text.find(surname); pos != text.npos; pos = text.find(surname, pos + surname.size())) {
+            const auto end = pos + surname.size();
+            if (entity_boundaries(text, pos, end))
+                spans.emplace_back(pos, end, candidate.redact, false, 0,
+                                   candidate.confidence, DetectionSource::repeated);
+        }
+    }
+}
+
 std::string Masking::mask(std::string_view text, bool inspect_entities) {
     std::string output;
     output.reserve(text.size());
@@ -376,6 +416,7 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
     resolve_detections(spans);
     if (privacy.repeated_mentions && !ner_entities.empty()) {
         remember_entities(text, ner_entities, spans);
+        document_surnames(text, ner_entities, spans);
         apply_repeated_mentions(text, spans);
         resolve_detections(spans);
     }
