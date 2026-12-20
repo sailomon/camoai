@@ -106,7 +106,7 @@ At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for th
 - [x] **B42 · Detect financial and government IDs in context** — Combine local labels with country formats, checksums where applicable and negative controls for passport, tax, account and customer identifiers. Preserve unrelated numbers and protocol fields.
 - [x] **B43 · Propagate entities within a document** — Extend B22 to protect earlier and later mentions in the same text using high-confidence full names. Avoid ambiguous surnames and weak matches. Preserve policy actions and request isolation.
 - [x] **[B44 · Measure detector contributions](docs/detector-ablation.md)** — Run a fixed local benchmark with each detector family disabled in turn, including regex, model, context, repeated mentions, inflection and recheck. Report changes in recall, precision and latency without retaining raw inputs.
-- [ ] **B45 · Recover European address coverage** — The default profile lost six direct address spans in OpenPII at `1a0d810`. Cover German, Spanish and Italian street and postal formats with independent examples. Retain the B34 legal and numeric controls.
+- [x] **B45 · Recover European address coverage** — The default profile lost six direct address spans in OpenPII at `1a0d810`. Cover German, Spanish and Italian street and postal formats with independent examples. Retain the B34 legal and numeric controls.
 - [ ] **B46 · Measure partial and missed names by language** — Extend B29 with a reproducible report for the remaining Finnish Gretel and MAPA name gaps. Distinguish prefix, suffix, internal and complete misses, quantify changes against a previous run and add multilingual regression cases without storing corpus text.
 
 ### Agent protection and compatibility tasks
