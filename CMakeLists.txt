@@ -229,6 +229,11 @@ if(BUILD_TESTING)
         set_tests_properties(secret_formats_synthetic PROPERTIES TIMEOUT 120)
         add_test(NAME independent_corpus
             COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py)
+        add_test(NAME independent_invalid_config
+            COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py
+            --binary $<TARGET_FILE:camoai>)
+        set_tests_properties(independent_invalid_config PROPERTIES WILL_FAIL TRUE
+            ENVIRONMENT "CAMOAI_CONFIG=${CMAKE_CURRENT_BINARY_DIR}/missing-independent-config.json")
         add_test(NAME independent_dev_scan
             COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py
             --binary $<TARGET_FILE:camoai>)
