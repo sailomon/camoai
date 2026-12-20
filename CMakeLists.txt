@@ -151,6 +151,12 @@ add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cp
 target_include_directories(camo_core PRIVATE "${YAML_INCLUDE_DIR}")
 target_link_libraries(camo_core PRIVATE "${YAML_LIBRARY}")
 target_compile_features(camo_core PUBLIC cxx_std_23)
+if(APPLE AND NOT ICU_ROOT)
+    find_path(ICU_ROOT include/unicode/normalizer2.h PATHS /opt/homebrew/opt/icu4c /usr/local/opt/icu4c NO_DEFAULT_PATH)
+endif()
+find_package(ICU 60 REQUIRED COMPONENTS uc)
+# Exact-span test executables also compile masking.cpp directly.
+target_link_libraries(camo_core PUBLIC ICU::uc)
 target_include_directories(camo_core PUBLIC src PRIVATE "${ZSTD_INCLUDE_DIR}")
 target_link_libraries(camo_core PRIVATE ZLIB::ZLIB "${ZSTD_LIBRARY}")
 target_link_libraries(camo_core PUBLIC nlohmann_json::nlohmann_json Boost::headers PRIVATE re2::re2 Threads::Threads)

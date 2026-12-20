@@ -1,4 +1,7 @@
 #include "internal.hpp"
+#include "unicode_view.hpp"
+#include <set>
+#include <tuple>
 
 #include "constants.hpp"
 #include "detection_cache.hpp"
@@ -92,6 +95,8 @@ void Masking::check_tool(std::string_view text) const {
     if (RE2::PartialMatch(normalized,commands)) throw ToolInjection();
 }
 
+static bool has_pattern(std::string_view text, const Patterns& patterns_);
+
 bool Masking::contains_secret(std::string_view text, bool inspect_entities) const {
     // Keys, signed history and opaque values cannot safely be rewritten.
     if (inspect_entities && detector_) {
@@ -105,6 +110,15 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
     }
     if (mentions_remembered(text)) return true;
     if ((literal_count() || entropy_threshold) && !discover(*this, text, nullptr).empty()) return true;
+    if (patterns_.empty()) return false;
+    if (has_pattern(text, patterns_)) return true;
+    auto view = unicode_view(text);
+    if (view.text.empty()) return false;
+    if (view.text != text && has_pattern(view.text, patterns_)) return true;
+    return view.compact() && has_pattern(view.text, patterns_);
+}
+
+static bool has_pattern(std::string_view text, const Patterns& patterns_) {
     GuardPassCache guards;
     std::vector<CredentialMatch> credential_matches;
     std::vector<Detection> fast_matches;
@@ -203,9 +217,7 @@ std::string Masking::mask_credential(std::string_view text) {
     return mapping_token(text);
 }
 
-std::string Masking::mask(std::string_view text, bool inspect_entities) {
-    std::string output;
-    output.reserve(text.size());
+static Detections scan_patterns(std::string_view text, const Patterns& patterns_, const auto& workers_) {
     GuardPassCache guards;
     std::vector<unsigned char> guard_pass;
     auto scan = [&](std::size_t slot, const auto& pattern, Detections& matches) {
@@ -289,7 +301,7 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
             record(match_start, cursor);
         }
     };
-    auto regex = [&] {
+    return [&] {
         Detections matches;
         guard_pass.assign(patterns_.size(), 1);
         // Pre-lowercase and evaluate guards before helper threads read the shared views.
@@ -307,6 +319,34 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         } else {
             for (std::size_t i = 0; i < patterns_.size(); ++i) scan(i, patterns_[i], matches);
         }
+        return matches;
+    }();
+}
+
+std::string Masking::mask(std::string_view text, bool inspect_entities) {
+    std::string output;
+    output.reserve(text.size());
+    auto regex = [&] {
+        auto matches = scan_patterns(text, patterns_, workers_);
+        if (patterns_.empty()) return matches;
+        auto view = unicode_view(text);
+        if (view.text.empty()) return matches;
+        auto key = [](const Detection& d) {
+            return std::tuple(d.start, d.end, d.group, d.source, d.redact, d.block);
+        };
+        std::set<decltype(key(Detection{0, 1}))> seen;
+        auto collect = [&] {
+            auto extra = scan_patterns(view.text, patterns_, workers_);
+            if (extra.empty()) return;
+            if (seen.empty()) for (const auto& d : matches) seen.insert(key(d));
+            for (auto d : extra) {
+                d.start = view.bytes.at(d.start).start;
+                d.end = view.bytes.at(d.end - 1).end;
+                if (seen.insert(key(d)).second) matches.push_back(d);
+            }
+        };
+        if (view.text != text) collect();
+        if (view.compact()) collect();
         return matches;
     };
     auto spans = cache_ ? cache_->detect(text, false, regex, &counts) : regex();

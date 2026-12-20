@@ -23,13 +23,13 @@ It also fetches nlohmann/json if a compatible installation is unavailable.
 On macOS with Xcode Command Line Tools installed, run
 
 ```sh
-brew install cmake boost zstd libyaml
+brew install cmake boost zstd libyaml icu4c
 ```
 
 On Debian or Ubuntu with CMake 3.24+ available, run
 
 ```sh
-sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev python3 python3-jsonschema
+sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema
 ```
 
 Build the release executable from the project root.
