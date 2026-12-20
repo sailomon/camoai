@@ -133,6 +133,8 @@ set(CAMO_NER_SOURCES
     src/ner/window_cache.cpp
     src/ner/model_loader.cpp
     src/ner/bert_detector.cpp
+    src/ner/bert_inference.cpp
+    src/ner/bert_text.cpp
     src/ner/bert_recheck.cpp)
 add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cpp src/discovery.cpp src/compression.cpp ${CAMO_MASKING_SOURCES} src/protocol.cpp src/native.cpp src/streaming.cpp ${CAMO_NER_SOURCES} src/pseudonyms.cpp
     src/detection_cache.cpp src/work_sharing.cpp)
@@ -350,7 +352,8 @@ if(BUILD_TESTING)
     set_tests_properties(source_cache_benchmark PROPERTIES TIMEOUT 60)
 
     add_executable(camo_integration_tests tests/integration_proxy.cpp tests/integration_management.cpp
-        tests/integration_privacy.cpp tests/integration_ner.cpp tests/websocket.cpp)
+        tests/integration_management_endpoints.cpp tests/integration_privacy.cpp
+        tests/integration_ner.cpp tests/integration_ner_proxy.cpp tests/websocket.cpp)
     add_dependencies(camo_integration_tests camoai)
     target_compile_definitions(camo_integration_tests PRIVATE CAMO_TEST_PROXY="$<TARGET_FILE:camoai>"
         CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
