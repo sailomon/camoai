@@ -23,6 +23,8 @@ import threading
 import time
 from pathlib import Path
 
+from scripts._common import _free_port, launch_proxy, post_chat_completion, CHAT_ENDPOINT
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BINARY = ROOT / "build" / "camoai"
 
@@ -34,12 +36,6 @@ GOLD = [
     "SyntheticComparePass123",
 ]
 CONTROL = "Ordinary benchmark note stays readable."
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 def _percentile(values: list[float], fraction: float) -> float | None:
@@ -87,7 +83,7 @@ class _Upstream(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address):
-        super().__init__(address, _UpstreamHandler)
+        super().__init__(_UpstreamHandler)
         self.lock = threading.Lock()
         self.requests = 0
         self.last_body: dict | None = None
@@ -140,60 +136,8 @@ class _UpstreamHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
-class _ReferenceProxy(http.server.ThreadingHTTPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-
-    def __init__(self, address, upstream: str):
-        super().__init__(address, _ReferenceHandler)
-        self.upstream_host, self.upstream_port = upstream.rsplit(":", 1)
-        self.upstream_host = self.upstream_host.removeprefix("http://")
-        self.upstream_port = int(self.upstream_port)
-
-
-class _ReferenceHandler(http.server.BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-    server_version = "ReferenceProxy/1.0"
-
-    def log_message(self, *_args):
-        return
-
-    def do_GET(self):  # noqa: N802
-        if self.path == "/healthz":
-            body = b'{"ok":true}'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        self.send_response(404)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    def do_POST(self):  # noqa: N802
-        length = int(self.headers.get("Content-Length", "0"))
-        raw = self.rfile.read(length) if length else b"{}"
-        connection = http.client.HTTPConnection(
-            self.server.upstream_host, self.server.upstream_port, timeout=30)
-        try:
-            connection.request("POST", self.path, body=raw,
-                               headers={"Content-Type": "application/json"})
-            response = connection.getresponse()
-            payload = response.read()
-            status = response.status
-        finally:
-            connection.close()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Connection", "keep-alive")
-        self.end_headers()
-        self.wfile.write(payload)
-
-
 def _run_reference_proxy(port: int, upstream: str) -> None:
-    server = _ReferenceProxy(("127.0.0.1", port), upstream)
+    server = _Upstream(("127.0.0.1", port), _UpstreamHandler)
     server.serve_forever()
 
 
@@ -214,61 +158,11 @@ def _wait_health(port: int, timeout: float = 15.0) -> None:
     raise RuntimeError(f"proxy on port {port} did not become healthy")
 
 
-def _start_camoai(binary: Path, port: int, upstream_port: int,
-                  workers: int, tempdir: tempfile.TemporaryDirectory) -> subprocess.Popen:
-    config = {
-        "server": {
-            "port": port,
-            "workers": max(4, workers),
-            "max_concurrent_requests": max(2, workers),
-        },
-        "cache": {"enabled": True},
-        "providers": {"mock": {"base_url": f"http://127.0.0.1:{upstream_port}/v1"}},
-        "default_provider": "mock",
-        "fallback_provider": "mock",
-        "responses": "mock",
-        "messages": "mock",
-    }
-    config_path = Path(tempdir.name) / "config.json"
-    config_path.write_text(json.dumps(config))
-    env = os.environ.copy()
-    env["CAMOAI_CONFIG"] = str(config_path)
-    env["CAMOAI_PORT"] = str(port)
-    process = subprocess.Popen(
-        [str(binary)], env=env, stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    try:
-        _wait_health(port)
-    except Exception:
-        process.terminate()
-        raise
-    return process
-
-
-def _request_once(port: int, payload: bytes) -> tuple[int, float, dict | None]:
-    started = time.perf_counter()
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=45)
-    try:
-        connection.request("POST", "/v1/chat/completions", body=payload,
-                           headers={"Content-Type": "application/json"})
-        response = connection.getresponse()
-        raw = response.read()
-        elapsed = (time.perf_counter() - started) * 1000
-        try:
-            body = json.loads(raw.decode("utf-8")) if raw else None
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            body = None
-        return response.status, elapsed, body if isinstance(body, dict) else None
-    finally:
-        connection.close()
-
-
 def _probe(port: int, upstream: _Upstream, size: int) -> dict:
     payload = _payload(size, None)
     with upstream.lock:
         upstream.last_body = None
-    status, _latency, _body = _request_once(port, payload)
+    status, _latency, _body = post_chat_completion(port, payload)
     with upstream.lock:
         body = upstream.last_body
     forwarded = json.dumps(body, ensure_ascii=False) if isinstance(body, dict) else ""
@@ -305,8 +199,8 @@ def _run_combo(port: int, pid: int, upstream: _Upstream, size: int, concurrency:
     errors = 0
 
     def send(index: int) -> tuple[bool, float]:
-        status, latency, _body = _request_once(port, payloads[index])
-        return status == 200, latency
+        status, _latency, _body = post_chat_completion(port, payloads[index])
+        return status == 200, _latency
 
     started = time.perf_counter()
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -357,7 +251,6 @@ def main() -> int:
     parser.add_argument("--requests", type=int, default=20,
                         help="requests per size/concurrency/cache combination")
     parser.add_argument("--systems", default="camoai,passthrough")
-    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     sizes = [int(item) for item in args.sizes.split(",") if item]
     levels = [int(item) for item in args.concurrency.split(",") if item]
@@ -376,9 +269,23 @@ def main() -> int:
         if "camoai" in configured_systems:
             port = _free_port()
             port_value = port
-            # Start with enough workers for the highest concurrency level.
-            process = _start_camoai(args.binary, port, upstream_port,
-                                    max(levels) + 2, tempdir)
+            process = launch_proxy(
+                {
+                    "server": {
+                        "port": port,
+                        "workers": max(4, max(levels) + 2),
+                        "max_concurrent_requests": max(2, max(levels) + 2),
+                    },
+                    "cache": {"enabled": True},
+                    "providers": {"mock": {"base_url": f"http://127.0.0.1:{upstream_port}/v1"}},
+                    "default_provider": "mock",
+                    "fallback_provider": "mock",
+                    "responses": "mock",
+                    "messages": "mock",
+                },
+                port,
+                DEFAULT_BINARY,
+            )
             ports["camoai"] = port_value
             processes["camoai"] = process
             pid_for["camoai"] = process.pid
@@ -405,7 +312,7 @@ def main() -> int:
                 probes[str(size)] = _probe(port, upstream, size)
                 for concurrency in levels:
                     # Warm one request before timing warm-cache combinations.
-                    _request_once(port, _payload(size, None))
+                    post_chat_completion(port, _payload(size, None))
                     for cache_mode in ("cold", "warm"):
                         combos.append(_run_combo(
                             port, pid, upstream, size, concurrency, cache_mode, args.requests))
@@ -466,5 +373,21 @@ def main() -> int:
     return 1 if failed else 0
 
 
-if __name__ == "__main__":
+    """Compatibility wrapper for _request_once used in warmup calls."""
+    import time
+    started = time.perf_counter()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=45)
+    try:
+        connection.request("POST", CHAT_ENDPOINT, body=payload,
+                           headers={"Content-Type": "application/json"})
+        response = connection.getresponse()
+        raw = response.read()
+        elapsed = (time.perf_counter() - started) * 1000
+        try:
+            body = json.loads(raw.decode("utf-8")) if raw else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = None
+        return response.status, elapsed, body if isinstance(body, dict) else None
+    finally:
+        connection.close()
     raise SystemExit(main())
