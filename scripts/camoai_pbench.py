@@ -197,6 +197,36 @@ class _ProviderServer(http.server.ThreadingHTTPServer):
         self.event = threading.Event()
 
 
+def _exact_scores(text: str, masked: str, trace: Path):
+    # One single-message detect request must yield one masking pass. Never guess
+    # which pass belonged to the message or infer boundaries from punctuation.
+    raw = text.encode()
+    records = trace.read_text().splitlines()
+    if len(records) != 1:
+        raise RuntimeError('Expected exactly one proxy masking pass')
+    size, forwarded, decisions = json.loads(records[0])
+    if size != len(raw) or forwarded != len(masked.encode()):
+        raise RuntimeError('Proxy span length mismatch')
+    cursor = position = offset = 0
+    scores = []
+    for start, end, redact in decisions:
+        if not cursor <= start < end <= size:
+            raise RuntimeError('Invalid proxy decision range')
+        gap = raw[cursor:start].decode()
+        begin = position + len(gap)
+        position = begin + len(raw[start:end].decode())
+        token = _TOKEN_PATTERN.match(masked, offset + len(gap))
+        if (not masked.startswith(gap, offset) or not token
+                or (token.group() == '[REDACTED]') != redact):
+            raise RuntimeError('Proxy decision differs from forwarded replacement')
+        scores.append((begin, position, 'direct'))
+        offset = token.end()
+        cursor = end
+    if masked[offset:] != raw[cursor:].decode():
+        raise RuntimeError('Proxy decision differs from forwarded suffix')
+    return scores
+
+
 class System:
     """privaite-bench System implementation backed by the real CamoAI proxy."""
 
@@ -204,7 +234,9 @@ class System:
     supports_payload = True
 
     def __init__(self, binary: str | Path | None = None, config: dict | None = None):
-        self.binary = Path(binary or os.environ.get("CAMOAI_BENCH_BINARY") or DEFAULT_BINARY)
+        self.exact_proxy = os.environ.get('CAMOAI_BENCH_EXACT_PROXY')
+        self.trace: Path | None = None
+        self.binary = Path(self.exact_proxy or binary or os.environ.get("CAMOAI_BENCH_BINARY") or DEFAULT_BINARY)
         self.config_override = config
         self.process: subprocess.Popen | None = None
         self.provider: _ProviderServer | None = None
@@ -215,6 +247,11 @@ class System:
     def _proxy_config(self, mock_port: int, port: int) -> dict:
         config: dict = {}
         configured_path = os.environ.get("CAMOAI_BENCH_CONFIG")
+        if self.exact_proxy and self.config_override is None:
+            profile = os.environ.get("CAMOAI_CONFIG")
+            if profile and configured_path and Path(profile).resolve() != Path(configured_path).resolve():
+                raise RuntimeError('Conflicting proxy and benchmark profiles')
+            configured_path = configured_path or profile
         if self.config_override is not None:
             config = json.loads(json.dumps(self.config_override))
         elif configured_path:
@@ -244,6 +281,9 @@ class System:
         env = os.environ.copy()
         env["CAMOAI_CONFIG"] = str(self.config_path)
         env["CAMOAI_PORT"] = str(self.port)
+        if self.exact_proxy:
+            self.trace = Path(self.tempdir.name) / 'decisions.jsonl'
+            env['CAMOAI_TEST_SPAN_FILE'] = str(self.trace)
         self.process = subprocess.Popen(
             [str(self.binary)], env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -315,6 +355,8 @@ class System:
         with self.provider.lock:
             self.provider.recorded.clear()
         self.provider.event.clear()
+        if self.trace:
+            self.trace.write_text('')
         request = {
             "model": "benchmark-model",
             "messages": [{"role": "user", "content": text}],
@@ -335,13 +377,20 @@ class System:
                 if isinstance(content, str):
                     masked = content
                     break
-        spans, report = _align_masked_spans_detailed(text, masked)
+        else:
+            raise RuntimeError('Missing forwarded detection content')
+        if self.trace:
+            spans = _exact_scores(text, masked, self.trace)
+            report = dict(tokens=len(spans), ambiguous=False, solutions=1, fallback=False, source='proxy')
+        else:
+            spans, report = _align_masked_spans_detailed(text, masked)
         self.last_span_report = report
         return spans
 
     def info(self) -> dict:
         return {
             "system": "camoai",
+            "span_source": "proxy" if self.exact_proxy else "reconstructed",
             "pinned_privaite_bench": PRIVAITE_BENCH_COMMIT,
             "binary": str(self.binary),
             "config": str(self.config_path) if self.config_path else None,
