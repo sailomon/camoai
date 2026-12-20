@@ -121,6 +121,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.models.<name>.default_action` | string, enum: allow, mask, redact, block | Action for unlisted entity classes. |
 | `ner.models.<name>.actions` | object, extra keys: string | Per-category NER actions. |
 | `ner.models.<name>.actions.<name>` | string, enum: allow, mask, redact, block |  |
+| `ner.models.<name>.continuation_margin` | number, minimum: 0, maximum: 1 | Threshold reduction for same-category continuations after a confident token. |
 | `ner.models.<name>.thresholds` | object, extra keys: number | Per-category confidence thresholds. |
 | `ner.models.<name>.thresholds.<name>` | number, minimum: 0, maximum: 1 |  |
 | `ner.models.<name>.recheck` | object, no extra keys | Bounded second pass on low-confidence NER fragments with surrounding context. |
@@ -161,6 +162,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.default_action` | string, enum: allow, mask, redact, block | Action for unlisted entity classes. |
 | `ner.actions` | object, extra keys: string | Per-category NER actions. |
 | `ner.actions.<name>` | string, enum: allow, mask, redact, block |  |
+| `ner.continuation_margin` | number, minimum: 0, maximum: 1 | Threshold reduction for same-category continuations after a confident token. |
 | `ner.thresholds` | object, extra keys: number | Per-category confidence thresholds. |
 | `ner.thresholds.<name>` | number, minimum: 0, maximum: 1 |  |
 | `ner.recheck` | object, no extra keys | Bounded second pass on low-confidence NER fragments with surrounding context. |

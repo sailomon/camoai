@@ -1,6 +1,7 @@
 #define BOOST_TEST_MODULE CamoAI_HTTP
 #include "proxy_process.hpp"
 #include "ner.hpp"
+#include "ner_context.hpp"
 #include "masking.hpp"
 
 #include <boost/asio/ip/tcp.hpp>
@@ -1765,6 +1766,7 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
         {{"exceptions",{{"UNKNOWN",Json::array({"a"})}}}}, {{"exceptions",{{"LOC","a"}}}},
         {{"exceptions",{{"LOC",Json::array({"a b"})}}}}, {{"exceptions",{{"LOC",Json::array({"a","a"})}}}},
         {{"exceptions",{{"MISC",Json::array({"a"})}}}},
+        {{"continuation_margin",true}}, {{"continuation_margin",-0.1}}, {{"continuation_margin",1.1}},
         {{"thresholds",{{"LOC",-0.1}}}}, {{"thresholds",{{"ORG",1.01}}}},
         {{"thresholds",{{"UNKNOWN",0.8}}}}, {{"thresholds",{{"LOC",true}}}}, {{"thresholds",Json::array()}},
         {{"max_tokens", 4}}, {{"max_tokens", 1.5}}, {{"threshold", 1.1}},
@@ -1981,7 +1983,17 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
         body["messages"][0]["content"] = "I live in London.";
         BOOST_CHECK_EQUAL(local(send(body)).result_int(),403u);
     };
+    ::camoai::detail::ContinuationContext context;
+    BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+    BOOST_CHECK(context.accept("B-LOC", .95, .9, .15, true, true));
+    BOOST_CHECK(context.accept("I-LOC", .8, .9, .15, true, true));
+    BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+    BOOST_CHECK(context.accept("B-LOC", .95, .9, .15, true, true));
+    BOOST_CHECK(!context.accept("I-ORG", .8, .9, .15, true, true));
+    BOOST_CHECK(!context.accept("B-LOC", .95, .9, .15, false, true));
+    BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
     auto tuned = policy;
+    tuned["continuation_margin"] = 0.15;
     tuned["thresholds"] = {{"LOC",0.9}};
     verify_override(tuned);
     tuned = policy;
