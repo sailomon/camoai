@@ -99,6 +99,16 @@ At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for th
 - [ ] **B38 · Run repeatable cross-proxy performance comparisons** — Use B27 to benchmark pinned competitors on the same host. Publish configurations, repeated measurements, variability and protection quality alongside latency and throughput.
 - [ ] **B39 · Train a CamoAI PII model for coding agents** — Build a licensed training set covering source code, logs, infrastructure configuration and tool results. Export a local ONNX model and evaluate against MiniLM on independent B30 data.
 
+### Detection improvements after B36 (B40–B46)
+
+- [ ] **B40 · Expand partial entity boundaries** — Extend trusted person and address detections using category-specific context. Cover compound surnames, hyphens, apostrophes, initials and particles. Avoid absorbing unrelated neighbors. Test exact offsets and restoration.
+- [ ] **B41 · Normalize detector inputs** — Add a bounded shared Unicode detection view with NFC/NFKC, unusual separators, zero-width characters, dashes, non-ASCII digits and split identifiers. Preserve original matches, byte offsets and exact restoration. Test expansion and contraction.
+- [ ] **B42 · Detect financial and government IDs in context** — Combine local labels with country formats, checksums where applicable and negative controls for passport, tax, account and customer identifiers. Preserve unrelated numbers and protocol fields.
+- [ ] **B43 · Propagate entities within a document** — Extend B22 to protect earlier and later mentions in the same text using high-confidence full names. Avoid ambiguous surnames and weak matches. Preserve policy actions and request isolation.
+- [ ] **B44 · Measure detector contributions** — Run a fixed local benchmark with each detector family disabled in turn, including regex, model, context, repeated mentions, inflection and recheck. Report changes in recall, precision and latency without retaining raw inputs.
+- [ ] **B45 · Recover European address coverage** — The default profile lost six direct address spans in OpenPII at `1a0d810`. Cover German, Spanish and Italian street and postal formats with independent examples. Retain the B34 legal and numeric controls.
+- [ ] **B46 · Measure partial and missed names by language** — Extend B29 with a reproducible report for the remaining Finnish Gretel and MAPA name gaps. Distinguish prefix, suffix, internal and complete misses, quantify changes against a previous run and add multilingual regression cases without storing corpus text.
+
 ### Agent protection and compatibility tasks
 
 - [ ] **P1.8 · Desktop verification** — Confirm the network path from a managed Claude Desktop test profile to a local mock gateway. The synthetic HTTP probe is ready. Live calls are opt-in only.
