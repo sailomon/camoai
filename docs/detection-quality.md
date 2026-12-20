@@ -198,6 +198,10 @@ Unicode offsets and one deliberately ambiguous repeated-delimiter case:
 |---:|---:|---:|---:|---:|
 | 6 | 0 | 1 (1) | 0 | 0 |
 
+## Protect surnames within one text
+
+With repeated mentions enabled, a detected `Jan Kowalski` can protect standalone `Kowalski` both before and after the full name. The surname inherits redaction and expires at the end of the text. Only two title-case words (at least three and five letters respectively, up to 128 bytes total) at confidence 0.90 or higher qualify. Matching is case-sensitive. Different detected full names sharing a surname and selected common words such as `Green` are excluded. This heuristic can still mistake a two-word organization for a person. Above 256 entity detections the surname pass skips the text to avoid deciding uniqueness from partial evidence.
+
 ## Protect repeated mentions
 
 `Masking` now keeps request-local high-confidence entity memory. NER spans with

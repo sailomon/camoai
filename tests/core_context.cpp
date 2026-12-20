@@ -197,6 +197,35 @@ BOOST_AUTO_TEST_CASE(inflected_repeated_mentions) {
     BOOST_CHECK_EQUAL(disabled.mask("Nowakowi"), "Nowakowi");
 }
 
+BOOST_AUTO_TEST_CASE(document_surnames) {
+    struct Names final : camo::EntityDetector {
+        void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {
+            for (std::string_view full : {"Jan Kowalski", "Anna Kowalski", "John Green", "John Smith"}) {
+                const auto pos = text.find(full);
+                if (pos != text.npos)
+                    matches.push_back({pos, pos + full.size(), text.starts_with("Redact"), false, 0,
+                                       full == "John Smith" ? 0.8f : 0.97f, camo::DetectionSource::ner});
+            }
+        }
+    };
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    policy.detector = std::make_shared<Names>();
+    camo::Masking masking(policy);
+    const std::string text = "Kowalski approved the transaction. The responsible employee is Jan Kowalski. Kowalski left.";
+    const auto masked = masking.mask(text);
+    BOOST_CHECK(!masked.contains("Kowalski"));
+    BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    BOOST_CHECK_EQUAL(masking.mask("Kowalski"), "Kowalski");
+    BOOST_CHECK_EQUAL(camo::Masking(policy).mask("Kowalski"), "Kowalski");
+    BOOST_CHECK(masking.mask("Kowalski met Jan Kowalski and Anna Kowalski.").starts_with("Kowalski met"));
+    BOOST_CHECK(masking.mask("Green met John Green.").starts_with("Green met"));
+    BOOST_CHECK(masking.mask("Smith met John Smith.").starts_with("Smith met"));
+    BOOST_CHECK(masking.mask("Kowalskix kowalski Jan Kowalski").starts_with("Kowalskix kowalski"));
+    BOOST_CHECK_EQUAL(masking.mask("Redact Kowalski and Jan Kowalski"), "Redact [REDACTED] and [REDACTED]");
+    policy.privacy.repeated_mentions = false;
+    BOOST_CHECK(camo::Masking(policy).mask(text).starts_with("Kowalski approved"));
+}
+
 BOOST_AUTO_TEST_CASE(repeated_mentions_reuse_within_request) {
     struct NameDetector final : camo::EntityDetector {
         void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {
