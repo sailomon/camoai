@@ -104,6 +104,12 @@ bool validate_postal_address(std::string_view text, std::size_t start, std::size
     // portion to read like a proper name rather than a sentence fragment:
     // reject lowercase function words in the street name and legal court names.
     if (!std::isdigit(static_cast<unsigned char>(raw.front()))) {
+        // A numbered clause or record can precede a locality in legal text.
+        static const std::set<std::string, std::less<>> references{
+            "article", "art", "section", "paragraph", "chapter", "case", "invoice",
+            "order", "version", "wersja", "numer", "punkt", "paragraf", "ustęp", "artykuł"
+        };
+        if (references.contains(lowercase(raw.substr(0, raw.find_first_of(" \t"))))) return false;
         bool has_postal = false;
         for (std::size_t i = 0; i + 6 < raw.size(); ++i) {
             if (i && std::isdigit(static_cast<unsigned char>(raw[i - 1]))) continue;
@@ -202,10 +208,18 @@ std::string date_of_birth_expression() {
 std::string postal_address_expression() {
     const std::string english =
         R"REG(\b\d{1,6}[A-Za-z]?(?:-\d{1,6})?[ \t]+(?:[A-Za-z][A-Za-z'.-]*[ \t]+){1,5}(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Court|Ct\.?|Way|Place|Pl\.?|Square|Sq\.?|Terrace|Ter\.?|Crescent|Cres\.?|Circle|Cir\.?|Parkway|Pkwy\.?)\b(?:[ \t]*(?:,|\r?\n)[ \t]*(?:Suite|Ste\.?|Apt\.?|Apartment|Unit|#)[ \t]*[A-Za-z0-9-]+)?(?:[ \t]*(?:,|\r?\n)[ \t]*(?:[A-Za-z](?:[A-Za-z .'-]*[A-Za-z])?,[ \t]*[A-Z]{2}[ \t]+\d{5}(?:-\d{4})?|(?-i:[A-Z][A-Za-z.'-]*(?:[ \t]+[A-Z][A-Za-z.'-]*)*)))?)REG";
+    // RE2's ASCII word boundary skips the initial letter of Żurawia. Match
+    // named components directly and stop before trailing sentence text.
+    const std::string name = R"REG((?-i:[A-ZĄĆĘŁŃÓŚŹŻÅÄÖ])[A-ZĄĆĘŁŃÓŚŹŻÅÄÖ'-]*)REG";
+    const std::string separator = R"REG([ \t]*(?:,|\r?\n)[ \t]*)REG";
     const std::string polish =
-        R"REG(\b(?:(?:ul\.|al\.|aleja|os\.|plac|pl\.)[ \t]*)?[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż][A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż'.-]*(?:[ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż'.-]+){0,3}[ \t]+\d{1,4}[A-Za-z]?(?:[/\\]\d{1,4})?\b(?:[ \t]*(?:,|\r?\n)[ \t]*(?:m\.|lok\.?)?[ \t]*\d+[A-Za-z]?)?[ \t]*(?:,|\r?\n)[ \t]*\d{2}-\d{3}[ \t]+[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż](?:[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż .'-]*[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż])?)REG";
+        R"REG((?:(?:ul\.|ulica|al\.|aleja|os\.|plac|pl\.)[ \t]*)?)REG" + name +
+        "(?:[ \\t]+" + name + "){0,3}" +
+        R"REG([ \t]+\d{1,4}[A-Z]?(?:[/\\]\d{1,4}[A-Z]?|(?:[ \t]+|[ \t]*(?:,|\r?\n)[ \t]*)(?:m\.|lok\.?)[ \t]*\d{1,4}[A-Z]?)?)REG" +
+        separator + R"REG((?:PL-)?\d{2}-\d{3}[ \t]+)REG" + name + "(?:[ \\t]+" + name + "){0,2}";
     const std::string finnish =
-        R"REG(\b[A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö'.-]*(?:[ \t]+[A-Za-zÅÄÖåäö'.-]+){0,3}[ \t]+\d{1,4}[A-Za-z]?(?:[ \t]+[A-Za-z])?(?:[ \t]*,[ \t]*|\r?\n)\d{5}[ \t]+[A-Za-zÅÄÖåäö](?:[A-Za-zÅÄÖåäö .'-]*[A-Za-zÅÄÖåäö])?)REG";
+        R"REG([A-ZÅÄÖ][A-ZÅÄÖ'.-]*(?:katu|tie|kuja|polku|ranta|kaari|väylä|raitti|tori|puisto|aukio|gatan|vägen)[ \t]+\d{1,4}(?:-\d{1,4})?(?:[ \t]*[A-Z](?:[ \t]*\d{1,4})?)?)REG" +
+        separator + R"REG((?:FI-)?\d{5}[ \t]+)REG" + name;
     return "(?i:(?:" + english + "|" + polish + "|" + finnish + "))";
 }
 
