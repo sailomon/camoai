@@ -2,6 +2,21 @@
 
 [Documentation](README.md) · [Privacy policy](privacy.md) · [Secret coverage](secret-detection.md)
 
+## Repeated record identifiers
+
+The built-in `record_id` detector recognizes two consecutive values under a
+record header such as `customer_id` or `Record ID`. It also recognizes a
+repeated field such as `Patient: KX-101` in the same position on adjacent
+lines. Only the values are masked. Other columns such as `qty`, `year`,
+`request_id`, `tool_call_id` and `SKU` do not establish record context.
+
+Use consistent comma, semicolon, tab or pipe separators. Markdown alignment
+rows are allowed. The layout scanner skips quoted lines, escaped pipes, lines
+over 8,192 bytes and rows over 64 cells. A blank line ends the layout.
+Existing prose rules still apply independently to explicit labels.
+
+## Postal addresses and dates of birth
+
 This coverage adds deterministic prose recognition without JSON field hints for free-text
 postal addresses and dates of birth in Polish, English and mixed-language text.
 The pinned synthetic fixture
