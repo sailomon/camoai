@@ -190,6 +190,30 @@ BOOST_AUTO_TEST_CASE(multilingual_local_pii_fixture) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(record_id_layouts) {
+    for (const std::string text : {
+             "customer_id,qty,year\nKX-101,12,2025\nKX-102,14,2026",
+             "| Record ID | count |\n| --- | ---: |\n| KX-101 | 12 |\n| KX-102 | 14 |",
+             "qty=12; customer_id=KX-101\r\nqty=14; customer_id=KX-102",
+             "Patient: KX-101\nPatient: KX-102"}) {
+        camo::Masking masking;
+        const auto masked = masking.mask(text);
+        BOOST_CHECK(!masked.contains("KX-101"));
+        BOOST_CHECK(!masked.contains("KX-102"));
+        for (auto number : {"12", "14", "2025", "2026"})
+            if (text.contains(number)) BOOST_CHECK(masked.contains(number));
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    for (const std::string text : {
+             "request_id,tool_call_id,year\nKX-101,call-123,2025\nKX-102,call-124,2026",
+             "SKU,qty,price\nKX-101,100,12.25\nKX-102,200,14.25",
+             "customer_id,qty\nKX-101,12\n\nKX-102,14",
+             "customer_id=KX-101\nrequest_id=KX-102"}) {
+        camo::Masking masking;
+        BOOST_CHECK_EQUAL(masking.mask(text), text);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(record_id_detection) {
     camo::Masking masking;
     const std::string text =

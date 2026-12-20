@@ -9,7 +9,113 @@
 
 namespace camo::detail {
 
+namespace {
+using Cell = std::string_view;
+
+Cell trim_cell(Cell s) {
+    const auto first = s.find_first_not_of(" \t\r");
+    if (first == Cell::npos) return {};
+    return s.substr(first, s.find_last_not_of(" \t\r") - first + 1);
+}
+
+// Require a record-specific label. Generic ID, protocol and product columns
+// never gain authority from nearby numbers or a shared value prefix.
+bool record_label(Cell label) {
+    static const RE2 labels(R"((?i)(customer|patient|invoice|case|record|policy|member|claim)[ _-]*(id|identifier|number|no|reference|ref|code|file)?)");
+    return RE2::FullMatch(label, labels);
+}
+
+void scan_record_layouts(Cell text, std::vector<Detection>& out) {
+    struct Column {
+        bool header = false;
+        Cell label, pending;
+        bool confirmed = false;
+    };
+    std::vector<Column> columns;
+    std::vector<Cell> cells;
+    char delimiter = 0;
+    auto emit = [&](Cell value) {
+        const auto start = static_cast<std::size_t>(value.data() - text.data());
+        out.emplace_back(start, start + value.size());
+    };
+    for (Cell rest = text; !rest.empty();) {
+        const auto newline = rest.find('\n');
+        auto line = rest.substr(0, newline);
+        rest.remove_prefix(newline == Cell::npos ? rest.size() : newline + 1);
+        if (line.empty() || line.size() > 8192 || line.contains('"') || line.contains("\\|")) {
+            columns.clear();
+            continue;
+        }
+        const auto split = line.find_first_of("|,;\t");
+        const char sep = split == Cell::npos ? 0 : line[split];
+        cells.clear();
+        for (;;) {
+            const auto end = sep ? line.find(sep) : Cell::npos;
+            cells.push_back(trim_cell(line.substr(0, end)));
+            if (end == Cell::npos || cells.size() > 64) break;
+            line.remove_prefix(end + 1);
+        }
+        if (cells.size() > 64) {
+            columns.clear();
+            continue;
+        }
+        if (delimiter != sep || columns.size() != cells.size()) {
+            delimiter = sep;
+            columns.assign(cells.size(), {});
+        }
+        if (sep == '|' && std::all_of(cells.begin(), cells.end(), [](Cell c) {
+                return c.empty() || (c.contains("---") && c.find_first_not_of("-:") == Cell::npos);
+            })) continue;
+        if (std::any_of(cells.begin(), cells.end(), record_label)) {
+            for (std::size_t i = 0; i < cells.size(); ++i) {
+                columns[i] = {};
+                columns[i].header = record_label(cells[i]);
+            }
+            continue;
+        }
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            auto& col = columns[i];
+            auto value = cells[i];
+            const auto marker = value.find_first_of(":=");
+            if (marker != Cell::npos) {
+                const auto label = trim_cell(value.substr(0, marker));
+                if (label != col.label) col = {};
+                if (!record_label(label)) continue;
+                col.label = label;
+                value = trim_cell(value.substr(marker + 1));
+            } else if (!col.header) {
+                col = {};
+                continue;
+            }
+            if (!validate_record_id(value, 0, value.size()) || !std::isalnum(static_cast<unsigned char>(value.front())) ||
+                !std::isalnum(static_cast<unsigned char>(value.back()))) {
+                col = {};
+                continue;
+            }
+            if (!col.confirmed && col.pending.empty()) {
+                col.pending = value;
+                continue;
+            }
+            if (!col.confirmed) emit(col.pending);
+            col.confirmed = true;
+            emit(value);
+        }
+    }
+}
+
+void scan_record_ids(Cell text, Cell, std::vector<Detection>& out) {
+    static const RE2 prose(record_id_expression());
+    Cell rest = text, match, value;
+    while (RE2::FindAndConsume(&rest, prose, &match, &value)) {
+        const auto start = static_cast<std::size_t>(value.data() - text.data());
+        if (validate_record_id(text, start, start + value.size())) out.emplace_back(start, start + value.size());
+    }
+    if (text.contains('\n')) scan_record_layouts(text, out);
+}
+} // namespace
+
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view name) {
+    if (name == "record_id") return make_fast_scanner(scan_record_ids);
     using Factory = std::shared_ptr<const Pattern::FastScanner> (*)();
     static constexpr std::pair<std::string_view, Factory> scanners[] = {
         {"email", fast_scanner_email},
