@@ -24,6 +24,8 @@ import threading
 import time
 from pathlib import Path
 
+from scripts._common import _free_port
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BINARY = ROOT / "build" / "camoai"
 TOKEN_RE = re.compile(r"CAMO_[0-9a-f]{32}_[0-9a-f]{4}_")
