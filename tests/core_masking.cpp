@@ -1,0 +1,249 @@
+#include "protocol.hpp"
+#include "mcp.hpp"
+
+#define BOOST_TEST_MODULE CamoAI_Core
+#include <boost/test/unit_test.hpp>
+#include <algorithm>
+#include <fstream>
+#include <stdexcept>
+#include <tuple>
+#include <vector>
+
+using camo::Json;
+
+BOOST_AUTO_TEST_CASE(masking) {
+    const std::vector<std::string> secrets = {
+        "Ala+demo@example.org",
+        "glpat-abcdefghijklmnopqrst",
+        "AccountKey=abcdefghijklmno1234567890==",
+        "AIza" + std::string(35, 'x'),
+        "sk_live_1234567890abcdefghijk",
+        "postgresql://test:pass@db.local:5432/test",
+        "Password=synthetic-secret",
+        "sk-proj-0123456789abcdefgh_klmnop-",
+        "AKIA0000000000000000",
+        "ghp_0123456789abcdefghijklmnop",
+        "github_pat_0123456789abcdefghijklmnop",
+        "xoxb-fake-slack-token",
+        "eyJhbGciOiJJIiwidHlwIjoiSldUIn0.eyJpc3MiOiJfIn0.signature",
+        "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----",
+    };
+    const auto reversible = camo::load_patterns(Json::parse(R"({
+        "builtin_actions": {
+            "email": "mask", "private_key": "mask", "openai": "mask", "aws": "mask",
+            "github": "mask", "gitlab": "mask", "azure": "mask", "google": "mask",
+            "stripe": "mask", "connection_string": "mask", "github_pat": "mask",
+            "slack": "mask", "jwt": "mask", "credential": "mask"
+        }
+    })"));
+    camo::Masking masking(reversible);
+    for (const auto& secret : secrets) {
+        const auto token = masking.mask(secret);
+        BOOST_CHECK_MESSAGE(token.starts_with("CAMO_") && token.size() == 43, "expected a single complete token");
+        BOOST_CHECK_MESSAGE(masking.mask(secret) == token, "token should be reused within the request");
+        BOOST_CHECK_MESSAGE(masking.restore(token + token + "!") == secret + secret + "!", "restore repeated tokens");
+        BOOST_CHECK_MESSAGE(camo::Masking{}.restore(token) == token, "request mappings must be isolated");
+
+        for (std::size_t split = 0; split <= token.size(); ++split) {
+            std::string pending;
+            auto output = masking.restore_fragment("prefix " + token.substr(0, split), pending, false);
+            output += masking.restore_fragment(token.substr(split) + " suffix", pending, false);
+            output += masking.restore_fragment({}, pending, true);
+            BOOST_CHECK_MESSAGE(output == "prefix " + secret + " suffix", "restore at each token split");
+        }
+    }
+    BOOST_CHECK_MESSAGE(masking.mask("Ordinary text 🌍") == "Ordinary text 🌍", "ordinary text should pass through");
+    const auto token = masking.mask(secrets.front());
+    const auto unknown = token.substr(0, token.size() - 5) + "ffff_";
+    BOOST_CHECK_MESSAGE(masking.restore(unknown) == unknown, "unknown tokens should pass through");
+    BOOST_CHECK_MESSAGE(masking.restore(token.substr(0, 20)) == token.substr(0, 20), "incomplete token should pass through");
+}
+
+BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
+    camo::Masking masking;
+    const auto hex_ipv6 = masking.mask("host abcd::cafe");
+    BOOST_CHECK(!hex_ipv6.contains("abcd::cafe"));
+    const auto dated = "DOB: 1990-01-015";
+    const auto masked_date = masking.mask(dated);
+    BOOST_CHECK(masked_date != dated);
+    BOOST_CHECK_EQUAL(masking.restore(masked_date), dated);
+    for (const auto* untouched : {"dobis 1990-01-01", "dobwas 1990-01-01"})
+        BOOST_CHECK_EQUAL(masking.mask(untouched), untouched);
+    const auto compact_suffix = "dob 01.01.1990r.";
+    const auto masked_compact = masking.mask(compact_suffix);
+    BOOST_CHECK(masked_compact != compact_suffix);
+    BOOST_CHECK(!masked_compact.contains("1990"));
+    BOOST_CHECK(masked_compact.ends_with("r."));
+    BOOST_CHECK_EQUAL(masking.restore(masked_compact), compact_suffix);
+    const auto spaced_suffix = "dob 01.01.1990 r.";
+    const auto masked_spaced = masking.mask(spaced_suffix);
+    BOOST_CHECK(!masked_spaced.contains("1990"));
+    BOOST_CHECK(!masked_spaced.contains("r."));
+    BOOST_CHECK_EQUAL(masking.restore(masked_spaced), spaced_suffix);
+
+    const auto credential_only = camo::load_patterns(Json::parse(R"({"disabled":["connection_string"]})"));
+    camo::Masking credentials(credential_only);
+    const std::string vertical = std::string("password=abcdef") + '\v' + "ghijkl";
+    BOOST_CHECK_EQUAL(credentials.mask(vertical), "password=[REDACTED]");
+    const std::string short_vertical = std::string("password=ab") + '\v' + "cd";
+    BOOST_CHECK_EQUAL(credentials.mask(short_vertical), "password=[REDACTED]");
+    const std::string truncated_utf8 = std::string("password=\"abcdefgh") + "\xC3\"";
+    BOOST_CHECK_EQUAL(credentials.mask(truncated_utf8), "password=\"[REDACTED]\"");
+    const std::string non_separator = std::string("PIN") + '\v' + "1234";
+    BOOST_CHECK_EQUAL(credentials.mask(non_separator), non_separator);
+
+    const auto disabled = camo::load_json_context(Json::parse(R"({"json_context":{"enabled":false}})"));
+    const std::vector<std::string> path{"customer", "id"};
+    BOOST_CHECK(disabled.match("invoice_id", path) == nullptr);
+    BOOST_CHECK(disabled.match("id", path) == nullptr);
+
+    for (const auto* value : {"526-02-50-995", "4111 1111-1111 1111", "+44 (20) 7946-0958"}) {
+        const auto masked = masking.mask(value);
+        BOOST_TEST_CONTEXT(value) {
+            BOOST_CHECK(masked != value);
+            BOOST_CHECK(!masked.contains(value));
+            BOOST_CHECK_EQUAL(masking.restore(masked), value);
+        }
+    }
+    for (const auto* text : {"PIN is 1234", "PIN: 1234"}) {
+        const auto payment_code = masking.mask(text);
+        BOOST_TEST_CONTEXT(text) {
+            BOOST_CHECK(payment_code.contains("[REDACTED]"));
+            BOOST_CHECK(!payment_code.contains("1234"));
+            BOOST_CHECK_EQUAL(masking.restore(payment_code), payment_code);
+        }
+    }
+
+    const auto credential_settings = std::make_shared<camo::CredentialSettings>(
+        camo::load_credentials(Json{{"credentials", {{"fields", Json::array({"smtp_secret"})}}}}));
+    const auto credential_allow = camo::load_patterns(Json::parse(R"({
+        "builtin_actions":{"credential":"mask"},
+        "allowlist":{"builtin":{"credential":["AbCdEfGhIjKlMn"]}}
+    })"), false, credential_settings.get());
+    camo::Masking allowed_credentials(credential_allow);
+    const std::string allowed_credential_text = "smtp_secret=AbCdEfGhIjKlMn";
+    BOOST_CHECK_EQUAL(allowed_credentials.mask(allowed_credential_text), allowed_credential_text);
+    BOOST_CHECK(!allowed_credentials.contains_secret(allowed_credential_text));
+    BOOST_CHECK_NO_THROW(allowed_credentials.protect_field(allowed_credential_text,
+                                                           camo::ProtectedField::Kind::key));
+
+    const auto bearer_allow = camo::load_patterns(Json::parse(R"({
+        "builtin_actions":{"bearer":"mask"},
+        "allowlist":{"builtin":{"bearer":["51aAAB5AF28a9AacF77E9D4c6BB88D7cF21A"]}}
+    })"));
+    camo::Masking allowed_bearer(bearer_allow);
+    const std::string allowed_bearer_text = "Bearer 51aAAB5AF28a9AacF77E9D4c6BB88D7cF21A";
+    BOOST_CHECK_EQUAL(allowed_bearer.mask(allowed_bearer_text), allowed_bearer_text);
+    BOOST_CHECK(!allowed_bearer.contains_secret(allowed_bearer_text));
+
+    const auto custom = camo::load_json_context(Json::parse(R"({
+        "json_context":{"additional_fields":{"identifier":{"aliases":["id"],"action":"redact"}}}
+    })"));
+    const auto* precedence = custom.match("id", std::vector<std::string>{"customer", "id"});
+    BOOST_REQUIRE(precedence != nullptr);
+    BOOST_CHECK_EQUAL(precedence->name, "record_id");
+}
+
+BOOST_AUTO_TEST_CASE(literal_matcher_dense_ids_parity) {
+    const std::vector<std::string> patterns{"abcd", "bcx", "bc", "", "abcd", "xbc"};
+    camo::LiteralMatcher sparse(patterns, false);
+    camo::LiteralMatcher dense(patterns, true);
+    const std::string text = "xabcdxbcdbcxxabcd";
+    std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t>> sparse_matches;
+    std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t>> dense_matches;
+    sparse.scan_ids(text, [&](std::size_t start, std::size_t end, std::uint32_t id) {
+        sparse_matches.emplace_back(start, end, id);
+    });
+    dense.scan_ids(text, [&](std::size_t start, std::size_t end, std::uint32_t id) {
+        dense_matches.emplace_back(start, end, id);
+    });
+    BOOST_CHECK(sparse_matches == dense_matches);
+    BOOST_CHECK(!sparse_matches.empty());
+
+    const std::vector<std::string> binary_patterns{
+        std::string("\xC3\xA9") + "clair", std::string("\xC4\x85") + "bc",
+        std::string("\xFF\xFE"), "abc"
+    };
+    const std::string binary_text = "x" + binary_patterns[0] + binary_patterns[1] + "abc" +
+                                    binary_patterns[2] + "x";
+    auto collect = [&](const camo::LiteralMatcher& matcher, std::string_view text, auto&& report) {
+        matcher.scan_ids(text, report);
+    };
+    std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t>> sparse_binary, dense_binary;
+    camo::LiteralMatcher binary_sparse(binary_patterns, false), binary_dense(binary_patterns, true);
+    collect(binary_sparse, binary_text, [&](std::size_t s, std::size_t e, std::uint32_t id) {
+        sparse_binary.emplace_back(s, e, id);
+    });
+    collect(binary_dense, binary_text, [&](std::size_t s, std::size_t e, std::uint32_t id) {
+        dense_binary.emplace_back(s, e, id);
+    });
+    BOOST_CHECK(sparse_binary == dense_binary);
+    BOOST_CHECK(!sparse_binary.empty());
+
+    std::vector<std::string> large_patterns;
+    for (int i = 0; i < 600; ++i) {
+        int value = i;
+        std::string suffix(4, 'a');
+        for (int j = 0; j < 4; ++j) {
+            suffix[j] = static_cast<char>('a' + value % 26);
+            value /= 26;
+        }
+        large_patterns.push_back("k" + std::to_string(i) + suffix);
+    }
+    std::string large_text;
+    for (const auto& pattern : large_patterns) large_text += pattern + ":";
+    camo::LiteralMatcher large_sparse(large_patterns, false), large_dense(large_patterns, true);
+    std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t>> sparse_large, dense_large;
+    collect(large_sparse, large_text, [&](std::size_t s, std::size_t e, std::uint32_t id) {
+        sparse_large.emplace_back(s, e, id);
+    });
+    collect(large_dense, large_text, [&](std::size_t s, std::size_t e, std::uint32_t id) {
+        dense_large.emplace_back(s, e, id);
+    });
+    BOOST_CHECK(sparse_large == dense_large);
+    BOOST_CHECK_EQUAL(sparse_large.size(), large_patterns.size());
+}
+
+BOOST_AUTO_TEST_CASE(detection_overlap_resolution_is_deterministic) {
+    std::vector<camo::Detection> input;
+    input.push_back({7, 12, false, false, 1, 0.80, camo::DetectionSource::regex});
+    input.push_back({5, 10, true, false, 2, 0.95, camo::DetectionSource::ner});
+    input.push_back({10, 15, false, false, 3, 0.70, camo::DetectionSource::validator});
+    camo::resolve_detections(input);
+    BOOST_REQUIRE_EQUAL(input.size(), 1u);
+    BOOST_CHECK_EQUAL(input[0].start, 5u);
+    BOOST_CHECK_EQUAL(input[0].end, 15u);
+    BOOST_CHECK(input[0].redact);
+    BOOST_CHECK(!input[0].block);
+    BOOST_CHECK_CLOSE(static_cast<double>(input[0].confidence), 0.95, 0.1);
+
+    std::vector<camo::Detection> tied{
+        {0, 4, false, false, 9, 1.0, camo::DetectionSource::regex},
+        {0, 4, false, false, 4, 1.0, camo::DetectionSource::validator},
+        {0, 4, false, true, 7, 0.5, camo::DetectionSource::ner}
+    };
+    camo::resolve_detections(tied);
+    BOOST_REQUIRE_EQUAL(tied.size(), 1u);
+    BOOST_CHECK(tied[0].block);
+    BOOST_CHECK(!tied[0].redact);
+    BOOST_CHECK(tied[0].source == camo::DetectionSource::ner);
+    std::reverse(tied.begin(), tied.end());
+    // A single already-resolved span is stable and blocking wins on overlap.
+    std::vector<camo::Detection> block_mask{
+        {0, 5, false, false, 1, 1.0, camo::DetectionSource::regex},
+        {3, 8, false, true, 2, 0.99, camo::DetectionSource::validator}
+    };
+    camo::resolve_detections(block_mask);
+    BOOST_REQUIRE_EQUAL(block_mask.size(), 1u);
+    BOOST_CHECK(block_mask[0].block);
+    BOOST_CHECK_EQUAL(block_mask[0].start, 0u);
+    BOOST_CHECK_EQUAL(block_mask[0].end, 8u);
+
+    // Adjacent, non-overlapping spans stay separate tokens.
+    std::vector<camo::Detection> adjacent{
+        {0, 3, false, false, 0, 1.0, camo::DetectionSource::regex},
+        {3, 6, false, false, 0, 1.0, camo::DetectionSource::regex}
+    };
+    camo::resolve_detections(adjacent);
+    BOOST_CHECK_EQUAL(adjacent.size(), 2u);
+}
