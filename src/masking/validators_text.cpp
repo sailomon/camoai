@@ -150,6 +150,12 @@ bool validate_postal_address(std::string_view text, std::size_t start, std::size
             if (position < first_line.size() && first_line[position] == ',') break;
         }
         if (words.size() < 2) return false;
+        // Unprefixed Polish calendar streets also start with a number. A year
+        // after the month signals a date even if a postal locality follows.
+        if (words.size() == 2 && words.back().size() == 4 && all_digits(words.back())) {
+            const auto year = parse_digits(words.back());
+            if (year >= 1800 && year <= 2100) return false;
+        }
         // A lowercase determiner/preposition in the street portion indicates a
         // sentence ("2020 the Supreme Court", "42 of the Court").
         if (year_like && (lowercase(words.front()) == "the" || lowercase(words.front()) == "a" ||
@@ -212,9 +218,12 @@ std::string postal_address_expression() {
     // named components directly and stop before trailing sentence text.
     const std::string name = R"REG((?-i:[A-ZĄĆĘŁŃÓŚŹŻÅÄÖ])[A-ZĄĆĘŁŃÓŚŹŻÅÄÖ'-]*)REG";
     const std::string separator = R"REG([ \t]*(?:,|\r?\n)[ \t]*)REG";
+    // A leading day belongs to the street only when followed by a Polish month.
+    const std::string calendar_street =
+        R"REG(\b(?:[1-9]|[12]\d|3[01])[ \t]+(?:Stycznia|Lutego|Marca|Kwietnia|Maja|Czerwca|Lipca|Sierpnia|Września|Października|Listopada|Grudnia))REG";
     const std::string polish =
-        R"REG((?:(?:ul\.|ulica|al\.|aleja|os\.|plac|pl\.)[ \t]*)?)REG" + name +
-        "(?:[ \\t]+" + name + "){0,3}" +
+        R"REG((?:(?:ul\.|ulica|al\.|aleja|os\.|plac|pl\.)[ \t]*)?)REG"
+        "(?:" + calendar_street + "|" + name + "(?:[ \\t]+" + name + "){0,3})" +
         R"REG([ \t]+\d{1,4}[A-Z]?(?:[/\\]\d{1,4}[A-Z]?|(?:[ \t]+|[ \t]*(?:,|\r?\n)[ \t]*)(?:m\.|lok\.?)[ \t]*\d{1,4}[A-Z]?)?)REG" +
         separator + R"REG((?:PL-)?\d{2}-\d{3}[ \t]+)REG" + name + "(?:[ \\t]+" + name + "){0,2}";
     const std::string finnish =
