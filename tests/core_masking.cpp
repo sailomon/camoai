@@ -1,4 +1,5 @@
 #include "protocol.hpp"
+#include "ner/entity_boundaries.hpp"
 #include "mcp.hpp"
 
 #define BOOST_TEST_MODULE CamoAI_Core
@@ -10,6 +11,48 @@
 #include <vector>
 
 using camo::Json;
+
+BOOST_AUTO_TEST_CASE(trusted_entity_boundaries) {
+    struct Partial : camo::EntityDetector {
+        std::string_view category, seed;
+        float confidence;
+        void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {
+            auto pos = text.find(seed);
+            auto& span = matches.emplace_back(pos, pos + seed.size());
+            span.confidence = confidence;
+            camo::detail::expand_entity(text, category, span);
+        }
+    };
+    auto check = [](std::string_view category, std::string_view seed, std::string before,
+                    std::string expected, std::string after, float confidence = .95f) {
+        const auto text = before + expected + after;
+        auto detector = std::make_shared<Partial>();
+        detector->category = category;
+        detector->seed = seed;
+        detector->confidence = confidence;
+        std::vector<camo::Detection> spans;
+        detector->detect(text, spans);
+        BOOST_TEST(spans.front().start == before.size());
+        BOOST_TEST(spans.front().end == before.size() + expected.size());
+        camo::Masking masking({}, detector);
+        const auto masked = masking.mask(text);
+        BOOST_TEST(masked.starts_with(before + "CAMO_"));
+        BOOST_TEST(masked.ends_with(after));
+        BOOST_TEST(masked.size() == before.size() + 43 + after.size());
+        BOOST_TEST(masking.restore(masked) == text);
+    };
+    check("PER", "Nowak", "Łódź, ", "J. A. Nowak-Król", ", Anna");
+    check("NAME", "Neil", "by ", "O’Neil", " on Friday");
+    check("PERSON", "Gogh", "by ", "van Gogh", ".");
+    check("PER", "Ana", "to ", "Ana de la Cruz", " and Paul");
+    check("PER", "Smith", "by ", "Jones-Smith", " today");
+    check("PER", "Ana", "by ", "Ana", " Smith, Alice");
+    check("PER", "Ana", "by ", "Ana", "-Jones", .65f);
+    check("ORG", "Ana", "by ", "Ana", "-Jones");
+    check("ADDRESS", "Elm Street", "at ", "12 Elm Street, Apt. 42", ", rent 500");
+    check("ADDRESS", "Supreme Court", "In 2020 the ", "Supreme Court", " ruled");
+    check("ADDRESS", "Elm Street", "at ", "Elm Street", " 2024");
+}
 
 BOOST_AUTO_TEST_CASE(masking) {
     const std::vector<std::string> secrets = {

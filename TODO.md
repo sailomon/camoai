@@ -101,7 +101,7 @@ At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for th
 
 ### Detection improvements after B36 (B40–B46)
 
-- [ ] **B40 · Expand partial entity boundaries** — Extend trusted person and address detections using category-specific context. Cover compound surnames, hyphens, apostrophes, initials and particles. Avoid absorbing unrelated neighbors. Test exact offsets and restoration.
+- [x] **[B40 · Expand partial entity boundaries](docs/entity-boundaries.md)** — Extend trusted person and address detections using category-specific context. Cover compound surnames, hyphens, apostrophes, initials and particles. Avoid absorbing unrelated neighbors. Test exact offsets and restoration.
 - [ ] **B41 · Normalize detector inputs** — Add a bounded shared Unicode detection view with NFC/NFKC, unusual separators, zero-width characters, dashes, non-ASCII digits and split identifiers. Preserve original matches, byte offsets and exact restoration. Test expansion and contraction.
 - [ ] **B42 · Detect financial and government IDs in context** — Combine local labels with country formats, checksums where applicable and negative controls for passport, tax, account and customer identifiers. Preserve unrelated numbers and protocol fields.
 - [ ] **B43 · Propagate entities within a document** — Extend B22 to protect earlier and later mentions in the same text using high-confidence full names. Avoid ambiguous surnames and weak matches. Preserve policy actions and request isolation.

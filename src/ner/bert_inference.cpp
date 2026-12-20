@@ -1,3 +1,39 @@
+#include "entity_boundaries.hpp"
+#include <re2/re2.h>
+#include <algorithm>
+
+namespace camo::detail {
+
+// A capitalized neighbor alone may be another person. Require explicit connectors.
+void expand_entity(std::string_view text, std::string_view category, Detection& span) {
+    if (!(span.confidence >= 0.90f) || span.start >= span.end || span.end > text.size()) return;
+    const auto width = std::min<std::size_t>(span.start, 128);
+    const auto left = text.substr(span.start - width, width);
+    const auto right = text.substr(span.end, 128);
+    const auto seed = text.substr(span.start, span.end - span.start);
+    if (seed.size() > 128) return;
+    std::string_view extra;
+    if (category == "PER" || category == "PERSON" || category == "NAME") {
+        static const RE2 name(R"(^\p{Lu}[\p{L}\p{M} .’'‐-]*$)");
+        if (!RE2::FullMatch(seed, name)) return;
+        static const RE2 prefix(R"((?:^|[\s(,])((?:\p{Lu}\. ){0,3}(?:(?:van der|van|von|de la|de|del|da|di|du) )?(?:\p{Lu}[\p{Ll}\p{M}]+[-‐]|[ODL]['’])?)$)");
+        static const RE2 suffix(R"(^((?:[-‐'’]| (?:van der|van|von|de la|de|del|da|di|du) | (?:\p{Lu}\. ){1,3})\p{Lu}[\p{Ll}\p{M}]+)(?:[\s.,;:!?)]|$))");
+        if (RE2::PartialMatch(left, prefix, &extra) && extra.size() <= 96)
+            span.start -= extra.size();
+        if (RE2::PartialMatch(right, suffix, &extra) && extra.size() <= 96)
+            span.end += extra.size();
+    } else if (category == "ADDRESS" || category == "ADDR" || category == "STREET_ADDRESS") {
+        static const RE2 street(R"(^\p{Lu}[\p{L} .-]+ (?:Street|Road|Lane|Avenue|Drive|Boulevard)$)");
+        static const RE2 number(R"((?:^|[\s(,])([1-9][0-9]{0,4}[A-Z]? )$)");
+        static const RE2 unit(R"(^(,? (?:Apt\.?|Unit|Suite) [0-9]{1,4}[A-Z]?)(?:[\s.,;:!?)]|$))");
+        if (RE2::FullMatch(seed, street) && RE2::PartialMatch(left, number, &extra))
+            span.start -= extra.size();
+        if (RE2::PartialMatch(right, unit, &extra)) span.end += extra.size();
+    }
+}
+
+} // namespace camo::detail
+
 #ifdef CAMOAI_WITH_ONNX
 #include "bert_detector.hpp"
 #include "ner_context.hpp"
@@ -265,6 +301,8 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
             if (!open) return;
             decoded.push_back({span_start, span_end, span_redact, false, 0,
                                span_confidence, DetectionSource::ner});
+            extend_span(text, decoded.back());
+            expand_entity(text, category, decoded.back());
             open = false;
             span_confidence = 0;
         };
@@ -280,6 +318,8 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                 flush();
                 decoded.push_back({token.start, token.end, redact, false, 0,
                                    static_cast<float>(token.probability), DetectionSource::ner});
+                extend_span(text, decoded.back());
+                expand_entity(text, entity, decoded.back());
                 continue;
             }
             if (prefix == 'B') {
@@ -309,7 +349,6 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
             }
         }
         flush();
-        for (auto& span : decoded) extend_span(text, span);
         if (recheck_enabled_ && recheck_max_fragments_ > 0) recheck(text, stitched, decoded);
         std::sort(decoded.begin(), decoded.end(), [](const Detection& a, const Detection& b) {
             return a.start < b.start || (a.start == b.start && a.end < b.end);
