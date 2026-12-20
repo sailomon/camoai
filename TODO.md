@@ -90,7 +90,7 @@ At `44eaa9d`, MiniLM protected 87.57% of direct identifiers versus 90.57% for th
 
 ### Detection research and evaluation (B32–B39)
 
-- [ ] **B32 · Compare MiniLM predictions token by token** — Extend B16 using identical model weights and inputs. Identify the first difference in token IDs, window scores, labels or merged spans against the reference runtime.
+- [x] **B32 · Compare MiniLM predictions token by token** — Extend B16 using identical model weights and inputs. Identify the first difference in token IDs, window scores, labels or merged spans against the reference runtime.
 - [ ] **B33 · Recognize inflected names** — Cover surnames and proper names in Polish and Finnish. Test grammatical cases, diacritics and ambiguous common words.
 - [ ] **B34 · Detect European addresses in context** — Handle local street order, apartment numbers and postal codes, starting with Finland and Poland. Include legal prose and unrelated numbers as negative controls.
 - [ ] **B35 · Adapt confidence thresholds to context** — Compare context-sensitive thresholds with B18 on held-out data. Measure recall gains and precision losses by language and category.

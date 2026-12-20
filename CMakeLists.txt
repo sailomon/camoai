@@ -161,8 +161,10 @@ if(BUILD_TESTING)
     target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework)
     add_test(NAME core COMMAND camo_core_tests)
     if(CAMOAI_ONNXRUNTIME_ROOT)
-        add_executable(camo_ner_tokens tests/ner_tokens.cpp)
-        target_link_libraries(camo_ner_tokens PRIVATE camo_core)
+        add_executable(camo_ner_tokens tests/ner_tokens.cpp src/ner.cpp)
+        target_include_directories(camo_ner_tokens SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
+        target_compile_definitions(camo_ner_tokens PRIVATE CAMOAI_WITH_ONNX CAMOAI_TEST_NER_TRACE)
+        target_link_libraries(camo_ner_tokens PRIVATE camo_core re2::re2)
     endif()
 
     # Reuse the production proxy entry point and configuration, instrumenting only masking.
@@ -288,6 +290,8 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/agent_workflow_replay.json)
         set_tests_properties(agent_workflow_replay PROPERTIES TIMEOUT 120)
+        add_test(NAME ner_parity_comparison COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/ner_parity.py)
         if(CAMOAI_ONNXRUNTIME_ROOT AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/privaite/model_int8.onnx")
             add_test(NAME recheck_probe COMMAND ${CAMOAI_PYTHON3}
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_recheck.py
