@@ -1,0 +1,199 @@
+#include "integration_fixture.hpp"
+
+BOOST_AUTO_TEST_SUITE(integration)
+BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
+    Json config = {{"management", {{"enabled", true}, {"buffer_size", 2}, {"max_streams", 2},
+                                   {"retention_minutes", 1}}},
+                   {"server", {{"workers", 1}, {"max_connections", 4}}}, {"cache", {{"min_fragment_bytes", 0}}}};
+    proxy.launch(config, "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto get = [&](std::string target, std::string auth = "Bearer admin-key") {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, target, 11};
+        request.set(http::field::host, "localhost");
+        if (!auth.empty()) request.set(http::field::authorization, auth);
+        http::write(socket, request);
+        return socket;
+    };
+    for (auto path : {"/logs","/audit","/logs/stream","/audit/stream","/version","/stats"}) {
+        BOOST_CHECK_EQUAL(local(get(path, "")).result_int(), 401u);
+        BOOST_CHECK_EQUAL(local(get(path, "Bearer other-key")).result_int(), 401u);
+    }
+    for (auto path : {"/logs?limit=0","/audit?limit=1001","/logs?since=x","/logs?bad",
+                      "/audit?level=info","/stats?q=x","/logs?limit=1&limit=2"})
+        BOOST_CHECK_EQUAL(local(get(path)).result_int(), 400u);
+    auto json = [&](std::string path) {
+        auto response = local(get(path));
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        for (auto value : {secret, first_key, std::string("admin-key"), std::string("CAMO_")})
+            BOOST_CHECK(response.body().find(value) == std::string::npos);
+        return Json::parse(response.body());
+    };
+    BOOST_CHECK(json("/version").at("name") == "CamoAI");
+    BOOST_CHECK(json("/logs").at("events").empty());
+    auto logs = get("/logs/stream?level=info");
+    auto audit = get("/audit/stream?decision=redacted");
+    BOOST_CHECK_EQUAL(local(get("/audit/stream")).result_int(), 503u);
+    BOOST_CHECK(json("/stats").at("streams") == 2);
+    for (int i = 0; i < 2; ++i) {
+        auto body = prompt();
+        body["messages"][1]["content"] = "AKIA0000000000000000";
+        auto socket = send(body);
+        Exchange upstream(listener);
+        upstream.complete("safe");
+        BOOST_REQUIRE_EQUAL(receive(socket).result_int(), 200u);
+    }
+    for (auto* socket : {&logs, &audit}) {
+        beast::flat_buffer buffer;
+        http::response_parser<http::string_body> parser;
+        test::ReadDeadline read_deadline(socket->native_handle());
+        const auto& bytes = parser.get().body();
+        std::size_t offset, end;
+        do {
+            http::read_some(*socket,buffer,parser);
+            offset = bytes.find("data: ");
+            end = bytes.find("\n\n",offset);
+        } while (!parser.is_done() && end == std::string::npos);
+        BOOST_REQUIRE(end != std::string::npos);
+        BOOST_CHECK(parser.get()[http::field::content_type].starts_with("text/event-stream"));
+        const auto data = Json::parse(bytes.substr(offset+6,end-offset-6));
+        BOOST_CHECK(data.at(socket == &logs ? "level" : "decision") == (socket == &logs ? "info" : "redacted"));
+        for (auto value : {secret, first_key, std::string("admin-key"), std::string("CAMO_")})
+            BOOST_CHECK(!data.dump().contains(value));
+    }
+    BOOST_CHECK(json("/audit?since=9999999999999").at("events").empty());
+    auto events = json("/audit?provider=default&since=0&limit=1").at("events");
+    BOOST_REQUIRE_EQUAL(events.size(), 1u);
+    BOOST_CHECK(events[0].at("request_id") == "2");
+    BOOST_CHECK(events[0].at("rules").at("total") == 32);
+    BOOST_CHECK(!events[0].contains("error_code"));
+    BOOST_CHECK(events[0].at("cache_hits") >= 2);
+    BOOST_CHECK(events[0].at("detections").at("email") == 2);
+    BOOST_CHECK(events[0].at("detections").at("aws") == 1);
+    BOOST_CHECK(events[0].at("actions").at("masked") == 2);
+    BOOST_CHECK(events[0].at("actions").at("redacted") == 1);
+    BOOST_CHECK(json("/logs?component=proxy&request_id=1").at("events").size() == 1);
+    BOOST_CHECK_EQUAL(local(send(Json::object())).result_int(), 400u);
+    BOOST_CHECK(json("/logs?request_id=1").at("events").empty());
+    BOOST_CHECK(json("/audit?decision=failed").at("events").size() == 1);
+    BOOST_CHECK(json("/stats").at("failed") == 1);
+}
+
+BOOST_AUTO_TEST_CASE(reject_invalid_settings) {
+    for (const auto* data : {
+        R"({"management":{"enabled":true,"api_key_env":"MISSING"}})",
+        R"({"management":{"level":"debug"}})", R"({"management":{"max_streams":0}})",
+        R"({"management":{"extra":0}})", R"({"management":1})",
+        R"({"pseudonyms":{"bad":1}})", R"({"pseudonyms":{"key_env":"?"}})",
+        R"({"pseudonyms":{"key_env":"MISSING"}})", R"({"codex_models":false})",
+        R"({"codex_models":[{}]})", R"({"unknown":1})", R"({"patterns":[]})", R"({"server":true})",
+        R"({"providers":{"a":{"base_url":"http://example.org"}},"default_provider":"a"})",
+        R"({"providers":{"a":{"base_url":"https://example.org?q=1"}},"default_provider":"a"})",
+        R"({"providers":{"a":{"base_url":"https://example.org","auth":"bad"}},"default_provider":"a"})",
+        R"({"providers":{"a":{"base_url":"https://example.org","api_key_env":"?"}},"default_provider":"a"})",
+        R"({"providers":{"a":{"base_url":"https://example.org","api_key_env":"MISSING"}},"default_provider":"a"})",
+        R"({"providers":{"a":{}},"default_provider":"a"})",
+        R"({"providers":{"bad/name":{}},"default_provider":"bad/name"})",
+        R"({"server":{"connect_timeout_seconds":10,"upstream_timeout_seconds":2}})",
+        R"({"parallelism":{"mode":"fixed","work_stealing":false}})",
+        R"({"server":{"workers":0}})", R"({"server":{"workers":2,"max_concurrent_requests":3}})",
+        R"({"server":{"max_request_bytes":0.5}})", R"({"server":{"upstream_timeout_seconds":-1}})",
+        R"({"server":{"worker":4}})", R"({"server":{"max_connections":0}})",
+        R"({"server":{"stream_workers":0}})", R"({"disabled":["typo"]})",
+        R"({"patterns":{"id":"("}})", R"({"patterns":{"id":".*"}})",
+        R"({"privacy":{"unknown_fields":"skip"}})", R"({"privacy":{"unknown_fields":true}})",
+        R"({"privacy":{"other":true}})", R"({"privacy":true})"
+    }) {
+        BOOST_TEST_CONTEXT(data) {
+            test::ProxyProcess process;
+            process.launch(Json::parse(data), "http://127.0.0.1:1");
+            process.expect_failure();
+        }
+    }
+}
+
+BOOST_FIXTURE_TEST_CASE(default_concurrency_leaves_http_capacity, Fixture) {
+    proxy.launch({{"management", {{"enabled", true}}}, {"patterns", {{"customer", "CUST-[0-9]{6}"}}}},
+                 "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()));
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    std::vector<tcp::socket> clients;
+    std::vector<Exchange> held;
+    for (int i = 0; i < 6; ++i) {
+        clients.push_back(send());
+        held.emplace_back(listener);
+    }
+    BOOST_CHECK_EQUAL(local(send()).result_int(), 503u);
+    BOOST_CHECK_EQUAL(local(send({}, "/healthz", "", "", http::verb::get)).result_int(), 200u);
+    BOOST_CHECK(recorded("overloaded").at("status") == 503);
+    for (auto& upstream : held) upstream.complete("ok");
+    for (auto& client : clients) BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
+}
+
+BOOST_FIXTURE_TEST_CASE(local_routes_and_limits, Fixture) {
+    start(false);
+    const auto health = local(send({}, "/healthz", "", "application/json", http::verb::get));
+    BOOST_CHECK(Json::parse(health.body()).at("status") == "ok");
+    auto expect_error = [](const Response& response, unsigned status, const char* code, const char* message) {
+        BOOST_CHECK_EQUAL(response.result_int(), status);
+        const auto error = Json::parse(response.body()).at("error");
+        BOOST_CHECK_EQUAL(error.at("code").get<std::string>(), code);
+        BOOST_CHECK_EQUAL(error.at("message").get<std::string>(), message);
+    };
+    BOOST_CHECK_EQUAL(local(send(prompt(), chat, "https://example.net")).result_int(), 403u);
+    expect_error(local(send(prompt(), chat, "", "text/plain")), 415u, "unsupported_media_type",
+                 "Expected JSON with a supported content encoding");
+    expect_error(local(send({}, chat, "", "application/json", http::verb::get)), 405u,
+                 "method_not_allowed", "Unsupported HTTP method");
+    auto unsupported = prompt();
+    unsupported["tools"] = Json::array();
+    expect_error(local(send(unsupported)), 400u, "invalid_request", "Unsupported text request");
+    expect_error(local(send(prompt(), "/v1/responses")), 404u, "unknown_route", "Unknown route");
+    expect_error(local(send(prompt(std::string(1200, 'x')))), 413u, "body_too_large",
+                 "Request body exceeds configured limit");
+    for (unsigned bytes : {1023u,1024u,1025u}) {
+        auto input = prompt();
+        input["messages"] = Json::array({{{"role","user"},{"content",""}}});
+        input["messages"][0]["content"] = std::string(bytes - input.dump().size(),'x');
+        BOOST_REQUIRE_EQUAL(input.dump().size(),bytes);
+        auto request = send(input);
+        if (bytes <= 1024) Exchange(listener).complete("ok");
+        if (bytes <= 1024) BOOST_CHECK_EQUAL(receive(request).result_int(), 200u);
+        else expect_error(receive(request), 413u, "body_too_large", "Request body exceeds configured limit");
+    }
+    for (unsigned bytes : {1023u,1024u,1025u}) {
+        Json reply = {{"choices",Json::array({{{"message",{{"content","ok"}}}}})},{"extra",""}};
+        reply["extra"] = std::string(bytes - reply.dump().size(),'x');
+        BOOST_REQUIRE_EQUAL(reply.dump().size(),bytes);
+        auto request = send();
+        Exchange(listener).reply(reply.dump());
+        if (bytes <= 1024) BOOST_CHECK_EQUAL(receive(request).result_int(), 200u);
+        else expect_error(receive(request), 502u, "invalid_upstream_response", "Invalid upstream response");
+    }
+    auto large = send(prompt("oversized"));
+    Exchange(listener).reply(Json{{"choices", Json::array()}, {"extra", std::string(2048, 'x')}}.dump());
+    expect_error(receive(large), 502u, "invalid_upstream_response", "Invalid upstream response");
+    auto malformed = send();
+    Exchange(listener).reply("invalid json");
+    expect_error(receive(malformed), 502u, "invalid_upstream_response", "Invalid upstream response");
+    auto wrong_type = send(prompt("mock", true));
+    Exchange(listener).reply("{}");
+    expect_error(receive(wrong_type), 502u, "invalid_upstream_response", "Invalid upstream response");
+    auto slow = send(prompt("slow"));
+    Exchange delayed(listener);
+    expect_error(receive(slow), 504u, "upstream_timeout", "Upstream timed out");
+    BOOST_CHECK(recorded("upstream_timeout").at("status") == 504);
+    BOOST_CHECK(recorded("invalid_upstream_response").at("status") == 502);
+    BOOST_CHECK(recorded("invalid_request").at("status") == 400);
+    auto unavailable = send();
+    Exchange(listener).reply("sensitive provider message", 503);
+    expect_error(receive(unavailable), 503u, "upstream_http", "Upstream rejected the request");
+    const auto failure = recorded("upstream_http");
+    BOOST_CHECK(failure.at("status") == 503);
+    BOOST_CHECK(failure.dump().find("sensitive") == std::string::npos);
+    check_chat();
+    check_stream(true);
+    check_errors();
+}
+
+BOOST_AUTO_TEST_SUITE_END()
