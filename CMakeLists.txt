@@ -126,7 +126,15 @@ set(CAMO_MASKING_SOURCES
     src/masking/credentials.cpp
     src/masking/json_context.cpp
     src/masking/repeated_mentions.cpp)
-add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cpp src/discovery.cpp src/compression.cpp ${CAMO_MASKING_SOURCES} src/protocol.cpp src/native.cpp src/streaming.cpp src/ner.cpp src/pseudonyms.cpp
+set(CAMO_NER_SOURCES
+    src/ner/ner.cpp
+    src/ner/tokenizer.cpp
+    src/ner/unigram_tokenizer.cpp
+    src/ner/window_cache.cpp
+    src/ner/model_loader.cpp
+    src/ner/bert_detector.cpp
+    src/ner/bert_recheck.cpp)
+add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cpp src/discovery.cpp src/compression.cpp ${CAMO_MASKING_SOURCES} src/protocol.cpp src/native.cpp src/streaming.cpp ${CAMO_NER_SOURCES} src/pseudonyms.cpp
     src/detection_cache.cpp src/work_sharing.cpp)
 target_include_directories(camo_core PRIVATE "${YAML_INCLUDE_DIR}")
 target_link_libraries(camo_core PRIVATE "${YAML_LIBRARY}")
@@ -176,7 +184,7 @@ if(BUILD_TESTING)
     target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework)
     add_test(NAME core COMMAND camo_core_tests)
     if(CAMOAI_ONNXRUNTIME_ROOT)
-        add_executable(camo_ner_tokens tests/ner_tokens.cpp src/ner.cpp)
+        add_executable(camo_ner_tokens tests/ner_tokens.cpp ${CAMO_NER_SOURCES})
         target_include_directories(camo_ner_tokens SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
         target_compile_definitions(camo_ner_tokens PRIVATE CAMOAI_WITH_ONNX CAMOAI_TEST_NER_TRACE)
         target_link_libraries(camo_ner_tokens PRIVATE camo_core re2::re2)

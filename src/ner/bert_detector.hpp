@@ -1,0 +1,76 @@
+#pragma once
+
+#ifdef CAMOAI_WITH_ONNX
+
+#include "detail.hpp"
+#include "ner.hpp"
+
+#include <onnxruntime_cxx_api.h>
+
+#include <array>
+#include <atomic>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace camo::detail {
+
+class BertDetector final : public EntityDetector {
+    Ort::Env env_{ORT_LOGGING_LEVEL_FATAL, "CamoAI"};
+    mutable Ort::Session session_{nullptr};
+    std::unique_ptr<Tokenizer> tokenizer_;
+    std::vector<Label> labels_;
+    struct InputBinding {
+        enum class Role { ids, mask, types } role;
+        std::string name;
+    };
+    std::vector<InputBinding> inputs_;
+    std::string output_name_;
+    std::size_t window_;
+    double threshold_;
+    double continuation_margin_ = 0;
+    std::shared_ptr<WorkSharing> workers_;
+    mutable std::atomic_size_t inferences_{0};
+    mutable WindowCache window_cache_;
+    bool recheck_enabled_ = true;
+    std::size_t recheck_max_fragments_ = 4;
+    std::size_t recheck_context_chars_ = 128;
+    unsigned recheck_timeout_ms_ = 50;
+    double recheck_margin_ = 0.1;
+    mutable std::atomic_size_t recheck_fragments_{0};
+    mutable std::atomic_size_t recheck_timeouts_{0};
+    mutable std::atomic_size_t recheck_detections_{0};
+
+    struct Probe {
+        std::size_t start, end;
+        std::string_view category;
+        bool detected = false;
+    };
+    std::string quality_;
+
+    void run_window(const std::vector<Piece>& pieces, std::size_t begin, std::size_t end,
+                    std::vector<WindowToken>& tokens, Probe* probe) const;
+    void evaluate(const Json& samples);
+    void recheck(std::string_view text, const std::vector<WindowToken>& stitched,
+                 std::vector<Detection>& decoded) const;
+
+public:
+    BertDetector(const Json& options, const std::filesystem::path& directory,
+                 std::shared_ptr<WorkSharing> workers, std::string_view profile);
+
+    std::string quality_metrics() const override;
+    std::size_t active_rules() const override;
+    std::size_t inferences() const override;
+
+    static bool is_word_char(uint32_t cp);
+    static std::size_t previous_char_start(std::string_view text, std::size_t position);
+    static void extend_span(std::string_view text, Detection& span);
+
+    void detect(std::string_view text, std::vector<Detection>& matches) const override;
+};
+
+} // namespace camo::detail
+
+#endif
