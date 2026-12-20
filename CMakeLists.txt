@@ -165,6 +165,13 @@ if(BUILD_TESTING)
         target_link_libraries(camo_ner_tokens PRIVATE camo_core)
     endif()
 
+    # Reuse the production proxy entry point and configuration, instrumenting only masking.
+    get_target_property(proxy_sources camoai SOURCES)
+    add_executable(camo_exact_proxy ${proxy_sources} tests/proxy_spans.cpp src/masking.cpp)
+    target_compile_definitions(camo_exact_proxy PRIVATE CAMOAI_TEST_PROXY_SPANS CAMOAI_VERSION="${PROJECT_VERSION}")
+    target_include_directories(camo_exact_proxy PRIVATE "${YAML_INCLUDE_DIR}")
+    target_link_libraries(camo_exact_proxy PRIVATE camo_core CURL::libcurl re2::re2 Threads::Threads)
+
     add_executable(camo_exact_spans tests/exact_spans.cpp src/masking.cpp src/config.cpp src/config_parse.cpp)
     target_compile_definitions(camo_exact_spans PRIVATE CAMOAI_TEST_SPANS)
     target_include_directories(camo_exact_spans PRIVATE "${YAML_INCLUDE_DIR}")
@@ -220,6 +227,8 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/privaite_bench_synthetic.json)
         set_tests_properties(privaite_bench_synthetic PROPERTIES TIMEOUT 120)
+        add_test(NAME exact_proxy_spans COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_exact_proxy.py $<TARGET_FILE:camo_exact_proxy>)
         add_test(NAME exact_spans COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/exact_spans.py $<TARGET_FILE:camo_exact_spans> --test)
         add_test(NAME secret_formats_synthetic COMMAND ${CAMOAI_PYTHON3}

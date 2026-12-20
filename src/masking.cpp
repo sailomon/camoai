@@ -2904,6 +2904,9 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
 #ifdef CAMOAI_TEST_SPANS
     extern void capture_test_spans(const Detections&);
     capture_test_spans(spans);
+#elif defined(CAMOAI_TEST_PROXY_SPANS)
+    extern void capture_proxy_spans(std::size_t, std::size_t, const Detections&);
+    capture_proxy_spans(text.size(), output.size(), spans);
 #endif
     return output;
 }
