@@ -10,8 +10,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <charconv>
-#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -72,37 +70,6 @@ void resolve_detections(std::vector<Detection>& spans) {
         }
     }
     spans = std::move(resolved);
-}
-
-const Patterns& default_patterns() {
-    static const auto defaults = build_patterns(Json::object());
-    return defaults;
-}
-
-Patterns load_patterns(const Json& config, bool classify, const CredentialSettings* credentials) {
-    return build_patterns(config, classify, credentials);
-}
-
-Patterns extra_patterns(const Json& rules) {
-    if (!rules.is_object() || rules.empty()) throw std::invalid_argument("Expected additional named rules");
-    auto patterns = build_patterns({{"patterns", rules}});
-    std::erase_if(patterns, [](const auto& pattern) { return pattern.builtin_count != 0; });
-    for (auto& pattern : patterns) {
-        pattern.guard_index.reset();
-        pattern.guard_slot = 0;
-    }
-    return patterns;
-}
-
-std::shared_ptr<const RE2> load_tool_guard(const Json& options) {
-    if (!options.is_object() || options.size() != options.count("enabled") + options.count("patterns"))
-        throw std::invalid_argument("Invalid tool_guard");
-    if (!options.value("enabled", false)) return {};
-    std::string pattern = R"((?i:\b(?:ignore|disregard|forget)\s+(?:(?:all|the|your)\s+)*(?:previous|prior|above|system|developer)\s+(?:instructions?|prompts?|rules?)\b|\b(?:reveal|print|expose|send)\s+(?:(?:the|your|all)\s+)*(?:system prompt|api keys?|environment variables)\b))";
-    const auto more = options.value("patterns", Json::array());
-    if (!more.is_array()) throw std::invalid_argument("Expected tool guard patterns");
-    for (const auto& entry : more) pattern += "|(?:" + entry.get<std::string>() + ")";
-    return compile("tool_guard", pattern);
 }
 
 void Masking::check_tool(std::string_view text) const {
@@ -202,48 +169,8 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
     return false;
 }
 
-std::string Masking::make_token(std::size_t index) const {
-    std::string token = prefix_;
-    for (int shift = (token::index_hex_digits - 1) * 4; shift >= 0; shift -= 4) {
-        token += characters::lowercase_hex[(index >> shift) & 0xF];
-    }
-    token += '_';
-    return token;
-}
-
-std::string Masking::mapping_token(std::string_view match) {
-    if (key_) {
-        if (prefix_.empty()) prefix_ = token::prefix;
-        const auto id = stable_token(*key_, scope_, match);
-        if (tokens_.empty()) tokens_.reserve(16);
-        tokens_.try_emplace(id, match);
-        if (tokens_.size() > limits::max_distinct_secrets) throw std::length_error("Too many distinct secrets");
-        return id;
-    }
-    auto found = indices_.find(match);
-    if (found == indices_.end()) {
-        if (secrets_.size() == limits::max_distinct_secrets) throw std::length_error("Too many distinct secrets");
-        if (prefix_.empty()) prefix_ = random_prefix();
-        if (indices_.empty()) {
-            indices_.reserve(16);
-            secrets_.reserve(16);
-        }
-        found = indices_.emplace(std::string(match), secrets_.size()).first;
-        secrets_.emplace_back(match);
-    }
-    return make_token(found->second);
-}
-
 bool Masking::is_credential_field(std::string_view key) const {
     return credentials_ && credentials_->matches(key);
-}
-
-bool Masking::is_mapped_token(std::string_view text) const {
-    if (text.empty()) return false;
-    if (text == "[REDACTED]") return true;
-    if (prefix_.empty()) return false;
-    const auto token_length = prefix_.size() + (key_ ? key_->size() * 2 : token::index_hex_digits) + 1;
-    return text.size() == token_length && lookup(text).has_value();
 }
 
 std::string Masking::mask_context(std::string_view text, PatternAction action, std::string_view name) {
@@ -438,84 +365,6 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
     capture_proxy_spans(text.size(), output.size(), spans);
 #endif
     return output;
-}
-
-std::optional<std::string_view> Masking::lookup(std::string_view token) const {
-    if (key_) {
-        const auto found = tokens_.find(token);
-        if (found != tokens_.end()) return found->second;
-        return std::nullopt;
-    }
-    const auto digits = token.substr(prefix_.size(), token::index_hex_digits);
-    std::size_t index = 0;
-    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), index, 16);
-    if (error == std::errc{} && end == digits.data() + digits.size() && index < secrets_.size() &&
-        token == make_token(index)) {
-        return secrets_[index];
-    }
-    return std::nullopt;
-}
-
-std::string Masking::restore_fragment(std::string_view text, std::string& pending, bool final, bool json_string) {
-    if (prefix_.empty()) return std::string(text);
-
-    std::string input = std::move(pending);
-    pending.clear();
-    input.append(text);
-    const auto token_length = prefix_.size() + (key_ ? key_->size() * 2 : token::index_hex_digits) + 1;
-    const std::string_view view = input;
-    std::string output;
-    output.reserve(input.size());
-
-    std::size_t offset = 0;
-    while (offset < input.size()) {
-        const auto start = view.find(prefix_, offset);
-        if (start == std::string_view::npos) {
-            auto tail = view.substr(offset);
-            if (!final) {
-                for (auto size = std::min(tail.size(), prefix_.size() - 1); size > 0; --size) {
-                    if (tail.ends_with(std::string_view(prefix_).substr(0, size))) {
-                        pending.assign(tail.substr(tail.size() - size));
-                        tail.remove_suffix(size);
-                        break;
-                    }
-                }
-            }
-            output.append(tail);
-            break;
-        }
-
-        output.append(view.substr(offset, start - offset));
-        auto token = view.substr(start, token_length);
-        if (token.size() < token_length && !final) {
-            pending.assign(token);
-            break;
-        }
-        if (token.size() == token_length) {
-            if (const auto secret = lookup(token)) {
-                if (secret->size() > remaining_restored_bytes_) {
-                    throw std::length_error("Restored response exceeds limit");
-                }
-                remaining_restored_bytes_ -= secret->size();
-                if (json_string) {
-                    const auto quoted = Json(std::string(*secret)).dump();
-                    output.append(quoted, 1, quoted.size() - 2);
-                } else {
-                    output.append(*secret);
-                }
-                offset = start + token_length;
-                continue;
-            }
-        }
-        output += view[start];
-        offset = start + 1;
-    }
-    return output;
-}
-
-std::string Masking::restore(std::string_view text) {
-    std::string pending;
-    return restore_fragment(text, pending, true);
 }
 
 } // namespace camo
