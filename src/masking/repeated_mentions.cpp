@@ -12,6 +12,9 @@
 #include <vector>
 
 namespace camo {
+#ifdef CAMOAI_TEST_SPANS
+extern bool skip_test_inflections;
+#endif
 
 using namespace detail;
 
@@ -20,6 +23,9 @@ namespace {
 // Search each eligible stem once. Derived forms never occupy request memory or seed more forms.
 template<class Visit>
 static bool visit_inflections(std::string_view text, std::string_view seed, Visit visit) {
+#ifdef CAMOAI_TEST_SPANS
+    if (skip_test_inflections) return false;
+#endif
     using View = std::string_view;
     static const RE2 name(R"(^[A-ZĄĆĘŁŃÓŚŹŻÄÖÅ][a-ząćęłńóśźżäöå]{3,}$)");
     const auto split = seed.rfind(' ');
