@@ -10,8 +10,24 @@
 namespace camo::detail {
 
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view name) {
-    if (auto scanner = fast_scanner_structured(name)) return scanner;
-    return fast_scanner_text(name);
+    using Factory = std::shared_ptr<const Pattern::FastScanner> (*)();
+    static constexpr std::pair<std::string_view, Factory> scanners[] = {
+        {"email", fast_scanner_email},
+        {"bearer", fast_scanner_bearer},
+        {"payment_code", fast_scanner_payment_code},
+        {"date_of_birth", fast_scanner_date_of_birth},
+        {"pesel", fast_scanner_pesel},
+        {"regon", fast_scanner_regon},
+        {"ssn", fast_scanner_ssn},
+        {"nip", fast_scanner_nip},
+        {"ipv4", fast_scanner_ipv4},
+        {"payment_card", fast_scanner_payment_card},
+        {"phone", fast_scanner_phone},
+        {"iban", fast_scanner_iban},
+    };
+    for (const auto& [pattern, factory] : scanners)
+        if (name == pattern) return factory();
+    return nullptr;
 }
 
 GuardPtr builtin_prefilter(std::string_view name) {
