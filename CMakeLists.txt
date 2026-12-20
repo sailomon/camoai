@@ -220,6 +220,7 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/secret_formats.json)
         set_tests_properties(secret_formats_synthetic PROPERTIES TIMEOUT 120)
+        add_test(NAME prediction_diff COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/prediction_diff.py)
         add_test(NAME prose_pii_synthetic COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_prose_pii.py
             --binary $<TARGET_FILE:camoai>
