@@ -39,6 +39,11 @@ Patterns build_patterns(const Json& config, bool classify,
         {"ipv6", {}},
         {"payment_card", {}},
         {"iban", {}},
+        {"passport", {}},
+        {"tax_id", {}},
+        {"account_number", {}},
+        {"ein", {}},
+        {"customer_id", {}},
         {"pesel", {}},
         {"nip", {}},
         {"regon", {}},
@@ -52,7 +57,33 @@ Patterns build_patterns(const Json& config, bool classify,
         {"record_id", {}},
         {"credential", {}},
     };
+    // Capture only the value. Keep labels on the same line and reject token fragments.
+    auto labeled_id = [](std::string label, std::string format) {
+        return "(\\b(?i:" + label + R"RE()["']?(?:[ \t]*[:=#][ \t]*|[ \t]+(?:is[ \t]+)?)["']?()RE" + format + ")\\b)";
+    };
+    auto complete_id = [](std::string_view text, std::size_t start, std::size_t end) {
+        return (start == 0 || text[start - 1] != '-') &&
+               (end == text.size() || (text[end] != '-' && text[end] != '/'));
+    };
+    auto tax_id = [complete_id](std::string_view text, std::size_t start, std::size_t end) {
+        if (!complete_id(text, start, end)) return false;
+        // Spanish personal NIF check letter.
+        unsigned remainder = 0;
+        for (auto digit : text.substr(start, 8)) remainder = (10 * remainder + digit - '0') % 23;
+        return text[end - 1] == "TRWAGMYFPDXBNJZSQVHLCKE"[remainder];
+    };
     std::map<std::string, Deterministic> deterministic = {
+        // Space-separated prose labels are already covered by record_id.
+        {"customer_id", {labeled_id("customer[_-]?(?:id|number|no)", R"((?:[A-Z]{1,6}-?)?\d{5,16})"),
+                         complete_id, PatternAction::mask, 2, {2}}},
+        {"passport", {labeled_id("passport(?:[ _-]?(?:number|no|id))?", R"(\d{9}|[A-Z]\d{8}|[A-Z]{2}\d{7})"),
+                      complete_id, PatternAction::mask, 2, {2}}},
+        {"tax_id", {labeled_id("tax[ _-]?(?:id|number)|nif", R"(\d{8}[A-Z])"),
+                    tax_id, PatternAction::mask, 2, {2}}},
+        {"account_number", {labeled_id("(?:bank[ _-]?)?account[ _-]?(?:number|no)", R"(\d{8,17})"),
+                            complete_id, PatternAction::mask, 2, {2}}},
+        {"ein", {labeled_id("tax[ _-]?(?:id|number)|ein", R"(\d{2}-\d{7})"),
+                 complete_id, PatternAction::mask, 2, {2}}},
         {"phone", {R"((?:\+\d[\d ().-]{6,}\d|\b00\d[\d ().-]{6,}\d))", validate_phone}},
         {"ipv4", {R"(\b(?:\d{1,3}\.){3}\d{1,3}\b)", validate_ipv4}},
         {"ipv6", {R"((?i:[0-9a-f:]*:[0-9a-f:]*[0-9a-f](?:\.[0-9]{1,3}){0,3}))", validate_ipv6}},

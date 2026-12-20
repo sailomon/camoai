@@ -12,6 +12,24 @@
 
 using camo::Json;
 
+BOOST_AUTO_TEST_CASE(contextual_financial_government_ids) {
+    camo::Masking m;
+    for (const auto& [label, value] : std::vector<std::pair<std::string, std::string>>{
+             {"Passport number: ", "A12345678"}, {"passport=", "AB1234567"},
+             {"EIN: ", "12-3456789"}, {"NIF ", "12345678Z"},
+             {"bank account number is ", "23456789"}, {"customer_id=", "CUS-123456"}}) {
+        const auto text = label + value + ", order 23456780";
+        const auto masked = m.mask(text);
+        BOOST_CHECK_MESSAGE(masked.starts_with(label + "CAMO_"), masked);
+        BOOST_CHECK(masked.ends_with(", order 23456780"));
+        BOOST_CHECK_EQUAL(m.restore(masked), text);
+    }
+    for (const std::string text : {"NIF 12345678A", "version 12-3456789", "passport: A12345678-X",
+                                   "customer count: 123456", "EIN 12345678Z", "NIF 12-3456789", "account balance 23456789", "passport\nA12345678",
+                                   R"({"id":"CUS-123456","call_id":"A12345678","model":"AB1234567"})"})
+        BOOST_CHECK_EQUAL(m.mask(text), text);
+}
+
 BOOST_AUTO_TEST_CASE(unicode_detection_views) {
     camo::Masking m(camo::load_patterns({{"patterns", {
         {"custom", "Café|office|ID-12345678|Q R|ﬂux"},
