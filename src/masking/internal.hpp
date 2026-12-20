@@ -251,6 +251,8 @@ inline bool fast_word(unsigned char c) {
 }
 
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view name);
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_structured(std::string_view name);
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_text(std::string_view name);
 GuardPtr builtin_prefilter(std::string_view name);
 
 std::vector<std::string> parse_context_path(std::string_view raw);
@@ -266,6 +268,10 @@ struct Deterministic {
 };
 
 bool all_digits(std::string_view value);
+int current_year();
+bool valid_calendar_date(int year, int month, int day);
+int parse_digits(std::string_view value);
+std::optional<int> month_number(std::string_view value);
 bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t end);
 bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end);
 bool validate_postal_address(std::string_view text, std::size_t start, std::size_t end);

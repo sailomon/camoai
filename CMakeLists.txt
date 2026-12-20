@@ -113,8 +113,14 @@ find_path(YAML_INCLUDE_DIR yaml.h REQUIRED)
 find_library(YAML_LIBRARY yaml REQUIRED)
 set(CAMO_MASKING_SOURCES
     src/masking/masking.cpp
+    src/masking/tokens.cpp
+    src/masking/pattern_config.cpp
+    src/masking/restore.cpp
     src/masking/pattern_scanners.cpp
+    src/masking/scanners_structured.cpp
+    src/masking/scanners_text.cpp
     src/masking/validators.cpp
+    src/masking/validators_text.cpp
     src/masking/builtin_patterns.cpp
     src/masking/guard_index.cpp
     src/masking/credentials.cpp
