@@ -1,4 +1,8 @@
 #include "ner.hpp"
+#ifdef CAMOAI_TEST_NER_TRACE
+#include <iomanip>
+#include <iostream>
+#endif
 #include "work_sharing.hpp"
 
 #include <nlohmann/json.hpp>
@@ -832,6 +836,10 @@ class BertDetector final : public EntityDetector {
             const auto label_index = static_cast<std::size_t>(best - scores);
             const auto& label = labels_[label_index];
             const double probability = 1.0 / sum;
+#ifdef CAMOAI_TEST_NER_TRACE
+            if (!probe) std::cout << begin << ' ' << i << ' ' << label_index << ' '
+                                  << std::setprecision(17) << probability << '\n';
+#endif
             const bool active = label.action != Action::allow && probability >= label.threshold &&
                 !label.exceptions.contains(pieces[i].word);
             if (probe) {

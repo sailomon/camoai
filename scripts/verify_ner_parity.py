@@ -5,15 +5,18 @@ Compares CamoAI's C++ tokenizer (`camo_ner_tokens`) with Hugging Face
 `tokenizers` for token IDs and byte offsets after the same control-character
 translation, then compares CamoAI proxy spans with a Python `tokenizers` +
 `onnxruntime` reference pipeline using identical weights, Unicode normalization,
-254-token content windows and 64-token overlap. Only aggregate counts and
-labels are emitted; fixture text is synthetic and never printed.
+254-token content windows and 64-token overlap. Compare winning scores and
+labels in each window and merged detector spans before proxy processing.
+Reports contain counts, settings and divergence indices only.
 """
 from __future__ import annotations
 
 import argparse
 import copy
 import json
+import math
 import os
+from itertools import zip_longest
 import subprocess
 import sys
 import unicodedata
@@ -76,7 +79,7 @@ def _is_word_char(text: str, index: int) -> bool:
 
 
 def _reference_spans(text: str, tokenizer, session, labels: dict, actions: dict,
-                     threshold: float) -> list[tuple[int, int]]:
+                     threshold: float, trace=None) -> list[tuple[int, int]]:
     import numpy as np
 
     translated = _translate(text)
@@ -95,9 +98,11 @@ def _reference_spans(text: str, tokenizer, session, labels: dict, actions: dict,
         probs = exp / exp.sum(axis=-1, keepdims=True)
         window_labels, window_scores, kept = [], [], []
         for index, (token_start, token_end) in enumerate(offsets[start:end]):
+            best = int(probs[index].argmax())
+            if trace is not None:
+                trace.append((start, start + index, best, float(probs[index, best])))
             if token_start == token_end:
                 continue
-            best = int(probs[index].argmax())
             window_labels.append(labels.get(best, "O"))
             window_scores.append(float(probs[index].max()))
             kept.append((token_start, token_end))
@@ -176,6 +181,47 @@ def _reference_spans(text: str, tokenizer, session, labels: dict, actions: dict,
     return sorted(set(result))
 
 
+SCORE_ATOL = 1e-6
+
+
+def _difference(expected, actual, stage):
+    for index, (left, right) in enumerate(zip_longest(expected, actual)):
+        if stage == 'windows':
+            start, token, *_ = left or right
+            where = dict(window_start=start, token_index=token)
+            if left is None or right is None or left[:2] != right[:2]:
+                return dict(stage=stage, **where)
+            if left[2] != right[2]:
+                return dict(stage='labels', **where)
+            if not math.isclose(left[3], right[3], rel_tol=0, abs_tol=SCORE_ATOL):
+                return dict(stage='scores', **where)
+        elif left != right:
+            if stage == 'tokens':
+                kind = 'offsets' if left and right and left[0] == right[0] else 'token_ids'
+                return dict(stage=kind, token_index=index)
+            return dict(stage=stage, span_index=index)
+    return None
+
+
+def _trace(helper, spec, texts):
+    process = subprocess.run([str(helper), '--trace'], capture_output=True,
+                             input=json.dumps(dict(spec=spec, texts=texts)).encode())
+    docs = []
+    if process.returncode == 0:
+        version, *lines = process.stdout.decode().splitlines()
+        for line in lines:
+            if line == 'document':
+                docs.append(([], []))
+            elif line.startswith('span '):
+                docs[-1][1].append(tuple(map(int, line.split()[1:])))
+            else:
+                start, token, label, score = line.split()
+                docs[-1][0].append((int(start), int(token), int(label), float(score)))
+    if len(docs) != len(texts):
+        raise RuntimeError('Invalid detector trace')
+    return version, docs
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build" / "camoai")
@@ -210,6 +256,9 @@ def main() -> int:
     config_path = model_dir / "config.json"
     texts = json.loads(args.fixture.read_text())
     tokenizer = Tokenizer.from_file(str(tokenizer_path))
+    if not hasattr(tokenizer, 'encode'):
+        print('Install tokenizers<1 for the reference encoder', file=sys.stderr)
+        return 2
     tokenizer.no_truncation()
 
     helper = subprocess.run(
@@ -218,7 +267,7 @@ def main() -> int:
         capture_output=True, check=False,
     )
     if helper.returncode != 0:
-        print(helper.stderr.decode("utf-8", "replace"), file=sys.stderr)
+        print('Tokenizer helper failed', file=sys.stderr)
         return 2
     cpp_tokens: dict[int, list[tuple[int, int, int]]] = {index: [] for index in range(len(texts))}
     for line in helper.stdout.decode().splitlines():
@@ -227,7 +276,7 @@ def main() -> int:
 
     token_mismatches = 0
     offset_mismatches = 0
-    first_divergence = None
+    differences = {}
     for index, text in enumerate(texts):
         translated = _translate(text)
         encoding = tokenizer.encode(translated, add_special_tokens=False)
@@ -239,12 +288,10 @@ def main() -> int:
         actual = cpp_tokens[index]
         if [item[0] for item in actual] != [item[0] for item in reference]:
             token_mismatches += 1
-            if first_divergence is None:
-                first_divergence = {"fixture_index": index, "stage": "token_ids"}
+            differences[index] = _difference(reference, actual, 'tokens')
         elif actual != reference:
             offset_mismatches += 1
-            if first_divergence is None:
-                first_divergence = {"fixture_index": index, "stage": "offsets"}
+            differences[index] = _difference(reference, actual, 'tokens')
 
     config = copy.deepcopy(json.loads(args.config.read_text()))
     absolute = args.config.resolve().parent
@@ -269,15 +316,31 @@ def main() -> int:
     labels = {int(key): value for key, value in json.loads(config_path.read_text())["id2label"].items()}
     session = onnxruntime.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
 
+    cpp_version, traces = _trace(args.tokens_helper, spec, texts)
+    window_mismatches = merged_mismatches = predictions = 0
     prediction_mismatches = 0
     details = []
     system = System(binary=args.binary, config=config)
     try:
         system.setup()
         for index, text in enumerate(texts):
-            expected = _reference_spans(text, tokenizer, session, labels, actions, threshold)
+            reference_trace = []
+            expected = _reference_spans(text, tokenizer, session, labels, actions, threshold, reference_trace)
+            trace, spans = traces[index]
+            predictions += len(reference_trace)
+            mismatch = _difference(reference_trace, trace, 'windows')
+            if mismatch:
+                window_mismatches += 1
+                differences.setdefault(index, mismatch)
+            mapping = _char_to_byte(text)
+            expected_bytes = [(mapping[a], mapping[b]) for a, b in expected]
+            mismatch = _difference(expected_bytes, sorted(spans), 'merged_spans')
+            if mismatch:
+                merged_mismatches += 1
+                differences.setdefault(index, mismatch)
             actual = sorted((int(begin), int(end)) for begin, end, *_ in system.detect(text, "en"))
             if actual != expected:
+                differences.setdefault(index, _difference(expected, actual, 'proxy_spans'))
                 prediction_mismatches += 1
                 details.append({
                     "fixture_index": index,
@@ -285,6 +348,7 @@ def main() -> int:
                     "actual_spans": len(actual),
                 })
             if "ambiguous" in getattr(system, "last_span_report", {}) and system.last_span_report["ambiguous"]:
+                differences.setdefault(index, dict(stage='ambiguous_reconstruction'))
                 details.append({"fixture_index": index, "ambiguous_reconstruction": True})
     finally:
         system.teardown()
@@ -293,6 +357,7 @@ def main() -> int:
         "schema": "camoai-ner-parity-v1",
         "aggregate_only": True,
         "runtime": {
+            "cpp_onnxruntime": cpp_version,
             "python_onnxruntime": onnxruntime.__version__,
             "tokenizers": tokenizers.__version__,
         },
@@ -302,7 +367,11 @@ def main() -> int:
         "token_mismatches": token_mismatches,
         "offset_mismatches": offset_mismatches,
         "prediction_mismatches": prediction_mismatches,
-        "first_divergence": first_divergence,
+        "window_predictions": predictions,
+        "score_absolute_tolerance": SCORE_ATOL,
+        "window_mismatches": window_mismatches,
+        "merged_span_mismatches": merged_mismatches,
+        "first_divergence": dict(fixture_index=min(differences), **differences[min(differences)]) if differences else None,
         "prediction_details": details,
     }
     rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
@@ -310,9 +379,12 @@ def main() -> int:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered)
     print(json.dumps(report, indent=2, sort_keys=True))
-    ambiguous = any(detail.get("ambiguous_reconstruction") for detail in details)
-    return 1 if (token_mismatches or offset_mismatches or prediction_mismatches or ambiguous) else 0
+    return int(bool(differences))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception:
+        print('Parity check failed. Check model, config, fixtures and rebuilt helper.', file=sys.stderr)
+        raise SystemExit(2) from None

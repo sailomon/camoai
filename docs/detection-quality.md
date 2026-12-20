@@ -42,6 +42,31 @@ U+2010, followed by zero-length standalone metaspace offsets; window boundaries
 differed at 32 versus 64 overlap tokens. Cross-runtime int8 predictions can
 still differ slightly when C++ and Python link different ONNX Runtime versions.
 
+### Token-level MiniLM comparison
+
+Use an ONNX-enabled testing build and install `tokenizers==0.23.3` plus the
+Python `onnxruntime` version linked by C++. Run from the repository root.
+
+```sh
+cmake --build build --target camo_ner_tokens camoai
+ctest --test-dir build -R ner_parity_comparison
+python3 scripts/verify_ner_parity.py --output build/ner-parity.json
+```
+
+The helper alone compiles the detector trace. Keep its raw output private.
+Both paths use `build-assets/privaite/model_int8.onnx` and the same fixtures.
+The report gives the first affected fixture, then the earliest differing token
+ID or byte offset, window position, winning label or softmax score (absolute
+tolerance `1e-6`), merged detector span or proxy span. Indices start at zero.
+Window starts and token indices are document-relative. Overlap tokens count
+once per window. Mismatch counts refer to documents. Exit 0 means parity,
+1 means divergence or ambiguous reconstruction, and 2 means setup or run error.
+
+With ONNX Runtime 1.22.0 on both sides all 466 window predictions across
+four fixtures matched, including merged and proxy spans. With Python 1.32.0
+and C++ 1.22.0 the first score difference occurred at fixture 3, window start
+0, token 0. Winning labels and spans still agreed.
+
 ## Complete entities
 
 Window token predictions are now stitched by overlapping offsets before BIOES
