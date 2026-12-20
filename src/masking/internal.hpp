@@ -250,9 +250,31 @@ inline bool fast_word(unsigned char c) {
     return std::isalnum(c) != 0 || c == '_';
 }
 
+template<class Function>
+inline std::shared_ptr<const Pattern::FastScanner> make_fast_scanner(Function function) {
+    return std::make_shared<Pattern::FastScanner>(std::move(function));
+}
+
+inline bool digits_at(std::string_view text, std::size_t position, std::size_t count) {
+    if (position + count > text.size()) return false;
+    for (std::size_t i = 0; i < count; ++i)
+        if (std::isdigit(static_cast<unsigned char>(text[position + i])) == 0) return false;
+    return true;
+}
+
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view name);
-std::shared_ptr<const Pattern::FastScanner> fast_scanner_structured(std::string_view name);
-std::shared_ptr<const Pattern::FastScanner> fast_scanner_text(std::string_view name);
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_email();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_bearer();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_payment_code();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_date_of_birth();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_pesel();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_regon();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_ssn();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_nip();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_ipv4();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_payment_card();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_phone();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_iban();
 GuardPtr builtin_prefilter(std::string_view name);
 
 std::vector<std::string> parse_context_path(std::string_view raw);

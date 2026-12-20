@@ -117,8 +117,18 @@ set(CAMO_MASKING_SOURCES
     src/masking/pattern_config.cpp
     src/masking/restore.cpp
     src/masking/pattern_scanners.cpp
-    src/masking/scanners_structured.cpp
-    src/masking/scanners_text.cpp
+    src/masking/scanners/email.cpp
+    src/masking/scanners/bearer.cpp
+    src/masking/scanners/payment_code.cpp
+    src/masking/scanners/date_of_birth.cpp
+    src/masking/scanners/pesel.cpp
+    src/masking/scanners/regon.cpp
+    src/masking/scanners/ssn.cpp
+    src/masking/scanners/nip.cpp
+    src/masking/scanners/ipv4.cpp
+    src/masking/scanners/payment_card.cpp
+    src/masking/scanners/phone.cpp
+    src/masking/scanners/iban.cpp
     src/masking/validators.cpp
     src/masking/validators_text.cpp
     src/masking/builtin_patterns.cpp
