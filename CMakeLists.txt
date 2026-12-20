@@ -349,7 +349,8 @@ if(BUILD_TESTING)
     add_test(NAME source_cache_benchmark COMMAND camo_source_bench)
     set_tests_properties(source_cache_benchmark PROPERTIES TIMEOUT 60)
 
-    add_executable(camo_integration_tests tests/integration.cpp tests/websocket.cpp)
+    add_executable(camo_integration_tests tests/integration_proxy.cpp tests/integration_management.cpp
+        tests/integration_privacy.cpp tests/integration_ner.cpp tests/websocket.cpp)
     add_dependencies(camo_integration_tests camoai)
     target_compile_definitions(camo_integration_tests PRIVATE CAMO_TEST_PROXY="$<TARGET_FILE:camoai>"
         CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
