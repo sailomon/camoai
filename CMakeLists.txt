@@ -111,7 +111,16 @@ FetchContent_MakeAvailable(abseil re2)
 
 find_path(YAML_INCLUDE_DIR yaml.h REQUIRED)
 find_library(YAML_LIBRARY yaml REQUIRED)
-add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cpp src/discovery.cpp src/compression.cpp src/masking.cpp src/protocol.cpp src/native.cpp src/streaming.cpp src/ner.cpp src/pseudonyms.cpp
+set(CAMO_MASKING_SOURCES
+    src/masking/masking.cpp
+    src/masking/pattern_scanners.cpp
+    src/masking/validators.cpp
+    src/masking/builtin_patterns.cpp
+    src/masking/guard_index.cpp
+    src/masking/credentials.cpp
+    src/masking/json_context.cpp
+    src/masking/repeated_mentions.cpp)
+add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cpp src/discovery.cpp src/compression.cpp ${CAMO_MASKING_SOURCES} src/protocol.cpp src/native.cpp src/streaming.cpp src/ner.cpp src/pseudonyms.cpp
     src/detection_cache.cpp src/work_sharing.cpp)
 target_include_directories(camo_core PRIVATE "${YAML_INCLUDE_DIR}")
 target_link_libraries(camo_core PRIVATE "${YAML_LIBRARY}")
@@ -169,12 +178,12 @@ if(BUILD_TESTING)
 
     # Reuse the production proxy entry point and configuration, instrumenting only masking.
     get_target_property(proxy_sources camoai SOURCES)
-    add_executable(camo_exact_proxy ${proxy_sources} tests/proxy_spans.cpp src/masking.cpp)
+    add_executable(camo_exact_proxy ${proxy_sources} tests/proxy_spans.cpp ${CAMO_MASKING_SOURCES})
     target_compile_definitions(camo_exact_proxy PRIVATE CAMOAI_TEST_PROXY_SPANS CAMOAI_VERSION="${PROJECT_VERSION}")
     target_include_directories(camo_exact_proxy PRIVATE "${YAML_INCLUDE_DIR}")
     target_link_libraries(camo_exact_proxy PRIVATE camo_core CURL::libcurl re2::re2 Threads::Threads)
 
-    add_executable(camo_exact_spans tests/exact_spans.cpp src/masking.cpp src/config.cpp src/config_parse.cpp)
+    add_executable(camo_exact_spans tests/exact_spans.cpp ${CAMO_MASKING_SOURCES} src/config.cpp src/config_parse.cpp)
     target_compile_definitions(camo_exact_spans PRIVATE CAMOAI_TEST_SPANS)
     target_include_directories(camo_exact_spans PRIVATE "${YAML_INCLUDE_DIR}")
     target_link_libraries(camo_exact_spans PRIVATE camo_core CURL::libcurl re2::re2 Threads::Threads)

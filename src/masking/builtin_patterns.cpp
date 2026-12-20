@@ -1,0 +1,253 @@
+#include "internal.hpp"
+
+#include "constants.hpp"
+#include "masking.hpp"
+#include "source_symbols.hpp"
+
+#include <re2/re2.h>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace camo::detail {
+
+Patterns build_patterns(const Json& config, bool classify,
+                        const CredentialSettings* configured) {
+    std::map<std::string, std::string> builtins = {
+        {"private_key", R"((?s:-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----[A-Za-z0-9+/=\r\n]+?-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----))"},
+        {"email", R"([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)"},
+        {"openai", R"(\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{16,})"},
+        {"aws", R"(\b(?:AKIA|ASIA)[A-Z0-9]{16})"},
+        {"github", R"(\bgh[pousr]_[A-Za-z0-9]{20,})"},
+        {"gitlab", R"(\bgl(?:pat|rt|dt|ptt|cbt|ft|soat|agent)-[A-Za-z0-9_-]{16,})"},
+        {"azure", R"((?i:\b(?:accountkey|sharedaccesskey)\s*=\s*[A-Za-z0-9+/]{20,}={0,2}|\b[A-Za-z0-9]{75}AZDO[A-Za-z0-9]{5}\b|\b[?&]sig=[A-Za-z0-9%_+/.=-]{20,}))"},
+        {"google", R"(\b(?:AIza[0-9A-Za-z_-]{20,}|ya29\.[0-9A-Za-z_.-]{16,}|GOCSPX-[0-9A-Za-z_-]{16,}))"},
+        {"api_key", R"RE((?i:\b(?:sl\.[A-Za-z0-9_-]{16,}|lnkd-[A-Za-z0-9_-]{16,}|fb-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|(?:pk|rk)_(?:live|test)_[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,})))RE"},
+        {"cookie_header", R"RE((?i:\b(?:set-)?cookie\s*[:=]\s*[^\r\n]*=[^\r\n]+))RE"},
+        {"stripe", R"(\b(?:[sr]k_(?:test|live)_|whsec_)[0-9a-zA-Z]{16,})"},
+        {"connection_string", R"((?i:\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql)://[^\s/"'<>]*:[^\s"'<>]+@[^\s"'<>]+|\b(?:password|pwd)\s*=\s*(?:"[^"]+"|'[^']+'|[^;\s"']+)))"},
+        {"github_pat", R"(\bgithub_pat_[A-Za-z0-9_]{20,})"},
+        {"slack", R"(\bxox[baprs]-[A-Za-z0-9-]{10,})"},
+        {"jwt", R"(\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"},
+        {"phone", {}},
+        {"ipv4", {}},
+        {"ipv6", {}},
+        {"payment_card", {}},
+        {"iban", {}},
+        {"pesel", {}},
+        {"nip", {}},
+        {"regon", {}},
+        {"ssn", {}},
+        {"finnish_id", {}},
+        {"bearer", {}},
+        {"prose_secret", {}},
+        {"payment_code", {}},
+        {"postal_address", {}},
+        {"date_of_birth", {}},
+        {"record_id", {}},
+        {"credential", {}},
+    };
+    std::map<std::string, Deterministic> deterministic = {
+        {"phone", {R"((?:\+\d[\d ().-]{6,}\d|\b00\d[\d ().-]{6,}\d))", validate_phone}},
+        {"ipv4", {R"(\b(?:\d{1,3}\.){3}\d{1,3}\b)", validate_ipv4}},
+        {"ipv6", {R"((?i:[0-9a-f:]*:[0-9a-f:]*[0-9a-f](?:\.[0-9]{1,3}){0,3}))", validate_ipv6}},
+        {"payment_card", {R"(\b(?:\d[ -]?){12,18}\d\b)", validate_credit_card}},
+        {"iban", {R"(\b[A-Za-z]{2}\d{2}(?:[A-Za-z0-9]{11,30}|(?: [A-Za-z0-9]{4}){2,7}(?: [A-Za-z0-9]{1,4})?)\b)", validate_iban}},
+        {"pesel", {R"(\b\d{11}\b)", validate_pesel}},
+        {"nip", {R"(\b(?:\d{3}-\d{3}-\d{2}-\d{2}|\d{3}-\d{2}-\d{2}-\d{3}|\d{10})\b)", validate_nip}},
+        {"regon", {R"(\b(?:\d{14}|\d{9})\b)", validate_regon}},
+        {"ssn", {R"(\b\d{3}-\d{2}-\d{4}\b)", validate_ssn}},
+        {"finnish_id", {R"(\b\d{6}[-+A-FUVWXY]\d{3}[0-9A-Z]\b)", validate_finnish_id}},
+        {"bearer", {
+            R"RE((?i:(\bBearer\s+([A-Za-z0-9._~+/=-]{12,}))))RE",
+            validate_bearer_token, PatternAction::redact, 2, {2}
+        }},
+        {"prose_secret", {
+            R"RE((?i:((?:\b(?:password|passwd|pwd|passphrase|passcode|pin|account[ _-]?pin|card[ _-]?pin|cvv|cvc|security[ _-]?code|secret)\b\s+(?:is\s+)?(?:"((?:[^"\\\r\n]|\\.){3,})"|'([^'\r\n]{3,})'))|(?:(?:"((?:[^"\\\r\n]|\\.){3,})"|'([^'\r\n]{3,})')\s+(?:as\s+|is\s+)?(?:your\s+)?\b(?:password|passwd|pwd|passphrase|passcode|pin|account[ _-]?pin|card[ _-]?pin|cvv|cvc|security[ _-]?code|secret)\b))))RE",
+            {}, PatternAction::redact, 5, {2, 3, 4, 5}
+        }},
+        {"payment_code", {
+            R"RE((?i:(\b(?:pin|pin code|account[ _-]?pin|card[ _-]?pin|card pin|security[ _-]?code|card security code|cvv|cvc|cvv2|cvc2)\b\s*(?:is\s+)?(?::|=)?\s*(\d{3,6})\b)))RE",
+            {}, PatternAction::redact, 2, {2}
+        }},
+        {"postal_address", {postal_address_expression(), validate_postal_address}},
+        {"date_of_birth", {date_of_birth_expression(), validate_date_of_birth, PatternAction::mask, 2, {2}}},
+        {"record_id", {record_id_expression(), validate_record_id, PatternAction::mask, 2, {2}}},
+    };
+    if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
+    for (const auto& key : config.items()) {
+        if (key.key() != "disabled" && key.key() != "patterns" && key.key() != "builtin_actions" && key.key() != "allowlist") {
+            throw std::runtime_error("Unknown CAMOAI_CONFIG field: " + key.key());
+        }
+    }
+    const auto disabled = config.value("disabled", Json::array());
+    const auto custom = config.value("patterns", Json::object());
+    if (!disabled.is_array() || !custom.is_object()) {
+        throw std::runtime_error("Expected a disabled array and a patterns object");
+    }
+    for (const auto& name : disabled) {
+        if (!name.is_string() || !builtins.erase(name.get<std::string>())) {
+            throw std::runtime_error("Unknown or repeated disabled detector");
+        }
+    }
+    const auto credentials = configured ? *configured : default_credentials();
+    const auto actions = config.value("builtin_actions", Json::object());
+    if (!actions.is_object()) throw std::invalid_argument("Expected a builtin_actions object");
+    for (const auto& [name, value] : actions.items()) {
+        if (!builtins.contains(name)) throw std::invalid_argument("Unknown or disabled built-in rule");
+        pattern_action(value);
+    }
+
+    const auto allow = config.value("allowlist", Json::object());
+    if (!allow.is_object() || allow.size() != allow.count("builtin") + allow.count("custom"))
+        throw std::invalid_argument("Expected builtin or custom allowlist");
+    const auto builtin_allow = allow.value("builtin", Json::object());
+    const auto custom_allow = allow.value("custom", Json::object());
+    if (!builtin_allow.is_object() || !custom_allow.is_object())
+        throw std::invalid_argument("Expected allowlist objects");
+    auto exceptions = [](const Json& values, PatternAction action) {
+        if (!values.is_array() || values.empty() || action != PatternAction::mask)
+            throw std::invalid_argument("Allowlist requires a mask rule and exact values");
+        auto result = std::make_shared<Pattern::Exceptions>();
+        for (const auto& entry : values) {
+            if (!entry.is_string() || entry.get_ref<const std::string&>().empty())
+                throw std::invalid_argument("Invalid allowlist entry");
+            result->insert(entry.get<std::string>());
+        }
+        return result;
+    };
+
+    // Different actions must scan independently so a longer mask cannot hide a block.
+    Patterns patterns;
+    auto groups = std::make_shared<std::vector<std::string>>();
+    for (auto action : {PatternAction::mask, PatternAction::redact, PatternAction::block}) {
+        const auto offset = static_cast<unsigned>(groups->size());
+        std::string combined;
+        std::size_t count = 0;
+        std::string only_name;
+        bool guardable = true;
+        std::vector<GuardPtr> guards;
+        for (const auto& [name, pattern] : builtins) {
+            if (name == "credential" || deterministic.contains(name)) continue;
+            const auto selected = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
+            if (selected != action || builtin_allow.contains(name)) continue;
+            ++count;
+            only_name = count == 1 ? name : std::string{};
+            if (auto guard = builtin_prefilter(name)) guards.push_back(std::move(guard));
+            else guardable = false;
+            if (!combined.empty()) combined += '|';
+            if (classify) {
+                groups->push_back(name);
+                combined += "(" + pattern + ")";
+            } else combined += pattern;
+        }
+        if (count) {
+            Pattern pattern{compile("builtins", combined), groups, count, action, offset};
+            if (guardable && !guards.empty()) pattern.guard = combine_guards(std::move(guards));
+            if (count == 1 && !only_name.empty()) pattern.fast_scanner = fast_scanner_for(only_name);
+            patterns.push_back(std::move(pattern));
+        }
+    }
+    if (builtins.contains("credential") && credentials.enabled && !credentials.fields.empty()) {
+        const auto action = actions.contains("credential")
+            ? pattern_action(actions.at("credential")) : credentials.action;
+        const auto offset = static_cast<unsigned>(groups->size());
+        if (classify) groups->push_back("credential");
+        Pattern pattern{nullptr, groups, 1, action, offset};
+        pattern.credential_scanner = std::make_shared<CredentialScanner>(
+            credentials.fields, credentials.min_length);
+        pattern.capture_count = 4;
+        pattern.target_groups = {2, 3, 4};
+        pattern.credential_pattern = true;
+        if (builtin_allow.contains("credential"))
+            pattern.exceptions = exceptions(builtin_allow.at("credential"), action);
+        patterns.push_back(std::move(pattern));
+    }
+    for (const auto& [name, rule] : deterministic) {
+        if (!builtins.contains(name)) continue;
+        const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : rule.default_action;
+        const auto offset = static_cast<unsigned>(groups->size());
+        auto expression = rule.expression;
+        if (classify) groups->push_back(name);
+        if (!rule.target_groups.empty()) {
+            // Expressions with a target capture already carry a classification
+            // capture group 1 around the full match.
+        } else if (classify) {
+            expression = "(" + expression + ")";
+        }
+        auto fast_scanner = fast_scanner_for(name);
+        std::shared_ptr<const re2::RE2> compiled;
+        if (!fast_scanner) compiled = compile(name, expression);
+        Pattern pattern{compiled, groups, 1, action, offset};
+        pattern.validate = rule.validate;
+        pattern.capture_count = rule.capture_count;
+        pattern.target_groups = rule.target_groups;
+        pattern.guard = builtin_prefilter(name);
+        pattern.fast_scanner = std::move(fast_scanner);
+        if (builtin_allow.contains(name))
+            pattern.exceptions = exceptions(builtin_allow.at(name), action);
+        patterns.push_back(std::move(pattern));
+    }
+    // Isolate rules with exceptions so an allowed match cannot hide another detector.
+    for (const auto& [name, values] : builtin_allow.items()) {
+        if (!builtins.contains(name)) throw std::invalid_argument("Unknown allowlisted built-in");
+        if (name == "credential" || deterministic.contains(name)) continue;
+        const auto offset = static_cast<unsigned>(groups->size());
+        auto expression = builtins.at(name);
+        if (classify) {
+            groups->push_back(name);
+            expression = "(" + expression + ")";
+        }
+        const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
+        Pattern pattern{compile(name, expression), groups, 1, action, offset, exceptions(values, action)};
+        pattern.guard = builtin_prefilter(name);
+        patterns.push_back(std::move(pattern));
+    }
+    for (const auto& [name, values] : custom_allow.items()) {
+        if (!custom.contains(name)) throw std::invalid_argument("Unknown allowlisted custom rule");
+    }
+    for (const auto& [name, rule] : custom.items()) {
+        if (name.empty()) throw std::invalid_argument("Expected a rule name");
+        if (rule.is_string()) {
+            patterns.push_back({compile(name, rule.get_ref<const std::string&>()), {}});
+            if (custom_allow.contains(name))
+                patterns.back().exceptions = exceptions(custom_allow.at(name), PatternAction::mask);
+            continue;
+        }
+        if (rule.contains("source")) {
+            if (rule.size() != 1) throw std::invalid_argument("Source rules only support reversible masking");
+            patterns.push_back({compile(name, source_expression(rule.at("source"))), {}});
+            if (custom_allow.contains(name)) patterns.back().exceptions = exceptions(custom_allow.at(name), PatternAction::mask);
+            continue;
+        }
+        const bool literal = rule.contains("literal");
+        if (!rule.is_object() || literal == rule.contains("regex") ||
+            rule.size() != (rule.contains("action") ? 2u : 1u))
+            throw std::invalid_argument("Expected regex or literal with an optional action");
+        const auto& text = rule.at(literal ? "literal" : "regex");
+        if (!text.is_string()) throw std::invalid_argument("Expected a rule string");
+        const auto& value = text.get_ref<const std::string&>();
+        const auto action = pattern_action(rule.value("action", Json("mask")));
+        patterns.push_back({compile(name, literal ? RE2::QuoteMeta(value) : value), {}, 0, action});
+        if (custom_allow.contains(name)) patterns.back().exceptions = exceptions(custom_allow.at(name), action);
+    }
+    if (patterns.empty()) throw std::runtime_error("Enable at least one detector");
+    bool has_guard = false;
+    for (const auto& pattern : patterns)
+        if (pattern.guard) { has_guard = true; break; }
+    if (has_guard) {
+        auto index = std::make_shared<GuardIndex>(patterns);
+        for (std::size_t i = 0; i < patterns.size(); ++i) {
+            patterns[i].guard_index = index;
+            patterns[i].guard_slot = i;
+        }
+    }
+    return patterns;
+}
+
+} // namespace camo::detail
