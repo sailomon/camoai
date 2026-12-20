@@ -2901,6 +2901,10 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         offset = end;
     }
     output.append(text.substr(offset));
+#ifdef CAMOAI_TEST_SPANS
+    extern void capture_test_spans(const Detections&);
+    capture_test_spans(spans);
+#endif
     return output;
 }
 
