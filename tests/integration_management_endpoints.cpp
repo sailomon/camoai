@@ -66,7 +66,7 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     auto events = json("/audit?provider=default&since=0&limit=1").at("events");
     BOOST_REQUIRE_EQUAL(events.size(), 1u);
     BOOST_CHECK(events[0].at("request_id") == "2");
-    BOOST_CHECK(events[0].at("rules").at("total") == 32);
+    BOOST_CHECK(events[0].at("rules").at("total") == default_builtin_count());
     BOOST_CHECK(!events[0].contains("error_code"));
     BOOST_CHECK(events[0].at("cache_hits") >= 2);
     BOOST_CHECK(events[0].at("detections").at("email") == 2);
