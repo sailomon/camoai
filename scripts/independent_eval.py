@@ -2,11 +2,10 @@
 import argparse
 import json
 import re
+import subprocess
 import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
-
-from measure_multilingual_coverage import scan
 
 ROOT = Path(__file__).resolve().parents[1] / 'tests' / 'independent'
 LANGS = set('en pl de fr es ja zh pt'.split())
@@ -74,8 +73,13 @@ def evaluate(binary, split):
     scores = defaultdict(Counter)
     for line in (ROOT / (split + '.tsv')).read_text(encoding='utf8').splitlines():
         lang, text, gold = parse(line)
-        status, result = scan(binary, text)
-        if status not in (0, 1) or result['blocked']:
+        # Inherit CAMOAI_CONFIG so every scan uses the chosen model and rules.
+        proc = subprocess.run([binary, 'scan', '--stdin', '--json'], input=text,
+                              capture_output=True, encoding='utf8', timeout=30)
+        if proc.returncode not in (0, 1):
+            raise SystemExit('Scan failed. Check CAMOAI_CONFIG and scanner settings.')
+        result = json.loads(proc.stdout)
+        if result['blocked']:
             raise RuntimeError('scan failed or blocked')
         found = {(a, b) for a, b, _ in _align_masked_spans(text, result['preview'])}
         if len(found) != result['masked'] + result['redacted']:

@@ -11,7 +11,7 @@ python3 scripts/independent_eval.py
 python3 scripts/independent_eval.py --corpora /path/to/corpora
 python3 scripts/independent_eval.py --binary build/camoai
 # Only after freezing configuration and model
-CAMOAI_CONFIG=/path/to/frozen.toml python3 scripts/independent_eval.py --binary build/camoai --split heldout
+CAMOAI_CONFIG=/path/to/frozen.json python3 scripts/independent_eval.py --binary build/camoai --split heldout
 ```
 
 Tune only on dev. Keep heldout out of training, prompt examples, threshold selection and routine scoring. CTest validates both splits and smoke-tests scoring on dev. Record the revision, model and configuration with results. Counts are exact mask boundaries regardless of class, per language and pooled. Partial masks count as both a false positive and a miss. Blocked or unalignable results fail evaluation. Retire heldout if its results guide further tuning.
