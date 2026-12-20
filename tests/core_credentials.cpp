@@ -192,6 +192,16 @@ BOOST_AUTO_TEST_CASE(multilingual_local_pii_fixture) {
 
 BOOST_AUTO_TEST_CASE(record_id_layouts) {
     for (const std::string text : {
+             "customer_id,qty\nKX-101,20\nKX-102,12\n,5\nKX-104,7\nKX-105,8",
+             "customer_id,qty\n,1\nKX-102,12\nKX-103,14",
+             "customer_id,qty\nKX-101,20\n,5\nKX-102,12\nrequest_id,qty\nREQ-101,7\nREQ-102,8"}) {
+        camo::Masking masking;
+        const auto masked = masking.mask(text);
+        BOOST_CHECK(!masked.contains("KX-"));
+        if (text.contains("request_id")) BOOST_CHECK(masked.ends_with("request_id,qty\nREQ-101,7\nREQ-102,8"));
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    for (const std::string text : {
              "customer_id,qty,year\nKX-101,12,2025\nKX-102,14,2026",
              "| Record ID | count |\n| --- | ---: |\n| KX-101 | 12 |\n| KX-102 | 14 |",
              "qty=12; customer_id=KX-101\r\nqty=14; customer_id=KX-102",

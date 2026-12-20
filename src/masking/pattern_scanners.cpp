@@ -76,6 +76,8 @@ void scan_record_layouts(Cell text, std::vector<Detection>& out) {
         for (std::size_t i = 0; i < cells.size(); ++i) {
             auto& col = columns[i];
             auto value = cells[i];
+            // Missing data in a delimited row leaves the column's evidence intact.
+            if (sep && col.header && value.empty()) continue;
             const auto marker = value.find_first_of(":=");
             if (marker != Cell::npos) {
                 const auto label = trim_cell(value.substr(0, marker));
