@@ -165,6 +165,11 @@ if(BUILD_TESTING)
         target_link_libraries(camo_ner_tokens PRIVATE camo_core)
     endif()
 
+    add_executable(camo_exact_spans tests/exact_spans.cpp src/masking.cpp src/config.cpp src/config_parse.cpp)
+    target_compile_definitions(camo_exact_spans PRIVATE CAMOAI_TEST_SPANS)
+    target_include_directories(camo_exact_spans PRIVATE "${YAML_INCLUDE_DIR}")
+    target_link_libraries(camo_exact_spans PRIVATE camo_core CURL::libcurl re2::re2 Threads::Threads)
+
     add_executable(camo_property_tests tests/properties.cpp)
     target_link_libraries(camo_property_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
     add_test(NAME properties COMMAND camo_property_tests)
@@ -215,6 +220,8 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/privaite_bench_synthetic.json)
         set_tests_properties(privaite_bench_synthetic PROPERTIES TIMEOUT 120)
+        add_test(NAME exact_spans COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/exact_spans.py $<TARGET_FILE:camo_exact_spans> --test)
         add_test(NAME secret_formats_synthetic COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_secret_formats.py
             --binary $<TARGET_FILE:camoai>
