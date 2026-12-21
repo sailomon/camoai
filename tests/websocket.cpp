@@ -1,4 +1,6 @@
 #include "proxy_process.hpp"
+#include <chrono>
+#include <thread>
 #include <poll.h>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
@@ -31,8 +33,8 @@ BOOST_AUTO_TEST_CASE(websocket_shutdown) {
     }
     config["patterns"]={{"example","CODE-[0-9]+"}};
     process.reload(config);
-    for (int i=0;;++i) {
-        BOOST_REQUIRE_LT(i,100);
+    const auto reload_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (;;) {
         tcp::socket stats(io);
         stats.connect(endpoint);
         http::request<http::empty_body> req{http::verb::get,"/stats",11};
@@ -42,7 +44,13 @@ BOOST_AUTO_TEST_CASE(websocket_shutdown) {
         http::response<http::string_body> result;
         test::ReadDeadline deadline(stats.native_handle());
         http::read(stats,data,result);
-        if (Json::parse(result.body()).at("reloads")==1) break;
+        BOOST_REQUIRE(result.result() == http::status::ok);
+        const auto reloads = Json::parse(result.body()).at("reloads").get<unsigned>();
+        if (reloads == 1) break;
+        BOOST_REQUIRE_EQUAL(reloads, 0u);
+        BOOST_REQUIRE_MESSAGE(std::chrono::steady_clock::now() < reload_deadline,
+                              "Timed out waiting for /stats to confirm configuration reload");
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     socket.write(net::buffer(Json{{"type","response.cancel"},{"stream_id","1"}}.dump()));
     beast::flat_buffer reply;
