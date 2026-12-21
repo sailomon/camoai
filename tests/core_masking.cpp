@@ -87,6 +87,11 @@ BOOST_AUTO_TEST_CASE(trusted_entity_boundaries) {
     check("PERSON", "Gogh", "by ", "van Gogh", ".");
     check("PER", "Ana", "to ", "Ana de la Cruz", " and Paul");
     check("PER", "Smith", "by ", "Jones-Smith", " today");
+    check("PERSON", "Łuczak", "By: ", "Łuczak, Ł. A.", "; next");
+    check("PERSON", "Smith", "By: ", "Smith, J.", "");
+    check("PERSON", "Appendix", "", "Appendix", ", B.");
+    check("PERSON", "Smith", "By: ", "Smith", ", J. Brown");
+    check("PERSON", "Smith", "By: ", "Smith", ", J.", .65f);
     check("PER", "Ana", "by ", "Ana", " Smith, Alice");
     check("PER", "Ana", "by ", "Ana", "-Jones", .65f);
     check("ORG", "Ana", "by ", "Ana", "-Jones");

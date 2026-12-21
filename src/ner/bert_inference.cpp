@@ -16,6 +16,16 @@ void expand_entity(std::string_view text, std::string_view category, Detection& 
     if (category == "PER" || category == "PERSON" || category == "NAME") {
         static const RE2 name(R"(^\p{Lu}[\p{L}\p{M} .’'‐-]*$)");
         if (!RE2::FullMatch(seed, name)) return;
+        // Inverted names often leave the comma and initials outside the BIO run.
+        // Require a field boundary so the next person's given name stays separate.
+        static const RE2 surname(R"(\p{Lu}[\p{Ll}\p{M}]{2,})");
+        static const RE2 initials(R"(^(, \p{Lu}\.(?: \p{Lu}\.){0,2})(?:[;\r\n\t]|$))");
+        static const RE2 field(R"(:[ \t]{0,4}$)");
+        if (RE2::PartialMatch(left, field) && RE2::FullMatch(seed, surname) &&
+            RE2::PartialMatch(text.substr(span.end), initials, &extra)) {
+            span.end += extra.size();
+            return;
+        }
         static const RE2 prefix(R"((?:^|[\s(,])((?:\p{Lu}\. ){0,3}(?:(?:van der|van|von|de la|de|del|da|di|du) )?(?:\p{Lu}[\p{Ll}\p{M}]+[-‐]|[ODL]['’])?)$)");
         static const RE2 suffix(R"(^((?:[-‐'’]| (?:van der|van|von|de la|de|del|da|di|du) | (?:\p{Lu}\. ){1,3})\p{Lu}[\p{Ll}\p{M}]+)(?:[\s.,;:!?)]|$))");
         if (RE2::PartialMatch(left, prefix, &extra) && extra.size() <= 96)
