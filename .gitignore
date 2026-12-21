@@ -2,3 +2,11 @@
 /CMakeUserPresets.json
 /.env
 /camoai.local.json
+/.idea/
+/.opencode/
+/AGENTS.md
+/opencode.json
+__pycache__/
+/tests/fixtures/test_camo.jsonl
+/tests/fixtures/test_competitor.jsonl
+/tests/fixtures/test_corpus.jsonl
