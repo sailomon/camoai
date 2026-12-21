@@ -39,7 +39,16 @@ void expand_entity(std::string_view text, std::string_view category, Detection& 
             span.end += extra.size();
             return;
         }
-        static const RE2 prefix(R"((?:^|[\s(,])((?:\p{Lu}\. ){0,3}(?:(?:van der|van|von|de la|de|del|da|di|du) )?(?:\p{Lu}[\p{Ll}\p{M}]+[-‐]|[ODL]['’])?)$)");
+        if (span.start > 0 && text[span.start - 1] == '[' &&
+            span.end < text.size() && text[span.end] == ']') {
+            static const RE2 proper(R"(^\p{Lu}[\p{L}\p{M}'’.‐-]*(?: \p{Lu}[\p{L}\p{M}'’.‐-]*)*$)");
+            if (RE2::FullMatch(seed, proper)) {
+                --span.start;
+                ++span.end;
+            }
+            return;
+        }
+        static const RE2 prefix(R"((?:^|[\s(,])((?:(?:\p{Lu}|med|dr|prof|dipl|ing|mag)\. ){0,4}(?:(?:van der|van|von|de la|de|del|da|di|du) )?(?:\p{Lu}[\p{Ll}\p{M}]+[-‐]|[ODL]['’])?)$)");
         static const RE2 suffix(R"(^((?:[-‐'’]| (?:van der|van|von|de la|de|del|da|di|du) | (?:\p{Lu}\. ){1,3})\p{Lu}[\p{Ll}\p{M}]+)(?:[\s.,;:!?)]|$))");
         if (RE2::PartialMatch(left, prefix, &extra) && extra.size() <= 96)
             span.start -= extra.size();
