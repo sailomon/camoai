@@ -233,3 +233,11 @@ median of five 2 KiB runs after warm-up with the configured model. Both modes
 measure JSON parsing, validation, masking and serialization on one worker.
 They exclude network latency, model startup and upstream generation time.
 Actual savings depend on how much text repeats exactly.
+
+## License
+
+CamoAI is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE)
+for third-party component and optional model attributions, and
+[SECURITY.md](SECURITY.md) for private vulnerability reporting. Unless stated
+otherwise, contributions are accepted under Apache-2.0; no CLA or DCO is
+required. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow
