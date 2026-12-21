@@ -1,6 +1,7 @@
 #include "entity_boundaries.hpp"
 #include "person_evidence.hpp"
 #include "record_id_recovery.hpp"
+#include "structured_recovery.hpp"
 #include <re2/re2.h>
 #include <algorithm>
 
@@ -245,6 +246,92 @@ void BertDetector::evaluate(const Json& samples) {
     }
 }
 
+void BertDetector::detect_person_isolated(std::string_view context,
+                                          std::size_t focus_start,
+                                          std::size_t focus_end,
+                                          std::vector<Detection>& out) const {
+    if (focus_start >= focus_end || focus_end > context.size()) return;
+    const auto pieces = tokenizer_->tokenize(context);
+    if (pieces.empty()) return;
+    const auto capacity = window_ > 2 ? window_ - 2 : 0;
+    if (capacity == 0 || pieces.size() > capacity) return;
+    std::vector<WindowToken> tokens;
+    ++inferences_;
+    run_window(pieces, 0, pieces.size(), tokens, nullptr);
+    struct OpenSpan {
+        bool open = false;
+        std::size_t start = 0;
+        std::size_t end = 0;
+        std::string_view entity;
+        bool redact = false;
+        float confidence = 0;
+    } open_span;
+    std::vector<Detection> raw;
+    auto flush = [&]() {
+        if (!open_span.open) return;
+        const auto start = std::max(open_span.start, focus_start);
+        const auto end = std::min(open_span.end, focus_end);
+        if (start < end)
+            raw.push_back({start, end, open_span.redact, false, 0,
+                           open_span.confidence, DetectionSource::ner});
+        open_span = {};
+    };
+    for (const auto& token : tokens) {
+        if (!token.active) { flush(); continue; }
+        const auto& label = labels_[token.label];
+        if (label.action == Action::allow || label.action == Action::block) {
+            flush();
+            continue;
+        }
+        const auto tag = std::string_view(label.tag);
+        if (!tag.ends_with("-PERSON") && !tag.ends_with("-PER")) {
+            flush();
+            continue;
+        }
+        const auto redact = label.action == Action::redact;
+        const auto probability = static_cast<float>(token.probability);
+        const auto entity = tag.substr(2);
+        if (!tag.empty() && tag[0] == 'S') {
+            flush();
+            const auto start = std::max(token.start, focus_start);
+            const auto end = std::min(token.end, focus_end);
+            if (start < end)
+                raw.push_back({start, end, redact, false, 0, probability, DetectionSource::ner});
+            continue;
+        }
+        if (!tag.empty() && tag[0] == 'B') {
+            flush();
+            open_span = {true, token.start, token.end, entity, redact, probability};
+            continue;
+        }
+        if (open_span.open && open_span.entity == entity) {
+            open_span.start = std::min(open_span.start, token.start);
+            open_span.end = std::max(open_span.end, token.end);
+            open_span.redact = open_span.redact || redact;
+            open_span.confidence = std::max(open_span.confidence, probability);
+            if (!tag.empty() && tag[0] == 'E') flush();
+        } else {
+            flush();
+            open_span = {true, token.start, token.end, entity, redact, probability};
+        }
+    }
+    flush();
+    for (const auto& span : raw) {
+        if (!out.empty() && out.back().end <= span.start) {
+            const auto gap = context.substr(out.back().end, span.start - out.back().end);
+            if (std::all_of(gap.begin(), gap.end(), [](unsigned char c) {
+                    return std::isspace(c);
+                })) {
+                out.back().end = std::max(out.back().end, span.end);
+                out.back().redact = out.back().redact || span.redact;
+                out.back().confidence = std::max(out.back().confidence, span.confidence);
+                continue;
+            }
+        }
+        out.push_back(span);
+    }
+}
+
 void BertDetector::detect(std::string_view text, std::vector<Detection>& matches) const {
     const auto pieces = tokenizer_->tokenize(text);
     const auto capacity = window_ - 2;
@@ -422,6 +509,75 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
             }
         }
         evidence.recover(text, stitched, merged);
+
+        auto structured = plan_structured_candidates(text);
+        std::map<std::string, std::pair<bool, float>> repeat_seeds;
+        auto repeatable_name = [](std::string_view value) {
+            std::size_t words = 0, letters = 0;
+            bool in_word = false;
+            for (unsigned char c : value) {
+                if (c == ' ' || c == '\t') {
+                    in_word = false;
+                    continue;
+                }
+                if ((c & 0xC0) == 0x80) continue;
+                ++letters;
+                if (c != '.' && c != '-' && c != '\'') {
+                    if (!in_word) ++words;
+                    in_word = true;
+                }
+            }
+            return words >= 2 && letters >= 5;
+        };
+        for (const auto& candidate : structured) {
+            std::vector<Detection> isolated;
+            detect_person_isolated(candidate.context, candidate.focus_start,
+                                   candidate.focus_end, isolated);
+            for (const auto& detection : isolated) {
+                const auto start = candidate.value_start +
+                    (detection.start - candidate.focus_start);
+                const auto end = candidate.value_start +
+                    (detection.end - candidate.focus_start);
+                if (start >= end || end > text.size()) continue;
+                const auto surface = text.substr(start, end - start);
+                if (repeatable_name(surface)) {
+                    auto& seed = repeat_seeds[std::string(surface)];
+                    seed.first = seed.first || detection.redact;
+                    seed.second = std::max(seed.second, detection.confidence);
+                }
+                const bool covered = std::any_of(merged.begin(), merged.end(),
+                    [&](const Detection& span) {
+                        return span.start <= start && span.end >= end;
+                    });
+                if (covered) continue;
+                merged.push_back({start, end, detection.redact, false, 0,
+                                  detection.confidence, DetectionSource::ner});
+            }
+        }
+        for (const auto& [name, seed] : repeat_seeds) {
+            std::size_t occurrence = 0;
+            for (auto position = text.find(name); position != std::string_view::npos &&
+                 occurrence < 64; position = text.find(name, position + 1)) {
+                const auto end = position + name.size();
+                auto repeatable_boundary = [](uint32_t cp) {
+                    return !is_word_char(cp) || (cp >= '0' && cp <= '9');
+                };
+                if (position > 0) {
+                    const auto previous = previous_char_start(text, position);
+                    if (!repeatable_boundary(decode_utf8(text, previous).first)) continue;
+                }
+                if (end < text.size() &&
+                    !repeatable_boundary(decode_utf8(text, end).first)) continue;
+                const bool covered = std::any_of(merged.begin(), merged.end(),
+                    [&](const Detection& span) {
+                        return span.start <= position && span.end >= end;
+                    });
+                if (covered) continue;
+                merged.push_back({position, end, seed.first, false, 0,
+                                  seed.second, DetectionSource::repeated});
+                ++occurrence;
+            }
+        }
 
         if (record_id_active_) {
             const auto& label = labels_[record_id_label_];

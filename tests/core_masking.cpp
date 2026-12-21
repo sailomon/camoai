@@ -2,6 +2,7 @@
 #include "ner/entity_boundaries.hpp"
 #include "ner/person_evidence.hpp"
 #include "ner/record_id_recovery.hpp"
+#include "ner/structured_recovery.hpp"
 #include "mcp.hpp"
 
 #define BOOST_TEST_MODULE CamoAI_Core
@@ -87,6 +88,54 @@ BOOST_AUTO_TEST_CASE(document_person_evidence) {
     out.clear();
     camo::detail::PersonEvidence{}.recover(text, tokens, out);
     BOOST_CHECK(out.empty());
+}
+
+BOOST_AUTO_TEST_CASE(structured_person_candidates) {
+    auto values = [](std::string_view text) {
+        std::vector<std::string> out;
+        for (const auto& candidate : camo::detail::plan_structured_candidates(text))
+            out.emplace_back(candidate.context.substr(
+                candidate.focus_start, candidate.focus_end - candidate.focus_start));
+        return out;
+    };
+    auto contains = [](const std::vector<std::string>& values, std::string_view value) {
+        return std::find(values.begin(), values.end(), value) != values.end();
+    };
+
+    const std::string table =
+        "\"id\",\"full_name\",\"first_name\",\"company\"\n"
+        "1,\"Ada Lovelace\",\"Grace\",\"Acme Corp\"\n"
+        "2,\"Paris\",\"Alan\",\"Globex\"";
+    const auto table_values = values(table);
+    BOOST_CHECK_EQUAL(table_values.size(), 1u);
+    BOOST_CHECK_EQUAL(table_values.front(), "Ada Lovelace");
+
+    const std::string key_values =
+        "CONSIGNEE: Stoll\nfull_name: Paris\nfirst name: Ada Lovelace\n"
+        "full name: Grace\ncompany: Acme Corp\n";
+    const auto kv_values = values(key_values);
+    BOOST_CHECK_EQUAL(kv_values.size(), 2u);
+    BOOST_CHECK(contains(kv_values, "Stoll"));
+    BOOST_CHECK(contains(kv_values, "Ada Lovelace"));
+
+    const std::string swift =
+        ":25E:CUST/Ada Lovelace/1 RUE DE LA PAIX/75001 PARIS/FR:\n"
+        ":25E:CUST/Stoll/1 RUE DE LA PAIX/FR:\n";
+    const auto swift_values = values(swift);
+    BOOST_REQUIRE_EQUAL(swift_values.size(), 1u);
+    BOOST_CHECK_EQUAL(swift_values.front(), "Ada Lovelace");
+
+    const std::string edifact =
+        "'NAD+BY+PAYER+Ada Lovelace::9' +\n"
+        "'NAD+BY+ACME CORP+Acme Corporation::9' +\n";
+    const auto edifact_values = values(edifact);
+    BOOST_CHECK_EQUAL(edifact_values.size(), 1u);
+    BOOST_CHECK_EQUAL(edifact_values.front(), "Ada Lovelace");
+
+    BOOST_CHECK(camo::detail::looks_like_person_value("Ada Lovelace"));
+    BOOST_CHECK(!camo::detail::looks_like_person_value("Acme Corporation"));
+    BOOST_CHECK(!camo::detail::looks_like_person_value("123 Main Street"));
+    BOOST_CHECK(!camo::detail::looks_like_person_value("info@example.com"));
 }
 
 BOOST_AUTO_TEST_CASE(record_id_recovery) {
