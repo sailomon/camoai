@@ -2,6 +2,7 @@
 /CMakeUserPresets.json
 /.env
 /camoai.local.json
+/TODO.private.md
 /.idea/
 /.opencode/
 /AGENTS.md
