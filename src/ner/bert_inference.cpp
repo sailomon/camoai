@@ -1,5 +1,6 @@
 #include "entity_boundaries.hpp"
 #include "person_evidence.hpp"
+#include "record_id_recovery.hpp"
 #include <re2/re2.h>
 #include <algorithm>
 
@@ -412,10 +413,33 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
             }
         }
         evidence.recover(text, stitched, merged);
+
+        if (record_id_active_) {
+            const auto& label = labels_[record_id_label_];
+            RecordIdRecoveryOptions options;
+            options.redact = label.action == Action::redact;
+            options.block = label.action == Action::block;
+            options.confidence = static_cast<float>(label.threshold);
+            options.exceptions = &label.exceptions;
+            recover_record_ids(text, options, merged);
+        }
+
         std::sort(merged.begin(), merged.end(), [](const Detection& a, const Detection& b) {
-            return a.start < b.start;
+            return a.start < b.start || (a.start == b.start && a.end < b.end);
         });
-        matches.insert(matches.end(), merged.begin(), merged.end());
+        std::vector<Detection> resolved;
+        for (auto span : merged) {
+            if (span.start >= span.end) continue;
+            if (!resolved.empty() && span.start < resolved.back().end) {
+                resolved.back().end = std::max(resolved.back().end, span.end);
+                resolved.back().redact = resolved.back().redact || span.redact;
+                resolved.back().block = resolved.back().block || span.block;
+                resolved.back().confidence = std::max(resolved.back().confidence, span.confidence);
+            } else {
+                resolved.push_back(span);
+            }
+        }
+        matches.insert(matches.end(), resolved.begin(), resolved.end());
     } catch (const Ort::Exception&) {
         throw InferenceFailed();
     }

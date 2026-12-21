@@ -16,7 +16,6 @@ import http.server
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
 import tempfile
@@ -24,20 +23,17 @@ import threading
 import time
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+# Add the project root (parent of scripts/) to sys.path so that `scripts._common` is importable.
+sys.path.insert(0, str(ROOT))
+
 from scripts._common import _free_port
 
-ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BINARY = ROOT / "build" / "camoai"
 TOKEN_RE = re.compile(r"CAMO_[0-9a-f]{32}_[0-9a-f]{4}_")
 EMAIL = "agent.user@example.org"
 SMTP = "SyntheticAgentSmtp123"
 TOOL_SECRET = "SyntheticToolResultSecret123"
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 def _tokens(value) -> list[str]:

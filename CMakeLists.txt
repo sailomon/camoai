@@ -145,7 +145,8 @@ set(CAMO_NER_SOURCES
     src/ner/bert_detector.cpp
     src/ner/bert_inference.cpp
     src/ner/bert_text.cpp
-    src/ner/bert_recheck.cpp)
+    src/ner/bert_recheck.cpp
+    src/ner/record_id_recovery.cpp)
 add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cpp src/discovery.cpp src/compression.cpp ${CAMO_MASKING_SOURCES} src/protocol.cpp src/native.cpp src/streaming.cpp ${CAMO_NER_SOURCES} src/pseudonyms.cpp
     src/detection_cache.cpp src/work_sharing.cpp)
 target_include_directories(camo_core PRIVATE "${YAML_INCLUDE_DIR}")
@@ -290,6 +291,7 @@ if(BUILD_TESTING)
             COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py
             --binary $<TARGET_FILE:camoai>)
         add_test(NAME prediction_diff COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/prediction_diff.py)
+        add_test(NAME measure_b46 COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_measure_b46.py)
         add_test(NAME prose_pii_synthetic COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_prose_pii.py
             --binary $<TARGET_FILE:camoai>

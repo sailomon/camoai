@@ -1,12 +1,14 @@
 #include "protocol.hpp"
 #include "ner/entity_boundaries.hpp"
 #include "ner/person_evidence.hpp"
+#include "ner/record_id_recovery.hpp"
 #include "mcp.hpp"
 
 #define BOOST_TEST_MODULE CamoAI_Core
 #include <boost/test/unit_test.hpp>
 #include <algorithm>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
@@ -85,6 +87,39 @@ BOOST_AUTO_TEST_CASE(document_person_evidence) {
     out.clear();
     camo::detail::PersonEvidence{}.recover(text, tokens, out);
     BOOST_CHECK(out.empty());
+}
+
+BOOST_AUTO_TEST_CASE(record_id_recovery) {
+    std::set<std::string, std::less<>> exceptions{"POL-00000"};
+    camo::detail::RecordIdRecoveryOptions options;
+    options.redact = true;
+    options.confidence = .5f;
+    options.exceptions = &exceptions;
+    const std::string text =
+        "Refer to POL-90421, CASE-2026-778, MEMB-55102 and INV-2026-0147. "
+        "Ignore ISO-9001, SHA-256, AES-256, COVID-19, req-12345, POL-00000, "
+        "aPOL-90421 and POL-90421X.";
+    std::vector<camo::Detection> spans;
+    camo::detail::recover_record_ids(text, options, spans);
+    BOOST_REQUIRE_EQUAL(spans.size(), 4u);
+    const auto value = [&](const camo::Detection& span) {
+        return text.substr(span.start, span.end - span.start);
+    };
+    BOOST_CHECK_EQUAL(value(spans[0]), "POL-90421");
+    BOOST_CHECK_EQUAL(value(spans[1]), "CASE-2026-778");
+    BOOST_CHECK_EQUAL(value(spans[2]), "MEMB-55102");
+    BOOST_CHECK_EQUAL(value(spans[3]), "INV-2026-0147");
+    BOOST_CHECK(spans[0].redact && spans[0].confidence == .5f);
+    BOOST_CHECK(spans[0].source == camo::DetectionSource::ner);
+
+    const std::string partial = "p ABC-123-XYZ-9";
+    spans = {{5, 13, false, false, 0, .9f, camo::DetectionSource::ner}};
+    camo::detail::recover_record_ids(partial, options, spans);
+    BOOST_REQUIRE_EQUAL(spans.size(), 1u);
+    BOOST_CHECK_EQUAL(spans[0].start, 2u);
+    BOOST_CHECK_EQUAL(spans[0].end, partial.size());
+    BOOST_CHECK(spans[0].redact);
+    BOOST_CHECK_EQUAL(spans[0].confidence, .9f);
 }
 
 BOOST_AUTO_TEST_CASE(trusted_entity_boundaries) {

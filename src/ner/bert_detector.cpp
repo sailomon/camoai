@@ -155,6 +155,16 @@ BertDetector::BertDetector(const Json& options, const std::filesystem::path& dir
     if (!exceptions.empty()) throw std::invalid_argument("Unknown NER exception category");
     if (!thresholds.empty()) throw std::invalid_argument("Unknown NER threshold category");
     if (!unused.empty()) throw std::invalid_argument("Unknown NER label: " + unused.begin().key());
+    for (std::size_t i = 0; i < labels_.size(); ++i) {
+        const auto& label = labels_[i];
+        if (label.action == Action::allow) continue;
+        const std::string_view tag = label.tag;
+        if (tag.size() > 2 && tag.substr(2) == "RECORD_ID") {
+            record_id_active_ = true;
+            record_id_label_ = i;
+            break;
+        }
+    }
     Ort::SessionOptions settings;
     auto intra = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
     if (options.contains("intra_op_threads")) {
