@@ -57,6 +57,8 @@ class BertDetector final : public EntityDetector {
     void evaluate(const Json& samples);
     void recheck(std::string_view text, const std::vector<WindowToken>& stitched,
                  std::vector<Detection>& decoded) const;
+    void detect_person_isolated(std::string_view context, std::size_t focus_start,
+                                std::size_t focus_end, std::vector<Detection>& out) const;
 
 public:
     BertDetector(const Json& options, const std::filesystem::path& directory,
