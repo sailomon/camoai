@@ -1,8 +1,20 @@
 #include "entity_boundaries.hpp"
+#include "person_evidence.hpp"
 #include <re2/re2.h>
 #include <algorithm>
 
 namespace camo::detail {
+
+std::string_view PersonEvidence::surname(std::string_view name) {
+    static const RE2 shape(R"((?:\p{Lu}[\p{Ll}\p{M}]+ )*(\p{Lu}[\p{Ll}\p{M}]{3,}))");
+    std::string_view last;
+    return RE2::FullMatch(name, shape, &last) ? last : std::string_view{};
+}
+
+bool PersonEvidence::next_word(std::string_view& remaining, std::string_view& word) {
+    static const RE2 words(R"(([\p{L}\p{M}\p{N}_’'\-]+))");
+    return RE2::FindAndConsume(&remaining, words, &word);
+}
 
 // A capitalized neighbor alone may be another person. Require explicit connectors.
 void expand_entity(std::string_view text, std::string_view category, Detection& span) {
@@ -96,6 +108,13 @@ void BertDetector::run_window(const std::vector<Piece>& pieces, std::size_t begi
         dims[0] != 1 || dims[1] != static_cast<int64_t>(count) ||
         dims[2] != static_cast<int64_t>(labels_.size())) throw InferenceFailed();
     const auto* logits = result.front().GetTensorData<float>();
+    std::vector<std::size_t> person_labels;
+    for (std::size_t j = 0; j < labels_.size(); ++j) {
+        const auto& label = labels_[j];
+        if (label.action == Action::allow || label.action == Action::block) continue;
+        const auto tag = std::string_view(label.tag);
+        if (tag.ends_with("-PERSON") || tag.ends_with("-PER")) person_labels.push_back(j);
+    }
     ::camoai::detail::ContinuationContext context;
     for (auto i = begin; i < end; ++i) {
         const auto* scores = logits + (i - begin + 1) * labels_.size();
@@ -122,7 +141,17 @@ void BertDetector::run_window(const std::vector<Piece>& pieces, std::size_t begi
         }
         if (active && label.action == Action::block) throw PolicyBlocked();
         if (pieces[i].start == pieces[i].end) continue;
-        tokens.push_back({pieces[i].start, pieces[i].end, label_index, active, probability});
+        // Preserve competing PERSON mass even when O wins. A conflicting
+        // category or an explicit exception vetoes recovery of the word.
+        double person = 0;
+        if (label.tag == "O") {
+            for (auto j : person_labels) {
+                if (labels_[j].exceptions.contains(pieces[i].word)) { person = 0; break; }
+                person += std::exp(scores[j] - *best) / sum;
+            }
+        }
+        tokens.push_back({pieces[i].start, pieces[i].end, label_index, active, probability,
+                          static_cast<float>(person)});
     }
 }
 
@@ -254,7 +283,7 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
             relative.reserve(windows[i].size());
             for (const auto& token : windows[i])
                 relative.push_back({token.start - base, token.end - base, token.label,
-                                    token.active, token.probability});
+                                    token.active, token.probability, token.person_score});
             try { window_cache_.store(std::move(key), std::move(relative)); } catch (...) {}
         };
         if (workers_) workers_->run(count, text.size(), true, process);
@@ -301,7 +330,13 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                     stitched.insert(stitched.end(), windows[r].begin() + head, windows[r].begin() + tail);
             }
         }
+        PersonEvidence evidence;
         std::vector<Detection> decoded;
+        auto confirm = [&](std::string_view kind) {
+            if (kind != "PERSON" && kind != "PER") return;
+            const auto& d = decoded.back();
+            evidence.confirm(text.substr(d.start, d.end - d.start), d.confidence, d.redact);
+        };
         bool open = false;
         std::string_view category;
         std::size_t span_start = 0, span_end = 0;
@@ -313,6 +348,7 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                                span_confidence, DetectionSource::ner});
             extend_span(text, decoded.back());
             expand_entity(text, category, decoded.back());
+            confirm(category);
             open = false;
             span_confidence = 0;
         };
@@ -330,6 +366,7 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                                    static_cast<float>(token.probability), DetectionSource::ner});
                 extend_span(text, decoded.back());
                 expand_entity(text, entity, decoded.back());
+                confirm(entity);
                 continue;
             }
             if (prefix == 'B') {
@@ -374,6 +411,10 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                 merged.push_back(span);
             }
         }
+        evidence.recover(text, stitched, merged);
+        std::sort(merged.begin(), merged.end(), [](const Detection& a, const Detection& b) {
+            return a.start < b.start;
+        });
         matches.insert(matches.end(), merged.begin(), merged.end());
     } catch (const Ort::Exception&) {
         throw InferenceFailed();

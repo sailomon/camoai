@@ -1,5 +1,6 @@
 #include "protocol.hpp"
 #include "ner/entity_boundaries.hpp"
+#include "ner/person_evidence.hpp"
 #include "mcp.hpp"
 
 #define BOOST_TEST_MODULE CamoAI_Core
@@ -51,6 +52,39 @@ BOOST_AUTO_TEST_CASE(unicode_detection_views) {
     BOOST_CHECK_EQUAL(m.restore(m.mask("HI\u2060DE")), "[REDACTED]");
     BOOST_CHECK_EQUAL(m.mask("ID-1234\n5678"), "ID-1234\n5678");
     BOOST_CHECK_THROW(m.mask(std::string(262145, ' ') + "DENY"), camo::PolicyBlocked);
+}
+
+BOOST_AUTO_TEST_CASE(document_person_evidence) {
+    struct Piece { std::size_t start, end; bool active; float person_score; };
+    const std::string_view text = "Kowalski, Jan Kowalski. Kowalski";
+    std::vector<Piece> tokens{{0, 3, false, .18f}, {3, 8, false, .05f},
+                              {10, 13, true, 0}, {14, 22, true, 0}, {24, 32, false, .12f}};
+    std::vector<camo::Detection> out;
+    camo::detail::PersonEvidence evidence;
+    evidence.confirm("Jan Kowalski", .45, false);
+    evidence.recover(text, tokens, out);
+    BOOST_CHECK(out.empty());
+    evidence.confirm("Jan Kowalski", .98, true);
+    evidence.recover(text, tokens, out);
+    BOOST_REQUIRE_EQUAL(out.size(), 2u);
+    BOOST_CHECK_EQUAL(out.front().start, 0u);
+    BOOST_CHECK_EQUAL(out.back().end, text.size());
+    BOOST_CHECK(out.front().redact && out.back().redact);
+    BOOST_CHECK(out.front().source == camo::DetectionSource::repeated);
+    out.clear();
+    tokens.front().person_score = 0;
+    tokens.back().active = true;
+    evidence.recover(text, tokens, out);
+    BOOST_CHECK(out.empty());
+    tokens[2] = {10, 13, false, .22f};
+    tokens[3] = {14, 22, false, .08f};
+    evidence.recover(text, tokens, out);
+    BOOST_REQUIRE_EQUAL(out.size(), 1u);
+    BOOST_CHECK_EQUAL(out.front().start, 10u);
+    BOOST_CHECK_EQUAL(out.front().end, 22u);
+    out.clear();
+    camo::detail::PersonEvidence{}.recover(text, tokens, out);
+    BOOST_CHECK(out.empty());
 }
 
 BOOST_AUTO_TEST_CASE(trusted_entity_boundaries) {
