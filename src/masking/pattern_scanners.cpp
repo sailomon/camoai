@@ -112,6 +112,24 @@ void scan_record_ids(Cell text, Cell, std::vector<Detection>& out) {
         const auto start = static_cast<std::size_t>(value.data() - text.data());
         if (validate_record_id(text, start, start + value.size())) out.emplace_back(start, start + value.size());
     }
+    // Court application numbers ("application no. 10424/05", "file nos.
+    // 36529/97 and 37393/97") are record identifiers without an alphanumeric
+    // prefix. Require the application/file label and a list of values so
+    // ordinary dates such as 12/05/2024 or isolated fractions stay intact.
+    static const RE2 applications(
+        R"RE((?i)\b(?:applications?|appl?\.?|files?\s+(?:numbers?|nos?\.?))(?:\s*\(?\s*(?:numbers?|nos?\.?)?\s*)((?:\b\d{1,6}/\d{2}\b(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)\b\d{1,6}/\d{2}\b)*)))RE");
+    static const RE2 application_value(R"RE((\b\d{1,6}/\d{2}\b))RE");
+    Cell application_rest = text, numbers, number;
+    while (RE2::FindAndConsume(&application_rest, applications, &numbers)) {
+        Cell values = numbers;
+        while (RE2::FindAndConsume(&values, application_value, &number)) {
+            const auto start = static_cast<std::size_t>(number.data() - text.data());
+            const auto end = start + number.size();
+            if (!entity_boundaries(text, start, end)) continue;
+            if ((start && text[start - 1] == '/') || (end < text.size() && text[end] == '/')) continue;
+            if (validate_record_id(text, start, end)) out.emplace_back(start, end);
+        }
+    }
     if (text.contains('\n')) scan_record_layouts(text, out);
 }
 } // namespace
