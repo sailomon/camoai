@@ -90,25 +90,26 @@ BOOST_AUTO_TEST_CASE(document_person_evidence) {
 }
 
 BOOST_AUTO_TEST_CASE(record_id_recovery) {
-    std::set<std::string, std::less<>> exceptions{"POL-00000"};
+    std::set<std::string, std::less<>> exceptions{"POL-00000-A1"};
     camo::detail::RecordIdRecoveryOptions options;
     options.redact = true;
     options.confidence = .5f;
     options.exceptions = &exceptions;
     const std::string text =
-        "Refer to POL-90421, CASE-2026-778, MEMB-55102 and INV-2026-0147. "
-        "Ignore ISO-9001, SHA-256, AES-256, COVID-19, req-12345, POL-00000, "
-        "aPOL-90421 and POL-90421X.";
+        "Refer to POL-90421-A7, MEMB-IV-55102, INV-2026-0147-A1 and UVA-IV-8322. "
+        "Ignore POL-90421, CASE-2026-778, SS-123456, YCS-2022-0001, GB-ABC123, "
+        "EMS-001, DSER-12345, MDI-191, ISO-9001-A1, SHA-256-B2, COVID-19, "
+        "req-12345, POL-00000-A1, aPOL-90421-A7 and POL-90421-A7X.";
     std::vector<camo::Detection> spans;
     camo::detail::recover_record_ids(text, options, spans);
     BOOST_REQUIRE_EQUAL(spans.size(), 4u);
     const auto value = [&](const camo::Detection& span) {
         return text.substr(span.start, span.end - span.start);
     };
-    BOOST_CHECK_EQUAL(value(spans[0]), "POL-90421");
-    BOOST_CHECK_EQUAL(value(spans[1]), "CASE-2026-778");
-    BOOST_CHECK_EQUAL(value(spans[2]), "MEMB-55102");
-    BOOST_CHECK_EQUAL(value(spans[3]), "INV-2026-0147");
+    BOOST_CHECK_EQUAL(value(spans[0]), "POL-90421-A7");
+    BOOST_CHECK_EQUAL(value(spans[1]), "MEMB-IV-55102");
+    BOOST_CHECK_EQUAL(value(spans[2]), "INV-2026-0147-A1");
+    BOOST_CHECK_EQUAL(value(spans[3]), "UVA-IV-8322");
     BOOST_CHECK(spans[0].redact && spans[0].confidence == .5f);
     BOOST_CHECK(spans[0].source == camo::DetectionSource::ner);
 
@@ -158,6 +159,8 @@ BOOST_AUTO_TEST_CASE(trusted_entity_boundaries) {
     check("PER", "Smith", "by ", "Jones-Smith", " today");
     check("PERSON", "Łuczak", "By: ", "Łuczak, Ł. A.", "; next");
     check("PERSON", "Smith", "By: ", "Smith, J.", "");
+    check("PERSON", "Ottosson", "part, [", "[Ottosson]", "](name)");
+    check("PERSON", "Schmidt", "Name: Dr. ", "med. Schmidt", "");
     check("PERSON", "Appendix", "", "Appendix", ", B.");
     check("PERSON", "Smith", "By: ", "Smith", ", J. Brown");
     check("PERSON", "Smith", "By: ", "Smith", ", J.", .65f);

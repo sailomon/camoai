@@ -65,9 +65,10 @@ bool is_known_technical_code(std::string_view prefix) {
 void recover_record_ids(std::string_view text, const RecordIdRecoveryOptions& options,
                         std::vector<Detection>& spans) {
     // Uppercase prefix plus hyphen-separated alphanumeric groups, ending in a
-    // digit and carrying at least three digits in total. This accepts
-    // POL-90421, CASE-2026-778 and INV-2026-0147 while rejecting COVID-19,
-    // ordinary version numbers and known technical acronyms.
+    // digit and carrying at least three digits in total. Widening an existing
+    // span accepts numeric IDs such as POL-90421 and CASE-2026-778, while
+    // standalone recovery also requires a mixed alphanumeric group and at
+    // least four digits; technical acronyms and ordinary versions stay out.
     static const RE2 pattern(R"((?-i:[A-Z]{2,10}(?:-[A-Z0-9]{1,8}){1,4}))");
     std::size_t position = 0;
     while (position < text.size()) {
@@ -84,6 +85,23 @@ void recover_record_ids(std::string_view text, const RecordIdRecoveryOptions& op
         for (char c : part) digits += std::isdigit(static_cast<unsigned char>(c)) != 0;
         const auto hyphen = part.find('-');
         const auto prefix = part.substr(0, hyphen);
+        bool mixed_group = false;
+        for (auto i = hyphen + 1; i < part.size();) {
+            const auto separator = part.find('-', i);
+            const auto group = part.substr(i, separator == std::string_view::npos
+                                                   ? std::string_view::npos
+                                                   : separator - i);
+            mixed_group = mixed_group ||
+                std::any_of(group.begin(), group.end(), [](char c) {
+                    return std::isalpha(static_cast<unsigned char>(c)) != 0;
+                });
+            if (separator == std::string_view::npos) break;
+            i = separator + 1;
+        }
+        // A lone numeric serial is too ambiguous to invent from surrounding
+        // prose; standalone recovery is reserved for mixed alphanumeric IDs.
+        // Numeric IDs already recognized by the model can still be widened.
+        const bool strong_standalone = digits >= 4 && mixed_group;
         const bool exception = options.exceptions && options.exceptions->contains(part);
         if (left_boundary && right_boundary && !exception &&
             std::isdigit(static_cast<unsigned char>(part.back())) != 0 &&
@@ -101,6 +119,10 @@ void recover_record_ids(std::string_view text, const RecordIdRecoveryOptions& op
                     widened = true;
                     break;
                 }
+            }
+            if (!widened && !strong_standalone) {
+                position = next;
+                continue;
             }
             if (!widened)
                 spans.push_back({start, end, options.redact, options.block, 0, carried,
