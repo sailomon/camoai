@@ -265,6 +265,29 @@ BOOST_AUTO_TEST_CASE(record_id_detection) {
     BOOST_CHECK(masking.json_context_field("invoice_number", alias_path) != nullptr);
 }
 
+BOOST_AUTO_TEST_CASE(application_number_record_ids) {
+    camo::Masking masking;
+    const std::string text =
+        "The case originated in an application (no. 10424/05) against the Republic of Turkey. "
+        "It also concerns two applications (nos. 8319/07 and 11449/07), "
+        "applications (nos. 45825/99, 45826/99 and 45827/99), "
+        "cases registered under file nos. 36529/97 and 37393/97, "
+        "and an appeal (App. No. 34127/03).";
+    const auto masked = masking.mask(text);
+    for (const auto* value : {"10424/05", "8319/07", "11449/07", "45825/99", "45826/99",
+                              "45827/99", "36529/97", "37393/97", "34127/03"}) {
+        BOOST_TEST_CONTEXT(value) {
+            BOOST_CHECK(!masked.contains(value));
+            BOOST_CHECK(masked.contains("CAMO_"));
+        }
+    }
+    BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    const std::string untouched =
+        "Dates 12/05/2024 and 1998/99, ratio 10424/05/06, version 2026/01, "
+        "and citation no. 46410/99 remain intact.";
+    BOOST_CHECK_EQUAL(masking.mask(untouched), untouched);
+}
+
 BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
     camo::Masking masking;
     const std::vector<std::string> valid = {
