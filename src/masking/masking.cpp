@@ -405,8 +405,12 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
             return matches;
         };
         ner_entities = cache_ ? cache_->detect(text, true, ner, &counts, true) : ner();
+        // Filter after the cache lookup so policy never changes a cached result.
+        if (!privacy.repeated_mentions)
+            std::erase_if(ner_entities, [](const Detection& d) { return d.source == DetectionSource::repeated; });
         counts.ner += ner_entities.size();
-        for (auto& entity : ner_entities) entity.source = DetectionSource::ner;
+        for (auto& entity : ner_entities)
+            if (entity.source != DetectionSource::repeated) entity.source = DetectionSource::ner;
         spans.insert(spans.end(), ner_entities.begin(), ner_entities.end());
     }
     if (privacy.repeated_mentions) apply_repeated_mentions(text, spans);

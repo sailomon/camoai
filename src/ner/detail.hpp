@@ -141,6 +141,7 @@ struct WindowToken {
     std::size_t label = 0;
     bool active = false;
     double probability = 0;
+    float person_score = 0;
 };
 
 class WindowCache {
