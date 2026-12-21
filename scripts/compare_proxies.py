@@ -15,7 +15,6 @@ import http.client
 import http.server
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -23,9 +22,12 @@ import threading
 import time
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+# Add the project root (parent of scripts/) to sys.path so that `scripts._common` is importable.
+sys.path.insert(0, str(ROOT))
+
 from scripts._common import _free_port, launch_proxy, post_chat_completion, CHAT_ENDPOINT
 
-ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BINARY = ROOT / "build" / "camoai"
 
 GOLD = [
