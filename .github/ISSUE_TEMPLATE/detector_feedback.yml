@@ -1,0 +1,87 @@
+name: Detector false positive or false negative
+description: Report text that is masked when it should not be, or sensitive text that is missed.
+title: "detector: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic values only. Never paste a real credential, personal data or private prompt.
+        For false negatives, use a synthetic value in the same format; for false positives, include
+        the benign synthetic text and explain why it should stay untouched.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this detection problem has not been reported.
+          required: true
+        - label: This report uses synthetic text only and contains no real secrets or personal data.
+          required: true
+        - label: This is not a suspected security vulnerability (those go through SECURITY.md).
+          required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Detection problem
+      options:
+        - False positive (benign text is masked, redacted or blocked)
+        - False negative (sensitive text is not detected)
+        - Other detection quality issue
+    validations:
+      required: true
+  - type: input
+    id: category
+    attributes:
+      label: Category or detector
+      description: For example email, phone, credential, personal_names, a built-in detector name or a custom rule name.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Detection mode
+      options:
+        - Regex rules
+        - Context rules
+        - Local NER model
+        - Combination or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: text
+    attributes:
+      label: Synthetic input text
+      description: Minimal text that reproduces the issue. Replace all real values with synthetic ones.
+      placeholder: "Example: my synthetic email is ala@example.org"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should be detected or left untouched, and why?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead? Include the token, action or output you observed.
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Relevant configuration
+      description: Privacy policy, enabled or disabled detectors and custom rules, with secrets and internal names removed.
+      render: json
+    validations:
+      required: false
+  - type: textarea
+    id: environment
+    attributes:
+      label: Commit or version and environment
+      description: Commit or version, operating system, compiler and model details when local NER is involved.
+      placeholder: f48042f, macOS 15.2 arm64, Apple Clang 17
+    validations:
+      required: true

@@ -1,0 +1,67 @@
+name: Feature request
+description: Suggest a capability, configuration option, integration or improvement.
+title: "feat: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For larger features, opening this issue first lets us agree on the approach and scope
+        before code is written. Do not include real secrets or personal data.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this request has not been reported.
+          required: true
+        - label: This request contains no real secrets, credentials or personal data.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what prevents it today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior or configuration you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches or workarounds you have tried.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Detection and privacy policy
+        - Proxy, providers and streaming
+        - Configuration and schema
+        - Local NER and models
+        - Coding agents and integrations
+        - Build, platforms and documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Examples, links or constraints that affect the request.
+    validations:
+      required: false
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to help implement or test this change.
+          required: false
