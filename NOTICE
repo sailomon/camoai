@@ -37,20 +37,39 @@ download them on request into ignored build-assets directories.
 
 | Model | Source / revision | License | Source and notes |
 |---|---|---|---|
-| PrivAiTe MiniLM | crp4222/privaite-pii-minilm at e5f6a01d465c9a2489a74a95ff1151359b759213 (int8 ONNX used by scripts/fetch_privaite_model.py) | BSD-3-Clause per the model card; base model microsoft/Multilingual-MiniLM-L12-H384 is MIT | https://huggingface.co/crp4222/privaite-pii-minilm |
-| Generic BERT NER fixture (optional tests) | Xenova/bert-base-NER at 8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa; based on dslim/bert-base-NER | MIT | https://huggingface.co/Xenova/bert-base-NER and https://huggingface.co/dslim/bert-base-NER |
+| PrivAiTe MiniLM | crp4222/privaite-pii-minilm at e5f6a01d465c9a2489a74a95ff1151359b759213 (int8 ONNX used by scripts/fetch_privaite_model.py) | BSD-3-Clause | https://huggingface.co/crp4222/privaite-pii-minilm/tree/e5f6a01d465c9a2489a74a95ff1151359b759213 |
+| Generic BERT NER fixture (optional tests) | Xenova/bert-base-NER at 8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa; ONNX conversion of dslim/bert-base-NER at d1a3e8f13f8c3566299d95fcfc9a8d2382a9affc | MIT | https://huggingface.co/Xenova/bert-base-NER/tree/8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa and https://huggingface.co/dslim/bert-base-NER/tree/d1a3e8f13f8c3566299d95fcfc9a8d2382a9affc |
 
 The models evaluated in docs/model-evaluation.md but not selected for CamoAI
-(NVIDIA GLiNER-PII under the NVIDIA Open Model License, GLiNER Multi PII v1
-under Apache-2.0 and OpenAI Privacy Filter under Apache-2.0) are not included
-or downloaded by CamoAI.
+(NVIDIA GLiNER-PII at nvidia/gliner-PII bd23e8ef4425fd04e34c5204ab49ffaa706eae79
+under the NVIDIA Open Model License, GLiNER Multi PII v1 at
+urchade/gliner_multi_pii-v1 1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d under
+Apache-2.0, and OpenAI Privacy Filter at openai/privacy-filter
+7ffa9a043d54d1be65afb281eddf0ffbe629385b under Apache-2.0) are not included
+or downloaded by CamoAI. Their model cards are at
+- https://huggingface.co/nvidia/gliner-PII
+- https://huggingface.co/urchade/gliner_multi_pii-v1
+- https://huggingface.co/openai/privacy-filter
 
-Open license-review note: docs/model-evaluation.md records that the base-model
-and XLM-R tokenizer notices for PrivAiTe MiniLM still need confirmation before
-the model weights are redistributed. The model card at the pinned revision
-declares BSD-3-Clause and names microsoft/Multilingual-MiniLM-L12-H384 (MIT
-in Hugging Face metadata) as the base model; its tokenizer is XLM-R
-SentencePiece/Unigram. Because CamoAI downloads rather than redistributes the
-weights, this open review does not change CamoAI's own Apache-2.0 license, but
-anyone publishing a bundle that contains the model or tokenizer should verify
-the upstream notices first.
+Model provenance
+-----------------
+
+All optional models come from Hugging Face model repositories at the pinned
+revisions listed above. CamoAI downloads them into ignored build-assets
+directories rather than bundling or redistributing their weights.
+
+PrivAiTe MiniLM is fine-tuned from microsoft/Multilingual-MiniLM-L12-H384 at
+revision 6e8c1ec6b4ec4e3fc6eb7d2cd834fcd582b61daf, released under the MIT
+License. Its XLM-R SentencePiece/Unigram tokenizer comes from
+FacebookAI/xlm-roberta-base at revision e73636d4f797dec63c3081bb6ed5c7b0bb3f2089,
+also released under the MIT License. The upstream PrivAiTe model card declares
+BSD-3-Clause and includes LICENSE and NOTICE files; the NOTICE lists the model's
+training datasets and their licenses and states that no dataset is redistributed.
+The BSD-3-Clause, MIT base-model and MIT tokenizer terms are compatible with
+CamoAI's Apache-2.0 license. Anyone redistributing a bundle containing the model
+or tokenizer should preserve the upstream copyright, license and attribution
+notices.
+
+Generic BERT NER fixture is the ONNX conversion published as Xenova/bert-base-NER
+at the pinned revision, under the MIT License. It is based on dslim/bert-base-NER
+at the pinned revision, also under the MIT License.

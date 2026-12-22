@@ -13,11 +13,16 @@ No raw corpus text or PII is retained here; only aggregate metrics.
 
 | Model | Revision | License | Architecture / tokenizer | Published local files | Local runtime requirements |
 |---|---|---|---|---|---|
-| PrivAiTe MiniLM (`crp4222/privaite-pii-minilm`) | `e5f6a01d465c9a2489a74a95ff1151359b759213` | BSD-3-Clause (base `microsoft/Multilingual-MiniLM-L12-H384` MIT; XLM-R tokenizer) | BERT token classification (15 entity types, BIO, 31 labels); XLM-R SentencePiece Unigram `tokenizer.json` (17.1 MB) | `onnx/model_int8.onnx` 118.1 MB, `onnx/model.onnx` 470.3 MB | ONNX Runtime CPU; tokenizer must read `tokenizer.json`/Unigram rather than `vocab.txt`; multilingual (en/fr/de/es/it/pt/nl/sv/da/fi) |
+| PrivAiTe MiniLM (`crp4222/privaite-pii-minilm`) | `e5f6a01d465c9a2489a74a95ff1151359b759213` | BSD-3-Clause (base `microsoft/Multilingual-MiniLM-L12-H384` MIT; XLM-R tokenizer MIT via `FacebookAI/xlm-roberta-base`) | BERT token classification (15 entity types, BIO, 31 labels); XLM-R SentencePiece Unigram `tokenizer.json` (17.1 MB) | `onnx/model_int8.onnx` 118.1 MB, `onnx/model.onnx` 470.3 MB | ONNX Runtime CPU; tokenizer must read `tokenizer.json`/Unigram rather than `vocab.txt`; multilingual (en/fr/de/es/it/pt/nl/sv/da/fi) |
 | NVIDIA GLiNER-PII (`nvidia/gliner-PII`) | `bd23e8ef4425fd04e34c5204ab49ffaa706eae79` | NVIDIA Open Model License (commercial/non-commercial permitted; custom terms, redistribution notice) | DeBERTa-v3-large GLiNER span model (55+ categories); SentencePiece `spm.model` 2.5 MB + `tokenizer.json` 8.6 MB | PyTorch `pytorch_model.bin` 1.78 GB; no ONNX export published | Python/PyTorch + GLiNER library or custom ONNX export of span architecture; English only; large memory footprint |
 | GLiNER Multi PII v1 (`urchade/gliner_multi_pii-v1`) | `1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d` | Apache-2.0 | mDeBERTa-v3-base GLiNER span model; multilingual SentencePiece tokenizer (en/fr/de/es/pt/it) | PyTorch `pytorch_model.bin` 1.16 GB; tokenizer/config taken from base mDeBERTa; no ONNX export | Python/PyTorch + GLiNER or ONNX export; span encoder not a token-classification graph |
 | OpenAI Privacy Filter (`openai/privacy-filter`) | `7ffa9a043d54d1be65afb281eddf0ffbe629385b` | Apache-2.0 | Custom bidirectional MoE `openai_privacy_filter` token classifier (1.5B total, 50M active; 8 categories, BIOES); BPE `tokenizer.json` 27.9 MB | `onnx/model_quantized.onnx` 0.16 MB + external data `onnx/model_quantized.onnx_data` 1.62 GB; fp16 variant | ONNX Runtime with external-data support and long-context/Viterbi calibration; high disk/RAM and custom tokenizer/decoder |
-| Generic BERT baseline (`Xenova/bert-base-NER` quantized) | existing repository fixture (`build-assets/bert`) | Apache-2.0 / MIT model card basis | BERT WordPiece token classification (4 CoNLL types: PER, ORG, LOC, MISC, BIO labels) | `model_quantized.onnx` 109 MB + `vocab.txt` | Already supported by the current ONNX Runtime loader; English only; not part of privaite-bench |
+| Generic BERT baseline (`Xenova/bert-base-NER` quantized) | existing repository fixture (`build-assets/bert`) | MIT (`Xenova/bert-base-NER` ONNX conversion; base `dslim/bert-base-NER` MIT) | BERT WordPiece token classification (4 CoNLL types: PER, ORG, LOC, MISC, BIO labels) | `model_quantized.onnx` 109 MB + `vocab.txt` | Already supported by the current ONNX Runtime loader; English only; not part of privaite-bench |
+
+All candidates are published on Hugging Face at the pinned revisions listed above.
+PrivAiTe MiniLM is a fine-tune of `microsoft/Multilingual-MiniLM-L12-H384` using
+the XLM-R tokenizer from `FacebookAI/xlm-roberta-base`; the generic BERT fixture
+is an ONNX conversion of `dslim/bert-base-NER`.
 
 ## Quality on the pinned benchmark
 
@@ -86,8 +91,9 @@ Select **PrivAiTe MiniLM (int8 ONNX)** as the primary specialized local model:
 it has the highest direct-protection (90.4%) and precision (91.2%), the best
 latency (34 ms p50), the smallest deployable model among the specialized
 candidates (118 MB int8), a permissive BSD-3-Clause license, and a standard
-token-classification graph. The remaining license review item is the base
-model/XLM-R tokenizer notice, which is MIT/Apache-compatible. The multi-model path therefore
+token-classification graph. Its BSD-3-Clause license, MIT base model and MIT
+XLM-R tokenizer are compatible with Apache-2.0; redistributors should preserve
+the upstream notices. The multi-model path therefore
 needs to add configurable Unigram `tokenizer.json` support, configurable ONNX
 input/output names and label mappings, and multiple model instances while
 retaining the existing WordPiece BERT path. GLiNER models are not selected
