@@ -1,6 +1,7 @@
 # CamoAI
 
 [![CI](https://github.com/sailomon/camoai/actions/workflows/ci.yml/badge.svg)](https://github.com/sailomon/camoai/actions/workflows/ci.yml)
+[![Coverage](https://github.com/sailomon/camoai/actions/workflows/coverage.yml/badge.svg)](https://github.com/sailomon/camoai/actions/workflows/coverage.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus)](https://en.cppreference.com/w/cpp/23)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)](#build)
@@ -168,10 +169,12 @@ considered if there is interest.
 GitHub Actions runs [ci.yml](.github/workflows/ci.yml) on pushes to `main`,
 pull requests and manual `workflow_dispatch` runs. It builds and tests on Linux
 x86_64 (GCC 14, Release) and macOS arm64 (AppleClang, Release), runs the
-`doctor` and benchmark smoke checks, publishes a Linux Clang line-coverage
-artifact and summary, and lints workflows, shell scripts, Markdown links and
-Python scripts. [sanitizers.yml](.github/workflows/sanitizers.yml) runs the
-`asan`, `ubsan` and `tsan` CMake presets as separate Linux jobs.
+`doctor` and benchmark smoke checks, and lints workflows, shell scripts,
+Markdown links and Python scripts. [coverage.yml](.github/workflows/coverage.yml)
+publishes a Linux Clang line-coverage artifact and summary; the `Coverage > 90%`
+badge is green only when line coverage is above 90%, and red otherwise.
+[sanitizers.yml](.github/workflows/sanitizers.yml) runs the `asan`, `ubsan` and
+`tsan` CMake presets as separate Linux jobs.
 
 ## Configuration
 
