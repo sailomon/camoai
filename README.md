@@ -52,6 +52,16 @@ Linux uses OpenSSL for HMAC. macOS uses CommonCrypto.
 CamoAI targets macOS and Linux. Windows is not currently planned; support will be
 considered if there is interest.
 
+### Continuous integration
+
+GitHub Actions runs [ci.yml](.github/workflows/ci.yml) on pushes to `main`,
+pull requests and manual `workflow_dispatch` runs. It builds and tests on Linux
+x86_64 (GCC 14, Release) and macOS arm64 (AppleClang, Release), runs the
+`doctor` and benchmark smoke checks, publishes a Linux Clang line-coverage
+artifact and summary, and lints workflows, shell scripts, Markdown links and
+Python scripts. [sanitizers.yml](.github/workflows/sanitizers.yml) runs the
+`asan`, `ubsan` and `tsan` CMake presets as separate Linux jobs.
+
 ## Quick start
 
 Set `OPENAI_API_KEY` in the proxy's environment and start CamoAI.
@@ -220,7 +230,7 @@ flowchart LR
 - [compression.cpp](src/compression.cpp) bounds decompression of incoming JSON.
 - [management.cpp](src/management.cpp) keeps bounded request logs and audit
   events in memory. A dedicated pool serves live management streams.
-- [masking.cpp](src/masking.cpp) uses RE2 to detect common ASCII email addresses,
+- [masking.cpp](src/masking/masking.cpp) uses RE2 to detect common ASCII email addresses,
   selected OpenAI, AWS, GitHub, GitLab, Azure, Google, Stripe and Slack credentials,
   connection strings, JWTs and PEM private
   key blocks. Each request gets a random prefix. Repeated values within a request
