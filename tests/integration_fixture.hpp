@@ -135,9 +135,9 @@ struct Fixture {
             if (gateway) config["providers"]["first"]["auth"] = "bearer";
             else config["messages"] = "second";
         } else {
-            config["server"] = {{"workers", 3}, {"max_concurrent_requests", 2},
-                {"max_request_bytes", 1024}, {"max_response_bytes", 1024},
-                {"upstream_timeout_seconds", 2}};
+            config["server"] = {{"workers", 3}, {"max_connections", 16},
+                {"max_concurrent_requests", 2}, {"max_request_bytes", 1024},
+                {"max_response_bytes", 1024}, {"upstream_timeout_seconds", 2}};
         }
         config["management"] = {{"enabled",true}};
         proxy.launch(config, root);
