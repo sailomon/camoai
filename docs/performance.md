@@ -86,6 +86,16 @@ context/phrase alternatives (`credential` credential-field expressions,
 on the fixed 1.46 KB input. Cold process p50 (including process start and config
 load) ranged roughly 13–21 ms for individual detector profiles.
 
+## Detection cache (warm, cache enabled)
+
+With the default detection cache enabled and the same repeated fixed input, all
+32 built-in detectors had a p50 of 2.0 µs or less on the Apple MacBook M3 Pro.
+The slowest cache-hit p50 values were `postal_address` (2.000 µs), `email`
+(1.833 µs), `date_of_birth` (1.750 µs), `phone` (1.542 µs), `nip` (1.417 µs),
+`ipv4` (1.375 µs), `payment_card` (1.375 µs) and `iban` (1.375 µs); the rest
+were 1.334 µs or faster. The cache only stores matched spans for repeated
+identical fragments within one process, not prompt text or pseudonyms.
+
 ## Full HTTP proxy (cache disabled, keep-alive warm runs)
 
 | Metric | Baseline (`52a91ca`) | Optimized |

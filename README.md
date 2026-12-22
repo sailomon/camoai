@@ -34,23 +34,27 @@ Server-Sent Events (SSE) responses — in a single native executable.
   concurrently, plus a layered corporate gateway with scoped credentials.
 
 <p align="center">
-  <img src="docs/assets/performance.svg" width="860" alt="Bar chart: after optimization every built-in detector has a p50 below 16 microseconds; full proxy is 0.43/0.65/0.73 ms p50/p95/p99 at 2,366 req/s on an Apple MacBook M3 Pro">
+  <img src="docs/assets/performance.svg" width="860" alt="Bar chart: all 32 built-in detectors p50 latency on a 1.46 KB prompt, with baseline, optimized and cache-hit bars; cache hits are 2.0 microseconds or less and the full proxy is 0.43/0.65/0.73 ms p50/p95/p99 at 2,366 req/s with cache off on an Apple MacBook M3 Pro">
 </p>
 
 ### How it compares
 
 On the same Apple MacBook M3 Pro and identical synthetic payloads (512 B, 2 KiB
 and 8 KiB at concurrency 1, 4 and 16), CamoAI against the local pass-through
-reference proxy used by the repository's [proxy comparison benchmark](docs/agent-benchmarks.md#compare-proxies-on-identical-hardware):
+reference proxy used by the repository's [proxy comparison benchmark](docs/agent-benchmarks.md#compare-proxies-on-identical-hardware).
+Cold runs use a unique payload per request; warm runs repeat an identical
+payload so CamoAI's detection cache can hit.
 
-| System | Outbound leaks | Max throughput | Max p99 | Max sampled RSS |
-|---|---:|---:|---:|---:|
-| CamoAI (masks / redacts) | 0 / 5 | 4,326 req/s | 3.7 ms | 13.8 MB |
-| Pass-through reference (no scanning) | 5 / 5 | 3,078 req/s | 92.6 ms | 24.0 MB |
+| System | Outbound leaks | Best p50 (cold / warm) | Max throughput (cold / warm) | Max p99 (cold / warm) | Max sampled RSS |
+|---|---:|---:|---:|---:|---:|
+| CamoAI (masks / redacts) | 0 / 5 | 0.50 / 0.47 ms | 4,114 / 4,087 req/s | 3.9 / 3.8 ms | 14.5 MB |
+| Pass-through reference (no scanning) | 5 / 5 | 0.38 / 0.40 ms | 3,076 / 3,099 req/s | 55.4 / 33.1 ms | 24.3 MB |
 
 The pass-through reference is a local Python stdlib proxy without privacy
-detection, so it is a baseline rather than a privacy-product competitor. These
-are the only proxy comparison numbers currently measured in this repository.
+detection, so it is a baseline rather than a privacy-product competitor. Cache
+hits reduce CamoAI's detector and single-stream latency, while max throughput
+at high concurrency varies with run overhead; these are the only proxy
+comparison numbers currently measured in this repository.
 
 See [offline scans, config validation, secret discovery and restoration](docs/offline.md), [memory and concurrency tests](docs/sanitizers.md) and the [documentation and configuration guides](docs/README.md).
 

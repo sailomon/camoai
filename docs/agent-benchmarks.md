@@ -52,16 +52,20 @@ python3 scripts/compare_proxies.py --binary build/camoai \
 ```
 
 Measured on an Apple MacBook M3 Pro with the default sizes, concurrency levels
-and 20 requests per combination:
+and 20 requests per combination. Cold runs use a unique payload per request;
+warm runs repeat an identical payload so CamoAI's detection cache can hit.
 
-| System | Outbound leaks (all sizes) | Max throughput (req/s) | Max p99 (ms) | Max sampled RSS (MB) |
-|---|---:|---:|---:|---:|
-| CamoAI | 0 / 5 | 4,326 | 3.7 | 13.8 |
-| Pass-through reference | 5 / 5 | 3,078 | 92.6 | 24.0 |
+| System | Outbound leaks (all sizes) | Best p50 (cold / warm) | Max throughput (cold / warm) | Max p99 (cold / warm) | Max sampled RSS |
+|---|---:|---:|---:|---:|---:|
+| CamoAI | 0 / 5 | 0.50 / 0.47 ms | 4,114 / 4,087 req/s | 3.9 / 3.8 ms | 14.5 MB |
+| Pass-through reference | 5 / 5 | 0.38 / 0.40 ms | 3,076 / 3,099 req/s | 55.4 / 33.1 ms | 24.3 MB |
 
-Values are hardware- and config-specific; the pass-through reference forwards
-the synthetic gold values unchanged, while CamoAI protected every value and
-preserved the control text and request shape in all sizes.
+Values are hardware- and config-specific. The warm repeated-payload cache is
+most visible in detector latency and single-stream p50; max throughput at high
+concurrency is dominated by HTTP and process overhead and varies between runs.
+The pass-through reference forwards the synthetic gold values unchanged, while
+CamoAI protected every value and preserved the control text and request shape
+in all sizes.
 
 ## Independent coding-agent benchmark
 
