@@ -157,7 +157,7 @@ The listener is plain HTTP on IPv4 loopback only. A remote corporate instance
 needs a TLS-terminating reverse proxy in front of it, and the developer
 instance points its provider `base_url` at that HTTPS gateway. See
 [gateway credentials](docs/providers.md#gateway-credentials) and
-[`camoai.gateway.example.json`](camoai.gateway.example.json).
+[`camoai.gateway.example.json`](examples/camoai.gateway.example.json).
 
 ## Compatibility
 
