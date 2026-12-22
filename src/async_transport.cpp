@@ -45,7 +45,12 @@ public:
     static std::size_t receive(char* data, std::size_t size, std::size_t count, void* context) noexcept {
         try {
             auto& state = *static_cast<AsyncStreamState*>(context);
-            if (size * count != 0) state.consume({data, size * count});
+            if (size * count != 0) {
+                state.consume({data, size * count});
+                // Once [DONE] is forwarded, abort the upstream transfer so the
+                // request slot is released without waiting for the provider close.
+                if (state.completed()) return 0;
+            }
             return size * count;
         } catch (...) {
             return 0;
@@ -74,6 +79,7 @@ public:
 
     void set_curl(CURL* curl) { curl_ = curl; }
     void set_headers(curl_slist* headers) { headers_ = headers; }
+    bool completed() const { return sse_.done(); }
 
     void finish(CURLcode result) {
         if (started_) {
