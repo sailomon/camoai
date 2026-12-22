@@ -126,7 +126,7 @@ jobs:
           test -x "$cov"
           "$profdata" merge -sparse build-cov/profiles/*.profraw -o build-cov/coverage.profdata
           "$cov" export -summary-only build-cov/camoai \
-            -instr-profile=build-cov/coverage.profdata > build-cov/coverage-summary.json
+            -instr-profile=build-cov/coverage.profdata src > build-cov/coverage-summary.json
           "$cov" report build-cov/camoai \
             -instr-profile=build-cov/coverage.profdata src > build-cov/coverage.txt
           tail -n 5 build-cov/coverage.txt
