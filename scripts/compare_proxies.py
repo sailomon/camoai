@@ -87,7 +87,7 @@ class _Upstream(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address):
-        super().__init__(_UpstreamHandler)
+        super().__init__(address, _UpstreamHandler)
         self.lock = threading.Lock()
         self.requests = 0
         self.last_body: dict | None = None
@@ -140,8 +140,60 @@ class _UpstreamHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
+class _ReferenceProxy(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address, upstream: str):
+        super().__init__(address, _ReferenceHandler)
+        self.upstream_host, self.upstream_port = upstream.rsplit(":", 1)
+        self.upstream_host = self.upstream_host.removeprefix("http://")
+        self.upstream_port = int(self.upstream_port)
+
+
+class _ReferenceHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "ReferenceProxy/1.0"
+
+    def log_message(self, *_args):
+        return
+
+    def do_GET(self):  # noqa: N802
+        if self.path == "/healthz":
+            body = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b"{}"
+        connection = http.client.HTTPConnection(
+            self.server.upstream_host, self.server.upstream_port, timeout=30)
+        try:
+            connection.request("POST", self.path, body=raw,
+                               headers={"Content-Type": "application/json"})
+            response = connection.getresponse()
+            payload = response.read()
+            status = response.status
+        finally:
+            connection.close()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        self.wfile.write(payload)
+
+
 def _run_reference_proxy(port: int, upstream: str) -> None:
-    server = _Upstream(("127.0.0.1", port), _UpstreamHandler)
+    server = _ReferenceProxy(("127.0.0.1", port), upstream)
     server.serve_forever()
 
 
@@ -255,6 +307,7 @@ def main() -> int:
     parser.add_argument("--requests", type=int, default=20,
                         help="requests per size/concurrency/cache combination")
     parser.add_argument("--systems", default="camoai,passthrough")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     sizes = [int(item) for item in args.sizes.split(",") if item]
     levels = [int(item) for item in args.concurrency.split(",") if item]
@@ -288,7 +341,7 @@ def main() -> int:
                     "messages": "mock",
                 },
                 port,
-                DEFAULT_BINARY,
+                args.binary,
             )
             ports["camoai"] = port_value
             processes["camoai"] = process

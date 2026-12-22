@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import socket
 import subprocess
 import tempfile
@@ -40,9 +41,7 @@ def launch_proxy(config_dict: dict, port: int, binary: Path | None = None) -> su
         binary = DEFAULT_BINARY
     config_path = Path(tempfile.mkdtemp(prefix="camoai-")) / "config.json"
     config_path.write_text(json.dumps(config_dict))
-    env = {}
-    for key in ["CAMOAI_CONFIG", "CAMOAI_PORT"]:
-        env[key] = ""
+    env = os.environ.copy()
     env["CAMOAI_CONFIG"] = str(config_path)
     env["CAMOAI_PORT"] = str(port)
     process = subprocess.Popen(

@@ -246,6 +246,7 @@ void serve(Config& config) {
     auto scheduler = config.detection.workers;
     Management management(admin);
     StreamPool streams(settings.stream_workers, std::max(settings.stream_workers, settings.max_concurrent_requests));
+    std::mutex snapshot_mutex;
     std::shared_ptr<const Config> snapshot = std::make_shared<Config>(std::move(config));
     net::signal_set reload(listener, SIGHUP);
     net::signal_set shutdown_signals(listener, SIGINT, SIGTERM);
@@ -272,7 +273,10 @@ void serve(Config& config) {
                     throw std::invalid_argument("Restart required: " + fields);
                 }
                 next->server = settings;
-                std::atomic_store(&snapshot, std::shared_ptr<const Config>(std::move(next)));
+                {
+                    std::lock_guard lock(snapshot_mutex);
+                    snapshot = std::shared_ptr<const Config>(std::move(next));
+                }
                 ++management.reloads;
                 std::cerr << "CamoAI configuration reloaded\n";
             } catch (const std::exception&) {
@@ -310,7 +314,10 @@ void serve(Config& config) {
                     beast::error_code error;
                     client->stream.socket().set_option(tcp::no_delay(true), error);
                 }
-                auto current = std::atomic_load(&snapshot);
+                auto current = [&] {
+                    std::lock_guard lock(snapshot_mutex);
+                    return snapshot;
+                }();
                 try {
                     handle_request(client, current, curl.get(), active, management, streams);
                 } catch (const std::exception&) {

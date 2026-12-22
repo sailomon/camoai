@@ -156,7 +156,8 @@ BOOST_AUTO_TEST_CASE(gateway_auth_scopes_and_management) {
     bool open_recorded = false;
     bool scoped_recorded = false;
     for (int attempt = 0; attempt < 50 && (!open_recorded || !scoped_recorded); ++attempt) {
-        for (const auto& event : admin_get(ctx, "/audit").at("events")) {
+        const auto audit = admin_get(ctx, "/audit");
+        for (const auto& event : audit.at("events")) {
             if (!event.contains("gateway_credential")) continue;
             open_recorded |= event.at("gateway_credential") == "open";
             scoped_recorded |= event.at("gateway_credential") == "scoped";
@@ -300,7 +301,8 @@ BOOST_AUTO_TEST_CASE(gateway_websocket_and_background_jobs) {
 
         bool recorded = false;
         for (int attempt = 0; attempt < 50 && !recorded; ++attempt) {
-            for (const auto& event : admin_get(ctx, "/audit").at("events"))
+            const auto audit = admin_get(ctx, "/audit");
+            for (const auto& event : audit.at("events"))
                 recorded |= event.value("gateway_credential", "") == "laptop";
             if (!recorded) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }

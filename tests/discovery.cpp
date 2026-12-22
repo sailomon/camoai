@@ -19,7 +19,10 @@ BOOST_AUTO_TEST_CASE(notification_contention) {
     using Kind = camo::Notifications::Kind;
     camo::Notifications sink;
     sink.enabled = true;
-    std::unique_ptr<FILE,decltype(&fclose)> output(std::tmpfile(),fclose);
+    struct FileCloser {
+        void operator()(FILE* file) const { if (file) std::fclose(file); }
+    };
+    std::unique_ptr<FILE, FileCloser> output(std::tmpfile());
     BOOST_REQUIRE(output);
     std::fflush(stderr);
     int saved = dup(STDERR_FILENO);

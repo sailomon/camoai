@@ -161,16 +161,19 @@ struct Sources {
             }
             return false;
         };
-        auto current = std::atomic_load(&cache->snapshot);
+        auto current = [&] {
+            std::lock_guard lock(cache->mutex);
+            return cache->snapshot;
+        }();
         if (current && !due(current)) return current->values;
         std::lock_guard lock(cache->mutex);
-        current = std::atomic_load(&cache->snapshot);
+        current = cache->snapshot;
         if (current && !due(current)) return current->values;
         try {
             auto next = std::make_shared<SourceSnapshot>(read());
             next->valid = true;
             next->loaded = std::chrono::steady_clock::now();
-            std::atomic_store(&cache->snapshot, std::shared_ptr<const SourceSnapshot>(next));
+            cache->snapshot = next;
             return next->values;
         } catch (const std::exception&) {
             if (!current || !current->valid) throw;
@@ -179,7 +182,7 @@ struct Sources {
             refreshed->loaded = std::chrono::steady_clock::now();
             for (const auto& path : files)
                 refreshed->fingerprints[path.string()] = file_fingerprint(path);
-            std::atomic_store(&cache->snapshot, std::shared_ptr<const SourceSnapshot>(refreshed));
+            cache->snapshot = refreshed;
             return current->values;
         }
     }
