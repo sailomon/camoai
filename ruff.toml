@@ -6,7 +6,6 @@ select = ["E4", "E7", "E9", "F"]
 
 [lint.per-file-ignores]
 # Existing violations in analysis scripts; new files are checked with all default rules.
-"scripts/_common.py" = ["F821"]
 "scripts/benchmark_ablation.py" = ["F821", "F841"]
 "scripts/benchmark_agents.py" = ["E402", "F841"]
 "scripts/compare_proxies.py" = ["E402", "F401", "F821"]
