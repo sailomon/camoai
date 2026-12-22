@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Profile individual built-in detectors and the full local HTTP proxy.
 
 Uses the fixed synthetic input tests/fixtures/performance_input.txt and the real

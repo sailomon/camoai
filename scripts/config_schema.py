@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Validate examples and keep generated configuration docs in sync."""
 from __future__ import annotations
 

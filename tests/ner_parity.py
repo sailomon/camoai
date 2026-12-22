@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Exercise the parity report without requiring model assets or Python ML packages."""
 import sys
 import unittest

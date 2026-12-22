@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 name: Native Linux x86_64 checks
 on: workflow_dispatch
 permissions:

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Measure record-ID protection in prose and structured inputs against an NER baseline.
 
 Runs the record-ID fixture through `camoai scan --stdin --json` for prose and

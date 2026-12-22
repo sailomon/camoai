@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Compare combined detector evidence with each detector running alone.
 
 Uses `camoai scan --stdin --json` on a pinned synthetic overlap fixture. The

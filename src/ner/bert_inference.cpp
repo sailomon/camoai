@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
 #include "entity_boundaries.hpp"
 #include "person_evidence.hpp"
 #include "record_id_recovery.hpp"

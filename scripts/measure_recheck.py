@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Measure bounded low-confidence NER rechecks against the enabled baseline.
 
 Runs the real CamoAI proxy twice on the same pinned synthetic fixture: once with

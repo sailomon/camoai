@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
 #include "observation.hpp"
 #include "discovery.hpp"
 #include <re2/re2.h>

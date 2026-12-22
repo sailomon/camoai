@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Calibrate per-category NER thresholds on validation data, then report held-out metrics.
 
 The script injects the reviewed `verified_samples` fixtures into one configured

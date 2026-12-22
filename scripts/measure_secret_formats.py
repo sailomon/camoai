@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Measure synthetic secret-format coverage and benign false positives.
 
 Runs the local `camoai scan --stdin --json` for each synthetic fixture case, so

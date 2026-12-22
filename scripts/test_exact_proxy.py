@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Exercise the installed-adapter code path with a real test proxy and mock provider."""
 import os
 import sys

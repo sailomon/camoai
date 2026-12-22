@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Run from the repository root with python3 tests/test_ablation.py."""
 import json
 from pathlib import Path

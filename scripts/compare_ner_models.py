@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Compare the generic BERT and PrivAiTe MiniLM NER profiles on pinned inputs.
 
 Both profiles run through the real local CamoAI HTTP proxy with an in-process

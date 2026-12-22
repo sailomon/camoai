@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
 #include "responses_socket.hpp"
 #include <boost/beast/websocket.hpp>
 #include <deque>

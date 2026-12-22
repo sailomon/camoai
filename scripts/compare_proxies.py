@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Compare CamoAI with a local pass-through reference proxy on identical hardware.
 
 Both proxies share one local recording upstream, fixed synthetic payload sizes,

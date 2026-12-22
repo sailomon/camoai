@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Measure deterministic language-specific PII coverage and precision.
 
 Runs `camoai scan --stdin --json` over a synthetic Polish, Finnish, English and

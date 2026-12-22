@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
 // node tests/soak.cjs ./build/camoai [seconds=7200] (requires Node 20+, ps and lsof)
 const {spawn,execFileSync} = require('node:child_process');
 const {once} = require('node:events');

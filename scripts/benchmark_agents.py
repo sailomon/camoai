@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Replay synthetic coding-agent workflows against a local mock provider.
 
 These are deterministic wire-protocol replays for Codex (Responses SSE), Claude

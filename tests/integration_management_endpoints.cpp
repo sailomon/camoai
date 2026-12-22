@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
 #include "integration_fixture.hpp"
 
 BOOST_AUTO_TEST_SUITE(integration)
