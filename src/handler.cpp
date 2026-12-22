@@ -479,7 +479,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         return;
     }
     if (prepared->streaming) {
-        if (!launch_stream(std::make_shared<Provider>(selected),
+        if (!launch_stream(std::shared_ptr<const Provider>(config_owner, &selected),
                            std::move(routed_payload), std::move(masking)))
             return client.error(errors::overloaded);
         return;
