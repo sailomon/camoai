@@ -1,0 +1,17 @@
+target-version = "py311"
+line-length = 120
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+# Existing violations in analysis scripts; new files are checked with all default rules.
+"scripts/_common.py" = ["F821"]
+"scripts/benchmark_ablation.py" = ["F821", "F841"]
+"scripts/benchmark_agents.py" = ["E402", "F841"]
+"scripts/compare_proxies.py" = ["E402", "F401", "F821"]
+"scripts/measure_b46.py" = ["E741"]
+"scripts/measure_secret_formats.py" = ["F401"]
+"scripts/prediction_diff.py" = ["E741"]
+"scripts/profile_detection.py" = ["F401"]
+"scripts/verify_ner_parity.py" = ["F841"]

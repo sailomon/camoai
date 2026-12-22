@@ -1,0 +1,196 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            arch: x86_64
+            cxx: g++-14
+          - name: macos-arm64
+            os: macos-15
+            arch: arm64
+            cxx: clang++
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$(uname -m)" = "$EXPECTED_ARCH"
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++-14 ccache libboost-dev libboost-test-dev \
+            libcurl4-openssl-dev libssl-dev libyaml-dev libicu-dev libzstd-dev \
+            nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake ccache boost zstd libyaml icu4c nlohmann-json
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
+      - name: Cache ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: ${{ runner.os }}-${{ matrix.name }}-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.name }}-ccache-
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-${{ matrix.name }}-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.name }}-deps-
+      - name: Configure
+        env:
+          CXX: ${{ matrix.cxx }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --timeout 120
+      - name: Doctor check
+        run: ./build/camoai doctor --json
+      - name: Benchmark smoke
+        run: ./build/camoai benchmark --json --iterations 10000
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang llvm libboost-dev libboost-test-dev \
+            libcurl4-openssl-dev libssl-dev libyaml-dev libicu-dev libzstd-dev \
+            nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema
+      - name: Configure
+        env:
+          CXX: clang++
+        run: cmake -S . -B build-cov -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCAMOAI_COVERAGE=ON
+      - name: Build
+        run: cmake --build build-cov --parallel 2
+      - name: Test with coverage
+        run: |
+          mkdir -p build-cov/profiles
+          LLVM_PROFILE_FILE="$PWD/build-cov/profiles/%p%c.profraw" \
+            ctest --test-dir build-cov --output-on-failure --timeout 120
+      - name: Generate coverage report
+        run: |
+          profdata="$(command -v llvm-profdata || command -v llvm-profdata-18 || true)"
+          cov="$(command -v llvm-cov || command -v llvm-cov-18 || true)"
+          if [ -z "$profdata" ] || [ -z "$cov" ]; then
+            for llvm_bin in /usr/lib/llvm-*/bin; do
+              if [ -x "$llvm_bin/llvm-profdata" ] && [ -x "$llvm_bin/llvm-cov" ]; then
+                profdata="$llvm_bin/llvm-profdata"
+                cov="$llvm_bin/llvm-cov"
+                break
+              fi
+            done
+          fi
+          test -x "$profdata"
+          test -x "$cov"
+          "$profdata" merge -sparse build-cov/profiles/*.profraw -o build-cov/coverage.profdata
+          "$cov" export -summary-only build-cov/camoai \
+            -instr-profile=build-cov/coverage.profdata > build-cov/coverage-summary.json
+          "$cov" report build-cov/camoai \
+            -instr-profile=build-cov/coverage.profdata src > build-cov/coverage.txt
+          tail -n 5 build-cov/coverage.txt
+      - name: Write coverage summary
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+
+          totals = json.loads(Path("build-cov/coverage-summary.json").read_text())["data"][0]["totals"]
+          lines = totals["lines"]
+          print("### Coverage")
+          print()
+          print(f"Line coverage: **{lines['covered']} / {lines['count']} ({lines['percent']:.2f}%)**")
+          print()
+          print("The project target is above 90% line coverage across production sources.")
+          PY
+      - name: Upload coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: |
+            build-cov/coverage.txt
+            build-cov/coverage-summary.json
+          if-no-files-found: error
+
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint workflows
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+        with:
+          version: 1.7.12
+          files: .github/workflows/*.yml
+          shellcheck: true
+          pyflakes: false
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+      - name: Lint shell scripts
+        run: |
+          mapfile -t files < <(git ls-files '*.sh')
+          if [ "${#files[@]}" -gt 0 ]; then
+            # SC2034 and SC2054 in tests/agents.sh predate CI linting.
+            shellcheck --severity=warning --exclude=SC2034,SC2054 "${files[@]}"
+          fi
+      - name: Check Markdown links
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --verbose --no-progress --offline "*.md" "docs"
+          fail: true
+          jobSummary: true
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Ruff
+        run: python -m pip install --disable-pip-version-check ruff==0.15.16
+      - name: Lint Python
+        run: ruff check scripts tests
