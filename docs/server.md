@@ -5,7 +5,7 @@
 ## Server limits
 
 Add a top-level `server` object to any configuration file. All fields are optional.
-The [example configuration](../camoai.example.json) lists the defaults. Restart
+The [example configuration](../examples/camoai.example.json) lists the defaults. Restart
 CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
 
 | Integer field | Default | Scope |
@@ -67,7 +67,7 @@ and WebSocket connections retain their snapshot until completion.
 
 ## Detection cache
 
-The [example configuration](../camoai.example.json) lists the cache and worker
+The [example configuration](../examples/camoai.example.json) lists the cache and worker
 settings. The cache is enabled by default. To turn it off, add
 `"cache": {"enabled": false}` to the top-level configuration.
 

@@ -30,7 +30,7 @@ python3 scripts/fetch_privaite_model.py --dest build-assets/privaite
 ```
 
 The ready-to-use configuration is
-[`camoai.ner.privaite.example.json`](../camoai.ner.privaite.example.json).
+[`camoai.ner.privaite.example.json`](../examples/camoai.ner.privaite.example.json).
 
 Reproduce the comparison (aggregate output only):
 

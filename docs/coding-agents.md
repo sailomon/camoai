@@ -19,11 +19,11 @@ clients require separate verification.
 
 ## Start the proxy
 
-Use the [provider example](../camoai.providers.example.json) in a dedicated
+Use the [provider example](../examples/camoai.providers.example.json) in a dedicated
 terminal where `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are already set.
 
 ```sh
-CAMOAI_CONFIG=./camoai.providers.example.json ./build/camoai
+CAMOAI_CONFIG=./examples/camoai.providers.example.json ./build/camoai
 ```
 
 For an internal gateway, see [fallback routing](providers.md#one-port-for-codex-and-claude-desktop).
@@ -104,7 +104,7 @@ applies between turns. See [parallel streams, cancellation and job retrieval](ru
 
 ## Gemini CLI
 
-Use the [agent example](../camoai.agents.example.json). Set the top-level
+Use the [agent example](../examples/camoai.agents.example.json). Set the top-level
 `gemini` field to the alias of a provider with a base URL ending in
 `/v1beta`. Automatic authentication uses `x-goog-api-key`. Run the CLI in
 Gemini API key mode in a separate shell with a placeholder key.

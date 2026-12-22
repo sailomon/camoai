@@ -47,7 +47,7 @@ needed. A server-side conversation ID alone cannot recover prior values.
 
 ## Local named entity recognition
 
-The optional [NER configuration](../camoai.ner.example.json) uses a local cased
+The optional [NER configuration](../examples/camoai.ner.example.json) uses a local cased
 BERT WordPiece token classifier with BIO labels. Paths are relative to the
 configuration file. Add the `ner` object to any provider configuration. Omit it
 for regex-only processing. The model loads once during startup. The application
@@ -76,7 +76,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
   -DCAMOAI_TEST_NER_DIR="$PWD/build-assets/bert"
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
-CAMOAI_CONFIG=./camoai.ner.example.json ./build/camoai
+CAMOAI_CONFIG=./examples/camoai.ner.example.json ./build/camoai
 ```
 
 The NER build requires the ONNX Runtime shared library at runtime. Select
@@ -188,11 +188,11 @@ both modes.
 
 ## Custom masking rules
 
-Copy [camoai.example.json](../camoai.example.json) to a local file, edit the
+Copy [camoai.example.json](../examples/camoai.example.json) to a local file, edit the
 patterns for your organization, and select the file when starting the proxy.
 
 ```sh
-cp camoai.example.json camoai.local.json
+cp examples/camoai.example.json camoai.local.json
 CAMOAI_CONFIG=./camoai.local.json ./build/camoai
 ```
 
@@ -336,7 +336,7 @@ arguments remain valid JSON after masking and restore normally on responses.
 
 ### Choose a rule action
 
-The [rule example](../camoai.rules.example.json) masks customer IDs, removes
+The [rule example](../examples/camoai.rules.example.json) masks customer IDs, removes
 employee IDs and rejects private keys, AWS access key IDs and one internal
 project name. Add its top-level keys to the same file as your
 [provider routes](providers.md). These actions apply to scanned text across
@@ -411,7 +411,7 @@ both.
 
 ## Exact exceptions
 
-See [the agent configuration](../camoai.agents.example.json). `allowlist.builtin`
+See [the agent configuration](../examples/camoai.agents.example.json). `allowlist.builtin`
 and `allowlist.custom` map individual rule names to nonempty arrays of exact,
 case-sensitive matches. For example, allowing `public@example.org` under
 `email` leaves other addresses at that domain protected. Exceptions are valid
@@ -464,7 +464,7 @@ in [detection quality](detection-quality.md).
 
 Per-category `ner.thresholds` can be calibrated on a validation fixture before
 held-out evaluation; see
-[`camoai.ner.calibrated.example.json`](../camoai.ner.calibrated.example.json) and
+[`camoai.ner.calibrated.example.json`](../examples/camoai.ner.calibrated.example.json) and
 [detection quality](detection-quality.md). The deterministic `record_id`
 built-in recognizes explicitly labeled customer, invoice, patient, case,
 record, policy, member and claim identifiers in prose, while default JSON

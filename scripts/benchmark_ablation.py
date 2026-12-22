@@ -55,7 +55,7 @@ def score(text, gold, spans):
 
 
 def config(off):
-    settings = json.loads((ROOT / 'camoai.ner.privaite.example.json').read_text())
+    settings = json.loads((ROOT / 'examples/camoai.ner.privaite.example.json').read_text())
     model = settings['ner']['models']['privaite']
     for spec, field in ((model, 'model'), (model, 'config'), (model['tokenizer'], 'path')):
         spec[field] = str(ROOT / spec[field])

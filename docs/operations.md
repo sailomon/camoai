@@ -47,7 +47,7 @@ field in audit and log records.
 
 ## NER quality
 
-Merge these fields into the `ner` object of the [NER example](../camoai.ner.example.json). Use synthetic examples reviewed by a person. The configuration file stores them in plain text.
+Merge these fields into the `ner` object of the [NER example](../examples/camoai.ner.example.json). Use synthetic examples reviewed by a person. The configuration file stores them in plain text.
 
 ```json
 {
@@ -85,7 +85,7 @@ An optional `language` label (letters, digits, `_` or `-`, up to 32 bytes, for e
 All endpoints share the [server port](server.md#server-limits) on IPv4 loopback.
 The default configuration exposes only `/healthz` and `/metrics` for monitoring.
 To enable the six additional routes, copy the `management` object from
-[the example](../camoai.management.example.json) into your JSON file. Supply
+[the example](../examples/camoai.management.example.json) into your JSON file. Supply
 a dedicated secret in the named environment variable. Startup fails if the
 key is missing or invalid. Keep it separate from [provider credentials](providers.md).
 
@@ -93,7 +93,7 @@ For a local trial, run these commands in one shell after building CamoAI.
 
 ```sh
 export CAMOAI_ADMIN_KEY="$(openssl rand -hex 32)"
-CAMOAI_CONFIG=./camoai.management.example.json ./build/camoai &
+CAMOAI_CONFIG=./examples/camoai.management.example.json ./build/camoai &
 proxy_pid=$!
 base=http://127.0.0.1:8080
 admin_get() {
@@ -190,7 +190,7 @@ counts once. Each NER category with a mask, redact or block action counts
 once across its BIO tags. A request can fail before any rules run.
 
 Example fields from a request rejected at the concurrency limit with the
-[example policy](../camoai.example.json) and management enabled:
+[example policy](../examples/camoai.example.json) and management enabled:
 
 ```json
 {

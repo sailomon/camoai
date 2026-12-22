@@ -85,7 +85,7 @@ synthetic validation fixture `tests/fixtures/ner_calibration_validation.json`,
 freezes one threshold per category (maximal F1, median of a flat optimum
 plateau) and then evaluates `tests/fixtures/ner_calibration_heldout.json`.
 Frozen thresholds are recorded in
-[`camoai.ner.calibrated.example.json`](../camoai.ner.calibrated.example.json):
+[`camoai.ner.calibrated.example.json`](../examples/camoai.ner.calibrated.example.json):
 
 | Category | Frozen threshold | Held-out recall | Held-out precision | Held-out FP |
 |---|---:|---:|---:|---:|

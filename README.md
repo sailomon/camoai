@@ -1,5 +1,8 @@
 # CamoAI
 
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![GitHub repository](https://img.shields.io/badge/GitHub-sailomon%2Fcamoai-181717?logo=github)](https://github.com/sailomon/camoai)
+
 CamoAI is a local C++23 proxy for text prompts. It replaces recognized secrets
 with temporary tokens before forwarding requests to a configured API.
 When the model repeats a token, CamoAI restores the original value in the JSON
@@ -115,7 +118,7 @@ uses `default_provider`. Configure named providers in one configuration file,
 start the proxy once, and point each client at the same local port:
 
 ```sh
-CAMOAI_CONFIG=./camoai.providers.example.json ./build/camoai
+CAMOAI_CONFIG=./examples/camoai.providers.example.json ./build/camoai
 ```
 
 `server.max_concurrent_requests` (default 6) is shared across all providers and
@@ -248,7 +251,7 @@ uses the application binary's coverage map with counters from both test suites.
 
 The benchmark compares repeated identical prompts with and without a warm
 cache. Regex mode reports p50, p95 and p99 over 2,000 iterations per size.
-For an ONNX build, run `./build/camo_bench camoai.ner.example.json` for the
+For an ONNX build, run `./build/camo_bench examples/camoai.ner.example.json` for the
 median of five 2 KiB runs after warm-up with the configured model. Both modes
 measure JSON parsing, validation, masking and serialization on one worker.
 They exclude network latency, model startup and upstream generation time.

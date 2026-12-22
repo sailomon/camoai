@@ -162,7 +162,7 @@ def validate_examples(schema):
         raise SystemExit("config_schema requires the Python jsonschema package") from error
     validator = jsonschema.Draft202012Validator(schema)
     errors = []
-    for path in sorted(ROOT.glob("camoai*.example.json")):
+    for path in sorted((ROOT / "examples").glob("camoai*.example.json")):
         data = json.loads(path.read_text())
         for error in validator.iter_errors(data):
             errors.append(f"{path.name}: {'/'.join(map(str, error.path))}: {error.message}")
@@ -264,7 +264,7 @@ def check(proxy):
         "CAMOAI_INSTALL_KEY": "synthetic-install-key",
         "CAMOAI_INSTALL_PREVIOUS_KEY": "synthetic-install-previous",
     })
-    for path in sorted(ROOT.glob("camoai*.example.json")):
+    for path in sorted((ROOT / "examples").glob("camoai*.example.json")):
         data = json.loads(path.read_text())
         if "ner" in data:
             continue  # Optional model and runtime build.

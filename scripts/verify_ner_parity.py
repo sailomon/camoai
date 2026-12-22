@@ -31,7 +31,7 @@ from camoai_pbench import System  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "ner_parity.json"
 DEFAULT_MODEL_DIR = ROOT / "build-assets" / "privaite"
-DEFAULT_CONFIG = ROOT / "camoai.ner.privaite.example.json"
+DEFAULT_CONFIG = ROOT / "examples/camoai.ner.privaite.example.json"
 WINDOW = 254
 OVERLAP = 64
 

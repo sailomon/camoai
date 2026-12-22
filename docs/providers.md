@@ -4,12 +4,12 @@
 
 ## Multiple providers
 
-Use [camoai.providers.example.json](../camoai.providers.example.json) to serve several
+Use [camoai.providers.example.json](../examples/camoai.providers.example.json) to serve several
 Chat Completions providers from one process. Set `OPENAI_API_KEY` and
 `ANTHROPIC_API_KEY` in the proxy environment, then run
 
 ```sh
-CAMOAI_CONFIG=./camoai.providers.example.json ./build/camoai
+CAMOAI_CONFIG=./examples/camoai.providers.example.json ./build/camoai
 ```
 
 | Client base URL | Destination in the example |
@@ -32,7 +32,7 @@ providers, add `patterns` and `disabled` alongside `providers` in the same file.
 
 ## One port for Codex and Claude Desktop
 
-The [multi-provider example](../camoai.providers.example.json) routes by HTTP path.
+The [multi-provider example](../examples/camoai.providers.example.json) routes by HTTP path.
 The same model alias can appear on both routes. The proxy uses the original
 protocol and appends the corresponding suffix to the provider base URL.
 
@@ -45,7 +45,7 @@ protocol and appends the corresponding suffix to the provider base URL.
 | `/v1/messages/count_tokens` | `messages` | `/messages/count_tokens` |
 | `/v1/messages` or `/v1/messages?beta=true` | `messages` | `/messages` |
 
-For a shared corporate gateway, copy [the gateway example](../camoai.gateway.example.json),
+For a shared corporate gateway, copy [the gateway example](../examples/camoai.gateway.example.json),
 replace its base URL and set `COMPANY_GATEWAY_KEY`. The gateway must serve the
 protocols used by the clients. Set `fallback_provider` to supply omitted
 `responses` and `messages` mappings. Explicit mappings win. Unknown paths return
@@ -101,7 +101,7 @@ can disrupt requests. Numeric values and encoded data can pass through unchanged
 ## Gateway credentials
 
 When CamoAI fronts a corporate provider key for local installations, add a
-top-level `gateway` object as shown in [the gateway example](../camoai.gateway.example.json).
+top-level `gateway` object as shown in [the gateway example](../examples/camoai.gateway.example.json).
 Absent or empty `gateway.credentials` preserves unauthenticated inference.
 Each named credential declares `api_key_env`; optional `previous_api_key_env`
 accepts the old token during rotation, optional `projects` and `applications`

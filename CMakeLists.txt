@@ -348,7 +348,7 @@ if(BUILD_TESTING)
             add_test(NAME recheck_probe COMMAND ${CAMOAI_PYTHON3}
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_recheck.py
                 --binary $<TARGET_FILE:camoai>
-                --config ${CMAKE_CURRENT_SOURCE_DIR}/camoai.ner.privaite.example.json
+                --config ${CMAKE_CURRENT_SOURCE_DIR}/examples/camoai.ner.privaite.example.json
                 --threshold 0.99 --margin 0.49 --min-fragments 1 --requests 2
                 --output ${CMAKE_CURRENT_BINARY_DIR}/recheck_probe.json)
             set_tests_properties(recheck_probe PROPERTIES TIMEOUT 120)

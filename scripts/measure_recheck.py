@@ -25,7 +25,7 @@ from camoai_pbench import System  # noqa: E402
 from calibrate_ner_thresholds import _absolutize, _target_model  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG = ROOT / "camoai.ner.privaite.example.json"
+DEFAULT_CONFIG = ROOT / "examples/camoai.ner.privaite.example.json"
 DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "recheck_probe.json"
 
 

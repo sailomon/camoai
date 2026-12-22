@@ -25,7 +25,7 @@ from calibrate_ner_thresholds import _absolutize, _target_model  # noqa: E402
 from measure_multilingual_ner import _parse_metrics  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG = ROOT / "camoai.ner.calibrated.example.json"
+DEFAULT_CONFIG = ROOT / "examples/camoai.ner.calibrated.example.json"
 DEFAULT_VALIDATION = ROOT / "tests" / "fixtures" / "ner_calibration_validation.json"
 DEFAULT_HELDOUT = ROOT / "tests" / "fixtures" / "ner_calibration_heldout.json"
 

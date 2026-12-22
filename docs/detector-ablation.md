@@ -8,7 +8,7 @@ python3 tests/test_ablation.py
 python3 scripts/benchmark_ablation.py --repeats 10
 ```
 
-The script starts a fresh test process per variant using the [example profile](../camoai.ner.privaite.example.json), with cache disabled, repeated mentions enabled and recheck margin 0.3. It streams 13 fixed synthetic requests through pipes. Fragments in one request share masking state. The [fixtures](../scripts/benchmark_ablation.py) include English, Polish and Finnish names, filenames, credentials, IDs and negative controls. The report contains aggregates only. Only configuration goes to temporary disk.
+The script starts a fresh test process per variant using the [example profile](../examples/camoai.ner.privaite.example.json), with cache disabled, repeated mentions enabled and recheck margin 0.3. It streams 13 fixed synthetic requests through pipes. Fragments in one request share masking state. The [fixtures](../scripts/benchmark_ablation.py) include English, Polish and Finnish names, filenames, credentials, IDs and negative controls. The report contains aggregates only. Only configuration goes to temporary disk.
 
 Each bracketed character in the fixtures counts toward recall, including spaces within full names. Precision counts the fraction of all masked or redacted characters inside these labels. Both use pooled Unicode code points converted from exact byte spans. One warm-up pass precedes ten measured passes. Timing spans the write through the final reply for each request, including pipe and JSON overhead. Startup, scoring and HTTP are excluded. The script checks per-fragment counts across passes.
 

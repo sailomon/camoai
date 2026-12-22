@@ -150,7 +150,7 @@ size are approved.
 The versioned schema is [schema/config.schema.json](schema/config.schema.json).
 When adding or changing a setting:
 
-1. Update the schema and the relevant `camoai.*.example.json` files.
+1. Update the schema and the relevant `examples/camoai.*.example.json` files.
 2. Regenerate the configuration reference:
 
    ```sh

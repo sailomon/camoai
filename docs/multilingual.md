@@ -59,7 +59,7 @@ sample set. The generic BERT model's Polish/Finnish misses are expected from
 its English-only CoNLL training; the XLM-R tokenizer and multilingual training
 of PrivAiTe are what the `tokenizer.json` + Unigram multi-model path unlocks. The
 PrivAiTe run used the per-category thresholds from
-`camoai.ner.privaite.example.json` with the category names mapped to
+`examples/camoai.ner.privaite.example.json` with the category names mapped to
 `PERSON`/`ORGANIZATION`/`LOCATION`.
 
 ## Reproducing with local models
