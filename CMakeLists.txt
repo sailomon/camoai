@@ -49,6 +49,11 @@ if(NOT CAMOAI_SANITIZER STREQUAL "none")
         set(sanitizers address,undefined)
     elseif(CAMOAI_SANITIZER STREQUAL "thread")
         set(sanitizers thread)
+        # Boost.Asio and Abseil use std::atomic_thread_fence, which GCC's TSan
+        # explicitly does not support; silence the noisy -Wtsan diagnostic.
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            add_compile_options(-Wno-tsan)
+        endif()
     else()
         message(FATAL_ERROR "Unknown CAMOAI_SANITIZER")
     endif()
@@ -128,16 +133,18 @@ if(NOT TARGET absl::base)
     set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
     set(ABSL_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
     # Pin past PR #2484 (GCC sanitizer build fix) so UBSan builds with GCC.
+    # Also new enough for RE2's non-deprecated Abseil locking API.
     FetchContent_Declare(abseil GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
-        GIT_TAG bf653e136c2a589f89e9a89210cd867ea16a3bf5)
+        GIT_TAG 2065f4ded0558c6f89fee67c8e5228feb4eb960e)
     FetchContent_MakeAvailable(abseil)
 endif()
 find_package(re2 CONFIG QUIET)
 if(NOT TARGET re2::re2)
     set(RE2_INSTALL OFF CACHE BOOL "" FORCE)
     set(RE2_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    # 2026-12-08: uses non-deprecated Abseil MutexLock/lock APIs.
     FetchContent_Declare(re2 GIT_REPOSITORY https://github.com/google/re2.git
-        GIT_TAG b654eab8f96ef2264105343d56d45d0bf1134231)
+        GIT_TAG bacc11854a14cb9dc628f95a489c611a15268431)
     FetchContent_MakeAvailable(re2)
 endif()
 
