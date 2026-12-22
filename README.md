@@ -14,9 +14,10 @@ linked statically. Docker, Python, and Node.js are unnecessary at runtime.
 
 ## Build
 
-You need CMake 3.24+, a C++23 compiler and standard library with
-`std::expected`, Boost 1.74+, libcurl 7.63+, zlib, zstd 1.4+, libyaml and Git. CMake checks for
-`std::expected` during configuration.
+You need CMake 3.24+, GCC 13+ or Clang 17+ with a C++23 standard library
+that provides `std::expected` (GCC 14+ or Clang 19+ recommended for more
+complete C++23 support), Boost 1.74+, libcurl 7.63+, zlib, zstd 1.4+,
+libyaml and Git. CMake checks for `std::expected` during configuration.
 During initial configuration, CMake fetches pinned versions of RE2 and Abseil.
 It also fetches nlohmann/json if a compatible installation is unavailable.
 
@@ -44,6 +45,9 @@ Both ARM64 and x86_64 builds passed the Ubuntu 24.04 test suite with GCC 13.3,
 CMake 3.28.3 and Boost 1.83, with and without [local NER](docs/privacy.md#local-named-entity-recognition).
 The x86_64 tests ran in a Linux amd64 container under Rosetta on an ARM64 Colima VM.
 Linux uses OpenSSL for HMAC. macOS uses CommonCrypto.
+
+CamoAI targets macOS and Linux. Windows is not currently planned; support will be
+considered if there is interest.
 
 ## Quick start
 
