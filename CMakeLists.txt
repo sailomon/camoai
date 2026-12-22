@@ -293,6 +293,13 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>)
         add_test(NAME prediction_diff COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/prediction_diff.py)
         add_test(NAME measure_b46 COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_measure_b46.py)
+        find_program(CAMOAI_OPENSSL openssl)
+        if(CAMOAI_OPENSSL)
+            add_test(NAME tls_proxy COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_proxy_test.py)
+            set_tests_properties(tls_proxy PROPERTIES TIMEOUT 60)
+        else()
+            message(STATUS "Skipping tls_proxy test: openssl not found")
+        endif()
         add_test(NAME prose_pii_synthetic COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_prose_pii.py
             --binary $<TARGET_FILE:camoai>
