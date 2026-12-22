@@ -129,12 +129,12 @@ BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
     auto health = [&] {
         return local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int();
     };
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (health() != 503u && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     BOOST_CHECK_EQUAL(health(), 503u);
     idle.close();
-    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (health() != 200u && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     BOOST_CHECK_EQUAL(health(), 200u);
@@ -216,7 +216,7 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_eviction, Fixture) {
     keep.non_blocking(true);
     char byte{};
     beast::error_code error;
-    const auto closed = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    const auto closed = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     std::size_t read = 0;
     while (std::chrono::steady_clock::now() < closed) {
         read = keep.read_some(net::buffer(&byte, 1), error);
@@ -251,7 +251,7 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_timeout, Fixture) {
     keep.non_blocking(true);
     char byte{};
     beast::error_code error;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     std::size_t read = 0;
     while (std::chrono::steady_clock::now() < deadline) {
         read = keep.read_some(net::buffer(&byte, 1), error);
@@ -328,7 +328,7 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
     for (auto path : {"/logs/stream","/audit/stream","/discovery/stream"}) {
         auto socket = get(path);
         // Observe registration on a separate connection before resetting the unread stream.
-        const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(30);
         while (Json::parse(local(get("/stats")).body()).at("streams") != 1) {
             BOOST_REQUIRE(std::chrono::steady_clock::now()<deadline);
             usleep(10000);

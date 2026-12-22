@@ -11,6 +11,14 @@
 #include <iostream>
 #include <vector>
 
+#if defined(__SANITIZE_THREAD__)
+#define CAMOAI_BENCH_THREAD_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define CAMOAI_BENCH_THREAD_SANITIZER 1
+#endif
+#endif
+
 int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     camo::DetectionPolicy policy{camo::default_patterns()};
@@ -21,7 +29,13 @@ int main(int argc, char** argv) {
         auto settings = camo::Json::parse(input);
         policy.detector = camo::load_ner(settings.at("ner"), file.parent_path());
     }
+#ifdef CAMOAI_BENCH_THREAD_SANITIZER
+    // TSan slows masking by an order of magnitude; keep the benchmark within
+    // the CTest timeout while still sampling enough iterations for p99.
+    const int iterations = with_model ? 5 : 100;
+#else
     const int iterations = with_model ? 5 : 2000;
+#endif
     for (bool cached : {false, true}) {
         if (cached) policy.cache = std::make_shared<camo::DetectionCache>(camo::Json::object());
         std::cout << (with_model ? "NER + RE2 " : "RE2 ") << (cached ? "warm cache" : "uncached") << '\n';

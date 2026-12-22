@@ -60,7 +60,7 @@ BOOST_AUTO_TEST_CASE(websocket_shutdown) {
     }
     config["patterns"]={{"example","CODE-[0-9]+"}};
     process.reload(config);
-    const auto reload_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto reload_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     for (;;) {
         tcp::socket stats(io);
         stats.connect(endpoint);

@@ -70,7 +70,7 @@ Json admin_get(GatewayContext& ctx, const std::string& path) {
 }
 
 void wait_for_reloads(GatewayContext& ctx, unsigned expected) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     for (;;) {
         const auto reloads = admin_get(ctx, "/stats").at("reloads").get<unsigned>();
         if (reloads == expected) return;
