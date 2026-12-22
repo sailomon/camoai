@@ -56,8 +56,7 @@ def launch_proxy(config_dict: dict, port: int, binary: Path | None = None) -> su
                 f"CamoAI exited during startup with code {process.returncode}"
             )
         try:
-            import http.client as _hc
-            conn = _hc.HTTPConnection("127.0.0.1", port, timeout=1)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
             conn.request("GET", "/healthz")
             response = conn.getresponse()
             response.read()
