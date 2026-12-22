@@ -557,6 +557,71 @@ BOOST_AUTO_TEST_CASE(autoreview_round1_media_inspection_boundaries) {
     BOOST_CHECK(zip_bad_offset.dump().find("archive.zip") == std::string::npos);
 }
 
+BOOST_AUTO_TEST_CASE(autoreview_round2_media_inspection_boundaries) {
+    const auto encode = [](std::string_view input) {
+        static constexpr std::string_view alphabet =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string output;
+        output.reserve((input.size() + 2) / 3 * 4);
+        for (std::size_t i = 0; i < input.size(); i += 3) {
+            const unsigned a = static_cast<unsigned char>(input[i]);
+            const unsigned b = i + 1 < input.size() ? static_cast<unsigned char>(input[i + 1]) : 0;
+            const unsigned c = i + 2 < input.size() ? static_cast<unsigned char>(input[i + 2]) : 0;
+            output.push_back(alphabet[a >> 2]);
+            output.push_back(alphabet[((a & 3) << 4) | (b >> 4)]);
+            output.push_back(i + 1 < input.size() ? alphabet[((b & 15) << 2) | (c >> 6)] : '=');
+            output.push_back(i + 2 < input.size() ? alphabet[c & 63] : '=');
+        }
+        return output;
+    };
+    const auto image_request = [](const std::string& url) {
+        Json request = camo::parse_json(R"({
+            "model":"mock",
+            "messages":[{"role":"user","content":[
+                {"type":"text","text":"keep"},
+                {"type":"image_url","image_url":{"url":""}}
+            ]}]
+        })");
+        request.at("messages").at(0).at("content").at(1).at("image_url").at("url") = url;
+        return request;
+    };
+    camo::Masking masking;
+
+    // Empty-MIME payloads with invalid UTF-8 are unreadable binary, not text.
+    const std::string invalid_utf8(64, static_cast<char>(0xff));
+    Json invalid = image_request("data:;base64," + encode(invalid_utf8));
+    BOOST_CHECK(!camo::mask_request(invalid, masking));
+    BOOST_CHECK(invalid.dump().find("image_url") == std::string::npos);
+    BOOST_CHECK(invalid.dump().find("keep") != std::string::npos);
+
+    // Valid UTF-8 text with an empty MIME remains inspectable and redactable.
+    const std::string utf8 = "Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87 alice@example.org";
+    Json valid = image_request("data:;base64," + encode(utf8));
+    BOOST_CHECK(!camo::mask_request(valid, masking));
+    BOOST_CHECK(valid.dump().find("alice@example.org") == std::string::npos);
+    BOOST_CHECK(valid.dump().find("image_url") != std::string::npos);
+
+    // ASCII-only PDFs without a MIME still take the fail-closed PDF path.
+    const std::string encrypted =
+        "%PDF-1.4\n1 0 obj\n<< /Encrypt 1 0 R >>\nstream\nendstream\nendobj\n%%EOF\n";
+    Json encrypted_pdf = image_request("data:;base64," + encode(encrypted));
+    BOOST_CHECK(!camo::mask_request(encrypted_pdf, masking));
+    BOOST_CHECK(encrypted_pdf.dump().find("image_url") == std::string::npos);
+    BOOST_CHECK(encrypted_pdf.dump().find("keep") != std::string::npos);
+    const std::string filtered =
+        "%PDF-1.4\n1 0 obj\n<< /Filter /ASCII85Decode >>\nstream\nabcabc\nendstream\nendobj\n%%EOF\n";
+    Json filtered_pdf = image_request("data:;base64," + encode(filtered));
+    BOOST_CHECK(!camo::mask_request(filtered_pdf, masking));
+    BOOST_CHECK(filtered_pdf.dump().find("image_url") == std::string::npos);
+
+    // Large non-text media is scanned without probing an empty run per byte.
+    std::string opaque("\x89PNG\r\n\x1a\n", 8);
+    opaque.append(1024 * 1024, static_cast<char>(0xff));
+    Json raster = image_request("data:image/png;base64," + encode(opaque));
+    BOOST_CHECK(!camo::mask_request(raster, masking));
+    BOOST_CHECK(raster.dump().find("image_url") != std::string::npos);
+}
+
 #ifdef CAMOAI_TEST_TESSERACT
 BOOST_AUTO_TEST_CASE(multimodal_real_ocr_jpeg_media) {
     camo::DetectionPolicy policy{camo::default_patterns()};

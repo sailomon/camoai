@@ -170,11 +170,50 @@ bool looks_utf8_text(std::string_view bytes) {
     if (bytes.empty()) return true;
     std::size_t plain = 0;
     std::size_t high = 0;
-    for (unsigned char c : bytes) {
+    for (std::size_t i = 0; i < bytes.size();) {
+        const unsigned char c = static_cast<unsigned char>(bytes[i]);
         if (c == 0) return false;
-        if (is_plain(c)) ++plain;
-        else if (c >= 0x80) ++high;
-        else if (c < 0x20 && c != '\b') return false;
+        if (is_plain(c)) {
+            ++plain;
+            ++i;
+            continue;
+        }
+        if (c == '\b') {
+            ++i;
+            continue;
+        }
+        if (c < 0x80) return false;
+        std::size_t length = 0;
+        std::uint32_t codepoint = 0;
+        if (c >= 0xc2 && c <= 0xdf) {
+            length = 2;
+            codepoint = c & 0x1fu;
+        } else if (c >= 0xe0 && c <= 0xef) {
+            length = 3;
+            codepoint = c & 0x0fu;
+        } else if (c >= 0xf0 && c <= 0xf4) {
+            length = 4;
+            codepoint = c & 0x07u;
+        } else {
+            return false;
+        }
+        if (bytes.size() - i < length) return false;
+        bool valid = true;
+        for (std::size_t k = 1; k < length; ++k) {
+            const unsigned char next = static_cast<unsigned char>(bytes[i + k]);
+            if ((next & 0xc0u) != 0x80u) {
+                valid = false;
+                break;
+            }
+            codepoint = (codepoint << 6) | (next & 0x3fu);
+        }
+        if (!valid) return false;
+        if ((length == 3 && codepoint < 0x800u) ||
+            (length == 4 && (codepoint < 0x10000u || codepoint > 0x10ffffu)) ||
+            (codepoint >= 0xd800u && codepoint <= 0xdfffu))
+            return false;
+        high += length;
+        i += length;
     }
     return (plain + high) * 100 >= bytes.size() * 90;
 }
@@ -189,6 +228,7 @@ bool scan_runs(std::string_view bytes, Masking& masking) {
     std::string run;
     run.reserve(256);
     auto flush = [&]() -> bool {
+        if (run.empty()) return false;
         const bool changed = sensitive_run(run, masking);
         run.clear();
         return changed;
@@ -221,27 +261,27 @@ bool scan_runs(std::string_view bytes, Masking& masking) {
 
 bool scan_runs_utf16(std::string_view bytes, Masking& masking) {
     std::string run;
+    run.reserve(256);
+    auto flush = [&]() -> bool {
+        if (run.empty()) return false;
+        const bool changed = sensitive_run(run, masking);
+        run.clear();
+        return changed;
+    };
     for (std::size_t i = 0; i + 1 < bytes.size(); i += 2) {
         const unsigned char lo = static_cast<unsigned char>(bytes[i]);
         const unsigned char hi = static_cast<unsigned char>(bytes[i + 1]);
         if (hi == 0 && is_plain(lo)) run.push_back(static_cast<char>(lo));
-        else {
-            if (sensitive_run(run, masking)) return true;
-            run.clear();
-        }
+        else if (flush()) return true;
     }
-    if (sensitive_run(run, masking)) return true;
-    run.clear();
+    if (flush()) return true;
     for (std::size_t i = 0; i + 1 < bytes.size(); i += 2) {
         const unsigned char hi = static_cast<unsigned char>(bytes[i]);
         const unsigned char lo = static_cast<unsigned char>(bytes[i + 1]);
         if (hi == 0 && is_plain(lo)) run.push_back(static_cast<char>(lo));
-        else {
-            if (sensitive_run(run, masking)) return true;
-            run.clear();
-        }
+        else if (flush()) return true;
     }
-    return sensitive_run(run, masking);
+    return flush();
 }
 
 bool inflate_bytes(std::string_view input, int window_bits, std::size_t limit,
@@ -632,7 +672,13 @@ std::optional<std::string> run_ocr(const std::vector<std::string>& command, unsi
 bool inspect_bytes(std::string& bytes, std::string_view mime, bool& rewritten, Masking& masking) {
     rewritten = false;
     if (bytes.size() > max_media_bytes) return false;
-    const bool textual = is_text_mime(mime) || (mime.empty() && looks_utf8_text(bytes));
+    const auto base = lower(base_mime(mime));
+    const bool pdf = base == "application/pdf" || bytes.starts_with("%PDF-");
+    const bool zip = is_zip_mime(base) || bytes.starts_with("PK\x03\x04") ||
+        bytes.starts_with("PK\x05\x06");
+    const bool raster = has_raster_magic(bytes);
+    const bool textual = is_text_mime(mime) ||
+        (mime.empty() && !pdf && !zip && !raster && looks_utf8_text(bytes));
     if (textual) {
         const std::string_view view(bytes);
         auto redacted_text = masking.redact_in_place(view);
@@ -642,10 +688,6 @@ bool inspect_bytes(std::string& bytes, std::string_view mime, bool& rewritten, M
         }
         return true;
     }
-    const auto base = lower(base_mime(mime));
-    const bool pdf = base == "application/pdf" || bytes.starts_with("%PDF-");
-    const bool zip = is_zip_mime(base) || bytes.starts_with("PK\x03\x04") ||
-        bytes.starts_with("PK\x05\x06");
     if (pdf) {
         if (!bytes.starts_with("%PDF-")) return false;
         return !has_sensitive_binary(bytes, mime, masking);
@@ -653,7 +695,7 @@ bool inspect_bytes(std::string& bytes, std::string_view mime, bool& rewritten, M
     if (zip) {
         return !has_sensitive_binary(bytes, mime, masking);
     }
-    if (has_raster_magic(bytes)) {
+    if (raster) {
         if (has_sensitive_binary(bytes, mime, masking)) return false;
         if (!masking.privacy.ocr_command.empty()) {
             const auto text = run_ocr(masking.privacy.ocr_command,
