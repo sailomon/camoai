@@ -132,10 +132,11 @@ find_package(absl CONFIG QUIET)
 if(NOT TARGET absl::base)
     set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
     set(ABSL_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-    # Pin past PR #2484 (GCC sanitizer build fix) so UBSan builds with GCC.
-    # Also new enough for RE2's non-deprecated Abseil locking API.
+    # 2026-12-22: post-PR #2484 master commit (GCC sanitizer build fix) so
+    # UBSan builds with GCC. Also new enough for RE2's non-deprecated Abseil
+    # locking API.
     FetchContent_Declare(abseil GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
-        GIT_TAG 2065f4ded0558c6f89fee67c8e5228feb4eb960e)
+        GIT_TAG 1501656e6cdb6ad8c408010b907dfacf9279d8bf)
     FetchContent_MakeAvailable(abseil)
 endif()
 find_package(re2 CONFIG QUIET)
