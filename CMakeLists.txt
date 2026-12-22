@@ -25,6 +25,11 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# C++23 deprecates std::aligned_storage, which Boost 1.83 Beast uses in
+# templates. Clang still reports the warning even when Boost headers are
+# system includes, so silence deprecation diagnostics globally.
+add_compile_options(-Wno-deprecated-declarations)
+
 option(CAMOAI_FUZZING "Build opt-in libFuzzer harnesses with ASan and UBSan" OFF)
 if(CAMOAI_FUZZING)
     if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -117,12 +122,47 @@ if(NOT CAMO_ZSTD_TARGET)
 endif()
 include(FetchContent)
 
+# Mark bundled dependency headers as system includes so compiler diagnostics
+# originating in third-party headers are suppressed.
+function(camo_mark_system_includes)
+    set(pending ${ARGN})
+    set(visited "")
+    while(pending)
+        list(POP_FRONT pending target)
+        if(NOT TARGET ${target})
+            continue()
+        endif()
+        get_target_property(aliased ${target} ALIASED_TARGET)
+        if(aliased)
+            set(target ${aliased})
+        endif()
+        if(target IN_LIST visited)
+            continue()
+        endif()
+        list(APPEND visited ${target})
+        get_target_property(includes ${target} INTERFACE_INCLUDE_DIRECTORIES)
+        if(includes)
+            set_property(TARGET ${target} APPEND PROPERTY
+                INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ${includes})
+        endif()
+        get_target_property(linked ${target} INTERFACE_LINK_LIBRARIES)
+        if(linked)
+            foreach(dependency IN LISTS linked)
+                if(TARGET "${dependency}")
+                    list(APPEND pending "${dependency}")
+                endif()
+            endforeach()
+        endif()
+    endwhile()
+endfunction()
+
 find_package(nlohmann_json 3.11 CONFIG QUIET)
 if(NOT nlohmann_json_FOUND)
     set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(json GIT_REPOSITORY https://github.com/nlohmann/json.git
         GIT_TAG 65ee68451d8eb2b5f3a30b410476ab83deb3289b)
     FetchContent_MakeAvailable(json)
+    camo_mark_system_includes(nlohmann_json::nlohmann_json)
 endif()
 
 # Use system, vcpkg or Conan packages when available; otherwise bundle RE2 and
@@ -138,6 +178,7 @@ if(NOT TARGET absl::base)
     FetchContent_Declare(abseil GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
         GIT_TAG 1501656e6cdb6ad8c408010b907dfacf9279d8bf)
     FetchContent_MakeAvailable(abseil)
+    camo_mark_system_includes(absl::base)
 endif()
 find_package(re2 CONFIG QUIET)
 if(NOT TARGET re2::re2)
@@ -147,6 +188,7 @@ if(NOT TARGET re2::re2)
     FetchContent_Declare(re2 GIT_REPOSITORY https://github.com/google/re2.git
         GIT_TAG bacc11854a14cb9dc628f95a489c611a15268431)
     FetchContent_MakeAvailable(re2)
+    camo_mark_system_includes(re2::re2)
 endif()
 
 find_package(yaml CONFIG QUIET)
