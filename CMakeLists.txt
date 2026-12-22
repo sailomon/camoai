@@ -127,8 +127,9 @@ find_package(absl CONFIG QUIET)
 if(NOT TARGET absl::base)
     set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
     set(ABSL_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    # Pin past PR #2484 (GCC sanitizer build fix) so UBSan builds with GCC.
     FetchContent_Declare(abseil GIT_REPOSITORY https://github.com/abseil/abseil-cpp.git
-        GIT_TAG 76bb24329e8bf5f39704eb10d21b9a80befa7c81)
+        GIT_TAG bf653e136c2a589f89e9a89210cd867ea16a3bf5)
     FetchContent_MakeAvailable(abseil)
 endif()
 find_package(re2 CONFIG QUIET)
