@@ -17,7 +17,6 @@ import concurrent.futures
 import http.client
 import http.server
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -29,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Add the project root (parent of scripts/) to sys.path so that `scripts._common` is importable.
 sys.path.insert(0, str(ROOT))
 
-from scripts._common import _free_port, launch_proxy, post_chat_completion, CHAT_ENDPOINT
+from scripts._common import _free_port, launch_proxy, post_chat_completion
 
 DEFAULT_BINARY = ROOT / "build" / "camoai"
 
@@ -378,21 +377,5 @@ def main() -> int:
     return 1 if failed else 0
 
 
-    """Compatibility wrapper for _request_once used in warmup calls."""
-    import time
-    started = time.perf_counter()
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=45)
-    try:
-        connection.request("POST", CHAT_ENDPOINT, body=payload,
-                           headers={"Content-Type": "application/json"})
-        response = connection.getresponse()
-        raw = response.read()
-        elapsed = (time.perf_counter() - started) * 1000
-        try:
-            body = json.loads(raw.decode("utf-8")) if raw else None
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            body = None
-        return response.status, elapsed, body if isinstance(body, dict) else None
-    finally:
-        connection.close()
+if __name__ == "__main__":
     raise SystemExit(main())

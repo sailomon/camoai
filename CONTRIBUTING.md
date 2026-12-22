@@ -176,8 +176,8 @@ prompts, secrets or reversal maps to logs, metrics, audit events or disk.
 - Include the commands you ran and any platform-specific notes in the pull
   request description.
 - Make sure the build and test suite pass, including affected Python tests,
-  coverage and sanitizers where relevant. The manual Linux workflow
-  (`.github/workflows/linux-x86_64.yml`) can be dispatched for native x86_64
-  verification.
+  coverage and sanitizers where relevant. The CI workflow
+  (`.github/workflows/ci.yml`) can be dispatched manually to run native Linux
+  x86_64 and macOS arm64 verification.
 - Do not commit local configuration, model weights, logs or generated build
   directories. Follow [SECURITY.md](SECURITY.md) for vulnerability reports.
