@@ -152,6 +152,9 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+Run the suite in parallel (four jobs by default) for a quick local check with
+`scripts/quick_test.sh`.
+
 Both ARM64 and x86_64 builds passed the Ubuntu 24.04 test suite with GCC 13.3,
 CMake 3.28.3 and Boost 1.83, with and without [local NER](docs/privacy.md#local-named-entity-recognition).
 The x86_64 tests ran in a Linux amd64 container under Rosetta on an ARM64 Colima VM.
@@ -347,6 +350,7 @@ credentials and keep its management key distinct.
 
 ```sh
 ctest --test-dir build --output-on-failure
+scripts/quick_test.sh
 ./build/camo_bench
 ```
 

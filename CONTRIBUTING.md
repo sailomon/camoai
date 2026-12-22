@@ -70,6 +70,16 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+For a faster local check, run the suite in parallel (four jobs by default):
+
+```sh
+scripts/quick_test.sh
+```
+
+Override the build directory or job count with `CAMOAI_BUILD_DIR` and
+`CAMOAI_TEST_JOBS`. Extra arguments are passed to `ctest`, for example
+`scripts/quick_test.sh -R core`.
+
 Run a focused test with `ctest --test-dir build -R <test-name> --output-on-failure`.
 The C++ tests use Boost.Test. The integration suite starts the real proxy and a
 local Boost.Beast mock provider on ephemeral loopback ports; all test traffic

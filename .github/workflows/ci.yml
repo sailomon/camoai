@@ -81,7 +81,7 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 2
       - name: Test
-        run: ctest --test-dir build --output-on-failure --timeout 120
+        run: ctest --test-dir build --output-on-failure --timeout 120 --parallel 4
       - name: Doctor check
         run: ./build/camoai doctor --json
       - name: Benchmark smoke
@@ -119,7 +119,7 @@ jobs:
         run: |
           mkdir -p build-cov/profiles
           LLVM_PROFILE_FILE="$PWD/build-cov/profiles/%p%c.profraw" \
-            ctest --test-dir build-cov --output-on-failure --timeout 120
+            ctest --test-dir build-cov --output-on-failure --timeout 120 --parallel 4
       - name: Generate coverage report
         run: |
           profdata="$(command -v llvm-profdata-19 || command -v llvm-profdata || true)"
