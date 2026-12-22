@@ -5,7 +5,7 @@
 This profile covers every built-in detector and the full local HTTP proxy on the fixed
 synthetic input [`tests/fixtures/performance_input.txt`](../tests/fixtures/performance_input.txt)
 (1,460 UTF-8 bytes containing every supported PII/credential/date/address
-category). Measurements were taken on the same Apple ARM64 laptop, CPU only,
+category). Measurements were taken on the same Apple MacBook M3 Pro, CPU only,
 with the detection cache disabled, 3 warm repetitions of 300 iterations per
 detector, 3 warm repetitions of 100 keep-alive HTTP requests for the full proxy,
 and 2 cold process runs. The baseline is commit `52a91ca` before the performance

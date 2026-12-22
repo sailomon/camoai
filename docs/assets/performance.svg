@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" width="900" height="560" role="img" aria-labelledby="perf-title perf-desc">
+  <title id="perf-title">CamoAI detector latency before and after optimization</title>
+  <desc id="perf-desc">Bar chart comparing p50 detection latency in microseconds before and after optimization on a 1.46 KB prompt. All shown detectors are below 16 microseconds after optimization; the full HTTP proxy with all detectors runs at 0.43 ms p50, 0.65 ms p95 and 0.73 ms p99 on an Apple MacBook M3 Pro.</desc>
+  <defs>
+    <style>
+      .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+    </style>
+  </defs>
+
+  <rect width="900" height="560" rx="18" fill="#0d1117"/>
+  <rect x="0.75" y="0.75" width="898.5" height="558.5" rx="17.25" fill="none" stroke="#30363d"/>
+
+  <text x="34" y="45" class="ui" font-size="18" font-weight="700" fill="#f0f6fc">Detector latency on a 1.46 KB prompt</text>
+  <text x="34" y="69" class="ui" font-size="13" fill="#8b949e">p50 per detector, cache disabled, Apple MacBook M3 Pro — lower is better</text>
+
+  <!-- Legend -->
+  <rect x="626" y="32" width="12" height="12" rx="3" fill="#6e7681"/>
+  <text x="645" y="43" class="ui" font-size="12" fill="#c9d1d9">baseline</text>
+  <rect x="722" y="32" width="12" height="12" rx="3" fill="#58a6ff"/>
+  <text x="741" y="43" class="ui" font-size="12" fill="#c9d1d9">optimized</text>
+
+  <!-- Grid and axis: x=190..820 maps 0..22 microseconds -->
+  <g stroke="#21262d" stroke-width="1">
+    <line x1="190" y1="96" x2="190" y2="464"/>
+    <line x1="333" y1="96" x2="333" y2="464"/>
+    <line x1="476" y1="96" x2="476" y2="464"/>
+    <line x1="620" y1="96" x2="620" y2="464"/>
+    <line x1="763" y1="96" x2="763" y2="464"/>
+  </g>
+  <g class="mono" font-size="11" fill="#6e7681" text-anchor="middle">
+    <text x="190" y="484">0</text>
+    <text x="333" y="484">5</text>
+    <text x="476" y="484">10</text>
+    <text x="620" y="484">15</text>
+    <text x="763" y="484">20 µs</text>
+  </g>
+
+  <!-- Rows: baseline bar and optimized bar -->
+  <!-- credential: 20.9 -> 15.4 -->
+  <text x="176" y="121" class="mono" font-size="12" fill="#c9d1d9" text-anchor="end">credential</text>
+  <rect x="190" y="108" width="598" height="10" rx="3" fill="#6e7681"/>
+  <rect x="190" y="122" width="441" height="10" rx="3" fill="#58a6ff"/>
+  <text x="796" y="113" class="mono" font-size="11" fill="#8b949e">20.9</text>
+  <text x="639" y="131" class="mono" font-size="11" fill="#79c0ff">15.4</text>
+
+  <!-- ipv6: 14.5 -> 3.8 -->
+  <text x="176" y="164" class="mono" font-size="12" fill="#c9d1d9" text-anchor="end">ipv6</text>
+  <rect x="190" y="151" width="415" height="10" rx="3" fill="#6e7681"/>
+  <rect x="190" y="165" width="109" height="10" rx="3" fill="#58a6ff"/>
+  <text x="613" y="156" class="mono" font-size="11" fill="#8b949e">14.5</text>
+  <text x="307" y="174" class="mono" font-size="11" fill="#79c0ff">3.8</text>
+
+  <!-- date_of_birth: 14.1 -> 8.5 -->
+  <text x="176" y="207" class="mono" font-size="12" fill="#c9d1d9" text-anchor="end">date_of_birth</text>
+  <rect x="190" y="194" width="403" height="10" rx="3" fill="#6e7681"/>
+  <rect x="190" y="208" width="243" height="10" rx="3" fill="#58a6ff"/>
+  <text x="601" y="199" class="mono" font-size="11" fill="#8b949e">14.1</text>
+  <text x="441" y="217" class="mono" font-size="11" fill="#79c0ff">8.5</text>
+
+  <!-- postal_address: 11.0 -> 5.5 -->
+  <text x="176" y="250" class="mono" font-size="12" fill="#c9d1d9" text-anchor="end">postal_address</text>
+  <rect x="190" y="237" width="315" height="10" rx="3" fill="#6e7681"/>
+  <rect x="190" y="251" width="157" height="10" rx="3" fill="#58a6ff"/>
+  <text x="513" y="242" class="mono" font-size="11" fill="#8b949e">11.0</text>
+  <text x="355" y="260" class="mono" font-size="11" fill="#79c0ff">5.5</text>
+
+  <!-- email: 10.5 -> 4.9 -->
+  <text x="176" y="293" class="mono" font-size="12" fill="#c9d1d9" text-anchor="end">email</text>
+  <rect x="190" y="280" width="300" height="10" rx="3" fill="#6e7681"/>
+  <rect x="190" y="294" width="140" height="10" rx="3" fill="#58a6ff"/>
+  <text x="498" y="285" class="mono" font-size="11" fill="#8b949e">10.5</text>
+  <text x="338" y="303" class="mono" font-size="11" fill="#79c0ff">4.9</text>
+
+  <!-- phone: 9.7 -> 4.1 -->
+  <text x="176" y="336" class="mono" font-size="12" fill="#c9d1d9" text-anchor="end">phone</text>
+  <rect x="190" y="323" width="277" height="10" rx="3" fill="#6e7681"/>
+  <rect x="190" y="337" width="117" height="10" rx="3" fill="#58a6ff"/>
+  <text x="475" y="328" class="mono" font-size="11" fill="#8b949e">9.7</text>
+  <text x="315" y="346" class="mono" font-size="11" fill="#79c0ff">4.1</text>
+
+  <!-- nip: 9.5 -> 3.9 -->
+  <text x="176" y="379" class="mono" font-size="12" fill="#c9d1d9" text-anchor="end">nip</text>
+  <rect x="190" y="366" width="272" height="10" rx="3" fill="#6e7681"/>
+  <rect x="190" y="380" width="111" height="10" rx="3" fill="#58a6ff"/>
+  <text x="470" y="371" class="mono" font-size="11" fill="#8b949e">9.5</text>
+  <text x="309" y="389" class="mono" font-size="11" fill="#79c0ff">3.9</text>
+
+  <!-- iban: 9.4 -> 4.0 -->
+  <text x="176" y="422" class="mono" font-size="12" fill="#c9d1d9" text-anchor="end">iban</text>
+  <rect x="190" y="409" width="269" height="10" rx="3" fill="#6e7681"/>
+  <rect x="190" y="423" width="114" height="10" rx="3" fill="#58a6ff"/>
+  <text x="467" y="414" class="mono" font-size="11" fill="#8b949e">9.4</text>
+  <text x="312" y="432" class="mono" font-size="11" fill="#79c0ff">4.0</text>
+
+  <!-- Summary cards -->
+  <rect x="34" y="494" width="300" height="50" rx="9" fill="#161b22" stroke="#30363d"/>
+  <text x="50" y="515" class="ui" font-size="13" fill="#c9d1d9"><tspan class="mono" fill="#3fb950" font-weight="700">0.43 / 0.65 / 0.73 ms</tspan></text>
+  <text x="50" y="533" class="ui" font-size="11" fill="#8b949e">full proxy p50 / p95 / p99</text>
+  <rect x="346" y="494" width="210" height="50" rx="9" fill="#161b22" stroke="#30363d"/>
+  <text x="362" y="515" class="ui" font-size="13" fill="#c9d1d9"><tspan class="mono" fill="#3fb950" font-weight="700">2,366 req/s</tspan></text>
+  <text x="362" y="533" class="ui" font-size="11" fill="#8b949e">warm throughput</text>
+  <rect x="568" y="494" width="298" height="50" rx="9" fill="#161b22" stroke="#30363d"/>
+  <text x="584" y="515" class="ui" font-size="13" fill="#c9d1d9"><tspan class="mono" fill="#3fb950" font-weight="700">&lt;16 µs</tspan></text>
+  <text x="584" y="533" class="ui" font-size="11" fill="#8b949e">every built-in detector p50</text>
+</svg>

@@ -51,7 +51,7 @@ python3 scripts/compare_proxies.py --binary build/camoai \
   --output build/proxy_comparison.json
 ```
 
-Measured on the local ARM64 laptop with the default sizes, concurrency levels
+Measured on an Apple MacBook M3 Pro with the default sizes, concurrency levels
 and 20 requests per combination:
 
 | System | Outbound leaks (all sizes) | Max throughput (req/s) | Max p99 (ms) | Max sampled RSS (MB) |

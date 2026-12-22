@@ -1,19 +1,102 @@
 # CamoAI
 
+[![CI](https://github.com/sailomon/camoai/actions/workflows/ci.yml/badge.svg)](https://github.com/sailomon/camoai/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus)](https://en.cppreference.com/w/cpp/23)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)](#build)
 [![GitHub repository](https://img.shields.io/badge/GitHub-sailomon%2Fcamoai-181717?logo=github)](https://github.com/sailomon/camoai)
 
-CamoAI is a local C++23 proxy for text prompts. It replaces recognized secrets
-with temporary tokens before forwarding requests to a configured API.
-When the model repeats a token, CamoAI restores the original value in the JSON
-response or Server-Sent Events (SSE) stream.
+**CamoAI is a local C++23 privacy proxy for AI prompts.** It masks PII and
+redacts secrets before requests reach OpenAI, Anthropic, Codex, Claude Code,
+Ollama or any compatible API, then restores reversible tokens in JSON and
+Server-Sent Events (SSE) responses — in a single native executable.
 
-See [offline scans, config validation, secret discovery and restoration](docs/offline.md) and [memory and concurrency tests](docs/sanitizers.md).
+<p align="center">
+  <img src="docs/assets/demo.svg" width="860" alt="CamoAI masks an email address and API key before forwarding a prompt, then restores both in the response">
+</p>
 
-The proxy runs as a single executable with libcurl, libyaml, zlib and zstd. RE2 and Abseil are
-linked statically. Docker, Python, and Node.js are unnecessary at runtime.
+## Why CamoAI
 
-[Documentation and configuration guides](docs/README.md)
+- **Sub-millisecond overhead.** The full HTTP proxy with all 32 built-in
+  detectors runs at **0.43 ms p50 / 0.65 ms p95 / 0.73 ms p99** and
+  **2,366 req/s** on a 1.46 KB prompt with the cache disabled
+  (Apple MacBook M3 Pro).
+- **Correct round-trip, even in streams.** Every request gets fresh random
+  tokens; repeated values share one token, and restoration works in JSON,
+  fragmented SSE events and tool calls. `[REDACTED]` is permanent.
+- **Local by design.** No cloud dependency and no prompts, responses or token
+  maps written to disk. The token map lives in memory for one request.
+- **One native executable.** C++23 with RE2 and Abseil linked statically;
+  Docker, Python and Node.js are unnecessary at runtime. Only libcurl, libyaml,
+  zlib, zstd and ICU are loaded dynamically.
+- **Built for real clients.** OpenAI Chat Completions, Responses/Codex
+  WebSocket, Messages/Claude Code, Ollama and Claude Desktop; several providers
+  concurrently, plus a layered corporate gateway with scoped credentials.
+
+<p align="center">
+  <img src="docs/assets/performance.svg" width="860" alt="Bar chart: after optimization every built-in detector has a p50 below 16 microseconds; full proxy is 0.43/0.65/0.73 ms p50/p95/p99 at 2,366 req/s on an Apple MacBook M3 Pro">
+</p>
+
+### How it compares
+
+On the same Apple MacBook M3 Pro and identical synthetic payloads (512 B, 2 KiB
+and 8 KiB at concurrency 1, 4 and 16), CamoAI against the local pass-through
+reference proxy used by the repository's [proxy comparison benchmark](docs/agent-benchmarks.md#compare-proxies-on-identical-hardware):
+
+| System | Outbound leaks | Max throughput | Max p99 | Max sampled RSS |
+|---|---:|---:|---:|---:|
+| CamoAI (masks / redacts) | 0 / 5 | 4,326 req/s | 3.7 ms | 13.8 MB |
+| Pass-through reference (no scanning) | 5 / 5 | 3,078 req/s | 92.6 ms | 24.0 MB |
+
+The pass-through reference is a local Python stdlib proxy without privacy
+detection, so it is a baseline rather than a privacy-product competitor. These
+are the only proxy comparison numbers currently measured in this repository.
+
+See [offline scans, config validation, secret discovery and restoration](docs/offline.md), [memory and concurrency tests](docs/sanitizers.md) and the [documentation and configuration guides](docs/README.md).
+
+## Quick start
+
+One copy-paste block clones the repository, installs build dependencies,
+builds a Release binary and starts CamoAI:
+
+```sh
+git clone https://github.com/sailomon/camoai.git && cd camoai
+OPENAI_API_KEY=sk-... ./scripts/quickstart.sh
+```
+
+The first build compiles pinned RE2 and Abseil and takes a few minutes; later
+runs start immediately. To use a local Ollama instance instead:
+
+```sh
+CAMOAI_PORT=8081 CAMOAI_UPSTREAM=http://127.0.0.1:11434/v1 CAMOAI_API_KEY= ./scripts/quickstart.sh
+```
+
+In another terminal, check the local server and send a request. Choose a model
+available to your account:
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+
+curl -fsSN http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "gpt-6-luna",
+    "messages": [
+      {"role": "user", "content": "Repeat my email address exactly: ala@example.org"}
+    ],
+    "stream": true
+  }'
+```
+
+Omit `stream` or set it to `false` for a single JSON response. The provider
+receives a temporary token instead of `ala@example.org`, and the client stream
+contains the restored address. In an OpenAI SDK, set `base_url` or `baseURL` to
+`http://127.0.0.1:8080/v1` and call `chat.completions.create`. If your SDK
+requires a client key, use a placeholder such as `camoai-local`; CamoAI reads
+the provider key from its own environment.
+
+Prefer to install dependencies yourself? Follow [Build](#build) below, then run
+`./build/camoai`.
 
 ## Build
 
@@ -61,36 +144,6 @@ x86_64 (GCC 14, Release) and macOS arm64 (AppleClang, Release), runs the
 artifact and summary, and lints workflows, shell scripts, Markdown links and
 Python scripts. [sanitizers.yml](.github/workflows/sanitizers.yml) runs the
 `asan`, `ubsan` and `tsan` CMake presets as separate Linux jobs.
-
-## Quick start
-
-Set `OPENAI_API_KEY` in the proxy's environment and start CamoAI.
-
-```sh
-./build/camoai
-```
-
-In another terminal, check the local server and send a streaming request.
-Choose a model available to your account.
-
-```sh
-curl -fsS http://127.0.0.1:8080/healthz
-
-curl -fsSN http://127.0.0.1:8080/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "gpt-6-luna",
-    "messages": [
-      {"role": "user", "content": "Repeat my email address exactly: ala@example.org"}
-    ],
-    "stream": true
-  }'
-```
-
-Omit `stream` or set it to `false` for a single JSON response. In an OpenAI SDK,
-set `base_url` or `baseURL` to `http://127.0.0.1:8080/v1` and call
-`chat.completions.create`. If your SDK requires a client key, use a placeholder
-such as `camoai-local`. CamoAI reads the provider key from its own environment.
 
 ## Configuration
 
@@ -295,6 +348,7 @@ xcrun llvm-cov report build-cov/camoai -instr-profile="$profiles/coverage.profda
 The target is above 90% line coverage across production sources. The report
 uses the application binary's coverage map with counters from both test suites.
 
+See the [detector performance profile](docs/performance.md) and the chart above.
 The benchmark compares repeated identical prompts with and without a warm
 cache. Regex mode reports p50, p95 and p99 over 2,000 iterations per size.
 For an ONNX build, run `./build/camo_bench examples/camoai.ner.example.json` for the
