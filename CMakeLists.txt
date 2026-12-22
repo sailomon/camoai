@@ -36,7 +36,7 @@ endif()
 
 set(CAMOAI_SANITIZER "none" CACHE STRING "Instrumentation: none, address-undefined or thread")
 set_property(CACHE CAMOAI_SANITIZER PROPERTY STRINGS none address-undefined thread)
-set(http_timeout 20)
+set(http_timeout 60)
 if(NOT CAMOAI_SANITIZER STREQUAL "none")
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         message(FATAL_ERROR "Sanitizers require Clang or GCC")
