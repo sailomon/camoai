@@ -106,7 +106,7 @@ Prefer to install dependencies yourself? Follow [Build](#build) below, then run
 
 You need CMake 3.24+, GCC 13+ or Clang 17+ with a C++23 standard library
 that provides `std::expected` (GCC 14+ or Clang 19+ recommended for more
-complete C++23 support), Boost 1.74+, libcurl 7.63+, zlib, zstd 1.4+,
+complete C++23 support), Boost 1.83+, libcurl 7.63+, zlib, zstd 1.4+,
 libyaml and Git. CMake checks for `std::expected` during configuration.
 CMake uses compatible system, vcpkg or Conan packages when found. During
 initial configuration it fetches pinned versions of RE2 and Abseil when they are

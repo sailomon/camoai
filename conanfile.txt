@@ -1,6 +1,6 @@
 [requires]
 abseil/20250127.0
-boost/1.86.0
+boost/1.93.0
 curl/8.11.1
 icu/75.1
 libyaml/0.2.5

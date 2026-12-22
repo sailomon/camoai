@@ -41,7 +41,7 @@ code so the approach and scope can be agreed first.
 ## Build and test
 
 Prerequisites match the [build instructions](README.md#build): CMake 3.24+, a
-C++23 compiler and standard library with `std::expected`, Boost 1.74+ and its
+C++23 compiler and standard library with `std::expected`, Boost 1.83+ and its
 test framework, libcurl 7.63+, zlib, zstd 1.4+, libyaml, Git, and ICU for local
 NER. Python 3 with `jsonschema` is needed for the schema and benchmark tests.
 CMake uses compatible system, vcpkg or Conan packages when available and fetches
