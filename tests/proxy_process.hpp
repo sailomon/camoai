@@ -85,6 +85,9 @@ public:
             "CAMOAI_UPSTREAM=" + root + "/v1/",
             "TEST_PSEUDONYM_KEY=" + std::string(64, 'a'),
             "FIRST_KEY=synthetic-upstream-key", "SECOND_KEY=second-key",
+            "CAMOAI_INSTALL_KEY=install-key", "CAMOAI_INSTALL_PREVIOUS_KEY=previous-key",
+            "CAMOAI_INSTALL_ROTATED_KEY=rotated-key", "CAMOAI_INSTALL_OTHER_KEY=other-key",
+            "CAMOAI_INSTALL_LIMITED_KEY=limited-key", "CAMOAI_INSTALL_BUSY_KEY=busy-key",
             config.contains("providers") ? "CAMOAI_API_KEY=ignored-key" :
                                            "CAMOAI_API_KEY=synthetic-upstream-key"
         };

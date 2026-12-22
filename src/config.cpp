@@ -5,6 +5,7 @@
 #include "jobs.hpp"
 #include "detection_cache.hpp"
 #include "work_sharing.hpp"
+#include "gateway.hpp"
 #include "constants.hpp"
 
 #include <curl/curl.h>
@@ -21,6 +22,7 @@ namespace {
 
 using config_parse::make_provider;
 using config_parse::parse_management;
+using config_parse::parse_gateway;
 using config_parse::parse_privacy;
 using config_parse::parse_provider;
 using config_parse::parse_server;
@@ -47,6 +49,10 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     if (settings.contains("management")) {
         config.management = parse_management(settings.at("management"));
         settings.erase("management");
+    }
+    if (settings.contains("gateway")) {
+        config.gateway = parse_gateway(settings.at("gateway"));
+        settings.erase("gateway");
     }
     if (settings.contains("codex_models")) {
         config.codex_models = settings.at("codex_models");
@@ -269,6 +275,24 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         if (std::ranges::none_of(config.routes, [&](const auto& r) { return r.second.name == name; }))
             throw std::invalid_argument("Unknown provider rule scope");
     }
+    std::string management_key = config.management.bearer;
+    if (management_key.starts_with("Bearer ")) management_key.erase(0, 7);
+    for (const auto& [name, credential] : config.gateway.credentials) {
+        for (const auto& project : credential.projects) {
+            if (!config.projects.contains(project))
+                throw std::invalid_argument("Unknown gateway project scope: " + project);
+        }
+        for (const auto& application : credential.applications) {
+            if (!config.applications.contains(application))
+                throw std::invalid_argument("Unknown gateway application scope: " + application);
+        }
+        if (!management_key.empty() &&
+            (credential.api_key == management_key ||
+             (!credential.previous_api_key.empty() && credential.previous_api_key == management_key)))
+            throw std::invalid_argument("Gateway credential must differ from management key");
+    }
+    if (!config.gateway.credentials.empty())
+        config.gateway_auth = std::make_shared<GatewayAuth>(config.gateway);
     const auto& management = config.management;
     policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() && management.audit && management.counts),
                                           policy.credentials.get());

@@ -7,5 +7,23 @@
       "api_key_env": "COMPANY_GATEWAY_KEY",
       "auth": "bearer"
     }
+  },
+  "gateway": {
+    "credentials": {
+      "laptop": {
+        "api_key_env": "CAMOAI_INSTALL_KEY",
+        "previous_api_key_env": "CAMOAI_INSTALL_PREVIOUS_KEY",
+        "projects": [
+          "demo"
+        ],
+        "requests_per_minute": 60,
+        "max_concurrent_requests": 4
+      }
+    }
+  },
+  "project_rules": {
+    "demo": {
+      "demo_id": "DEMO-[0-9]+"
+    }
   }
 }

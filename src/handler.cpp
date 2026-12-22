@@ -104,6 +104,46 @@ void handle_request(const std::shared_ptr<Client>& connection,
     const Patterns* project_rules = scope->project_rules;
     const Patterns* app_rules = scope->app_rules;
     client.observer = config.observation;
+    if (config.gateway_auth) {
+        auto extract = [&]() -> std::expected<std::string_view, RequestError> {
+            bool found = false;
+            std::string_view token;
+            auto take = [&](std::string_view value, bool bearer) {
+                if (bearer) {
+                    constexpr std::string_view scheme = "Bearer ";
+                    if (value.size() <= scheme.size()) return false;
+                    for (std::size_t i = 0; i < scheme.size() - 1; ++i)
+                        if (std::tolower(static_cast<unsigned char>(value[i])) !=
+                            std::tolower(static_cast<unsigned char>(scheme[i]))) return false;
+                    if (value[scheme.size() - 1] != ' ') return false;
+                    value.remove_prefix(scheme.size());
+                }
+                if (value.empty() || value.find_first_not_of(characters::bearer_token) != value.npos ||
+                    found) return false;
+                found = true;
+                token = value;
+                return true;
+            };
+            if (request.count(http::field::authorization) > 1 ||
+                request.count("x-api-key") > 1 || request.count("x-goog-api-key") > 1)
+                return std::unexpected(errors::unauthorized);
+            if (request.count(http::field::authorization) == 1 &&
+                !take(request[http::field::authorization], true))
+                return std::unexpected(errors::unauthorized);
+            if (request.count("x-api-key") == 1 && !take(request["x-api-key"], false))
+                return std::unexpected(errors::unauthorized);
+            if (request.count("x-goog-api-key") == 1 && !take(request["x-goog-api-key"], false))
+                return std::unexpected(errors::unauthorized);
+            if (!found) return std::unexpected(errors::unauthorized);
+            return token;
+        };
+        auto token = extract();
+        if (!token) return client.error(errors::unauthorized);
+        auto admitted = config.gateway_auth->admit(*token, client.project, application);
+        if (!admitted) return client.error(admitted.error());
+        client.gateway_lease = std::move(*admitted);
+        client.event.gateway_credential = client.gateway_lease.credential();
+    }
     if (request.method() == http::verb::get && target.starts_with("/v1/models?client_version=") &&
         config.routes.contains("/v1/responses")) {
         // Codex uses a different model catalog schema from Anthropic and OpenAI.
@@ -310,8 +350,13 @@ void handle_request(const std::shared_ptr<Client>& connection,
             if (stop.stop_requested()) channel.event.error_code = errors::cancelled;
         },active);
     }
+    auto job_owner = [&] {
+        Json owner = Json::array({pseudonym_scope, application, client.project});
+        if (!client.gateway_lease.credential().empty()) owner.push_back(client.gateway_lease.credential());
+        return owner.dump();
+    };
     if (!ticket.empty()) {
-        const auto owner = Json::array({pseudonym_scope,application,client.project}).dump();
+        const auto owner = job_owner();
         client.jobs = config.jobs;
         client.job = config.jobs->lookup(ticket,owner);
         if (!client.job) return client.error(errors::not_found);
@@ -386,7 +431,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     if (config.jobs && target == "/v1/responses" && parse_json(prepared->payload).value("background",Json(false)) == true) {
         if (prepared->streaming) return client.error(errors::invalid);
-        const auto owner = Json::array({pseudonym_scope,application,client.project}).dump();
+        const auto owner = job_owner();
         client.jobs = config.jobs;
         client.job = config.jobs->reserve(owner,masking);
         if (!client.job) return client.error(errors::job_capacity);

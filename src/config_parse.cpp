@@ -139,6 +139,83 @@ ManagementSettings parse_management(Json options) {
     return m;
 }
 
+GatewaySettings parse_gateway(Json options) {
+    if (!options.is_object()) throw std::invalid_argument("Expected gateway object");
+    GatewaySettings settings;
+    if (!options.contains("credentials")) {
+        if (!options.empty()) throw std::invalid_argument("Unknown gateway setting");
+        return settings;
+    }
+    auto credentials = options.at("credentials");
+    options.erase("credentials");
+    if (!options.empty()) throw std::invalid_argument("Unknown gateway setting");
+    if (!credentials.is_object()) throw std::invalid_argument("Expected gateway credentials object");
+    auto token_from_env = [](const Json& value, const char* field) {
+        if (!value.is_string()) throw std::invalid_argument(std::string("Expected gateway credential ") + field);
+        const auto& variable = value.get_ref<const std::string&>();
+        if (variable.empty() || variable.find_first_not_of(camo::characters::environment_variable) != std::string::npos)
+            throw std::invalid_argument(std::string("Invalid gateway credential ") + field);
+        auto key = env_value(variable.c_str());
+        if (key.empty()) throw std::invalid_argument("Missing gateway key in " + variable);
+        if (key.find_first_not_of(camo::characters::bearer_token) != std::string::npos)
+            throw std::invalid_argument("Invalid gateway credential token");
+        return key;
+    };
+    for (const auto& [name, original] : credentials.items()) {
+        if (name.empty() || name.find_first_not_of(camo::characters::provider_name) != std::string::npos)
+            throw std::invalid_argument("Invalid gateway credential name");
+        if (!original.is_object()) throw std::invalid_argument("Expected gateway credential object");
+        auto entry = original;
+        if (!entry.contains("api_key_env")) throw std::invalid_argument("Expected gateway credential api_key_env");
+        GatewayCredential credential;
+        credential.api_key = token_from_env(entry.at("api_key_env"), "api_key_env");
+        entry.erase("api_key_env");
+        if (entry.contains("previous_api_key_env")) {
+            credential.previous_api_key = token_from_env(entry.at("previous_api_key_env"), "previous_api_key_env");
+            entry.erase("previous_api_key_env");
+        }
+        auto read_names = [&](const char* key, std::vector<std::string>& out) {
+            if (!entry.contains(key)) return;
+            const auto& names = entry.at(key);
+            if (!names.is_array() || names.empty())
+                throw std::invalid_argument(std::string("Expected gateway credential ") + key + " array");
+            std::set<std::string> seen;
+            for (const auto& value : names) {
+                if (!value.is_string()) throw std::invalid_argument(std::string("Invalid gateway credential ") + key);
+                auto text = value.get<std::string>();
+                if (text.empty() || text.find_first_not_of(camo::characters::provider_name) != std::string::npos)
+                    throw std::invalid_argument(std::string("Invalid gateway credential ") + key);
+                if (!seen.insert(text).second)
+                    throw std::invalid_argument(std::string("Duplicate gateway credential ") + key);
+                out.push_back(std::move(text));
+            }
+            entry.erase(key);
+        };
+        read_names("projects", credential.projects);
+        read_names("applications", credential.applications);
+        auto read_limit = [&](const char* key, unsigned& field, unsigned maximum) {
+            if (!entry.contains(key)) return;
+            const auto& value = entry.at(key);
+            if (!value.is_number_unsigned() || value == 0 || value > maximum)
+                throw std::invalid_argument(std::string("Invalid gateway credential ") + key);
+            field = value.get<unsigned>();
+            entry.erase(key);
+        };
+        read_limit("requests_per_minute", credential.requests_per_minute, 100000);
+        read_limit("max_concurrent_requests", credential.max_concurrent_requests, limits::max_connections);
+        if (!entry.empty()) throw std::invalid_argument("Unknown gateway credential setting");
+        settings.credentials.emplace(name, std::move(credential));
+    }
+    std::set<std::string> keys;
+    for (const auto& [name, credential] : settings.credentials) {
+        for (const auto* key : {&credential.api_key, &credential.previous_api_key}) {
+            if (key->empty()) continue;
+            if (!keys.insert(*key).second) throw std::invalid_argument("Duplicate gateway credential key");
+        }
+    }
+    return settings;
+}
+
 PrivacySettings parse_privacy(Json options) {
     if (!options.is_object()) throw std::invalid_argument("Expected privacy object");
     PrivacySettings privacy;
@@ -239,7 +316,8 @@ std::vector<std::string> collect_issues(const Json& settings) {
         "restore", "privacy", "secrets", "entropy", "tool_guard", "parallelism",
         "cache", "ner", "project_rules", "provider_rules", "application_rules",
         "mcp_servers", "jobs", "notifications", "discovery", "encoded",
-        "credentials", "json_context", "disabled", "patterns", "builtin_actions", "allowlist"
+        "credentials", "json_context", "disabled", "patterns", "builtin_actions", "allowlist",
+        "gateway"
     };
     for (const auto& [key, value] : settings.items()) {
         if (!known.contains(key)) issues.emplace_back("Unknown configuration field: " + key);
@@ -259,6 +337,8 @@ std::vector<std::string> collect_issues(const Json& settings) {
         attempt("management", [&] { (void)parse_management(settings.at("management")); });
     if (settings.contains("privacy"))
         attempt("privacy", [&] { (void)parse_privacy(settings.at("privacy")); });
+    if (settings.contains("gateway"))
+        attempt("gateway", [&] { (void)parse_gateway(settings.at("gateway")); });
     if (settings.contains("credentials"))
         attempt("credentials", [&] { (void)load_credentials(settings); });
     if (settings.contains("json_context"))

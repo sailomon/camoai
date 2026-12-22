@@ -141,8 +141,8 @@ kill -HUP "$proxy_pid"
 ```
 
 CamoAI validates the replacement and loads new provider routes, model settings,
-rules, pseudonym settings and an empty detection cache before publishing the
-configuration. New connections use the new snapshot. In-flight requests and
+rules, pseudonym settings, [gateway credentials](providers.md#gateway-credentials)
+and an empty detection cache before publishing the configuration. New connections use the new snapshot. In-flight requests and
 existing WebSockets retain their previous policy until disconnect. Reconnect
 agents after urgent policy changes. A failed reload keeps the last working
 configuration. Check `reloads` and `reload_failures` in [GET /stats](operations.md).

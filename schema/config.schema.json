@@ -48,6 +48,32 @@
         "log_retention": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Number of rotated log archives to retain."}
       }
     },
+    "gateway": {
+      "type": "object",
+      "description": "Per-installation inference credentials, scopes, rotation overlap and limits. Reload with SIGHUP; absent or empty preserves unauthenticated inference.",
+      "additionalProperties": false,
+      "properties": {
+        "credentials": {
+          "type": "object",
+          "description": "Named gateway credentials presented by local installations on inference routes; never used for management, discovery or metrics.",
+          "propertyNames": {"pattern": "^[A-Za-z0-9_-]+$"},
+          "additionalProperties": {
+            "type": "object",
+            "required": ["api_key_env"],
+            "additionalProperties": false,
+            "description": "One installation credential and its optional restrictions.",
+            "properties": {
+              "api_key_env": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$", "description": "Environment variable holding the active credential token."},
+              "previous_api_key_env": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$", "description": "Environment variable holding the previous token accepted during rotation."},
+              "projects": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}, "description": "Allowed configured project scopes; omitted allows all projects."},
+              "applications": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}, "description": "Allowed configured application scopes; omitted allows all applications."},
+              "requests_per_minute": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "Per-credential request rate limit; unset disables the limit."},
+              "max_concurrent_requests": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "Per-credential concurrent request limit; unset disables the limit."}
+            }
+          }
+        }
+      }
+    },
     "codex_models": {
       "type": "array",
       "description": "Local Codex model catalog metadata.",

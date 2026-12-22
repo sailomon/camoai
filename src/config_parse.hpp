@@ -13,6 +13,7 @@ std::string env_value(const char* name, const char* fallback = "");
 Json load_settings_file(const char* path);
 ServerSettings parse_server(Json options);
 ManagementSettings parse_management(Json options);
+GatewaySettings parse_gateway(Json options);
 PrivacySettings parse_privacy(Json options);
 Provider make_provider(std::string base, std::string key);
 Provider parse_provider(const Json& entry);

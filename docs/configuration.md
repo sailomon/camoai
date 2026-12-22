@@ -35,6 +35,15 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `management.log_queue` | integer, minimum: 1, maximum: 100000 | Bounded asynchronous log queue length. |
 | `management.log_bytes` | integer, minimum: 1, maximum: 1073741824 | Log rotation size threshold; at least 1024 with a file. |
 | `management.log_retention` | integer, minimum: 1, maximum: 100 | Number of rotated log archives to retain. |
+| `gateway` | object, no extra keys | Per-installation inference credentials, scopes, rotation overlap and limits. Reload with SIGHUP; absent or empty preserves unauthenticated inference. |
+| `gateway.credentials` | object, extra keys: object | Named gateway credentials presented by local installations on inference routes; never used for management, discovery or metrics. |
+| `gateway.credentials.<name>` | object, no extra keys | One installation credential and its optional restrictions. |
+| `gateway.credentials.<name>.api_key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding the active credential token. |
+| `gateway.credentials.<name>.previous_api_key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding the previous token accepted during rotation. |
+| `gateway.credentials.<name>.projects` | array, minimum items: 1, unique items: True | Allowed configured project scopes; omitted allows all projects. |
+| `gateway.credentials.<name>.applications` | array, minimum items: 1, unique items: True | Allowed configured application scopes; omitted allows all applications. |
+| `gateway.credentials.<name>.requests_per_minute` | integer, minimum: 1, maximum: 100000 | Per-credential request rate limit; unset disables the limit. |
+| `gateway.credentials.<name>.max_concurrent_requests` | integer, minimum: 1, maximum: 1024 | Per-credential concurrent request limit; unset disables the limit. |
 | `codex_models` | array | Local Codex model catalog metadata. |
 | `codex_models[].slug` | string | Codex model slug. |
 | `providers` | object, extra keys: object | Named provider endpoints selected by the client base URL. |

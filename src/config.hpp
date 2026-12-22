@@ -61,6 +61,21 @@ struct ManagementSettings {
     Notifications notifications;
 };
 
+struct GatewayCredential {
+    bool operator==(const GatewayCredential&) const = default;
+    std::string api_key;
+    std::string previous_api_key;
+    std::vector<std::string> projects;
+    std::vector<std::string> applications;
+    unsigned requests_per_minute = 0;
+    unsigned max_concurrent_requests = 0;
+};
+
+struct GatewaySettings {
+    bool operator==(const GatewaySettings&) const = default;
+    std::map<std::string, GatewayCredential> credentials;
+};
+
 struct Config {
     ServerSettings server;
     std::map<std::string, Provider> routes;
@@ -73,6 +88,8 @@ struct Config {
     std::shared_ptr<class Jobs> jobs;
     std::map<std::string, Patterns> projects;
     Json codex_models = Json::array();
+    GatewaySettings gateway;
+    std::shared_ptr<class GatewayAuth> gateway_auth;
 };
 
 class ConfigErrors : public std::invalid_argument {
