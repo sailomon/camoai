@@ -179,7 +179,8 @@ public:
     void inspect_encoded(const nlohmann::json& body);
     double entropy_threshold = 0;
     std::size_t entropy_length = 24;
-    bool scoped() const { return !restore_rules.tools.empty() || !restore_rules.fields.empty(); }
+    bool scoped() const { return restore_enabled_ && (!restore_rules.tools.empty() || !restore_rules.fields.empty()); }
+    bool restore_enabled() const { return restore_enabled_; }
     void disable_restore() { restore_enabled_ = false; }
     void rescope(std::string& payload, std::string scope);
     void check_tool(std::string_view text) const;

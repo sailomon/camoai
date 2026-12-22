@@ -193,6 +193,7 @@ bool mask_native(Json& body, Masking& masking, Api api) {
 }
 
 void restore_arguments(Json& value, Masking& masking, const std::string& tool, bool encoded) {
+    if (!masking.restore_enabled()) return;
     const auto& rules = masking.restore_rules;
     if (!rules.allows(tool, "arguments", true) || (masking.scoped() && tool.empty())) return;
     if (encoded && value.is_string()) {
@@ -215,6 +216,7 @@ void restore_arguments(Json& value, Masking& masking, const std::string& tool, b
 }
 
 void restore_native(Json& body, Masking& masking) {
+    if (!masking.restore_enabled()) return;
     if (body.is_string()) {
         if (masking.restore_rules.text) body = masking.restore(body.get_ref<const std::string&>());
     } else if (body.is_structured()) {

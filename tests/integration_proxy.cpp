@@ -461,7 +461,8 @@ BOOST_FIXTURE_TEST_CASE(sensitive_route_mode, Fixture) {
         {"default_provider", "cloud"},
         {"sensitive_provider", "local"},
         {"sensitive_mode", "route"},
-        {"privacy", {{"media", "reject"}}}
+        {"privacy", {{"media", "reject"}}},
+        {"restore", {{"fields", {{"Read", {{"private", false}}}}}}}
     }, root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     auto read_request = [&](http::request<http::string_body>& request) {
@@ -523,6 +524,38 @@ BOOST_FIXTURE_TEST_CASE(sensitive_route_mode, Fixture) {
     BOOST_REQUIRE_EQUAL(stream_response.result_int(), 200u);
     BOOST_CHECK(stream_response.body().find(secret) != std::string::npos);
     BOOST_CHECK(stream_response.body().find("CAMO_") == std::string::npos);
+    auto tool_event = [](std::string arguments, bool include_name, Json finish = nullptr) {
+        Json function{{"arguments", std::move(arguments)}};
+        if (include_name) function["name"] = "Read";
+        Json call{{"index", 0}, {"function", std::move(function)}};
+        Json choice{{"index", 0}, {"delta", {{"tool_calls", Json::array({std::move(call)})}}},
+                    {"finish_reason", std::move(finish)}};
+        return "data: " + Json{{"choices", Json::array({std::move(choice)})}}.dump() + "\n\n";
+    };
+    Json tool_body = prompt("mock", true);
+    auto tool_streaming = send(tool_body);
+    http::request<http::string_body> local_tool_req;
+    auto tool_socket = read_request(local_tool_req);
+    BOOST_CHECK(local_tool_req.target() == "/local/v1/chat/completions");
+    BOOST_TEST(local_tool_req.body() == tool_body.dump());
+    const std::string arg1 = R"({"public":"part1",)";
+    const std::string arg2 = R"("private":"part2"})";
+    reply(tool_socket, tool_event(arg1, true) + tool_event(arg2, false, "tool_calls") + "data: [DONE]\n\n",
+          200, "text/event-stream");
+    auto tool_response = receive(tool_streaming);
+    BOOST_REQUIRE_EQUAL(tool_response.result_int(), 200u);
+    std::vector<std::string> forwarded_args;
+    std::istringstream lines(tool_response.body());
+    for (std::string line; std::getline(lines, line);) {
+        if (!line.starts_with("data: {")) continue;
+        const auto chunk = Json::parse(line.substr(6));
+        for (const auto& choice : chunk.at("choices"))
+            for (const auto& call : choice.at("delta").at("tool_calls"))
+                forwarded_args.push_back(call.at("function").at("arguments").get<std::string>());
+    }
+    BOOST_REQUIRE_EQUAL(forwarded_args.size(), 2u);
+    BOOST_CHECK_EQUAL(forwarded_args[0], arg1);
+    BOOST_CHECK_EQUAL(forwarded_args[1], arg2);
     Json blocked_body = prompt();
     blocked_body["messages"] = Json::array({{{"role", "user"}, {"content", "Project [A]+ " + secret}}});
     BOOST_CHECK_EQUAL(local(send(blocked_body)).result_int(), 403u);

@@ -96,6 +96,27 @@ BOOST_AUTO_TEST_CASE(long_stream_budget_release_and_error_cleanup) {
     BOOST_CHECK(output.find("ok") != std::string::npos);
 }
 
+BOOST_AUTO_TEST_CASE(disabled_restore_streams_native_tool_arguments_unchanged) {
+    Masking masking;
+    masking.restore_rules.fields["Read"]["private"] = false;
+    const auto token = masking.mask("stream@example.org");
+    masking.disable_restore();
+    std::string output;
+    camo::SseResponse stream(masking, [&](std::string_view bytes) { output += bytes; }, Api::responses, 512);
+    stream.feed("data: " + Json{{"type", "response.output_item.added"}, {"output_index", 0},
+                               {"item", {{"name", "Read"}}}}.dump() + "\n\n");
+    output.clear();
+    const std::string args = Json{{"public", token}, {"private", token}}.dump();
+    stream.feed("data: " + Json{{"type", "response.function_call_arguments.delta"},
+                               {"output_index", 0}, {"delta", args}}.dump() + "\n\n");
+    BOOST_CHECK_EQUAL(stream.buffered_bytes(), 0u);
+    const auto data = output.find("data: ");
+    BOOST_REQUIRE(data != std::string::npos);
+    const auto payload = output.substr(data + 6);
+    const auto chunk = Json::parse(payload.substr(0, payload.find('\n')));
+    BOOST_CHECK_EQUAL(chunk.at("delta").get<std::string>(), args);
+}
+
 BOOST_AUTO_TEST_CASE(interleaved_chat_choices_restore_independently) {
     Masking masking;
     const std::string left = "left@example.org";

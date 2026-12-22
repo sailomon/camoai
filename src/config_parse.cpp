@@ -385,12 +385,14 @@ std::vector<std::string> collect_issues(const Json& settings) {
         attempt("credentials", [&] { (void)load_credentials(settings); });
     if (settings.contains("json_context"))
         attempt("json_context", [&] { (void)load_json_context(settings); });
+    const Json* providers = nullptr;
     if (settings.contains("providers")) {
-        const auto& providers = settings.at("providers");
-        if (!providers.is_object() || providers.empty()) {
+        const auto& configured = settings.at("providers");
+        if (!configured.is_object() || configured.empty()) {
             issues.emplace_back("providers: Expected named providers");
         } else {
-            for (const auto& [name, entry] : providers.items()) {
+            providers = &configured;
+            for (const auto& [name, entry] : configured.items()) {
                 if (name.empty() || name.find_first_not_of(camo::characters::provider_name) != std::string::npos)
                     issues.emplace_back("providers: Invalid provider name");
                 else
@@ -399,18 +401,18 @@ std::vector<std::string> collect_issues(const Json& settings) {
             const auto primary = settings.contains("default_provider") ? settings.at("default_provider") : Json("");
             if (!primary.is_string())
                 issues.emplace_back("providers: default_provider must be a string");
-            else if (!providers.contains(primary.get<std::string>()))
+            else if (!configured.contains(primary.get<std::string>()))
                 issues.emplace_back("providers: Set default_provider to a configured name");
-            if (settings.contains("sensitive_provider")) {
-                const auto& sensitive = settings.at("sensitive_provider");
-                if (!sensitive.is_string())
-                    issues.emplace_back("providers: sensitive_provider must be a string");
-                else if (!providers.contains(sensitive.get<std::string>()))
-                    issues.emplace_back("providers: Set sensitive_provider to a configured name");
-            }
         }
-    } else if (settings.contains("sensitive_provider")) {
-        issues.emplace_back("providers: sensitive_provider requires providers");
+    }
+    if (settings.contains("sensitive_provider")) {
+        const auto& sensitive = settings.at("sensitive_provider");
+        if (!sensitive.is_string())
+            issues.emplace_back("providers: sensitive_provider must be a string");
+        else if (!providers)
+            issues.emplace_back("providers: sensitive_provider requires providers");
+        else if (!providers->contains(sensitive.get<std::string>()))
+            issues.emplace_back("providers: Set sensitive_provider to a configured name");
     }
     if (settings.contains("sensitive_mode")) {
         const auto& mode = settings.at("sensitive_mode");
