@@ -106,6 +106,22 @@ See the [configuration guides](docs/README.md) for examples and defaults.
 - [Custom masking rules, stable pseudonyms and local NER](docs/privacy.md)
 - [Metrics, logs, audit events, live SSE, stats and version](docs/operations.md)
 
+## Many providers at once
+
+A single CamoAI process serves several providers and clients concurrently.
+Routing follows the request path: Codex (`/v1/responses`) uses the `responses`
+provider, Claude Code (`/v1/messages`) uses `messages`, and Chat Completions
+uses `default_provider`. Configure named providers in one configuration file,
+start the proxy once, and point each client at the same local port:
+
+```sh
+CAMOAI_CONFIG=./camoai.providers.example.json ./build/camoai
+```
+
+`server.max_concurrent_requests` (default 6) is shared across all providers and
+clients. Raise it and `server.workers` when running several agents in parallel.
+See [providers](docs/providers.md) and [coding agents](docs/coding-agents.md).
+
 ## Compatibility
 
 | Provider or client | Support |
