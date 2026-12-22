@@ -15,9 +15,11 @@
 namespace camo {
 
 enum class Operation { generate, count_tokens, compact, models };
+enum class SensitiveMode { mask, route };
 
 struct Provider {
     std::string upstream_url;
+    std::string base_url;
     std::string api_key;
     Api api = Api::chat;
     Operation operation = Operation::generate;
@@ -82,6 +84,8 @@ struct GatewaySettings {
 struct Config {
     ServerSettings server;
     std::map<std::string, Provider> routes;
+    std::map<std::string, Provider> sensitive_routes;
+    SensitiveMode sensitive_mode = SensitiveMode::mask;
     DetectionPolicy detection;
     std::optional<PseudonymKey> pseudonym_key;
     ManagementSettings management;

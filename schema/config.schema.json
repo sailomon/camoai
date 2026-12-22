@@ -5,6 +5,7 @@
   "description": "Versioned runtime configuration schema for CamoAI 0.1.0.",
   "type": "object",
   "additionalProperties": false,
+  "dependentRequired": {"sensitive_provider": ["providers"], "sensitive_mode": ["sensitive_provider"]},
   "properties": {
     "server": {
       "type": "object",
@@ -102,6 +103,8 @@
       }
     },
     "default_provider": {"type": "string", "description": "Provider alias for /v1/chat/completions."},
+    "sensitive_provider": {"type": "string", "description": "Provider alias for requests that masked or redacted detected PII; clean requests use the normal route."},
+    "sensitive_mode": {"type": "string", "enum": ["mask", "route"], "description": "How sensitive requests are sent to sensitive_provider: mask detected PII before forwarding (default) or route the raw request without masking or response restoration."},
     "fallback_provider": {"type": "string", "description": "Provider alias used for omitted responses and messages mappings."},
     "responses": {"type": "string", "description": "Provider alias for Responses routes."},
     "messages": {"type": "string", "description": "Provider alias for Messages routes."},
@@ -135,7 +138,18 @@
       "properties": {
         "unknown_fields": {"type": "string", "enum": ["inspect", "reject"], "description": "Inspect unknown fields recursively or reject them with HTTP 400."},
         "profile": {"type": "string", "enum": ["balanced", "strict", "maximum"], "description": "Default NER action policy for direct and indirect identifiers; explicit ner.actions and ner.default_action override it."},
-        "media": {"type": "string", "enum": ["reject", "strip"], "description": "Handling for uninspectable multimodal media parts after sibling text is inspected; reject returns HTTP 400 and strip removes media parts."},
+        "media": {"type": "string", "enum": ["inspect", "reject", "strip"], "description": "Handling for multimodal media parts: inspect (default) passes media after textual metadata and payload redaction, strips media when sensitive content cannot be rewritten, reject returns HTTP 400 and strip removes all media parts."},
+        "ocr": {
+          "type": "object",
+          "description": "Optional local OCR command for raster media. Output is inspected as text; media is removed when OCR finds sensitive content or fails.",
+          "additionalProperties": false,
+          "properties": {
+            "command": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"type": "string", "minLength": 1}, "contains": {"type": "string", "pattern": "\\{input\\}"}, "description": "Argument array; at least one argument must contain the {input} temporary file placeholder. Executed without a shell."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 60000, "description": "OCR process timeout in milliseconds."},
+            "max_output_bytes": {"type": "integer", "minimum": 1, "maximum": 16777216, "description": "Maximum OCR stdout bytes accepted before removing the raster media fail-closed."}
+          },
+          "required": ["command"]
+        },
         "repeated_mentions": {"type": "boolean", "description": "Reuse high-confidence entity matches within one request across fields and repeated tool results."}
       }
     },

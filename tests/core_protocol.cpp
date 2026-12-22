@@ -21,7 +21,7 @@ BOOST_AUTO_TEST_CASE(requests) {
     BOOST_CHECK_MESSAGE(request.dump().find("ala@example.org") == std::string::npos, "raw address leaked to upstream");
 
     for (const auto* body : {
-             R"({"model":"example","messages":[{"role":"user","content":[{"type":"image","text":"hello"}]}]})",
+             R"({"model":"example","messages":[{"role":"user","content":[{"type":"unknown","text":"hello"}]}]})",
              R"({"model":"example","messages":[{"role":"user","content":"hello"}],"tools":[]})",
              R"({"model":"example","messages":[{"role":"user","content":"hello","name":"unknown"}]})",
              R"({"model":"example","messages":[{"role":"user","content":"hello"}],"n":18446744073709551615})",

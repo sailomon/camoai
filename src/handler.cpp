@@ -196,11 +196,29 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.event.app_rules = (app_rules ? app_rules->size() : 0) + (project_rules ? project_rules->size() : 0);
     };
     attach_route();
+    const auto route_for = [&](bool sensitive) -> const Provider* {
+        if (!sensitive) return nullptr;
+        auto match = config.sensitive_routes.find(target);
+        return match == config.sensitive_routes.end() ? nullptr : &match->second;
+    };
+    const auto* sensitive_route = route_for(true);
+    const auto selected_route = [&](const Masking& context) -> const Provider& {
+        const auto* local = route_for(context.counts.masked > 0 || context.counts.redacted > 0);
+        return local ? *local : route->second;
+    };
+    const auto scope_for = [&](const Provider& provider) {
+        auto scope = provider.pseudonym_scope;
+        if (project_rules) scope += "\nproject=" + client.project;
+        return scope;
+    };
     const DetectionPolicy* active_policy = &config.detection;
     std::optional<DetectionPolicy> scoped_policy;
-    auto pseudonym_scope = route->second.pseudonym_scope;
-    if (project_rules) pseudonym_scope += "\nproject=" + client.project;
-    if (!route->second.rules.empty() || app_rules || project_rules) {
+    auto pseudonym_scope = scope_for(route->second);
+    const Patterns* sensitive_rules = nullptr;
+    if (sensitive_route && sensitive_route->name != route->second.name)
+        sensitive_rules = &sensitive_route->rules;
+    if (!route->second.rules.empty() || (sensitive_rules && !sensitive_rules->empty()) ||
+        app_rules || project_rules) {
         scoped_policy = config.detection;
         // A global cache hit cannot replace a scan under a stricter policy.
         scoped_policy->cache.reset();
@@ -208,6 +226,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
             scoped_policy->patterns.insert(scoped_policy->patterns.end(), extra.begin(), extra.end());
         };
         append(route->second.rules);
+        if (sensitive_rules) append(*sensitive_rules);
         if (app_rules) append(*app_rules);
         if (project_rules) append(*project_rules);
         active_policy = &*scoped_policy;
@@ -314,7 +333,6 @@ void handle_request(const std::shared_ptr<Client>& connection,
             channel.observer = config.observation;
             channel.event = client.event;
             channel.event.start = Clock::now();
-            channel.event.provider = &route->second;
             channel.event.websocket = true;
             struct Record {
                 Management& management;
@@ -339,6 +357,12 @@ void handle_request(const std::shared_ptr<Client>& connection,
             auto& turn = *turn_opt;
             auto prepared = adapters::prepare(payload,route->second.api,route->second.operation,turn);
             channel.event.processing_ms = std::chrono::duration<double,std::milli>(Clock::now()-channel.event.start).count();
+            const auto& selected = selected_route(turn);
+            const bool route_sensitive = &selected != &route->second;
+            const bool raw_sensitive = route_sensitive && config.sensitive_mode == SensitiveMode::route;
+            if (raw_sensitive) turn.disable_restore();
+            else if (prepared && route_sensitive) turn.rescope(prepared->payload, scope_for(selected));
+            channel.event.provider = &selected;
             channel.event.counts = std::move(turn.counts);
             if (!prepared) {
                 channel.error(prepared.error());
@@ -348,7 +372,8 @@ void handle_request(const std::shared_ptr<Client>& connection,
             } else if (!stop.stop_requested()) {
                 std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> upstream(curl_easy_init(),curl_easy_cleanup);
                 if (!upstream) throw std::runtime_error("Cannot create upstream");
-                forward(upstream.get(),channel,route->second,prepared->payload,turn,true,headers);
+                const std::string_view routed = raw_sensitive ? std::string_view(payload) : std::string_view(prepared->payload);
+                forward(upstream.get(),channel,selected,routed,turn,true,headers);
             }
             if (stop.stop_requested()) channel.event.error_code = errors::cancelled;
         },active);
@@ -367,7 +392,10 @@ void handle_request(const std::shared_ptr<Client>& connection,
         if (!lock) return client.error(errors::conflict);
         if (client.job->upstream.empty() || !config.jobs->lookup(ticket,owner))
             return client.error(errors::not_found);
-        auto provider = route->second;
+        const auto* local = route_for(client.job->sensitive);
+        const auto& base = local ? *local : route->second;
+        client.event.provider = &base;
+        auto provider = base;
         provider.operation = Operation::models;
         provider.upstream_url += "/" + client.job->upstream;
         auto context = client.job->masking;
@@ -421,35 +449,42 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.error(prepared.error());
         return;
     }
+    const auto& selected = selected_route(masking);
+    const bool route_sensitive = &selected != &route->second;
+    const bool raw_sensitive = route_sensitive && config.sensitive_mode == SensitiveMode::route;
+    if (raw_sensitive) masking.disable_restore();
+    else if (route_sensitive) masking.rescope(prepared->payload, scope_for(selected));
+    std::string routed_payload = raw_sensitive ? std::string(body) : std::move(prepared->payload);
+    client.event.provider = &selected;
     if (!gemini_suffix.empty()) {
-        auto gemini = route->second;
+        auto gemini = selected;
         gemini.upstream_url += gemini_suffix;
         if (gemini_stream) {
-            if (!launch_stream(std::make_shared<Provider>(std::move(gemini)), std::move(prepared->payload),
+            if (!launch_stream(std::make_shared<Provider>(std::move(gemini)), std::move(routed_payload),
                                std::move(masking)))
                 return client.error(errors::overloaded);
             return;
         }
-        return forward(curl, client, gemini, prepared->payload, masking, false, headers);
+        return forward(curl, client, gemini, routed_payload, masking, false, headers);
     }
-    if (config.jobs && target == "/v1/responses" && parse_json(prepared->payload).value("background",Json(false)) == true) {
+    if (config.jobs && target == "/v1/responses" && parse_json(routed_payload).value("background",Json(false)) == true) {
         if (prepared->streaming) return client.error(errors::invalid);
         const auto owner = job_owner();
         client.jobs = config.jobs;
-        client.job = config.jobs->reserve(owner,masking);
+        client.job = config.jobs->reserve(owner,masking,route_sensitive);
         if (!client.job) return client.error(errors::job_capacity);
         std::lock_guard lock(client.job->lock);
-        forward(curl,client,route->second,prepared->payload,masking,false,headers);
+        forward(curl,client,selected,routed_payload,masking,false,headers);
         if (client.job->upstream.empty() || client.event.status != 200) config.jobs->remove(client.job);
         return;
     }
     if (prepared->streaming) {
-        if (!launch_stream(std::shared_ptr<const Provider>(config_owner, &route->second),
-                           std::move(prepared->payload), std::move(masking)))
+        if (!launch_stream(std::make_shared<Provider>(selected),
+                           std::move(routed_payload), std::move(masking)))
             return client.error(errors::overloaded);
         return;
     }
-    forward(curl, client, route->second, prepared->payload, masking, false, headers);
+    forward(curl, client, selected, routed_payload, masking, false, headers);
 }
 
 } // namespace camo

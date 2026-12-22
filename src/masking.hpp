@@ -180,6 +180,8 @@ public:
     double entropy_threshold = 0;
     std::size_t entropy_length = 24;
     bool scoped() const { return !restore_rules.tools.empty() || !restore_rules.fields.empty(); }
+    void disable_restore() { restore_enabled_ = false; }
+    void rescope(std::string& payload, std::string scope);
     void check_tool(std::string_view text) const;
     bool contains_secret(std::string_view text, bool inspect_entities = true) const;
     bool is_credential_field(std::string_view key) const;
@@ -198,6 +200,8 @@ public:
         if (sensitive) throw ProtectedField(kind);
     }
     std::string mask(std::string_view text, bool inspect_entities = true);
+    std::string redact_in_place(std::string_view text, bool inspect_entities = true);
+    bool has_detection(std::string_view text, bool inspect_entities = true);
     std::string restore(std::string_view text);
     std::string restore_fragment(std::string_view text, std::string& pending, bool final, bool json_string = false);
 
@@ -210,6 +214,8 @@ private:
         bool redact = false;
         double confidence = 1.0;
     };
+    std::vector<Detection> detect_spans(std::string_view text, bool inspect_entities,
+                                        DetectionCounts* observed, bool remember);
     void remember_entities(std::string_view text, const std::vector<Detection>& ner_spans,
                            const std::vector<Detection>& resolved);
     void apply_repeated_mentions(std::string_view text, std::vector<Detection>& spans) const;
@@ -231,6 +237,7 @@ private:
     std::unordered_map<std::string, std::size_t, StringHash, std::equal_to<>> indices_;
     std::vector<RememberedEntity> remembered_;
     std::size_t remaining_restored_bytes_ = limits::max_restored_bytes;
+    bool restore_enabled_ = true;
 };
 
 } // namespace camo

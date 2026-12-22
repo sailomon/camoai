@@ -52,6 +52,8 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `providers.<name>.api_key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding the provider key. |
 | `providers.<name>.auth` | string, enum: auto, bearer, x-api-key | Credential header policy. |
 | `default_provider` | string | Provider alias for /v1/chat/completions. |
+| `sensitive_provider` | string | Provider alias for requests that masked or redacted detected PII; clean requests use the normal route. |
+| `sensitive_mode` | string, enum: mask, route | How sensitive requests are sent to sensitive_provider: mask detected PII before forwarding (default) or route the raw request without masking or response restoration. |
 | `fallback_provider` | string | Provider alias used for omitted responses and messages mappings. |
 | `responses` | string | Provider alias for Responses routes. |
 | `messages` | string | Provider alias for Messages routes. |
@@ -68,7 +70,11 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `privacy` | object, no extra keys | Shared JSON field policy settings. |
 | `privacy.unknown_fields` | string, enum: inspect, reject | Inspect unknown fields recursively or reject them with HTTP 400. |
 | `privacy.profile` | string, enum: balanced, strict, maximum | Default NER action policy for direct and indirect identifiers; explicit ner.actions and ner.default_action override it. |
-| `privacy.media` | string, enum: reject, strip | Handling for uninspectable multimodal media parts after sibling text is inspected; reject returns HTTP 400 and strip removes media parts. |
+| `privacy.media` | string, enum: inspect, reject, strip | Handling for multimodal media parts: inspect (default) passes media after textual metadata and payload redaction, strips media when sensitive content cannot be rewritten, reject returns HTTP 400 and strip removes all media parts. |
+| `privacy.ocr` | object, no extra keys | Optional local OCR command for raster media. Output is inspected as text; media is removed when OCR finds sensitive content or fails. |
+| `privacy.ocr.command` | array, minimum items: 1, maximum items: 32 | Argument array; at least one argument must contain the {input} temporary file placeholder. Executed without a shell. |
+| `privacy.ocr.timeout_ms` | integer, minimum: 100, maximum: 60000 | OCR process timeout in milliseconds. |
+| `privacy.ocr.max_output_bytes` | integer, minimum: 1, maximum: 16777216 | Maximum OCR stdout bytes accepted before removing the raster media fail-closed. |
 | `privacy.repeated_mentions` | boolean | Reuse high-confidence entity matches within one request across fields and repeated tool results. |
 | `secrets` | object, no extra keys | Secret discovery sources refreshed by masking contexts. |
 | `secrets.env` | array, maximum items: 32 | Environment variable names to read as literal secrets. |

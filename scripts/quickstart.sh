@@ -14,7 +14,7 @@ if [ "$platform" = "Darwin" ]; then
         echo "Homebrew is required on macOS: https://brew.sh" >&2
         exit 1
     fi
-    brew install cmake boost zstd libyaml icu4c nlohmann-json
+    brew install cmake boost zstd libyaml icu4c nlohmann-json tesseract
 elif [ "$platform" = "Linux" ]; then
     if ! command -v apt-get >/dev/null 2>&1; then
         echo "Install the build dependencies listed in README.md, then rerun this script." >&2
@@ -28,7 +28,7 @@ elif [ "$platform" = "Linux" ]; then
     "${apt[@]}" update
     "${apt[@]}" install -y build-essential cmake git libboost-dev libssl-dev \
         libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev \
-        libyaml-dev libicu-dev
+        libyaml-dev libicu-dev tesseract-ocr tesseract-ocr-eng
 else
     echo "Unsupported platform: $platform. Install the dependencies listed in README.md." >&2
     exit 1

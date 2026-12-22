@@ -182,15 +182,26 @@ def _synthetic_cases() -> list[dict]:
             "controls": ["Context for this conversation:"],
         },
         {
-            "id": "unsupported_multimodal",
+            "id": "inspected_multimodal",
             "surface": "structured",
             "session": "default",
-            "expected": "unsupported",
             "messages": [{"role": "user", "content": [
                 {"type": "text", "text": "Contact " + email},
                 {"type": "image_url", "image_url": {"url": "https://example.com/scan.png"}},
             ]}],
             "values": [email],
+        },
+        {
+            "id": "unsupported_multimodal",
+            "surface": "structured",
+            "session": "default",
+            "expected": "unsupported",
+            "messages": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {
+                    "url": "data:application/octet-stream;base64,AAECAwQFBgcICQoLDA0ODw==",
+                }},
+            ]}],
+            "values": [],
         },
         {
             "id": "blocked_by_policy",

@@ -63,6 +63,97 @@ BOOST_AUTO_TEST_CASE(websocket_shutdown) {
     process.terminate_cleanly();
 }
 
+BOOST_AUTO_TEST_CASE(sensitive_websocket_routing) {
+    net::io_context io;
+    tcp::acceptor upstream(io, {net::ip::address_v4::loopback(), 0});
+    const auto root = "http://127.0.0.1:" + std::to_string(upstream.local_endpoint().port());
+    test::ProxyProcess process;
+    process.launch({{"default_provider", "cloud"}, {"sensitive_provider", "local"},
+                    {"responses", "cloud"},
+                    {"providers", {{"cloud", {{"base_url", root + "/cloud/v1"}}},
+                                   {"local", {{"base_url", root + "/local/v1"}}}}}});
+    beast::websocket::stream<tcp::socket> socket(io);
+    socket.next_layer().connect({net::ip::address_v4::loopback(), process.port()});
+    socket.handshake("localhost", "/v1/responses");
+    auto read = [&] {
+        beast::flat_buffer data;
+        test::ReadDeadline deadline(socket.next_layer().native_handle());
+        socket.read(data);
+        return Json::parse(beast::buffers_to_string(data.data()));
+    };
+    auto turn = [&](const Json& request, const std::string& expected_target, const std::string& content) {
+        socket.write(net::buffer(request.dump()));
+        auto provider = test::accept(upstream);
+        beast::flat_buffer buffer;
+        http::request<http::string_body> post;
+        { test::ReadDeadline deadline(provider.native_handle()); http::read(provider, buffer, post); }
+        BOOST_CHECK(post.target() == expected_target);
+        const auto body = Json::parse(post.body());
+        const auto masked = body.at("input")[0].at("content").get<std::string>();
+        BOOST_CHECK(!post.body().contains("test@example.org"));
+        http::response<http::string_body> reply{http::status::ok, 11};
+        reply.set(http::field::content_type, "text/event-stream");
+        reply.body() = "event: response.output_text.delta\ndata: " +
+            Json{{"type", "response.output_text.delta"}, {"delta", masked}}.dump() +
+            "\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[]}}\n\n";
+        reply.prepare_payload();
+        http::write(provider, reply);
+        BOOST_CHECK(read().at("delta") == content);
+        BOOST_CHECK(read().at("type") == "response.completed");
+    };
+    turn({{"type", "response.create"}, {"model", "mock"}, {"input", "test@example.org"}},
+         "/local/v1/responses", "test@example.org");
+    turn({{"type", "response.create"}, {"model", "mock"}, {"input", "hello"}},
+         "/cloud/v1/responses", "hello");
+}
+
+BOOST_AUTO_TEST_CASE(sensitive_websocket_route_mode) {
+    net::io_context io;
+    tcp::acceptor upstream(io, {net::ip::address_v4::loopback(), 0});
+    const auto root = "http://127.0.0.1:" + std::to_string(upstream.local_endpoint().port());
+    test::ProxyProcess process;
+    process.launch({{"default_provider", "cloud"}, {"sensitive_provider", "local"},
+                    {"sensitive_mode", "route"}, {"responses", "cloud"},
+                    {"providers", {{"cloud", {{"base_url", root + "/cloud/v1"}}},
+                                   {"local", {{"base_url", root + "/local/v1"}}}}}});
+    beast::websocket::stream<tcp::socket> socket(io);
+    socket.next_layer().connect({net::ip::address_v4::loopback(), process.port()});
+    socket.handshake("localhost", "/v1/responses");
+    auto read = [&] {
+        beast::flat_buffer data;
+        test::ReadDeadline deadline(socket.next_layer().native_handle());
+        socket.read(data);
+        return Json::parse(beast::buffers_to_string(data.data()));
+    };
+    auto turn = [&](const Json& request, const std::string& expected_target, bool sensitive) {
+        socket.write(net::buffer(request.dump()));
+        auto provider = test::accept(upstream);
+        beast::flat_buffer buffer;
+        http::request<http::string_body> post;
+        { test::ReadDeadline deadline(provider.native_handle()); http::read(provider, buffer, post); }
+        BOOST_CHECK(post.target() == expected_target);
+        const auto expected = request.at("input").get<std::string>();
+        if (sensitive) {
+            BOOST_CHECK(Json::parse(post.body()).at("input").at(0).at("content") == expected);
+            BOOST_CHECK(post.body().contains("test@example.org"));
+            BOOST_CHECK(!post.body().contains("CAMO_"));
+        }
+        http::response<http::string_body> reply{http::status::ok, 11};
+        reply.set(http::field::content_type, "text/event-stream");
+        reply.body() = "event: response.output_text.delta\ndata: " +
+            Json{{"type", "response.output_text.delta"}, {"delta", expected}}.dump() +
+            "\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[]}}\n\n";
+        reply.prepare_payload();
+        http::write(provider, reply);
+        BOOST_CHECK(read().at("delta") == expected);
+        BOOST_CHECK(read().at("type") == "response.completed");
+    };
+    turn({{"type", "response.create"}, {"model", "mock"}, {"input", "test@example.org"}},
+         "/local/v1/responses", true);
+    turn({{"type", "response.create"}, {"model", "mock"}, {"input", "hello"}},
+         "/cloud/v1/responses", false);
+}
+
 BOOST_AUTO_TEST_CASE(websocket) {
     net::io_context io;
     tcp::acceptor upstream(io, {net::ip::address_v4::loopback(), 0});

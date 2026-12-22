@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
+#include "media.hpp"
 #include "protocol.hpp"
 
 namespace camo {
@@ -41,7 +42,8 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
                 Json item = std::move(node[index]);
                 if (is_mcp_media(item)) {
                     saw_media = true;
-                    if (masking.privacy.media == PrivacySettings::Media::strip) continue;
+                    const bool safe = media::inspect(item, masking, true);
+                    if (masking.privacy.media == PrivacySettings::Media::strip || !safe) continue;
                     kept.push_back(std::move(item));
                     continue;
                 }
@@ -59,7 +61,8 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
         for (auto& [key,value] : node.items()) {
             if (is_mcp_media(value)) {
                 saw_media = true;
-                if (masking.privacy.media == PrivacySettings::Media::strip) erase_keys.push_back(key);
+                const bool safe = media::inspect(value, masking, true);
+                if (masking.privacy.media == PrivacySettings::Media::strip || !safe) erase_keys.push_back(key);
                 continue;
             }
             masking.protect_field(key,ProtectedField::Kind::key);

@@ -18,6 +18,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <set>
 #include <stdexcept>
 
 namespace camo {
@@ -75,12 +77,31 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
             throw std::runtime_error("CAMOAI_PORT must be between 0 and 65535");
         }
     }
+    if (settings.contains("sensitive_mode")) {
+        const auto& mode = settings.at("sensitive_mode");
+        if (!mode.is_string() || (mode != "mask" && mode != "route"))
+            throw std::runtime_error("Expected sensitive_mode mask or route");
+        if (!settings.contains("sensitive_provider"))
+            throw std::runtime_error("sensitive_mode requires sensitive_provider");
+        config.sensitive_mode = mode == "route" ? SensitiveMode::route : SensitiveMode::mask;
+        settings.erase("sensitive_mode");
+    }
     const std::string endpoint = "/v1/chat/completions";
+    std::optional<Provider> sensitive_source;
+    std::set<std::string> provider_keys;
     if (settings.contains("providers")) {
         const auto& providers = settings.at("providers");
         if (!providers.is_object() || providers.empty()) throw std::runtime_error("Expected named providers");
         const auto primary = settings.value("default_provider", "");
         if (!providers.contains(primary)) throw std::runtime_error("Set default_provider to a configured name");
+        if (settings.contains("sensitive_provider")) {
+            const auto& name = settings.at("sensitive_provider").get_ref<const std::string&>();
+            if (!providers.contains(name)) throw std::runtime_error("Set sensitive_provider to a configured name");
+            sensitive_source = parse_provider(providers.at(name));
+            sensitive_source->name = name;
+            sensitive_source->pseudonym_scope = name + "/" + sensitive_source->upstream_url;
+            settings.erase("sensitive_provider");
+        }
         if (settings.contains("fallback_provider")) {
             const auto fallback = settings.at("fallback_provider").get<std::string>();
             if (!providers.contains(fallback)) throw std::runtime_error("Unknown fallback_provider");
@@ -99,6 +120,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
             if (settings.value("gemini", "") == name) {
                 auto gemini = provider;
                 gemini.api = Api::gemini;
+                provider_keys.emplace("/v1beta/models");
                 config.routes.emplace("/v1beta/models", std::move(gemini));
                 settings.erase("gemini");
             }
@@ -110,6 +132,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
                     auto route = native;
                     route.operation = operation;
                     route.upstream_url += path;
+                    provider_keys.emplace("/v1" + path);
                     config.routes.emplace("/v1" + path, std::move(route));
                 };
                 if (native.api == Api::messages) {
@@ -124,7 +147,11 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
                 settings.erase(api);
             }
             provider.upstream_url += "/chat/completions";
-            if (name == primary) config.routes.emplace(endpoint, provider);
+            if (name == primary) {
+                provider_keys.emplace(endpoint);
+                config.routes.emplace(endpoint, provider);
+            }
+            provider_keys.emplace("/" + name + endpoint);
             config.routes.emplace("/" + name + endpoint, std::move(provider));
         }
         settings.erase("providers");
@@ -309,6 +336,26 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         if (auto match = providers.find(route.name); match != providers.end()) route.rules = match->second;
         auto count = custom + route.rules.size();
         route.rule_counts = {{"builtin", builtin}, {"custom", count}, {"ner", ner}, {"total", builtin + count + ner}};
+    }
+    if (sensitive_source) {
+        for (const auto& key : provider_keys) {
+            auto match = config.routes.find(key);
+            if (match == config.routes.end()) continue;
+            auto sensitive = match->second;
+            const auto suffix = match->second.upstream_url.substr(match->second.base_url.size());
+            sensitive.upstream_url = sensitive_source->base_url + suffix;
+            sensitive.api_key = sensitive_source->api_key;
+            sensitive.auth = sensitive_source->auth;
+            sensitive.name = sensitive_source->name;
+            sensitive.pseudonym_scope = sensitive_source->pseudonym_scope;
+            if (auto rules = providers.find(sensitive_source->name); rules != providers.end())
+                sensitive.rules = rules->second;
+            else
+                sensitive.rules.clear();
+            auto count = custom + sensitive.rules.size();
+            sensitive.rule_counts = {{"builtin", builtin}, {"custom", count}, {"ner", ner}, {"total", builtin + count + ner}};
+            config.sensitive_routes.emplace(key, std::move(sensitive));
+        }
     }
     return config;
     } catch (const ConfigErrors&) {

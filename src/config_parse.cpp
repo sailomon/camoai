@@ -239,10 +239,45 @@ PrivacySettings parse_privacy(Json options) {
     }
     if (options.contains("media")) {
         const auto& value = options.at("media");
-        if (!value.is_string() || (value != "reject" && value != "strip"))
-            throw std::invalid_argument("Expected privacy.media reject or strip");
-        privacy.media = value == "strip" ? PrivacySettings::Media::strip : PrivacySettings::Media::reject;
+        if (!value.is_string() || (value != "inspect" && value != "reject" && value != "strip"))
+            throw std::invalid_argument("Expected privacy.media inspect, reject or strip");
+        if (value == "strip") privacy.media = PrivacySettings::Media::strip;
+        else if (value == "reject") privacy.media = PrivacySettings::Media::reject;
+        else privacy.media = PrivacySettings::Media::inspect;
         options.erase("media");
+    }
+    if (options.contains("ocr")) {
+        const auto& ocr = options.at("ocr");
+        if (!ocr.is_object()) throw std::invalid_argument("Expected privacy.ocr object");
+        for (const auto& [key, value] : ocr.items()) {
+            if (key == "command") {
+                if (!value.is_array() || value.empty())
+                    throw std::invalid_argument("Expected privacy.ocr.command nonempty string array");
+                bool input_placeholder = false;
+                for (const auto& item : value) {
+                    if (!item.is_string() || item.get_ref<const std::string&>().empty())
+                        throw std::invalid_argument("Expected privacy.ocr.command nonempty string array");
+                    if (item.get_ref<const std::string&>().find("{input}") != std::string::npos)
+                        input_placeholder = true;
+                }
+                if (!input_placeholder)
+                    throw std::invalid_argument("privacy.ocr.command requires {input} placeholder");
+                privacy.ocr_command = value.get<std::vector<std::string>>();
+            } else if (key == "timeout_ms") {
+                if (!value.is_number_integer() || value < 100 || value > 60000)
+                    throw std::invalid_argument("Expected privacy.ocr.timeout_ms 100 to 60000");
+                privacy.ocr_timeout_ms = value.get<unsigned>();
+            } else if (key == "max_output_bytes") {
+                if (!value.is_number_integer() || value < 1 || value > 16 * 1024 * 1024)
+                    throw std::invalid_argument("Expected privacy.ocr.max_output_bytes 1 to 16777216");
+                privacy.ocr_max_output_bytes = value.get<unsigned>();
+            } else {
+                throw std::invalid_argument("Unknown privacy.ocr setting");
+            }
+        }
+        if (!ocr.contains("command"))
+            throw std::invalid_argument("privacy.ocr requires command");
+        options.erase("ocr");
     }
     if (options.contains("repeated_mentions")) {
         const auto& value = options.at("repeated_mentions");
@@ -282,7 +317,11 @@ Provider make_provider(std::string base, std::string key) {
     auto upstream = url_part(url.get(), CURLUPART_URL);
     if (upstream.empty()) throw std::runtime_error("Invalid provider base URL");
     if (upstream.ends_with('/')) upstream.pop_back();
-    return {upstream, std::move(key)};
+    Provider provider;
+    provider.upstream_url = upstream;
+    provider.base_url = upstream;
+    provider.api_key = std::move(key);
+    return provider;
 }
 
 Provider parse_provider(const Json& entry) {
@@ -315,7 +354,7 @@ std::vector<std::string> collect_issues(const Json& settings) {
     }
     static const std::set<std::string_view> known{
         "server", "management", "codex_models", "providers", "default_provider",
-        "fallback_provider", "responses", "messages", "gemini", "pseudonyms",
+        "sensitive_provider", "sensitive_mode", "fallback_provider", "responses", "messages", "gemini", "pseudonyms",
         "restore", "privacy", "secrets", "entropy", "tool_guard", "parallelism",
         "cache", "ner", "project_rules", "provider_rules", "application_rules",
         "mcp_servers", "jobs", "notifications", "discovery", "encoded",
@@ -362,7 +401,23 @@ std::vector<std::string> collect_issues(const Json& settings) {
                 issues.emplace_back("providers: default_provider must be a string");
             else if (!providers.contains(primary.get<std::string>()))
                 issues.emplace_back("providers: Set default_provider to a configured name");
+            if (settings.contains("sensitive_provider")) {
+                const auto& sensitive = settings.at("sensitive_provider");
+                if (!sensitive.is_string())
+                    issues.emplace_back("providers: sensitive_provider must be a string");
+                else if (!providers.contains(sensitive.get<std::string>()))
+                    issues.emplace_back("providers: Set sensitive_provider to a configured name");
+            }
         }
+    } else if (settings.contains("sensitive_provider")) {
+        issues.emplace_back("providers: sensitive_provider requires providers");
+    }
+    if (settings.contains("sensitive_mode")) {
+        const auto& mode = settings.at("sensitive_mode");
+        if (!mode.is_string() || (mode != "mask" && mode != "route"))
+            issues.emplace_back("providers: sensitive_mode must be mask or route");
+        if (!settings.contains("sensitive_provider"))
+            issues.emplace_back("providers: sensitive_mode requires sensitive_provider");
     }
     if (settings.contains("codex_models")) {
         const auto& models = settings.at("codex_models");

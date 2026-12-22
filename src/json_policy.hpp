@@ -4,16 +4,21 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include <string>
 #include <string_view>
 #include <unordered_set>
+#include <vector>
 
 namespace camo {
 
 struct PrivacySettings {
     enum class UnknownFields { inspect, reject };
-    enum class Media { reject, strip };
+    enum class Media { inspect, reject, strip };
     UnknownFields unknown_fields = UnknownFields::inspect;
-    Media media = Media::reject;
+    Media media = Media::inspect;
+    std::vector<std::string> ocr_command;
+    unsigned ocr_timeout_ms = 5000;
+    unsigned ocr_max_output_bytes = 1024 * 1024;
     std::string profile;
     bool repeated_mentions = true;
     bool operator==(const PrivacySettings&) const = default;

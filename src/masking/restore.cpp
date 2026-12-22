@@ -18,6 +18,10 @@ namespace camo {
 using namespace detail;
 
 std::string Masking::restore_fragment(std::string_view text, std::string& pending, bool final, bool json_string) {
+    if (!restore_enabled_) {
+        pending.clear();
+        return std::string(text);
+    }
     if (prefix_.empty()) return std::string(text);
 
     std::string input = std::move(pending);

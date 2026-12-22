@@ -53,14 +53,17 @@ installed. The [vcpkg.json](vcpkg.json) manifest and
 Install dependencies on macOS with Xcode Command Line Tools:
 
 ```sh
-brew install cmake boost zstd libyaml icu4c
+brew install cmake boost zstd libyaml icu4c tesseract
 ```
 
 On Debian or Ubuntu with CMake 3.24+ available:
 
 ```sh
-sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema
+sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema tesseract-ocr tesseract-ocr-eng
 ```
+
+`tesseract` is optional at runtime (only needed when `privacy.ocr` is
+configured) and enables the real OCR media test during `ctest`.
 
 Build and run the suite from the repository root:
 

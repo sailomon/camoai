@@ -16,6 +16,7 @@ public:
     Jobs(Json options, std::function<Clock::time_point()> clock) : Jobs(std::move(options)) { now = std::move(clock); }
     struct Entry {
         std::string ticket, scope, upstream;
+        bool sensitive = false;
         Clock::time_point expiry;
         Masking masking;
         std::mutex lock;
@@ -38,7 +39,7 @@ public:
             cv.notify_all(); reaper.join();
         }
     }
-    Handle reserve(const std::string& scope, const Masking& masking) {
+    Handle reserve(const std::string& scope, const Masking& masking, bool sensitive = false) {
         std::lock_guard guard(mutex);
         expire();
         if (entries.size() >= capacity) return {};
@@ -53,6 +54,7 @@ public:
         std::random_device rng;
         for (unsigned i=0;i<48;++i) id += characters::lowercase_hex[rng() & 15];
         auto job = std::make_shared<Entry>(id,scope,now()+retention,masking);
+        job->sensitive = sensitive;
         if (!entries.emplace(id,job).second) return {};
         return job;
     }

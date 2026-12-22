@@ -116,14 +116,17 @@ not installed, and nlohmann/json when no compatible installation is available.
 On macOS with Xcode Command Line Tools installed, run
 
 ```sh
-brew install cmake boost zstd libyaml icu4c
+brew install cmake boost zstd libyaml icu4c tesseract
 ```
 
 On Debian or Ubuntu with CMake 3.24+ available, run
 
 ```sh
-sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema
+sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema tesseract-ocr tesseract-ocr-eng
 ```
+
+`tesseract` is optional at runtime (only needed when `privacy.ocr` is
+configured) and enables the real OCR media test during `ctest`.
 
 With [vcpkg](https://github.com/microsoft/vcpkg), let manifest mode install all
 dependencies declared in [vcpkg.json](vcpkg.json):
@@ -271,9 +274,17 @@ for Gemini CLI, Cline, Aider and OpenCode.
 Optional Chat Completions fields include `stream`, `stream_options`, `stop`, `n`, `seed`,
 `temperature`, `top_p`, `max_tokens`, `max_completion_tokens`,
 `frequency_penalty`, `presence_penalty`, `tools`, `tool_choice`, `parallel_tool_calls`
-and `response_format`. CamoAI rejects unsupported fields,
-including image blocks and attachments,
-with HTTP 400 before contacting the provider.
+and `response_format`. CamoAI rejects unknown top-level fields with HTTP 400.
+Multimodal media parts and attachments are inspected by default
+(`privacy.media: "inspect"`): textual metadata and payloads such as data URLs
+and text attachments are physically redacted; PDF streams and ZIP/Office entries
+are scanned for sensitive or unreadable content; safe media passes through, and
+media with sensitive or unreadable binary content is removed. `privacy.media`
+also supports `reject` (HTTP 400) and `strip`.
+Optional local OCR for raster images is configured with `privacy.ocr.command`
+(an argument array containing `{input}`), `privacy.ocr.timeout_ms` and
+`privacy.ocr.max_output_bytes` (default 1 MiB); see
+[configuration](docs/configuration.md).
 
 ## Architecture
 
@@ -344,7 +355,9 @@ model to reproduce each token exactly.
 
 Detection depends on enabled patterns and optional NER predictions. Names, Polish national
 identification numbers (PESEL), and passwords without a recognizable format
-may reach the provider. Without `gateway.credentials`, inference routes are
+may reach the provider. Raster media without a configured OCR command is not
+pixel-scanned for rendered text; textual metadata and embedded text are still
+inspected. Without `gateway.credentials`, inference routes are
 unauthenticated, so other local processes can use the configured provider
 credentials. A shared corporate instance should define named gateway
 credentials and keep its management key distinct.

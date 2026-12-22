@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "constants.hpp"
+#include "media.hpp"
 #include "protocol.hpp"
 
 namespace camo {
@@ -23,7 +24,7 @@ bool is_media_object(const Json& value) {
     if (type == value.end() || !type->is_string()) return false;
     const auto& kind = type->get_ref<const std::string&>();
     return kind == "image" || kind == "document" || kind == "input_image" ||
-        kind == "input_file" || kind == "input_audio" ||
+        kind == "input_file" || kind == "input_audio" || kind == "image_url" ||
         kind == "audio" || kind == "video" || kind == "file";
 }
 
@@ -50,7 +51,8 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
             Json item = std::move(value[index]);
             if (is_media_object(item)) {
                 saw_media = true;
-                if (masking.privacy.media == PrivacySettings::Media::strip) continue;
+                const bool safe = media::inspect(item, masking);
+                if (masking.privacy.media == PrivacySettings::Media::strip || !safe) continue;
                 kept.push_back(std::move(item));
                 continue;
             }
@@ -82,7 +84,8 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
         for (auto& [key, item] : value.items()) {
             if (is_media_object(item)) {
                 saw_media = true;
-                if (masking.privacy.media == PrivacySettings::Media::strip) erase_keys.push_back(key);
+                const bool safe = media::inspect(item, masking);
+                if (masking.privacy.media == PrivacySettings::Media::strip || !safe) erase_keys.push_back(key);
                 continue;
             }
             if (tool_result) masking.check_tool(key);

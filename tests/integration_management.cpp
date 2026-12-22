@@ -345,6 +345,160 @@ BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {
     BOOST_CHECK_EQUAL(local(send(input("NEW RULE"),"/v1/responses")).result_int(),403u);
 }
 
+BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {{"management", {{"enabled", true}, {"include_detection_counts", true}}},
+        {"jobs", {{"enabled", true}, {"capacity", 2}, {"ttl_seconds", 10}}},
+        {"providers", {{"cloud", {{"base_url", root + "/cloud/v1"}}},
+                       {"local", {{"base_url", root + "/local/v1"}}}}},
+        {"default_provider", "cloud"}, {"sensitive_provider", "local"}, {"responses", "cloud"}};
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    struct Started {
+        std::string ticket;
+        std::string token;
+    };
+    auto start = [&](const std::string& input, const std::string& expected_target) {
+        auto client = send({{"background", true}, {"model", "mock"}, {"input", input}}, "/v1/responses");
+        Exchange provider(listener);
+        BOOST_CHECK(provider.request.target() == expected_target);
+        std::string token;
+        if (expected_target.starts_with("/local/")) {
+            BOOST_CHECK(!provider.request.body().contains("person@example.org"));
+            token = provider.body.at("input").get<std::string>();
+            BOOST_CHECK(token.starts_with("CAMO_"));
+        } else {
+            BOOST_TEST(provider.body.at("input").get<std::string>() == input);
+            BOOST_CHECK(!provider.body.at("input").get<std::string>().starts_with("CAMO_"));
+        }
+        provider.reply(R"({"id":"resp_job","status":"queued"})");
+        auto response = receive(client);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        auto ticket = Json::parse(response.body()).at("id").get<std::string>();
+        BOOST_REQUIRE(ticket.starts_with("job_"));
+        return Started{std::move(ticket), std::move(token)};
+    };
+    auto sensitive = start("person@example.org", "/local/v1/responses");
+    auto clean = start("hello", "/cloud/v1/responses");
+    auto poll = [&](const Started& job, const std::string& expected_target, const std::string& output) {
+        auto client = send({}, "/v1/responses/" + job.ticket, "", "application/json", http::verb::get);
+        Exchange provider(listener, http::verb::get);
+        BOOST_CHECK(provider.request.target() == expected_target);
+        provider.reply(Json{{"id", "resp_job"}, {"status", "completed"}, {"output_text", job.token.empty() ? output : job.token}}.dump());
+        auto response = receive(client);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        BOOST_CHECK(Json::parse(response.body()).at("output_text") == output);
+    };
+    poll(sensitive, "/local/v1/responses/resp_job", "person@example.org");
+    poll(clean, "/cloud/v1/responses/resp_job", "hello");
+    auto audit = [&](const std::string& provider) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        auto response = receive(socket);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body()).at("events");
+    };
+    const auto local_events = audit("local");
+    BOOST_REQUIRE_EQUAL(local_events.size(), 2u);
+    for (const auto& event : local_events) {
+        BOOST_CHECK(event.at("provider") == "local");
+        BOOST_CHECK(event.at("transport") == "http");
+    }
+    BOOST_CHECK(local_events[0].at("decision") == "masked");
+    BOOST_CHECK(local_events[0].at("actions").at("masked") == 1);
+    BOOST_CHECK(local_events[1].at("decision") == "allowed");
+    const auto cloud_events = audit("cloud");
+    BOOST_REQUIRE_EQUAL(cloud_events.size(), 2u);
+    for (const auto& event : cloud_events) {
+        BOOST_CHECK(event.at("provider") == "cloud");
+        BOOST_CHECK(event.at("transport") == "http");
+        BOOST_CHECK(event.at("decision") == "allowed");
+    }
+}
+
+BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs_route_mode, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {{"management", {{"enabled", true}}},
+        {"jobs", {{"enabled", true}, {"capacity", 2}, {"ttl_seconds", 10}}},
+        {"providers", {{"cloud", {{"base_url", root + "/cloud/v1"}}},
+                       {"local", {{"base_url", root + "/local/v1"}}}}},
+        {"default_provider", "cloud"}, {"sensitive_provider", "local"},
+        {"sensitive_mode", "route"}, {"responses", "cloud"}};
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    struct Accepted {
+        tcp::socket socket;
+        Request request;
+    };
+    auto accept_request = [&](const http::verb method) -> Accepted {
+        auto socket = test::accept(listener);
+        beast::flat_buffer buffer;
+        Request request;
+        test::ReadDeadline deadline(socket.native_handle());
+        http::read(socket, buffer, request);
+        BOOST_CHECK(request.method() == method);
+        return {std::move(socket), std::move(request)};
+    };
+    auto reply = [](tcp::socket& socket, std::string body) {
+        Response response{http::status::ok, 11};
+        response.keep_alive(false);
+        response.set(http::field::content_type, "application/json");
+        response.body() = std::move(body);
+        response.prepare_payload();
+        http::write(socket, response);
+    };
+    Json sensitive_body{{"background", true}, {"model", "mock"}, {"input", "person@example.org"}};
+    auto sensitive_client = send(sensitive_body, "/v1/responses");
+    auto [sensitive_socket, sensitive_request] = accept_request(http::verb::post);
+    BOOST_CHECK(sensitive_request.target() == "/local/v1/responses");
+    BOOST_TEST(sensitive_request.body() == sensitive_body.dump());
+    BOOST_CHECK(!sensitive_request.body().contains("CAMO_"));
+    reply(sensitive_socket, R"({"id":"resp_job","status":"queued"})");
+    auto sensitive_response = receive(sensitive_client);
+    BOOST_REQUIRE_EQUAL(sensitive_response.result_int(), 200u);
+    auto sensitive = Json::parse(sensitive_response.body()).at("id").get<std::string>();
+    Json clean_body{{"background", true}, {"model", "mock"}, {"input", "hello"}};
+    auto clean_client = send(clean_body, "/v1/responses");
+    auto [clean_socket, clean_request] = accept_request(http::verb::post);
+    BOOST_CHECK(clean_request.target() == "/cloud/v1/responses");
+    reply(clean_socket, R"({"id":"resp_job","status":"queued"})");
+    auto clean_response = receive(clean_client);
+    BOOST_REQUIRE_EQUAL(clean_response.result_int(), 200u);
+    auto clean = Json::parse(clean_response.body()).at("id").get<std::string>();
+    auto poll = [&](const std::string& ticket, const std::string& expected_target) {
+        auto client = send({}, "/v1/responses/" + ticket, "", "application/json", http::verb::get);
+        auto [provider, request] = accept_request(http::verb::get);
+        BOOST_CHECK(request.target() == expected_target);
+        reply(provider, R"({"id":"resp_job","status":"completed"})");
+        BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
+    };
+    poll(sensitive, "/local/v1/responses/resp_job");
+    poll(clean, "/cloud/v1/responses/resp_job");
+    auto audit = [&](const std::string& provider) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        auto response = receive(socket);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body()).at("events");
+    };
+    for (const auto* provider : {"local", "cloud"}) {
+        const auto events = audit(provider);
+        BOOST_REQUIRE_EQUAL(events.size(), 2u);
+        for (const auto& event : events) {
+            BOOST_CHECK(event.at("provider") == provider);
+            BOOST_CHECK(event.at("transport") == "http");
+        }
+    }
+}
+
 BOOST_FIXTURE_TEST_CASE(reload_rejects_restart_only_changes, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     Json config = {{"management", {{"enabled", true}}},

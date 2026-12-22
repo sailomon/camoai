@@ -26,8 +26,9 @@ forwards no gold values, keeps tool-call arguments parseable JSON, preserves
 request structure and benign controls, and separates:
 
 - HTTP 403 policy blocks, counted as `blocked` (not as successful masking);
-- unsupported requests such as multimodal image parts, counted as `unsupported`
-  (the adapter maps HTTP 400/415 failures closed with an `unsupported` reason);
+- unsupported requests such as unreadable media-only payloads, counted as
+  `unsupported` (the adapter maps HTTP 400/415 failures closed with an
+  `unsupported` reason);
 - successful masking of all other cases.
 
 Only aggregate counts and case identifiers are written to the report; no request

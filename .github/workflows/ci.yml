@@ -54,11 +54,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake g++-14 ccache libboost-dev libboost-test-dev \
             libcurl4-openssl-dev libssl-dev libyaml-dev libicu-dev libzstd-dev \
-            nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema
+            nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema \
+            tesseract-ocr tesseract-ocr-eng
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install cmake ccache boost zstd libyaml icu4c nlohmann-json
+          brew install cmake ccache boost zstd libyaml icu4c nlohmann-json tesseract
           echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
       - name: Cache ccache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

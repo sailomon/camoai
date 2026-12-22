@@ -366,9 +366,10 @@ static void document_surnames(std::string_view text, const Detections& entities,
     }
 }
 
-std::string Masking::mask(std::string_view text, bool inspect_entities) {
-    std::string output;
-    output.reserve(text.size());
+std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect_entities,
+                                             DetectionCounts* observed, bool remember) {
+    DetectionCounts scratch;
+    auto& observed_counts = observed ? *observed : scratch;
     auto regex = [&] {
         auto matches = scan_patterns(text, patterns_, workers_);
         if (patterns_.empty()) return matches;
@@ -392,11 +393,11 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         if (view.compact()) collect();
         return matches;
     };
-    auto spans = cache_ ? cache_->detect(text, false, regex, &counts) : regex();
-    counts.regex += spans.size();
+    auto spans = cache_ ? cache_->detect(text, false, regex, observed) : regex();
+    observed_counts.regex += spans.size();
     if (!patterns_.empty() && patterns_.front().groups && !patterns_.front().groups->empty()) {
         for (auto& span : spans) {
-            if (span.group) ++counts.types[patterns_.front().groups->at(span.group - 1)];
+            if (span.group) ++observed_counts.types[patterns_.front().groups->at(span.group - 1)];
         }
     }
     if (std::ranges::any_of(spans, &Detection::block)) throw PolicyBlocked();
@@ -407,27 +408,59 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
             detector_->detect(text, matches);
             return matches;
         };
-        ner_entities = cache_ ? cache_->detect(text, true, ner, &counts, true) : ner();
+        ner_entities = cache_ ? cache_->detect(text, true, ner, observed, true) : ner();
         // Filter after the cache lookup so policy never changes a cached result.
         if (!privacy.repeated_mentions)
             std::erase_if(ner_entities, [](const Detection& d) { return d.source == DetectionSource::repeated; });
-        counts.ner += ner_entities.size();
+        observed_counts.ner += ner_entities.size();
         for (auto& entity : ner_entities)
             if (entity.source != DetectionSource::repeated) entity.source = DetectionSource::ner;
         spans.insert(spans.end(), ner_entities.begin(), ner_entities.end());
     }
     if (privacy.repeated_mentions) apply_repeated_mentions(text, spans);
     // A custom match can overlap an email or credential. Cover the entire union.
-    auto local = discover(*this, text, &counts);
+    auto local = discover(*this, text, observed);
     spans.insert(spans.end(), local.begin(), local.end());
     resolve_detections(spans);
     if (privacy.repeated_mentions && !ner_entities.empty()) {
-        remember_entities(text, ner_entities, spans);
+        if (remember) remember_entities(text, ner_entities, spans);
         document_surnames(text, ner_entities, spans);
         apply_repeated_mentions(text, spans);
         resolve_detections(spans);
     }
     if (std::ranges::any_of(spans, &Detection::block)) throw PolicyBlocked();
+    return spans;
+}
+
+std::string Masking::redact_in_place(std::string_view text, bool inspect_entities) {
+    const auto spans = detect_spans(text, inspect_entities, &counts, true);
+    if (spans.empty()) return std::string(text);
+    std::string output;
+    output.reserve(text.size());
+    std::size_t offset = 0;
+    for (const auto& span : spans) {
+        output.append(text.substr(offset, span.start - offset));
+        output += "[REDACTED]";
+        ++counts.redacted;
+        offset = span.end;
+    }
+    output.append(text.substr(offset));
+    return output;
+}
+
+bool Masking::has_detection(std::string_view text, bool inspect_entities) {
+    const auto spans = detect_spans(text, inspect_entities, nullptr, false);
+    if (spans.empty()) return false;
+    // The caller is inspecting an opaque binary payload that will be removed
+    // instead of ring-fencing individual spans; mark the request sensitive.
+    ++counts.redacted;
+    return true;
+}
+
+std::string Masking::mask(std::string_view text, bool inspect_entities) {
+    const auto spans = detect_spans(text, inspect_entities, &counts, true);
+    std::string output;
+    output.reserve(text.size());
     std::size_t offset = 0;
     for (const auto& span : spans) {
         const auto start = span.start;

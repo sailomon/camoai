@@ -353,6 +353,253 @@ BOOST_FIXTURE_TEST_CASE(gateway, Fixture) {
     check_providers(true);
 }
 
+BOOST_FIXTURE_TEST_CASE(sensitive_routing, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({
+        {"management", {{"enabled", true}}},
+        {"patterns", {{"customer", "CUST-[0-9]{6}"}}},
+        {"providers", {
+            {"cloud", {{"base_url", root + "/cloud/v1"}, {"api_key_env", "FIRST_KEY"}}},
+            {"local", {{"base_url", root + "/local/v1"}}}
+        }},
+        {"default_provider", "cloud"},
+        {"sensitive_provider", "local"}
+    }, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto token_of = [](const Json& body) {
+        const auto text = body.at("messages")[0].at("content").get<std::string>();
+        std::smatch match;
+        BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_[a-f0-9]{32}_0000_")));
+        return match.str();
+    };
+    auto pii = send(prompt());
+    Exchange local(listener);
+    BOOST_CHECK(local.request.target() == "/local/v1/chat/completions");
+    BOOST_CHECK(local.request[http::field::authorization].empty());
+    const auto id = token_of(local.body);
+    local.complete(id);
+    auto restored = receive(pii);
+    BOOST_REQUIRE_EQUAL(restored.result_int(), 200u);
+    BOOST_CHECK(restored.body().contains(secret));
+    Json clean{{"model", "mock"}, {"messages", Json::array({
+        {{"role", "user"}, {"content", "Explain a neutral programming concept"}}
+    })}};
+    auto clean_client = send(clean);
+    Exchange cloud(listener);
+    BOOST_CHECK(cloud.request.target() == "/cloud/v1/chat/completions");
+    BOOST_CHECK(cloud.request[http::field::authorization] == first_key);
+    cloud.complete("plain");
+    auto clean_response = receive(clean_client);
+    BOOST_REQUIRE_EQUAL(clean_response.result_int(), 200u);
+    BOOST_CHECK(clean_response.body().contains("plain"));
+    auto streaming = send(prompt("mock", true));
+    Exchange local_stream(listener);
+    BOOST_CHECK(local_stream.request.target() == "/local/v1/chat/completions");
+    const auto stream_id = token_of(local_stream.body);
+    local_stream.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" +
+                       Fixture::frame("Result: " + stream_id) + "data: [DONE]\n\n");
+    auto stream_response = receive(streaming);
+    BOOST_REQUIRE_EQUAL(stream_response.result_int(), 200u);
+    BOOST_CHECK(stream_response.body().find(secret) != std::string::npos);
+    auto failed_client = send(prompt());
+    Exchange local_fail(listener);
+    BOOST_CHECK(local_fail.request.target() == "/local/v1/chat/completions");
+    local_fail.reply("{}", 503);
+    BOOST_CHECK_EQUAL(receive(failed_client).result_int(), 503u);
+    pollfd pending{listener.native_handle(), POLLIN, 0};
+    BOOST_CHECK_EQUAL(::poll(&pending, 1, 200), 0);
+    auto audit = [&](const std::string& provider, std::size_t expected) {
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            tcp::socket socket(io);
+            socket.connect(endpoint);
+            Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
+            request.set(http::field::host, "localhost");
+            request.set(http::field::authorization, "Bearer admin-key");
+            http::write(socket, request);
+            auto response = receive(socket);
+            BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+            auto events = Json::parse(response.body()).at("events");
+            if (events.size() >= expected) return events;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        BOOST_FAIL("Missing audit events for " + provider);
+        return Json::array();
+    };
+    const auto local_events = audit("local", 3);
+    BOOST_REQUIRE_EQUAL(local_events.size(), 3u);
+    std::size_t local_ok = 0;
+    std::size_t local_failed = 0;
+    for (const auto& event : local_events) {
+        BOOST_CHECK(event.at("provider") == "local");
+        BOOST_CHECK(event.at("transport") == "http");
+        if (event.at("status") == 200) ++local_ok;
+        if (event.at("decision") == "failed") ++local_failed;
+    }
+    BOOST_CHECK_EQUAL(local_ok, 2u);
+    BOOST_CHECK_EQUAL(local_failed, 1u);
+    const auto cloud_events = audit("cloud", 1);
+    BOOST_REQUIRE_EQUAL(cloud_events.size(), 1u);
+    BOOST_CHECK(cloud_events[0].at("provider") == "cloud");
+    BOOST_CHECK(cloud_events[0].at("transport") == "http");
+    BOOST_CHECK(cloud_events[0].at("decision") == "allowed");
+}
+
+BOOST_FIXTURE_TEST_CASE(sensitive_route_mode, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({
+        {"patterns", {{"customer", "CUST-[0-9]{6}"},
+                      {"restricted", {{"literal", "Project [A]+"}, {"action", "block"}}}}},
+        {"providers", {
+            {"cloud", {{"base_url", root + "/cloud/v1"}, {"api_key_env", "FIRST_KEY"}}},
+            {"local", {{"base_url", root + "/local/v1"}}}
+        }},
+        {"default_provider", "cloud"},
+        {"sensitive_provider", "local"},
+        {"sensitive_mode", "route"},
+        {"privacy", {{"media", "reject"}}}
+    }, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto read_request = [&](http::request<http::string_body>& request) {
+        auto socket = test::accept(listener);
+        beast::flat_buffer buffer;
+        test::ReadDeadline deadline(socket.native_handle());
+        http::read(socket, buffer, request);
+        return socket;
+    };
+    auto reply = [](tcp::socket& socket, std::string data, unsigned status = 200,
+                    std::string type = "application/json") {
+        Response response{static_cast<http::status>(status), 11};
+        response.keep_alive(false);
+        response.set(http::field::content_type, std::move(type));
+        response.body() = std::move(data);
+        response.prepare_payload();
+        http::write(socket, response);
+    };
+    const auto raw_prompt = prompt();
+    auto pii = send(raw_prompt);
+    http::request<http::string_body> local_req;
+    auto local_socket = read_request(local_req);
+    BOOST_CHECK(local_req.target() == "/local/v1/chat/completions");
+    BOOST_CHECK(local_req[http::field::authorization].empty());
+    BOOST_TEST(local_req.body() == raw_prompt.dump());
+    BOOST_CHECK(local_req.body().contains(secret));
+    BOOST_CHECK(local_req.body().contains("CUST-123456"));
+    BOOST_CHECK(!local_req.body().contains("CAMO_"));
+    reply(local_socket, Json{{"choices", Json::array({
+        {{"message", {{"role", "assistant"}, {"content", "raw " + secret + " CUST-123456"}}}}})}}.dump());
+    auto pii_response = receive(pii);
+    BOOST_REQUIRE_EQUAL(pii_response.result_int(), 200u);
+    BOOST_CHECK(pii_response.body().contains(secret));
+    BOOST_CHECK(pii_response.body().contains("CUST-123456"));
+    BOOST_CHECK(!pii_response.body().contains("CAMO_"));
+    Json clean_body{{"model", "mock"}, {"messages", Json::array({
+        {{"role", "user"}, {"content", "Explain a neutral programming concept"}}
+    })}};
+    auto clean = send(clean_body);
+    http::request<http::string_body> cloud_req;
+    auto cloud_socket = read_request(cloud_req);
+    BOOST_CHECK(cloud_req.target() == "/cloud/v1/chat/completions");
+    BOOST_CHECK(cloud_req[http::field::authorization] == first_key);
+    BOOST_CHECK(!cloud_req.body().contains(secret));
+    reply(cloud_socket, R"({"choices":[{"message":{"role":"assistant","content":"plain"}}]})");
+    auto clean_response = receive(clean);
+    BOOST_REQUIRE_EQUAL(clean_response.result_int(), 200u);
+    BOOST_CHECK(clean_response.body().contains("plain"));
+    Json streaming_body = prompt("mock", true);
+    auto streaming = send(streaming_body);
+    http::request<http::string_body> local_stream_req;
+    auto stream_socket = read_request(local_stream_req);
+    BOOST_CHECK(local_stream_req.target() == "/local/v1/chat/completions");
+    BOOST_TEST(local_stream_req.body() == streaming_body.dump());
+    BOOST_CHECK(!local_stream_req.body().contains("CAMO_"));
+    reply(stream_socket, Fixture::frame("Result: " + secret) + "data: [DONE]\n\n", 200,
+          "text/event-stream");
+    auto stream_response = receive(streaming);
+    BOOST_REQUIRE_EQUAL(stream_response.result_int(), 200u);
+    BOOST_CHECK(stream_response.body().find(secret) != std::string::npos);
+    BOOST_CHECK(stream_response.body().find("CAMO_") == std::string::npos);
+    Json blocked_body = prompt();
+    blocked_body["messages"] = Json::array({{{"role", "user"}, {"content", "Project [A]+ " + secret}}});
+    BOOST_CHECK_EQUAL(local(send(blocked_body)).result_int(), 403u);
+    pollfd blocked_connection{listener.native_handle(), POLLIN, 0};
+    BOOST_CHECK_EQUAL(::poll(&blocked_connection, 1, 100), 0);
+    Json media_body = prompt();
+    media_body["messages"][0]["content"] = Json::array({
+        {{"type", "text"}, {"text", secret}},
+        {{"type", "image_url"}, {"image_url", {{"url", "data:image/png;base64,AAAA"}}}}
+    });
+    BOOST_CHECK_EQUAL(local(send(media_body)).result_int(), 400u);
+    pollfd media_connection{listener.native_handle(), POLLIN, 0};
+    BOOST_CHECK_EQUAL(::poll(&media_connection, 1, 100), 0);
+    auto failed_client = send(prompt());
+    http::request<http::string_body> local_fail_req;
+    auto fail_socket = read_request(local_fail_req);
+    BOOST_CHECK(local_fail_req.target() == "/local/v1/chat/completions");
+    reply(fail_socket, "{}", 503);
+    BOOST_CHECK_EQUAL(receive(failed_client).result_int(), 503u);
+    pollfd failed_connection{listener.native_handle(), POLLIN, 0};
+    BOOST_CHECK_EQUAL(::poll(&failed_connection, 1, 100), 0);
+}
+
+BOOST_FIXTURE_TEST_CASE(sensitive_route_mode_protocols, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({
+        {"providers", {
+            {"cloud", {{"base_url", root + "/cloud"}, {"api_key_env", "FIRST_KEY"}}},
+            {"local", {{"base_url", root + "/local"}}}
+        }},
+        {"default_provider", "cloud"},
+        {"sensitive_provider", "local"},
+        {"sensitive_mode", "route"},
+        {"responses", "cloud"},
+        {"messages", "cloud"},
+        {"gemini", "cloud"}
+    }, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto exchange = [&](Json body, const std::string& path, const std::string& target,
+                        const std::string& response_body) {
+        auto client = send(body, path);
+        auto provider = test::accept(listener);
+        beast::flat_buffer buffer;
+        Request request;
+        test::ReadDeadline deadline(provider.native_handle());
+        http::read(provider, buffer, request);
+        BOOST_CHECK(request.target() == target);
+        BOOST_TEST(request.body() == body.dump());
+        BOOST_CHECK(!request.body().contains("CAMO_"));
+        Response response{http::status::ok, 11};
+        response.keep_alive(false);
+        response.set(http::field::content_type, "application/json");
+        response.body() = response_body;
+        response.prepare_payload();
+        http::write(provider, response);
+        auto received = receive(client);
+        BOOST_REQUIRE_EQUAL(received.result_int(), 200u);
+        return received;
+    };
+    const auto raw = "Reply with " + secret;
+    auto responses = exchange(
+        {{"model", "mock"}, {"input", raw}},
+        "/v1/responses", "/local/responses",
+        Json{{"output_text", "raw " + secret}}.dump());
+    BOOST_CHECK(Json::parse(responses.body()).at("output_text") == "raw " + secret);
+    auto messages = exchange(
+        {{"model", "mock"}, {"max_tokens", 16},
+         {"messages", Json::array({{{"role", "user"}, {"content", raw}}})}},
+        "/v1/messages", "/local/messages",
+        Json{{"content", Json::array({{{"type", "text"}, {"text", "raw " + secret}}})}}.dump());
+    BOOST_CHECK(Json::parse(messages.body()).at("content")[0]["text"] == "raw " + secret);
+    Json gemini_part = {{"text", "raw " + secret}};
+    Json gemini_content = {{"parts", Json::array({std::move(gemini_part)})}};
+    Json gemini_reply = {{"candidates", Json::array({Json{{"content", std::move(gemini_content)}}})}};
+    auto gemini = exchange(
+        {{"contents", Json::array({{{"parts", Json::array({{{"text", raw}}})}}})}},
+        "/v1beta/models/gemini-2.5-flash:generateContent",
+        "/local/models/gemini-2.5-flash:generateContent",
+        gemini_reply.dump());
+    BOOST_CHECK(Json::parse(gemini.body()).at("candidates")[0]["content"]["parts"][0]["text"] == "raw " + secret);
+}
+
 BOOST_FIXTURE_TEST_CASE(stable, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     std::string saved;

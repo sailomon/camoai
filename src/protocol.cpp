@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "constants.hpp"
+#include "media.hpp"
 #include "protocol.hpp"
 
 #include <stdexcept>
@@ -132,15 +133,16 @@ bool mask_request(Json& request, Masking& masking) {
             auto& content = message.at("content");
             const bool had_parts = !content.empty();
             Json kept = Json::array();
-            for (const auto& part : content) {
+            for (auto& part : content) {
                 require(part.is_object() && part.contains("type") && part.at("type").is_string());
                 if (part.at("type") == "text") {
                     require(part.at("text").is_string());
                     kept.push_back(part);
                 } else if (media_part_type(part)) {
                     saw_media = true;
-                    if (masking.privacy.media == PrivacySettings::Media::strip) continue;
-                    kept.push_back(part);
+                    const bool safe = media::inspect(part, masking);
+                    if (masking.privacy.media == PrivacySettings::Media::strip || !safe) continue;
+                    kept.push_back(std::move(part));
                 } else {
                     require(false);
                 }

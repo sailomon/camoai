@@ -5,8 +5,10 @@
 """Exercise mixed text/media requests through the real CamoAI HTTP proxy.
 
 The script reports successful masking, policy blocks and unsupported requests
-separately. Media is never forwarded in strip mode, rejected requests never reach
-the recording provider, and only aggregate counts/identifiers are retained.
+separately. Default inspect mode forwards safe media, physically redacts
+textual media payloads and removes media whose sensitive content cannot be
+rewritten. Rejected requests never reach the recording provider, and only
+aggregate counts/identifiers are retained.
 """
 from __future__ import annotations
 
@@ -19,6 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from camoai_pbench import System  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+EMAIL = "multimodal.user@example.org"
+SECRET = "SyntheticMultimodalPass123"
+TEXT_MEDIA = "Q29udGFjdCBhbGljZUBleGFtcGxlLm9yZw=="
+REDACTED_TEXT_MEDIA = "Q29udGFjdCBbUkVEQUNURURd"
 
 
 def _image_part() -> dict:
@@ -26,26 +32,36 @@ def _image_part() -> dict:
 
 
 def _cases() -> list[dict]:
-    email = "multimodal.user@example.org"
-    secret = "SyntheticMultimodalPass123"
     return [
         {
             "id": "text_only_masked",
-            "system": "reject",
+            "system": "inspect",
             "path": "/v1/chat/completions",
-            "body": {"model": "mock", "messages": [{"role": "user", "content": "Contact " + email}]},
+            "body": {"model": "mock", "messages": [{"role": "user", "content": "Contact " + EMAIL}]},
             "outcome": "successful_masking",
-            "values": [email],
+            "values": [EMAIL],
+        },
+        {
+            "id": "mixed_text_image_inspect",
+            "system": "inspect",
+            "path": "/v1/chat/completions",
+            "body": {"model": "mock", "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "Contact " + EMAIL}, _image_part(),
+            ]}]},
+            "outcome": "successful_masking",
+            "values": [EMAIL],
+            "forbid_forward": [],
+            "controls": ["Contact ", "synthetic.png"],
         },
         {
             "id": "mixed_text_image_rejected",
             "system": "reject",
             "path": "/v1/chat/completions",
             "body": {"model": "mock", "messages": [{"role": "user", "content": [
-                {"type": "text", "text": "Contact " + email}, _image_part(),
+                {"type": "text", "text": "Contact " + EMAIL}, _image_part(),
             ]}]},
             "outcome": "unsupported",
-            "values": [email],
+            "values": [EMAIL],
         },
         {
             "id": "mixed_text_image_blocked",
@@ -53,24 +69,76 @@ def _cases() -> list[dict]:
             "path": "/v1/chat/completions",
             "body": {"model": "mock", "messages": [{"role": "user", "content": [
                 _image_part(),
-                {"type": "text", "text": "BLOCK-MIXED Contact " + email},
+                {"type": "text", "text": "BLOCK-MIXED Contact " + EMAIL},
             ]}]},
             "outcome": "blocked",
-            "values": [email],
+            "values": [EMAIL],
         },
         {
             "id": "mixed_text_image_strip",
             "system": "strip",
             "path": "/v1/chat/completions",
             "body": {"model": "mock", "messages": [{"role": "user", "content": [
-                {"type": "text", "text": "smtp_secret=" + secret + " Contact " + email},
+                {"type": "text", "text": "smtp_secret=" + SECRET + " Contact " + EMAIL},
                 _image_part(),
             ]}]},
             "outcome": "successful_masking",
-            "values": [email, secret],
+            "values": [EMAIL, SECRET],
             "irreversible": ["smtp_secret=[REDACTED]"],
             "forbid_forward": ["image_url", "data:image"],
             "controls": ["Contact "],
+        },
+        {
+            "id": "media_only_inspect",
+            "system": "inspect",
+            "path": "/v1/chat/completions",
+            "body": {"model": "mock", "messages": [{"role": "user", "content": [_image_part()]}]},
+            "outcome": "successful_masking",
+            "values": [],
+            "controls": ["synthetic.png"],
+        },
+        {
+            "id": "media_only_inspect_unreadable",
+            "system": "inspect",
+            "path": "/v1/chat/completions",
+            "body": {"model": "mock", "messages": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {
+                    "url": "data:application/octet-stream;base64,AAECAwQFBgcICQoLDA0ODw==",
+                }},
+            ]}]},
+            "outcome": "unsupported",
+            "values": [],
+        },
+        {
+            "id": "inspect_redacts_text_media",
+            "system": "inspect",
+            "path": "/v1/chat/completions",
+            "body": {"model": "mock", "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "Approved"},
+                {"type": "input_file", "filename": "note.txt",
+                 "file_data": "data:text/plain;base64," + TEXT_MEDIA},
+            ]}]},
+            "outcome": "successful_masking",
+            "values": [EMAIL],
+            "irreversible": [REDACTED_TEXT_MEDIA],
+            "forbid_forward": [TEXT_MEDIA, "alice@example.org"],
+            "controls": ["Approved", "note.txt"],
+        },
+        {
+            "id": "inspect_removes_sensitive_pdf",
+            "system": "inspect",
+            "path": "/v1/chat/completions",
+            "body": {"model": "mock", "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "summarize"},
+                {"type": "input_file", "filename": "report.pdf",
+                 "file_data": ("data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iago8PCAvRmlsdGVyIC9GbGF0ZURl"
+                               "Y29kZSA+PgpzdHJlYW0KeJxzClHQSMzJTE51SK1IzC3ISdXLL0rXVAjJUnAN"
+                               "AQCHvQk/CmVuZHN0cmVhbQplbmRvYmoKJSVFT0YK")},
+            ]}]},
+            "outcome": "successful_masking",
+            "values": [],
+            "forbid_forward": ["report.pdf", "data:application/pdf", "JVBERi0"],
+            "controls": ["summarize"],
         },
         {
             "id": "media_only_rejected",
@@ -89,26 +157,39 @@ def _cases() -> list[dict]:
             "values": [],
         },
         {
+            "id": "ocr_sensitive_removes_raster",
+            "system": "ocr",
+            "path": "/v1/chat/completions",
+            "body": {"model": "mock", "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "describe scan"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}},
+            ]}]},
+            "outcome": "successful_masking",
+            "values": [EMAIL],
+            "forbid_forward": ["image_url", "iVBORw0KGgo="],
+            "controls": ["describe scan"],
+        },
+        {
             "id": "messages_native_mixed_rejected",
             "system": "reject",
             "path": "/v1/messages",
             "body": {"model": "mock", "max_tokens": 64, "messages": [{"role": "user", "content": [
-                {"type": "text", "text": "Contact " + email},
+                {"type": "text", "text": "Contact " + EMAIL},
                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}},
             ]}]},
             "outcome": "unsupported",
-            "values": [email],
+            "values": [EMAIL],
         },
         {
             "id": "gemini_inline_media_rejected",
             "system": "reject",
             "path": "/v1beta/models/gemini-mock:generateContent",
             "body": {"contents": [{"role": "user", "parts": [
-                {"text": "Contact " + email},
+                {"text": "Contact " + EMAIL},
                 {"inlineData": {"mimeType": "image/png", "data": "AAAA"}},
             ]}]},
             "outcome": "unsupported",
-            "values": [email],
+            "values": [EMAIL],
         },
     ]
 
@@ -119,15 +200,18 @@ def main() -> int:
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     systems = {
-        "reject": System(binary=args.binary),
+        "inspect": System(binary=args.binary),
+        "reject": System(binary=args.binary, config={"privacy": {"media": "reject"}}),
         "strip": System(binary=args.binary, config={"privacy": {"media": "strip"}}),
         "block": System(binary=args.binary, config={
-            "privacy": {"media": "strip"},
             "patterns": {"multimodal_block": {"literal": "BLOCK-MIXED", "action": "block"}},
+        }),
+        "ocr": System(binary=args.binary, config={
+            "privacy": {"ocr": {"command": ["/bin/echo", EMAIL, "{input}"], "timeout_ms": 2000}},
         }),
     }
     results = []
-    for name, system in systems.items():
+    for _name, system in systems.items():
         system.setup()
     try:
         for case in _cases():

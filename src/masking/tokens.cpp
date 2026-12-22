@@ -56,6 +56,46 @@ bool Masking::is_mapped_token(std::string_view text) const {
     return text.size() == token_length && lookup(text).has_value();
 }
 
+void Masking::rescope(std::string& payload, std::string scope) {
+    scope_ = std::move(scope);
+    if (!key_ || tokens_.empty()) return;
+    const auto token_length = prefix_.size() + key_->size() * 2 + 1;
+    std::unordered_map<std::string, std::string, StringHash, std::equal_to<>> replacements;
+    std::unordered_map<std::string, std::string, StringHash, std::equal_to<>> updated;
+    replacements.reserve(tokens_.size());
+    updated.reserve(tokens_.size());
+    for (const auto& [old_id, match] : tokens_) {
+        auto new_id = stable_token(*key_, scope_, match);
+        if (!updated.try_emplace(new_id, match).second) continue;
+        if (updated.size() > limits::max_distinct_secrets) throw std::length_error("Too many distinct secrets");
+        replacements.emplace(old_id, std::move(new_id));
+    }
+    std::string output;
+    output.reserve(payload.size());
+    const std::string_view view(payload);
+    std::size_t offset = 0;
+    while (offset < payload.size()) {
+        const auto start = view.find(prefix_, offset);
+        if (start == std::string_view::npos) {
+            output.append(payload, offset, payload.size() - offset);
+            break;
+        }
+        output.append(payload, offset, start - offset);
+        const auto candidate = view.substr(start, token_length);
+        if (candidate.size() == token_length) {
+            if (auto found = replacements.find(candidate); found != replacements.end()) {
+                output += found->second;
+                offset = start + token_length;
+                continue;
+            }
+        }
+        output += payload[start];
+        offset = start + 1;
+    }
+    tokens_ = std::move(updated);
+    payload = std::move(output);
+}
+
 std::optional<std::string_view> Masking::lookup(std::string_view token) const {
     if (key_) {
         const auto found = tokens_.find(token);

@@ -30,6 +30,60 @@ With `providers` configured, the proxy ignores the single-provider defaults
 `CAMOAI_UPSTREAM` and `CAMOAI_API_KEY`. To share masking rules across all
 providers, add `patterns` and `disabled` alongside `providers` in the same file.
 
+## Route sensitive requests to a local model
+
+Set top-level `sensitive_provider` to a configured provider name to keep prompts
+with detected PII on a local upstream while clean prompts use the normal provider:
+
+```json
+{
+  "default_provider": "cloud",
+  "sensitive_provider": "local",
+  "providers": {
+    "cloud": {
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY"
+    },
+    "local": {
+      "base_url": "http://127.0.0.1:11434/v1"
+    }
+  }
+}
+```
+
+Requests with at least one masked or redacted detection use the local provider
+with the same route path suffix, protocol, provider rules and credential policy.
+Clean requests use their configured cloud route. Blocked requests are still
+rejected before any upstream call. Local provider failures are returned directly
+and never retried against the cloud provider. The same rule applies to Chat
+Completions, Responses, Messages and Gemini routes, streaming responses,
+WebSocket turns and background Responses jobs (including polling). Provider
+routes only; MCP routes stay on their configured server. The local provider must
+serve the client protocol used on the selected route.
+
+Add top-level `sensitive_mode` to choose how detected-sensitive requests are
+sent to the local provider:
+
+- `"mask"` (default) masks or redacts detected PII before forwarding to the local
+  provider and restores the original values in the response.
+- `"route"` forwards the decompressed raw request without masking tokens or
+  response restoration. Detection and policy validation still run first, so
+  blocked, protected or invalid requests are rejected and clean requests still
+  use the normal provider. The local provider therefore receives the original
+  sensitive values.
+
+```json
+{
+  "default_provider": "cloud",
+  "sensitive_provider": "local",
+  "sensitive_mode": "route",
+  "providers": {
+    "cloud": {"base_url": "https://api.openai.com/v1", "api_key_env": "OPENAI_API_KEY"},
+    "local": {"base_url": "http://127.0.0.1:11434/v1"}
+  }
+}
+```
+
 ## One port for Codex and Claude Desktop
 
 The [multi-provider example](../examples/camoai.providers.example.json) routes by HTTP path.

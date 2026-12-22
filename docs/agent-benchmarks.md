@@ -10,13 +10,17 @@ Detection-quality measurements live in
 
 ## Multimodal requests
 
-`privacy.media` defines how uninspectable media parts are handled after sibling
+`privacy.media` defines how multimodal media parts are handled after sibling
 text parts have been inspected and masked:
 
-- `reject` (default): scan all text parts, then return HTTP 400
-  `invalid_request` for the unsupported media. A policy block or protected
-  field in sibling text produces HTTP 403 first, so a block can never be hidden
-  behind media.
+- `inspect` (default): inspect media metadata, URLs, data URLs, base64
+  payloads, PDF streams and ZIP/Office entries. Textual content is physically
+  redacted in place; PDF streams and ZIP/Office entries are scanned and removed
+  when they contain sensitive or unreadable binary content; safe media passes
+  through. A request left with only removed media is rejected as unsupported.
+- `reject`: scan all text parts, then return HTTP 400 `invalid_request` for
+  the media. A policy block or protected field in sibling text produces HTTP
+  403 first, so a block can never be hidden behind media.
 - `strip`: inspect and mask sibling text, remove media parts from Chat
   Completions (`image_url`, `image`, `input_image`, `input_file`,
   `input_audio`, ...), Responses/Messages input blocks, Gemini `inlineData`/
@@ -24,15 +28,24 @@ text parts have been inspected and masked:
   A request containing only media is rejected as unsupported rather than sent
   empty.
 
-`scripts/benchmark_multimodal.py` runs eight mixed and media-only cases through
-the real proxy in reject, strip and block configurations:
+`privacy.ocr` optionally configures a local OCR command argument array with a
+`{input}` temporary-file placeholder, a timeout and a stdout byte limit
+(`max_output_bytes`, default 1 MiB). OCR output is inspected as text; sensitive
+output, oversized output or command failure removes the raster media. Without an
+OCR command, raster images are inspected for embedded textual content only and
+are otherwise forwarded.
 
-| Cases | Successful masking | Policy blocks | Unsupported | Failed closed | Leaks | Media forwarded in strip mode |
+`scripts/benchmark_multimodal.py` runs fourteen mixed and media-only cases
+through the real proxy in default inspect, reject, strip, policy-block and OCR
+configurations:
+
+| Cases | Successful masking | Policy blocks | Unsupported | Failed closed | Leaks | Forbidden forwards |
 |---:|---:|---:|---:|---:|---:|---:|
-| 8 | 2 | 1 | 5 | 0 | 0 | 0 |
+| 14 | 7 | 1 | 6 | 0 | 0 | 0 |
 
 The script reports `blocked`, `unsupported` and `successful_masking` separately
-and fails if an unsupported/blocked request reaches the upstream provider.
+and fails if an unsupported/blocked request reaches the upstream provider or if
+sensitive/forbidden media content is forwarded.
 
 ## Compare proxies on identical hardware
 

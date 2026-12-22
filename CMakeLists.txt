@@ -202,7 +202,7 @@ set(CAMO_NER_SOURCES
     src/ner/bert_text.cpp
     src/ner/bert_recheck.cpp
     src/ner/record_id_recovery.cpp)
-add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/observation.cpp src/discovery.cpp src/compression.cpp ${CAMO_MASKING_SOURCES} src/protocol.cpp src/native.cpp src/streaming.cpp ${CAMO_NER_SOURCES} src/pseudonyms.cpp
+add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/media.cpp src/observation.cpp src/discovery.cpp src/compression.cpp ${CAMO_MASKING_SOURCES} src/protocol.cpp src/native.cpp src/streaming.cpp ${CAMO_NER_SOURCES} src/pseudonyms.cpp
     src/detection_cache.cpp src/work_sharing.cpp)
 target_link_libraries(camo_core PRIVATE ${CAMO_YAML_TARGET})
 target_compile_features(camo_core PUBLIC cxx_std_23)
@@ -257,6 +257,13 @@ if(BUILD_TESTING)
     check_cli(offline 1)
     add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/core_credentials.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/adapters.cpp tests/streaming.cpp)
     target_compile_definitions(camo_core_tests PRIVATE CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    find_program(CAMOAI_TESSERACT_EXECUTABLE tesseract)
+    if(CAMOAI_TESSERACT_EXECUTABLE)
+        target_compile_definitions(camo_core_tests PRIVATE
+            CAMOAI_TEST_TESSERACT="${CAMOAI_TESSERACT_EXECUTABLE}")
+    else()
+        message(STATUS "Real OCR media test disabled: tesseract not found")
+    endif()
     target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework re2::re2)
     add_test(NAME core COMMAND camo_core_tests)
     if(CAMOAI_ONNXRUNTIME_ROOT)
