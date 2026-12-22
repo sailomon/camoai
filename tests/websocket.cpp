@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "proxy_process.hpp"
+#include "pseudonyms.hpp"
 #include <chrono>
 #include <thread>
 #include <poll.h>
@@ -15,6 +16,29 @@ namespace http = beast::http;
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
 using Json = nlohmann::json;
+
+Json websocket_audit_events(net::io_context& io, tcp::endpoint endpoint, const std::string& provider,
+                            std::size_t expected) {
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        http::request<http::empty_body> request{http::verb::get,
+            "/audit?provider=" + provider + "&since=0&limit=10", 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        beast::flat_buffer data;
+        http::response<http::string_body> result;
+        test::ReadDeadline deadline(socket.native_handle());
+        http::read(socket, data, result);
+        BOOST_REQUIRE_EQUAL(result.result_int(), 200u);
+        auto events = Json::parse(result.body()).at("events");
+        if (events.size() >= expected) return events;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    BOOST_FAIL("Missing audit events for " + provider);
+    return Json::array();
+}
 
 BOOST_AUTO_TEST_CASE(websocket_shutdown) {
     net::io_context io;
@@ -70,11 +94,18 @@ BOOST_AUTO_TEST_CASE(sensitive_websocket_routing) {
     test::ProxyProcess process;
     process.launch({{"default_provider", "cloud"}, {"sensitive_provider", "local"},
                     {"responses", "cloud"},
+                    {"management", {{"enabled", true}}},
+                    {"pseudonyms", {{"key_env", "TEST_PSEUDONYM_KEY"}}},
                     {"providers", {{"cloud", {{"base_url", root + "/cloud/v1"}}},
                                    {"local", {{"base_url", root + "/local/v1"}}}}}});
+    const tcp::endpoint endpoint{net::ip::address_v4::loopback(), process.port()};
     beast::websocket::stream<tcp::socket> socket(io);
-    socket.next_layer().connect({net::ip::address_v4::loopback(), process.port()});
+    socket.next_layer().connect(endpoint);
     socket.handshake("localhost", "/v1/responses");
+    const auto key = camo::parse_pseudonym_key(std::string(64, 'a'));
+    const auto local_id = camo::stable_token(key, "local/" + root + "/local/v1", "test@example.org");
+    const auto cloud_id = camo::stable_token(key, "cloud/" + root + "/cloud/v1", "test@example.org");
+    BOOST_CHECK(local_id != cloud_id);
     auto read = [&] {
         beast::flat_buffer data;
         test::ReadDeadline deadline(socket.next_layer().native_handle());
@@ -91,6 +122,10 @@ BOOST_AUTO_TEST_CASE(sensitive_websocket_routing) {
         const auto body = Json::parse(post.body());
         const auto masked = body.at("input")[0].at("content").get<std::string>();
         BOOST_CHECK(!post.body().contains("test@example.org"));
+        if (expected_target.starts_with("/local/")) {
+            BOOST_CHECK(masked == local_id);
+            BOOST_CHECK(masked != cloud_id);
+        }
         http::response<http::string_body> reply{http::status::ok, 11};
         reply.set(http::field::content_type, "text/event-stream");
         reply.body() = "event: response.output_text.delta\ndata: " +
@@ -105,6 +140,16 @@ BOOST_AUTO_TEST_CASE(sensitive_websocket_routing) {
          "/local/v1/responses", "test@example.org");
     turn({{"type", "response.create"}, {"model", "mock"}, {"input", "hello"}},
          "/cloud/v1/responses", "hello");
+    const auto local_events = websocket_audit_events(io, endpoint, "local", 1);
+    BOOST_REQUIRE_EQUAL(local_events.size(), 1u);
+    BOOST_CHECK(local_events[0].at("provider") == "local");
+    BOOST_CHECK(local_events[0].at("transport") == "websocket");
+    BOOST_CHECK(local_events[0].at("decision") == "masked");
+    const auto cloud_events = websocket_audit_events(io, endpoint, "cloud", 1);
+    BOOST_REQUIRE_EQUAL(cloud_events.size(), 1u);
+    BOOST_CHECK(cloud_events[0].at("provider") == "cloud");
+    BOOST_CHECK(cloud_events[0].at("transport") == "websocket");
+    BOOST_CHECK(cloud_events[0].at("decision") == "allowed");
 }
 
 BOOST_AUTO_TEST_CASE(sensitive_websocket_route_mode) {
@@ -114,10 +159,12 @@ BOOST_AUTO_TEST_CASE(sensitive_websocket_route_mode) {
     test::ProxyProcess process;
     process.launch({{"default_provider", "cloud"}, {"sensitive_provider", "local"},
                     {"sensitive_mode", "route"}, {"responses", "cloud"},
+                    {"management", {{"enabled", true}}},
                     {"providers", {{"cloud", {{"base_url", root + "/cloud/v1"}}},
                                    {"local", {{"base_url", root + "/local/v1"}}}}}});
+    const tcp::endpoint endpoint{net::ip::address_v4::loopback(), process.port()};
     beast::websocket::stream<tcp::socket> socket(io);
-    socket.next_layer().connect({net::ip::address_v4::loopback(), process.port()});
+    socket.next_layer().connect(endpoint);
     socket.handshake("localhost", "/v1/responses");
     auto read = [&] {
         beast::flat_buffer data;
@@ -152,6 +199,16 @@ BOOST_AUTO_TEST_CASE(sensitive_websocket_route_mode) {
          "/local/v1/responses", true);
     turn({{"type", "response.create"}, {"model", "mock"}, {"input", "hello"}},
          "/cloud/v1/responses", false);
+    const auto local_events = websocket_audit_events(io, endpoint, "local", 1);
+    BOOST_REQUIRE_EQUAL(local_events.size(), 1u);
+    BOOST_CHECK(local_events[0].at("provider") == "local");
+    BOOST_CHECK(local_events[0].at("transport") == "websocket");
+    BOOST_CHECK(local_events[0].at("decision") == "masked");
+    const auto cloud_events = websocket_audit_events(io, endpoint, "cloud", 1);
+    BOOST_REQUIRE_EQUAL(cloud_events.size(), 1u);
+    BOOST_CHECK(cloud_events[0].at("provider") == "cloud");
+    BOOST_CHECK(cloud_events[0].at("transport") == "websocket");
+    BOOST_CHECK(cloud_events[0].at("decision") == "allowed");
 }
 
 BOOST_AUTO_TEST_CASE(websocket) {
