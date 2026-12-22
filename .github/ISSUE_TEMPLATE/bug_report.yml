@@ -1,0 +1,79 @@
+name: Bug report
+description: Report incorrect behavior, a crash or a build problem on a supported platform.
+title: "bug: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Keep reports public and synthetic: do not include real
+        secrets, credentials, prompts, customer data or personal data. Suspected vulnerabilities
+        must be reported privately through SECURITY.md, not in this form.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this problem has not been reported.
+          required: true
+        - label: This report uses synthetic data only and contains no real secrets or personal data.
+          required: true
+        - label: This is not a suspected security vulnerability (those go through SECURITY.md).
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      description: Output of `git rev-parse --short HEAD` or the version reported by CamoAI.
+      placeholder: f48042f
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and build options
+      description: Operating system, architecture, compiler, CMake options and whether detection used regex rules, context rules, local NER or a combination.
+      placeholder: |
+        macOS 15.2 arm64, Apple Clang 17
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Relevant configuration
+      description: Minimal configuration with secrets and internal names removed.
+      render: json
+    validations:
+      required: false
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal synthetic request or command and any relevant fixture.
+      placeholder: |
+        1. Start CamoAI with ...
+        2. Send ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the full error message or relevant logs with sensitive values removed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Anything else that helps reproduce or diagnose the problem.
+    validations:
+      required: false
