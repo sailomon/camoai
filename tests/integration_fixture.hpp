@@ -104,6 +104,10 @@ Response receive(tcp::socket& socket) {
     return result;
 }
 
+Response receive(tcp::socket&& socket) {
+    return receive(socket);
+}
+
 struct Fixture {
     net::io_context io;
     tcp::acceptor listener{io, {net::ip::address_v4::loopback(), 0}};

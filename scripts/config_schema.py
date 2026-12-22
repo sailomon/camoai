@@ -258,6 +258,8 @@ def check(proxy):
         "GEMINI_API_KEY": "synthetic-gemini",
         "CAMOAI_ADMIN_KEY": "synthetic-admin",
         "COMPANY_GATEWAY_KEY": "synthetic-gateway",
+        "CAMOAI_INSTALL_KEY": "synthetic-install-key",
+        "CAMOAI_INSTALL_PREVIOUS_KEY": "synthetic-install-previous",
     })
     for path in sorted(ROOT.glob("camoai*.example.json")):
         data = json.loads(path.read_text())
@@ -311,6 +313,24 @@ def check(proxy):
         {"credentials": {"fields": ["abc", "ABC"]}},
         {"json_context": {"enabled": False, "fields": {"bad name": ["x"]}}},
         {"json_context": {"fields": {"record_id": {"paths": ["a..b"]}}}},
+        {"gateway": []},
+        {"gateway": {"extra": 1}},
+        {"gateway": {"credentials": []}},
+        {"gateway": {"credentials": {"bad name": {"api_key_env": "CAMOAI_INSTALL_KEY"}}}},
+        {"gateway": {"credentials": {"laptop": {}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "extra": 1}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": ""}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "BAD-VAR"}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": 123}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "previous_api_key_env": "BAD-VAR"}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "projects": []}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "projects": ["demo", "demo"]}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "projects": ["bad name"]}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "applications": [1]}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "requests_per_minute": 0}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "requests_per_minute": 100001}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "max_concurrent_requests": 0}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "max_concurrent_requests": 1025}}}},
     ]
     for case in invalid:
         schema_ok = validator.is_valid(case) and not semantic_errors(case)
@@ -336,6 +356,16 @@ def check(proxy):
          "allowlist": {"builtin": {"email": ["public@example.org"]}, "custom": {"customer": ["CUST-000000"]}}},
         {"json_context": {"fields": {"record_id": {
             "aliases": ["rec"], "paths": ["records[*].id", "**.invoice.id"]}}}},
+        {"gateway": {}},
+        {"gateway": {"credentials": {}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY"}}}},
+        {"project_rules": {"demo": {"demo_id": "DEMO-[0-9]+"}},
+         "application_rules": {"desktop-app": {"app_id": "APP-[0-9]+"}},
+         "gateway": {"credentials": {"laptop": {
+             "api_key_env": "CAMOAI_INSTALL_KEY",
+             "previous_api_key_env": "CAMOAI_INSTALL_PREVIOUS_KEY",
+             "projects": ["demo"], "applications": ["desktop-app"],
+             "requests_per_minute": 60, "max_concurrent_requests": 4}}}},
     ]
     for case in valid:
         if not validator.is_valid(case) or semantic_errors(case):

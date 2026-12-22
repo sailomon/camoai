@@ -98,6 +98,49 @@ It preserves signed thinking and encrypted fields and rejects matching sensitive
 values in protected history. Regular expressions matching protocol identifiers
 can disrupt requests. Numeric values and encoded data can pass through unchanged.
 
+## Gateway credentials
+
+When CamoAI fronts a corporate provider key for local installations, add a
+top-level `gateway` object as shown in [the gateway example](../camoai.gateway.example.json).
+Absent or empty `gateway.credentials` preserves unauthenticated inference.
+Each named credential declares `api_key_env`; optional `previous_api_key_env`
+accepts the old token during rotation, optional `projects` and `applications`
+restrict scoped routes, and optional `requests_per_minute` and
+`max_concurrent_requests` bound one installation. Names accept ASCII letters,
+digits, underscores and hyphens. Credentials matching the management key are
+rejected at startup and reload.
+
+Inference requests present the credential in exactly one of
+`Authorization: Bearer <token>`, `x-api-key: <token>` or
+`x-goog-api-key: <token>`. Missing, duplicate, malformed or conflicting
+credentials return 401 `authentication_failed` without forwarding upstream.
+A credential with `projects` or `applications` may only use matching
+`/projects/<name>` and `/apps/<name>` prefixes; other scopes return 403
+`gateway_scope_denied`. Per-credential `requests_per_minute` returns 429
+`rate_limited` and `max_concurrent_requests` returns 503 `overloaded`.
+Concurrency slots stay acquired for the full lifetime of streamed responses and
+live WebSocket connections. Background Responses jobs are bound to the
+credential that created them; another credential receives 404 for the ticket.
+Audit events record the credential name as `gateway_credential`.
+
+A local installation points its own provider `api_key_env` at its installation
+token and sends it to CamoAI; the corporate configuration validates that token
+and forwards only its provider key. To rotate without a restart, start the
+process with environment variables for both tokens, switch `api_key_env` to the
+new variable and move the old one to `previous_api_key_env`, send SIGHUP, update
+installations, then remove `previous_api_key_env` and reload again. Revoke by
+removing the credential from the replacement configuration and sending SIGHUP;
+new requests use the new snapshot while existing connections retain their
+previous snapshot until disconnect. Reload with SIGHUP can swap which
+environment variable names hold tokens; changing a variable's value in a
+running process requires a restart.
+
+CamoAI does not read client login stores or forward incoming client authorization headers to providers. Use a distinct management key.
+Management, discovery and metrics routes accept only the management bearer.
+`/healthz` and `/dashboard` keep their existing behavior. See
+[operations](operations.md#active-rules-and-processing-errors) for the error
+codes and [server reload](server.md#reload-without-a-restart) for reload rules.
+
 ## Provider contract fixtures
 
 [The contract fixture](../tests/fixtures/provider_contracts.json) defines synthetic

@@ -53,6 +53,8 @@ inline constexpr RequestError field(ProtectedField::Kind kind) {
 }
 
 inline constexpr RequestError unauthorized{Status::unauthorized,"Authentication required","authentication_failed"};
+inline constexpr RequestError gateway_scope_denied{Status::forbidden,"Gateway credential scope denied","gateway_scope_denied"};
+inline constexpr RequestError rate_limited{Status::too_many_requests,"Gateway request rate limit reached","rate_limited"};
 inline constexpr RequestError access_denied{Status::forbidden,"Only direct local clients are allowed","access_denied"};
 inline constexpr RequestError not_found{Status::not_found,"Not found","not_found"};
 inline constexpr RequestError unknown_route{Status::not_found,"Unknown route","unknown_route"};

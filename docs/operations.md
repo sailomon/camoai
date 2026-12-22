@@ -228,6 +228,8 @@ status alongside the code to distinguish the following outcomes.
 | `unknown_route` | 404 | Local path is not configured |
 | `cancelled` | 503 | Request was cancelled during shutdown or streaming |
 | `authentication_failed`, `access_denied`, `not_found`, `conflict` | 401, 403, 404, 409 | Local authentication, routing or state failure |
+| `gateway_scope_denied` | 403 | [Gateway credential](providers.md#gateway-credentials) is not allowed for this project or application scope |
+| `rate_limited` | 429 | Gateway credential request rate limit reached |
 | `stream_busy` | 409 | Responses stream id is already active |
 | `client_read_failed`, `client_write_failed` | 0 or started status | Local connection failed during request or response |
 | `internal_error` | 0 or started status | Unexpected exception during a routed request |

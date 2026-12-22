@@ -372,7 +372,7 @@ if(BUILD_TESTING)
 
     add_executable(camo_integration_tests tests/integration_proxy.cpp tests/integration_management.cpp
         tests/integration_management_endpoints.cpp tests/integration_privacy.cpp
-        tests/integration_ner.cpp tests/integration_ner_proxy.cpp tests/websocket.cpp)
+        tests/integration_ner.cpp tests/integration_ner_proxy.cpp tests/integration_gateway.cpp tests/websocket.cpp)
     add_dependencies(camo_integration_tests camoai)
     target_compile_definitions(camo_integration_tests PRIVATE CAMO_TEST_PROXY="$<TARGET_FILE:camoai>"
         CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

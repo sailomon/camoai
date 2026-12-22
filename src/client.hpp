@@ -2,6 +2,7 @@
 
 #include "config.hpp"
 #include "errors.hpp"
+#include "gateway.hpp"
 #include "jobs.hpp"
 #include "management.hpp"
 #include "responses_socket.hpp"
@@ -52,6 +53,7 @@ public:
     std::shared_ptr<Jobs> jobs;
     Jobs::Handle job;
     std::string project;
+    GatewayLease gateway_lease;
 
     const ServerSettings& server;
 
@@ -64,6 +66,7 @@ public:
         jobs.reset();
         job.reset();
         project.clear();
+        gateway_lease.reset();
         version = 11;
         emit = {};
         stop = {};
