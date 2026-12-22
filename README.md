@@ -125,6 +125,40 @@ CAMOAI_CONFIG=./examples/camoai.providers.example.json ./build/camoai
 clients. Raise it and `server.workers` when running several agents in parallel.
 See [providers](docs/providers.md) and [coding agents](docs/coding-agents.md).
 
+## Layered deployment
+
+A developer CamoAI instance can forward through a shared corporate CamoAI
+instance before reaching the provider. Each layer masks its own recognized
+values with its own random tokens. On the way back, restoration happens in
+reverse order, so the corporate layer never receives the original values that
+the developer layer already tokenized and cannot classify or audit them.
+`[REDACTED]` is permanent and is not restored.
+
+The corporate instance validates local installation tokens under
+`gateway.credentials` and forwards only its own provider key. A credential
+names its active token environment variable with `api_key_env`, accepts an old
+token during rotation through `previous_api_key_env`, may restrict access to
+configured project or application scopes, and can set `requests_per_minute`
+and `max_concurrent_requests` for that installation. Clients present the token
+in exactly one of `Authorization: Bearer`, `x-api-key` or `x-goog-api-key`;
+missing, duplicate or conflicting credentials return 401, denied scopes 403,
+rate limits 429 and saturated concurrency 503. Audit events include the
+credential name as `gateway_credential`.
+
+To rotate without a restart, start the corporate process with both token
+variables, switch and reload the credential names via SIGHUP, update
+installations, then remove the previous variable on the next reload. Revoke by
+removing the credential and reloading; existing connections finish on their
+old snapshot. An absent or empty `gateway.credentials` leaves inference
+unauthenticated. Startup also rejects credentials that match the management
+key.
+
+The listener is plain HTTP on IPv4 loopback only. A remote corporate instance
+needs a TLS-terminating reverse proxy in front of it, and the developer
+instance points its provider `base_url` at that HTTPS gateway. See
+[gateway credentials](docs/providers.md#gateway-credentials) and
+[`camoai.gateway.example.json`](camoai.gateway.example.json).
+
 ## Compatibility
 
 | Provider or client | Support |
@@ -216,8 +250,10 @@ model to reproduce each token exactly.
 
 Detection depends on enabled patterns and optional NER predictions. Names, Polish national
 identification numbers (PESEL), and passwords without a recognizable format
-may reach the provider. Other processes on the same computer can use the local
-proxy with the configured provider credentials.
+may reach the provider. Without `gateway.credentials`, inference routes are
+unauthenticated, so other local processes can use the configured provider
+credentials. A shared corporate instance should define named gateway
+credentials and keep its management key distinct.
 
 ## Tests and performance
 
