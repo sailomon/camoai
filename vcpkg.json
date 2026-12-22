@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "camoai",
+  "version": "0.1.0",
+  "description": "Local C++23 privacy proxy for AI coding agents",
+  "dependencies": [
+    "abseil",
+    "boost-asio",
+    "boost-beast",
+    "boost-test",
+    "curl",
+    "icu",
+    "libyaml",
+    "nlohmann-json",
+    "re2",
+    "zstd",
+    "zlib",
+    { "name": "openssl", "platform": "linux" }
+  ]
+}

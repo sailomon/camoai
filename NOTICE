@@ -4,9 +4,9 @@ Copyright 2026 sailomon (https://github.com/sailomon)
 This product is licensed under the Apache License, Version 2.0. See LICENSE.
 
 CamoAI uses the third-party components listed below. They are not vendored in
-this repository: CMake links against system-provided libraries or fetches pinned
-revisions at configure time. Copyright and license terms remain with their
-respective authors.
+this repository: CMake links against system-provided libraries, dependencies
+installed with vcpkg or Conan, or fetches pinned revisions at configure time.
+Copyright and license terms remain with their respective authors.
 
 Third-party components
 ----------------------

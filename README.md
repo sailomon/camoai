@@ -104,8 +104,9 @@ You need CMake 3.24+, GCC 13+ or Clang 17+ with a C++23 standard library
 that provides `std::expected` (GCC 14+ or Clang 19+ recommended for more
 complete C++23 support), Boost 1.74+, libcurl 7.63+, zlib, zstd 1.4+,
 libyaml and Git. CMake checks for `std::expected` during configuration.
-During initial configuration, CMake fetches pinned versions of RE2 and Abseil.
-It also fetches nlohmann/json if a compatible installation is unavailable.
+CMake uses compatible system, vcpkg or Conan packages when found. During
+initial configuration it fetches pinned versions of RE2 and Abseil when they are
+not installed, and nlohmann/json when no compatible installation is available.
 
 On macOS with Xcode Command Line Tools installed, run
 
@@ -117,6 +118,26 @@ On Debian or Ubuntu with CMake 3.24+ available, run
 
 ```sh
 sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema
+```
+
+With [vcpkg](https://github.com/microsoft/vcpkg), let manifest mode install all
+dependencies declared in [vcpkg.json](vcpkg.json):
+
+```sh
+git clone https://github.com/microsoft/vcpkg.git
+./vcpkg/bootstrap-vcpkg.sh
+export VCPKG_ROOT="$PWD/vcpkg"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+```
+
+With [Conan 2](https://conan.io), install the dependencies from
+[conanfile.txt](conanfile.txt) and point CMake at the generated toolchain:
+
+```sh
+conan install . --output-folder=build/conan --build=missing
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=build/conan/conan_toolchain.cmake
 ```
 
 Build the release executable from the project root.
