@@ -2,12 +2,12 @@
   "ner": {
     "models": {
       "privaite": {
-        "model": "build-assets/privaite/model_int8.onnx",
+        "model": "../build-assets/privaite/model_int8.onnx",
         "tokenizer": {
           "type": "unigram",
-          "path": "build-assets/privaite/tokenizer.json"
+          "path": "../build-assets/privaite/tokenizer.json"
         },
-        "config": "build-assets/privaite/config.json",
+        "config": "../build-assets/privaite/config.json",
         "architecture": "xlm-roberta",
         "max_tokens": 256,
         "threshold": 0.5,
