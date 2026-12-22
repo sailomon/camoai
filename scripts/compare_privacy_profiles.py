@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Compare balanced, strict and maximum privacy profiles on a pinned synthetic corpus.
 
 Each profile runs through the real CamoAI HTTP proxy with the same local NER

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>

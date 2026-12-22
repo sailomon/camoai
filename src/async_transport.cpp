@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
 #include "async_transport.hpp"
 #include "errors.hpp"
 #include "observation.hpp"

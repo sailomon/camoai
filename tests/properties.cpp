@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
 #define BOOST_TEST_MODULE CamoAI_Properties
 #include "protocol.hpp"
 #include "mcp.hpp"

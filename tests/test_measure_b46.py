@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 import unittest
 from pathlib import Path
 import sys

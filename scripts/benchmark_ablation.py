@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """B44. Feed synthetic requests to the local exact-span test binary."""
 import argparse
 import json

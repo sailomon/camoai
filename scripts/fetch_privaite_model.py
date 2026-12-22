@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Fetch the pinned PrivAiTe MiniLM ONNX model selected in B03.
 
 Downloads the model metadata, XLM-R Unigram tokenizer and int8 ONNX weights

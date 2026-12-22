@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Measure labeled multilingual NER samples against a local CamoAI config.
 
 The script injects a labeled sample file into the `verified_samples` of each

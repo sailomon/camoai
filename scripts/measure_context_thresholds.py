@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Compare context-sensitive NER thresholds with the frozen B18 calibration.
 
 The script injects the reviewed B18 validation and held-out fixtures into one

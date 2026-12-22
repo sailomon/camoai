@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 cmake_minimum_required(VERSION 3.24)
 function(validate text expected)
     set(path "${CMAKE_CURRENT_BINARY_DIR}/validation-case.json")

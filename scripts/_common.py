@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Common helpers shared across CamoAI benchmark and comparison scripts."""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 sailomon
 # SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.24)
 

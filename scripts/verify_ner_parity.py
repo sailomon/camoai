@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Verify local NER tokenizer and inference parity with the reference implementation.
 
 Compares CamoAI's C++ tokenizer (`camo_ner_tokens`) with Hugging Face

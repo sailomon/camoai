@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Exercise mixed text/media requests through the real CamoAI HTTP proxy.
 
 The script reports successful masking, policy blocks and unsupported requests

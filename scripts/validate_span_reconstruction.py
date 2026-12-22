@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Validate benchmark span reconstruction against known offsets.
 
 Covers irreversible redactions, repeated delimiters, adjacent masks and Unicode

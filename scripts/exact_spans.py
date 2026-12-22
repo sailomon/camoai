@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Compare exact plain-text masking decisions with B21 alignment, one JSON string per line."""
 import argparse
 import json

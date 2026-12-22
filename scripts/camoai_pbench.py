@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Pinned privaite-bench adapter for CamoAI.
 
 The adapter starts the real local CamoAI HTTP proxy in front of an in-process

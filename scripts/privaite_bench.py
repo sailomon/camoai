@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Synthetic regression scoring and pinned adapter installer for privaite-bench.
 
 Run `scripts/privaite_bench.py synthetic --binary build/camoai` in CI. The

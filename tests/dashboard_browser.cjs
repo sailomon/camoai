@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
 // Optional real-browser regressions. All requests stay on the test proxy's loopback origin.
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');

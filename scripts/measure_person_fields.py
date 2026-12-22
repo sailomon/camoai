@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
 """Score synthetic held-out PERSON fields with a local PERSON-only scan config."""
 import json
 import re
