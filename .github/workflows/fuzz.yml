@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
+name: Fuzz smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fuzz:
+    name: fuzz smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang-19 llvm-19 libclang-rt-19-dev ccache \
+            libboost-dev libboost-test-dev libcurl4-openssl-dev libssl-dev \
+            libyaml-dev libicu-dev libzstd-dev nlohmann-json3-dev zlib1g-dev \
+            python3 python3-jsonschema tesseract-ocr tesseract-ocr-eng
+      - name: Cache ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: ${{ runner.os }}-fuzz-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-fuzz-ccache-
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build-fuzz/_deps
+          key: ${{ runner.os }}-fuzz-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-fuzz-deps-
+      - name: Configure
+        env:
+          CXX: clang++-19
+        run: cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON -DCAMOAI_FUZZING=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build harnesses
+        run: cmake --build build-fuzz --target camo_fuzz_masking camo_fuzz_stream --parallel 2
+      - name: Run fuzz smoke
+        env:
+          ASAN_OPTIONS: abort_on_error=1:detect_leaks=0
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          ./build-fuzz/camo_fuzz_masking -max_total_time=30 -max_len=4096
+          ./build-fuzz/camo_fuzz_stream -max_total_time=30 -max_len=4096
