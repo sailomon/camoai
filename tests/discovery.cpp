@@ -248,7 +248,7 @@ BOOST_AUTO_TEST_CASE(submit_after_close_is_dropped) {
     BOOST_CHECK(delivered == std::vector<int>({1}));
 }
 
-BOOST_AUTO_TEST_CASE(oversized_log_record_is_dropped_before_queueing) {
+BOOST_AUTO_TEST_CASE(oversized_log_record_is_rejected_before_queueing) {
     char root[] = "/tmp/camo-oversized-XXXXXX";
     BOOST_REQUIRE(mkdtemp(root));
     camo::ManagementSettings settings;
@@ -258,11 +258,8 @@ BOOST_AUTO_TEST_CASE(oversized_log_record_is_dropped_before_queueing) {
     {
         camo::AsyncLog log(settings);
         log.submit({{"padding", std::string(2000, 'x')}});
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-        while (!log.dropped.load() && !log.errors.load() && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::yield();
-        BOOST_CHECK_EQUAL(log.dropped.load(), 1u);
-        BOOST_CHECK_EQUAL(log.errors.load(), 0u);
+        BOOST_CHECK_EQUAL(log.errors.load(), 1u);
+        BOOST_CHECK_EQUAL(log.dropped.load(), 0u);
         BOOST_CHECK(!std::filesystem::exists(settings.log_file));
     }
     std::filesystem::remove_all(root);

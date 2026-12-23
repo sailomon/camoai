@@ -96,7 +96,7 @@ public:
             std::lock_guard lock(mutex);
             if (closing || pending.size() >= settings.log_queue) { ++dropped; return; }
             auto line = metadata.dump() + '\n';
-            if (!settings.log_file.empty() && line.size() > settings.log_bytes) { ++dropped; return; }
+            if (!settings.log_file.empty() && line.size() > settings.log_bytes) { ++errors; return; }
             pending.push_back(std::move(line));
             ready.notify_one();
         } catch (...) { ++dropped; }
