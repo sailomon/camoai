@@ -21,6 +21,8 @@ jobs:
     name: coverage
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,10 +31,17 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake clang-19 llvm-19 libboost-dev libboost-test-dev \
+          sudo apt-get install -y cmake ccache clang-19 llvm-19 libboost-dev libboost-test-dev \
             libcurl4-openssl-dev libssl-dev libyaml-dev libicu-dev libzstd-dev \
             nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema \
             tesseract-ocr tesseract-ocr-eng
+      - name: Cache ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: ${{ runner.os }}-coverage-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-coverage-ccache-
       - name: Cache FetchContent dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -43,7 +52,7 @@ jobs:
       - name: Configure
         env:
           CXX: clang++-19
-        run: cmake -S . -B build-cov -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCAMOAI_COVERAGE=ON
+        run: cmake -S . -B build-cov -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCAMOAI_COVERAGE=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build
         run: cmake --build build-cov --parallel 2
       - name: Test with coverage
