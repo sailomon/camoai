@@ -295,7 +295,7 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
             }
         }
         if ((!messages && payload.is_string()) || !field.empty()) {
-            const auto key = messages ? chunk.at("index").dump() :
+            const auto key = messages ? Json::array({chunk.at("index"), chunk.value("content_block_index", 0)}).dump() :
                 Json::array({type, chunk.value("output_index", 0), chunk.value("content_index", 0), chunk.value("summary_index", 0),
                              chunk.value("item_id", "")}).dump();
             auto& text = (messages ? payload.at(field) : payload).get_ref<std::string&>();
@@ -327,7 +327,8 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
         for (auto it = fragments_.begin(); it != fragments_.end();) {
             auto& fragment = it->second;
             const bool end_block = messages && type == "content_block_stop" &&
-                chunk.at("index") == fragment.chunk.at("index");
+                chunk.at("index") == fragment.chunk.at("index") &&
+                chunk.value("content_block_index", 0) == fragment.chunk.value("content_block_index", 0);
             const bool end_output = !messages && type.ends_with(".done") &&
                 chunk.value("output_index", 0) == fragment.chunk.value("output_index", 0) &&
                 (type == "response.output_item.done" ||
