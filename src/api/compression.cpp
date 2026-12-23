@@ -47,10 +47,15 @@ std::string decompress(std::string_view bytes, std::string_view encoding, std::s
         stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(bytes.data()));
         stream.avail_in = static_cast<uInt>(bytes.size());
         for (;;) {
+            const auto prior_in = stream.avail_in;
             stream.next_out = reinterpret_cast<Bytef*>(buffer.data());
             stream.avail_out = buffer.size();
             int status = inflate(&stream, Z_NO_FLUSH);
-            append(buffer.size() - stream.avail_out);
+            const auto produced = buffer.size() - stream.avail_out;
+            // Bail out if inflate reports success without consuming input or
+            // producing output; continuing would loop forever on malformed input.
+            if (status == Z_OK && produced == 0 && stream.avail_in == prior_in) break;
+            append(produced);
             if (status == Z_STREAM_END && !stream.avail_in) return result;
             if (status != Z_OK) break;
         }
