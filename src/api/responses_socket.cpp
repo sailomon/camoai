@@ -172,8 +172,11 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             if (input.is_string()) input = Json::array({{{"role","user"},{"content",input}}});
             if (!input.is_array()) throw std::invalid_argument("Invalid input");
             if (body.contains("previous_response_id") && !body.at("previous_response_id").is_null()) {
-                auto& history = s.histories.at(s.stream_id);
-                if (history.id.empty() || body.at("previous_response_id") != history.id) throw std::invalid_argument("Unknown continuation");
+                auto found = s.histories.find(s.stream_id);
+                if (found == s.histories.end() || found->second.id.empty() ||
+                    body.at("previous_response_id") != found->second.id)
+                    throw std::invalid_argument("Unknown continuation");
+                const auto& history = found->second;
                 input.insert(input.begin(),history.items.begin(),history.items.end());
             }
             body.erase("previous_response_id");
