@@ -53,9 +53,9 @@ public:
         });
         std::array<unsigned,48> pool{};
         std::random_device rng;
-        for (auto& v : pool) v = rng();
         std::string id;
         for (unsigned attempt = 0; attempt < 8; ++attempt) {
+            for (auto& v : pool) v = rng();
             id = "job_";
             for (unsigned i=0;i<48;++i) id += characters::lowercase_hex[pool[i] & 15];
             if (!entries.contains(id)) break;
