@@ -94,7 +94,7 @@ private:
     SseFramer framer_;
     std::array<Pending, choice_limit> pending_;
     std::map<std::string, Fragment> fragments_;
-    std::map<unsigned, NativeName> names_;
+    std::map<std::string, NativeName> names_;
     Json last_metadata_ = Json::object();
     bool done_ = false;
 };

@@ -276,7 +276,12 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
         return;
     }
 
-    const auto slot = chunk.value(messages ? "index" : "output_index", 0u);
+    const auto slot_key = [messages](const Json& event) {
+        return messages
+            ? Json::array({event.value("index", 0u), event.value("content_block_index", 0)}).dump()
+            : std::to_string(event.value("output_index", 0u));
+    };
+    const auto slot = slot_key(chunk);
     if (masking_.scoped() && (type == "content_block_start" || type == "response.output_item.added")) {
         const auto block = messages ? "content_block" : "item";
         if (names_.contains(slot)) throw std::invalid_argument("Duplicate active output slot");
@@ -295,7 +300,7 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
             }
         }
         if ((!messages && payload.is_string()) || !field.empty()) {
-            const auto key = messages ? Json::array({chunk.at("index"), chunk.value("content_block_index", 0)}).dump() :
+            const auto key = messages ? slot :
                 Json::array({type, chunk.value("output_index", 0), chunk.value("content_index", 0), chunk.value("summary_index", 0),
                              chunk.value("item_id", "")}).dump();
             auto& text = (messages ? payload.at(field) : payload).get_ref<std::string&>();
@@ -339,7 +344,7 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
                 auto& part = fragment.chunk.at("delta");
                 if (masking_.scoped() && (messages ? part.contains("partial_json") :
                     fragment.chunk.at("type").get<std::string>().ends_with("_arguments.delta"))) {
-                    const auto id = fragment.chunk.value(messages ? "index" : "output_index", 0u);
+                    const auto id = slot_key(fragment.chunk);
                     fragment.lease.release();
                     if (names_.contains(id))
                         restore_arguments(messages ? part.at("partial_json") : part, masking_, names_.at(id).value, true);
