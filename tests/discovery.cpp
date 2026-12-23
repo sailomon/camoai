@@ -262,11 +262,13 @@ BOOST_AUTO_TEST_CASE(oversized_log_record_is_rejected_before_queueing) {
 
 BOOST_AUTO_TEST_CASE(upstream_http_rejects_non_error_status) {
     using Status = camo::errors::Status;
-    const auto non_error = camo::errors::upstream_http(static_cast<Status>(200));
-    const auto out_of_range = camo::errors::upstream_http(static_cast<Status>(600));
-    BOOST_CHECK(non_error.status == Status::bad_gateway);
-    BOOST_CHECK(out_of_range.status == Status::bad_gateway);
-    BOOST_CHECK(camo::errors::upstream_http(Status::bad_request).status == Status::bad_request);
+    for (unsigned code = 400; code <= 599; ++code) {
+        const auto status = static_cast<Status>(code);
+        BOOST_CHECK(camo::errors::upstream_http(status).status == status);
+    }
+    BOOST_CHECK(camo::errors::upstream_http(static_cast<Status>(200)).status == Status::bad_gateway);
+    BOOST_CHECK(camo::errors::upstream_http(static_cast<Status>(399)).status == Status::bad_gateway);
+    BOOST_CHECK(camo::errors::upstream_http(static_cast<Status>(600)).status == Status::bad_gateway);
 }
 
 BOOST_AUTO_TEST_CASE(stable_token_domain_separation) {
