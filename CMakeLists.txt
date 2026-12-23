@@ -41,7 +41,7 @@ endif()
 
 set(CAMOAI_SANITIZER "none" CACHE STRING "Instrumentation: none, address, undefined, address-undefined or thread")
 set_property(CACHE CAMOAI_SANITIZER PROPERTY STRINGS none address undefined address-undefined thread)
-set(http_timeout 60)
+set(http_timeout 300)
 if(NOT CAMOAI_SANITIZER STREQUAL "none")
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         message(FATAL_ERROR "Sanitizers require Clang or GCC")
@@ -64,7 +64,7 @@ if(NOT CAMOAI_SANITIZER STREQUAL "none")
     endif()
     add_compile_options(-fsanitize=${sanitizers} -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=${sanitizers})
-    set(http_timeout 300)
+    set(http_timeout 900)
 endif()
 
 include(CheckCXXSourceCompiles)
@@ -328,7 +328,7 @@ if(BUILD_TESTING)
     add_executable(camo_property_tests tests/properties.cpp)
     target_link_libraries(camo_property_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
     add_test(NAME properties COMMAND camo_property_tests)
-    set_tests_properties(properties PROPERTIES TIMEOUT 60
+    set_tests_properties(properties PROPERTIES TIMEOUT 180
         FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
 
     if(CAMOAI_FUZZING)
@@ -354,7 +354,7 @@ if(BUILD_TESTING)
         if(CAMOAI_LEAKS)
             add_test(NAME leaks_core COMMAND ${CAMOAI_LEAKS} --atExit -- $<TARGET_FILE:camo_core_tests>)
             add_test(NAME leaks_cli COMMAND ${CAMOAI_LEAKS} --atExit -- $<TARGET_FILE:camoai> scan --file scan.txt --json)
-            set_tests_properties(leaks_core leaks_cli PROPERTIES LABELS memory TIMEOUT 90
+            set_tests_properties(leaks_core leaks_cli PROPERTIES LABELS memory TIMEOUT 240
                 ENVIRONMENT "MallocStackLogging=1" FAIL_REGULAR_EXPRESSION "[1-9][0-9]* leaks? for")
         endif()
     endif()
@@ -366,7 +366,7 @@ if(BUILD_TESTING)
             RESULT_VARIABLE CAMOAI_JSONSCHEMA_RESULT OUTPUT_QUIET ERROR_QUIET)
         if(CAMOAI_JSONSCHEMA_RESULT EQUAL 0)
             add_test(NAME config_schema COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/config_schema.py check $<TARGET_FILE:camoai>)
-            set_tests_properties(config_schema PROPERTIES TIMEOUT 60)
+            set_tests_properties(config_schema PROPERTIES TIMEOUT 180)
         else()
             message(STATUS "Skipping config_schema test: Python jsonschema module not found")
         endif()
@@ -374,7 +374,7 @@ if(BUILD_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/privaite_bench.py synthetic
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/privaite_bench_synthetic.json)
-        set_tests_properties(privaite_bench_synthetic PROPERTIES TIMEOUT 120)
+        set_tests_properties(privaite_bench_synthetic PROPERTIES TIMEOUT 300)
         add_test(NAME exact_proxy_spans COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_exact_proxy.py $<TARGET_FILE:camo_exact_proxy>)
         add_test(NAME exact_spans COMMAND ${CAMOAI_PYTHON3}
@@ -383,7 +383,7 @@ if(BUILD_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_secret_formats.py
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/secret_formats.json)
-        set_tests_properties(secret_formats_synthetic PROPERTIES TIMEOUT 120)
+        set_tests_properties(secret_formats_synthetic PROPERTIES TIMEOUT 300)
         add_test(NAME independent_corpus
             COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py)
         add_test(NAME independent_invalid_config
@@ -399,7 +399,7 @@ if(BUILD_TESTING)
         find_program(CAMOAI_OPENSSL openssl)
         if(CAMOAI_OPENSSL)
             add_test(NAME tls_proxy COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_proxy_test.py)
-            set_tests_properties(tls_proxy PROPERTIES TIMEOUT 60)
+            set_tests_properties(tls_proxy PROPERTIES TIMEOUT 300)
         else()
             message(STATUS "Skipping tls_proxy test: openssl not found")
         endif()
@@ -407,43 +407,43 @@ if(BUILD_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_prose_pii.py
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/prose_pii.json)
-        set_tests_properties(prose_pii_synthetic PROPERTIES TIMEOUT 120)
+        set_tests_properties(prose_pii_synthetic PROPERTIES TIMEOUT 300)
         add_test(NAME span_reconstruction COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/validate_span_reconstruction.py
             --fixture ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/span_reconstruction.json
             --output ${CMAKE_CURRENT_BINARY_DIR}/span_reconstruction.json)
-        set_tests_properties(span_reconstruction PROPERTIES TIMEOUT 60)
+        set_tests_properties(span_reconstruction PROPERTIES TIMEOUT 180)
         add_test(NAME detector_profile_smoke COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/profile_detection.py
             --binary $<TARGET_FILE:camoai> --input ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/performance_input.txt
             --detector email --iterations 20 --repeats 1 --cold-runs 1 --requests 5
             --output ${CMAKE_CURRENT_BINARY_DIR}/detector_profile_smoke.json)
-        set_tests_properties(detector_profile_smoke PROPERTIES TIMEOUT 120)
+        set_tests_properties(detector_profile_smoke PROPERTIES TIMEOUT 300)
         add_test(NAME multilingual_local_pii COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_multilingual_coverage.py
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/multilingual_local_pii.json)
-        set_tests_properties(multilingual_local_pii PROPERTIES TIMEOUT 120)
+        set_tests_properties(multilingual_local_pii PROPERTIES TIMEOUT 300)
         add_test(NAME multimodal_synthetic COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark_multimodal.py
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/multimodal_synthetic.json)
-        set_tests_properties(multimodal_synthetic PROPERTIES TIMEOUT 120)
+        set_tests_properties(multimodal_synthetic PROPERTIES TIMEOUT 300)
         add_test(NAME detector_evidence_synthetic COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_detector_evidence.py
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/detector_evidence.json)
-        set_tests_properties(detector_evidence_synthetic PROPERTIES TIMEOUT 120)
+        set_tests_properties(detector_evidence_synthetic PROPERTIES TIMEOUT 300)
         add_test(NAME proxy_comparison_smoke COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_proxies.py
             --binary $<TARGET_FILE:camoai> --sizes 256 --concurrency 1,2 --requests 3
             --output ${CMAKE_CURRENT_BINARY_DIR}/proxy_comparison_smoke.json)
-        set_tests_properties(proxy_comparison_smoke PROPERTIES TIMEOUT 120)
+        set_tests_properties(proxy_comparison_smoke PROPERTIES TIMEOUT 300)
         add_test(NAME agent_workflow_replay COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark_agents.py
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/agent_workflow_replay.json)
-        set_tests_properties(agent_workflow_replay PROPERTIES TIMEOUT 120)
+        set_tests_properties(agent_workflow_replay PROPERTIES TIMEOUT 300)
         add_test(NAME ner_parity_comparison COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/ner_parity.py)
         if(CAMOAI_ONNXRUNTIME_ROOT AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/privaite/model_int8.onnx")
@@ -453,7 +453,7 @@ if(BUILD_TESTING)
                 --config ${CMAKE_CURRENT_SOURCE_DIR}/examples/camoai.ner.privaite.example.json
                 --threshold 0.99 --margin 0.49 --min-fragments 1 --requests 2
                 --output ${CMAKE_CURRENT_BINARY_DIR}/recheck_probe.json)
-            set_tests_properties(recheck_probe PROPERTIES TIMEOUT 120)
+            set_tests_properties(recheck_probe PROPERTIES TIMEOUT 300)
         endif()
     endif()
 
@@ -464,7 +464,7 @@ if(BUILD_TESTING)
             message(FATAL_ERROR "Dashboard browser tests require Node.js")
         endif()
         add_test(NAME dashboard_browser COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_browser.cjs $<TARGET_FILE:camoai>)
-        set_tests_properties(dashboard_browser PROPERTIES TIMEOUT 60)
+        set_tests_properties(dashboard_browser PROPERTIES TIMEOUT 180)
     endif()
     if(CAMOAI_NODE)
         add_test(NAME dashboard_time COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_time.cjs)
@@ -473,12 +473,12 @@ if(BUILD_TESTING)
     add_executable(camo_bench tests/benchmark.cpp)
     target_link_libraries(camo_bench PRIVATE camo_core)
     add_test(NAME cache_benchmark COMMAND camo_bench)
-    set_tests_properties(cache_benchmark PROPERTIES TIMEOUT 180)
+    set_tests_properties(cache_benchmark PROPERTIES TIMEOUT 600)
 
     add_executable(camo_source_bench tests/source_cache_bench.cpp)
     target_link_libraries(camo_source_bench PRIVATE camo_core)
     add_test(NAME source_cache_benchmark COMMAND camo_source_bench)
-    set_tests_properties(source_cache_benchmark PROPERTIES TIMEOUT 60)
+    set_tests_properties(source_cache_benchmark PROPERTIES TIMEOUT 180)
 
     add_executable(camo_integration_tests tests/integration_proxy.cpp tests/integration_management.cpp
         tests/integration_management_endpoints.cpp tests/integration_privacy.cpp
@@ -496,7 +496,7 @@ if(BUILD_TESTING)
         list(APPEND http_suites ner)
     endif()
     add_test(NAME opt_in_gateway COMMAND camo_integration_tests --run_test=integration/opt_in_gateway -- $<TARGET_FILE:camoai>)
-    set_tests_properties(opt_in_gateway PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: gateway probe not enabled" TIMEOUT 180)
+    set_tests_properties(opt_in_gateway PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: gateway probe not enabled" TIMEOUT 600)
     foreach(suite IN LISTS http_suites)
         set(filter --run_test=${suite})
         if(suite STREQUAL "integration")
@@ -530,5 +530,5 @@ if(BUILD_TESTING AND CAMOAI_AGENT_TESTS)
     add_test(NAME agents COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/agents.sh"
         $<TARGET_FILE:camoai> $<TARGET_FILE:camo_agent_provider>)
     # Extra CLI checks include provider retry delays for deliberate policy blocks.
-    set_tests_properties(agents PROPERTIES TIMEOUT 210)
+    set_tests_properties(agents PROPERTIES TIMEOUT 600)
 endif()

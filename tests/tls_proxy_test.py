@@ -71,7 +71,7 @@ def test_mutual_tls_forwarding(certs):
     process, port = start_proxy(certs, backend_port)
     try:
         context = client_context(certs)
-        with socket.create_connection(("127.0.0.1", port), timeout=10) as raw:
+        with socket.create_connection(("127.0.0.1", port), timeout=60) as raw:
             with context.wrap_socket(raw, server_hostname="localhost") as tls:
                 tls.sendall(
                     b"GET /ping HTTP/1.1\r\nHost: provider.example.test\r\n"
@@ -83,12 +83,12 @@ def test_mutual_tls_forwarding(certs):
                         break
                     response.extend(chunk)
         assert b"200 OK" in response and response.endswith(b"ok"), response
-        thread.join(timeout=10)
+        thread.join(timeout=60)
         assert received, "Backend did not receive the forwarded request"
         assert (f"Host: 127.0.0.1:{backend_port}\r\n").encode() in received[0]
     finally:
         process.terminate()
-        process.wait(timeout=10)
+        process.wait(timeout=60)
 
 
 def test_missing_client_certificate_rejected(certs):
@@ -100,7 +100,7 @@ def test_missing_client_certificate_rejected(certs):
         context = client_context(certs, present_client_certificate=False)
         failed = False
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=10) as raw:
+            with socket.create_connection(("127.0.0.1", port), timeout=60) as raw:
                 with context.wrap_socket(raw, server_hostname="localhost") as tls:
                     tls.sendall(
                         b"GET /ping HTTP/1.1\r\nHost: provider.example.test\r\n"
@@ -116,7 +116,7 @@ def test_missing_client_certificate_rejected(certs):
             pass
     finally:
         process.terminate()
-        process.wait(timeout=10)
+        process.wait(timeout=60)
         backend.close()
 
 

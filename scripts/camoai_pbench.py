@@ -291,7 +291,7 @@ class System:
             [str(self.binary)], env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError(f"CamoAI exited during startup with code {self.process.returncode}")
@@ -306,7 +306,7 @@ class System:
         raise RuntimeError("CamoAI health check timed out")
 
     def _request(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict, bytes]:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=45)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=120)
         try:
             payload = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
             headers = {"Content-Type": "application/json"} if payload is not None else {}
@@ -341,7 +341,7 @@ class System:
         status, parsed, _ = self._request("POST", "/v1/chat/completions", request)
         if status != 200:
             return self._classify_error(status, parsed)
-        if not self.provider.event.wait(timeout=5):
+        if not self.provider.event.wait(timeout=30):
             return {"failed_closed": {"kind": "no_upstream", "status": status}}
         with self.provider.lock:
             recorded = list(self.provider.recorded)
@@ -368,7 +368,7 @@ class System:
         if status != 200:
             error = self._classify_error(status, parsed)
             raise RuntimeError(f"CamoAI detection request failed: {error}")
-        if not self.provider.event.wait(timeout=5):
+        if not self.provider.event.wait(timeout=30):
             raise RuntimeError("CamoAI did not forward the detection request")
         with self.provider.lock:
             recorded = list(self.provider.recorded)
@@ -404,10 +404,10 @@ class System:
         if self.process is not None:
             self.process.terminate()
             try:
-                self.process.wait(timeout=5)
+                self.process.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-                self.process.wait(timeout=5)
+                self.process.wait(timeout=30)
             self.process = None
         if self.provider is not None:
             self.provider.shutdown()

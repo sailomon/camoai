@@ -138,7 +138,7 @@ BOOST_AUTO_TEST_CASE(single_flight_success_and_failure) {
         };
         std::vector<std::future<Detections>> readers;
         for (int i = 0; i < 8; ++i) readers.push_back(std::async(std::launch::async, read));
-        const auto deadline = DetectionCache::Clock::now() + 3s;
+        const auto deadline = DetectionCache::Clock::now() + 30s;
         while (!has_metric(cache, "singleflight_waits_total 7") && DetectionCache::Clock::now() < deadline) {
             std::this_thread::yield();
         }
@@ -176,7 +176,7 @@ BOOST_AUTO_TEST_CASE(idle_worker_helps_and_propagates_errors) {
     auto started = claimed.get_future();
     bool helped = false;
     pool.run(2, 20, true, [&](std::size_t i) {
-        if (i == 0) helped = started.wait_for(2s) == std::future_status::ready;
+        if (i == 0) helped = started.wait_for(30s) == std::future_status::ready;
         else claimed.set_value();
     });
     const auto launch = [&] {

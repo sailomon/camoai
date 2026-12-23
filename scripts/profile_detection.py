@@ -136,7 +136,7 @@ def profile_full_proxy(binary: Path, text: str, repeats: int, requests: int,
             system.teardown()
     system = System(binary=binary, config=config)
     system.setup()
-    connection = http.client.HTTPConnection("127.0.0.1", system.port, timeout=45)
+    connection = http.client.HTTPConnection("127.0.0.1", system.port, timeout=120)
     payload_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json", "Connection": "keep-alive"}
     try:

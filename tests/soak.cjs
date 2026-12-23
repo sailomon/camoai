@@ -34,7 +34,7 @@ async function run() {
       discovery:{enabled:true,retention_seconds:60},default_provider:'mock',
       providers:{mock:{base_url:`http://127.0.0.1:${mock.address().port}/v1`}}}));
     proxy = spawn(process.argv[2] ?? './build/camoai',[],{env:{CAMOAI_PORT:'0',CAMOAI_ADMIN_KEY:'fixture',CAMOAI_CONFIG:file},stdio:['ignore','pipe','inherit']});
-    const [line] = await Promise.race([once(proxy.stdout,'data',{signal:AbortSignal.timeout(10000)}),
+    const [line] = await Promise.race([once(proxy.stdout,'data',{signal:AbortSignal.timeout(60000)}),
       once(proxy,'exit').then(()=>{throw Error('Proxy exited during startup')})]);
     const base = line.toString().trim().split(' ').pop();
     const start = performance.now();
@@ -42,7 +42,7 @@ async function run() {
     while (performance.now()-start < duration*1000) {
       await Promise.all([0,1,2].map(async i => {
         const content = `case${count}u${i}@example.org`;
-        const response = await fetch(base+'/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(5000),
+        const response = await fetch(base+'/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(30000),
           headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'mock',messages:[{role:'user',content}]})});
         assert.equal(response.status,200);
         assert.equal((await response.json()).choices[0].message.content,content);

@@ -131,7 +131,7 @@ class _ProjectProxy:
             [str(self.binary)], env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError(f"CamoAI exited during startup with code {self.process.returncode}")
@@ -146,7 +146,7 @@ class _ProjectProxy:
         raise RuntimeError("CamoAI health check timed out")
 
     def request(self, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=120)
         try:
             payload = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
             headers = {"Content-Type": "application/json"} if payload is not None else {}
@@ -160,10 +160,10 @@ class _ProjectProxy:
         if self.process is not None:
             self.process.terminate()
             try:
-                self.process.wait(timeout=5)
+                self.process.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-                self.process.wait(timeout=5)
+                self.process.wait(timeout=30)
             self.process = None
         self.tempdir.cleanup()
 

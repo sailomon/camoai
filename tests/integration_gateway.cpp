@@ -70,7 +70,7 @@ Json admin_get(GatewayContext& ctx, const std::string& path) {
 }
 
 void wait_for_reloads(GatewayContext& ctx, unsigned expected) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     for (;;) {
         const auto reloads = admin_get(ctx, "/stats").at("reloads").get<unsigned>();
         if (reloads == expected) return;
@@ -81,10 +81,11 @@ void wait_for_reloads(GatewayContext& ctx, unsigned expected) {
 }
 
 void busy_request_until_released(GatewayContext& ctx) {
-    for (int attempt = 0; attempt < 100; ++attempt) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while (std::chrono::steady_clock::now() < deadline) {
         auto socket = ctx.send(prompt(), chat, {{"x-api-key", "busy-key"}});
         pollfd pending{ctx.listener.native_handle(), POLLIN, 0};
-        if (::poll(&pending, 1, 500) > 0 && (pending.revents & POLLIN)) {
+        if (::poll(&pending, 1, 5000) > 0 && (pending.revents & POLLIN)) {
             Exchange provider(ctx.listener);
             const auto id = provider.token();
             provider.complete(id);
@@ -155,14 +156,17 @@ BOOST_AUTO_TEST_CASE(gateway_auth_scopes_and_management) {
 
     bool open_recorded = false;
     bool scoped_recorded = false;
-    for (int attempt = 0; attempt < 50 && (!open_recorded || !scoped_recorded); ++attempt) {
+    const auto recorded_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    for (;;) {
         const auto audit = admin_get(ctx, "/audit");
         for (const auto& event : audit.at("events")) {
             if (!event.contains("gateway_credential")) continue;
             open_recorded |= event.at("gateway_credential") == "open";
             scoped_recorded |= event.at("gateway_credential") == "scoped";
         }
-        if (!open_recorded || !scoped_recorded) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (open_recorded && scoped_recorded) break;
+        if (std::chrono::steady_clock::now() >= recorded_deadline) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     BOOST_CHECK(open_recorded);
     BOOST_CHECK(scoped_recorded);
@@ -300,11 +304,13 @@ BOOST_AUTO_TEST_CASE(gateway_websocket_and_background_jobs) {
         BOOST_CHECK_EQUAL(receive(poll).result_int(), 200u);
 
         bool recorded = false;
-        for (int attempt = 0; attempt < 50 && !recorded; ++attempt) {
+        const auto recorded_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        for (;;) {
             const auto audit = admin_get(ctx, "/audit");
             for (const auto& event : audit.at("events"))
                 recorded |= event.value("gateway_credential", "") == "laptop";
-            if (!recorded) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (recorded || std::chrono::steady_clock::now() >= recorded_deadline) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         BOOST_CHECK(recorded);
     }

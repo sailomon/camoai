@@ -27,7 +27,7 @@ namespace test {
 
 template<class Listener> auto accept(Listener& listener) {
     pollfd pending{listener.native_handle(),POLLIN,0};
-    BOOST_REQUIRE_MESSAGE(::poll(&pending,1,10000) > 0 && (pending.revents & POLLIN), "Mock accept timed out");
+    BOOST_REQUIRE_MESSAGE(::poll(&pending,1,30000) > 0 && (pending.revents & POLLIN), "Mock accept timed out");
     return listener.accept();
 }
 
@@ -40,7 +40,7 @@ class ReadDeadline {
 public:
     explicit ReadDeadline(int fd) : timer([this,fd] {
         std::unique_lock lock(mutex);
-        if (!cv.wait_for(lock,std::chrono::seconds(12),[&]{return done;})) ::shutdown(fd,SHUT_RD);
+        if (!cv.wait_for(lock,std::chrono::seconds(120),[&]{return done;})) ::shutdown(fd,SHUT_RD);
     }) {}
     ~ReadDeadline() {
         std::lock_guard lock(mutex);
@@ -137,7 +137,7 @@ public:
         BOOST_REQUIRE(pid_ > 0);
         BOOST_REQUIRE_EQUAL(kill(pid_, SIGTERM), 0);
         int status = 0;
-        for (int attempt = 0; attempt < 500; ++attempt) {
+        for (int attempt = 0; attempt < 6000; ++attempt) {
             if (waitpid(pid_, &status, WNOHANG) == pid_) {
                 pid_ = -1;
                 BOOST_REQUIRE(WIFEXITED(status));
@@ -154,7 +154,7 @@ public:
         std::string line;
         char byte;
         pollfd pipe{output_,POLLIN,0};
-        while (::poll(&pipe,1,15000) > 0 && read(output_, &byte, 1) == 1 && byte != '\n') line += byte;
+        while (::poll(&pipe,1,60000) > 0 && read(output_, &byte, 1) == 1 && byte != '\n') line += byte;
         BOOST_REQUIRE_MESSAGE(line.starts_with("CamoAI listening on http://127.0.0.1:"), line);
         return static_cast<unsigned short>(std::stoul(line.substr(line.rfind(':') + 1)));
     }

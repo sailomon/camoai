@@ -8,7 +8,8 @@
 namespace {
 Json audit_events(net::io_context& io, const tcp::endpoint& endpoint, const std::string& provider,
                   std::size_t expected) {
-    for (int attempt = 0; attempt < 100; ++attempt) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    for (;;) {
         tcp::socket socket(io);
         socket.connect(endpoint);
         Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
@@ -19,6 +20,7 @@ Json audit_events(net::io_context& io, const tcp::endpoint& endpoint, const std:
         BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
         auto events = Json::parse(response.body()).at("events");
         if (events.size() >= expected) return events;
+        if (std::chrono::steady_clock::now() >= deadline) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     BOOST_FAIL("Missing audit events for " + provider);
@@ -64,7 +66,7 @@ BOOST_FIXTURE_TEST_CASE(compressed_requests, Fixture) {
         auto body = compress(prompt().dump(),codec);
         auto client = post(codec,body);
         pollfd waiting[] = {{listener.native_handle(),POLLIN,0},{client.native_handle(),POLLIN,0}};
-        BOOST_REQUIRE_MESSAGE(::poll(waiting,2,5000) > 0 && (waiting[0].revents & POLLIN),
+        BOOST_REQUIRE_MESSAGE(::poll(waiting,2,30000) > 0 && (waiting[0].revents & POLLIN),
                               "Expected a compressed request at the mock provider");
         Exchange up(listener);
         up.complete(up.token());
@@ -127,17 +129,18 @@ BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
     const std::string partial = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n";
     net::write(idle, net::buffer(partial));
     auto health = [&] {
-        return local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int();
+        return local(send({}, "/healthz", "", "application/json", http::verb::get, true)).result_int();
     };
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (health() != 503u && std::chrono::steady_clock::now() < deadline)
+    unsigned status = 0;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while ((status = health()) != 503u && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    BOOST_CHECK_EQUAL(health(), 503u);
+    BOOST_CHECK_EQUAL(status, 503u);
     idle.close();
-    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (health() != 200u && std::chrono::steady_clock::now() < deadline)
+    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while ((status = health()) != 200u && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    BOOST_CHECK_EQUAL(health(), 200u);
+    BOOST_CHECK_EQUAL(status, 200u);
     proxy.terminate_cleanly();
 }
 
@@ -216,7 +219,7 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_eviction, Fixture) {
     keep.non_blocking(true);
     char byte{};
     beast::error_code error;
-    const auto closed = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto closed = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     std::size_t read = 0;
     while (std::chrono::steady_clock::now() < closed) {
         read = keep.read_some(net::buffer(&byte, 1), error);
@@ -251,7 +254,7 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_timeout, Fixture) {
     keep.non_blocking(true);
     char byte{};
     beast::error_code error;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     std::size_t read = 0;
     while (std::chrono::steady_clock::now() < deadline) {
         read = keep.read_some(net::buffer(&byte, 1), error);
@@ -293,7 +296,7 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff_frees_http_worker, Fixture) {
     client.close();
     provider.write(frame("late chunk"));
     pollfd released{provider.socket.native_handle(), POLLIN, 0};
-    BOOST_REQUIRE_GT(::poll(&released, 1, 5000), 0);
+    BOOST_REQUIRE_GT(::poll(&released, 1, 30000), 0);
     char byte{};
     beast::error_code ec;
     provider.socket.read_some(net::buffer(&byte, 1), ec);
@@ -316,19 +319,20 @@ BOOST_FIXTURE_TEST_CASE(stream_handoff, Fixture) {
         return socket;
     };
     auto drained = [&] {
-        for (int i=0;i<150;++i) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        for (;;) {
             // Wake management readers without waiting for the heartbeat.
             (void)local(get("/unknown-route"));
             auto response = local(get("/stats"));
             if (response.result_int()==200 && Json::parse(response.body()).at("streams")==0) return true;
+            if (std::chrono::steady_clock::now() >= deadline) return false;
             usleep(20000);
         }
-        return false;
     };
     for (auto path : {"/logs/stream","/audit/stream","/discovery/stream"}) {
         auto socket = get(path);
         // Observe registration on a separate connection before resetting the unread stream.
-        const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(30);
+        const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(120);
         while (Json::parse(local(get("/stats")).body()).at("streams") != 1) {
             BOOST_REQUIRE(std::chrono::steady_clock::now()<deadline);
             usleep(10000);

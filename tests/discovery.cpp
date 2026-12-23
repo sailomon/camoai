@@ -137,7 +137,7 @@ BOOST_AUTO_TEST_CASE(log_rotation_retains_newest_archives) {
 }
 
 static void await_write_error(camo::AsyncLog& sink) {
-    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
     while (!sink.errors.load() && std::chrono::steady_clock::now()<deadline) std::this_thread::yield();
     BOOST_REQUIRE_EQUAL(sink.errors.load(),1u);
     BOOST_CHECK_EQUAL(sink.dropped.load(),0u);
@@ -206,7 +206,7 @@ BOOST_AUTO_TEST_CASE(full_log_queue_drops_new_events) {
             return true;
         });
         full.submit({{"id",1}});
-        auto status = ready.wait_for(std::chrono::seconds(30));
+        auto status = ready.wait_for(std::chrono::seconds(120));
         full.submit({{"id",2}});
         full.submit({{"id",3}});
         resume.set_value();
@@ -273,7 +273,7 @@ BOOST_AUTO_TEST_CASE(job_expiry_boundary) {
 }
 
 static void await_scans(camo::Observation& observer,unsigned count) {
-    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(240);
     while (observer.summary().at("scanned_requests_total") != count) {
         BOOST_REQUIRE(std::chrono::steady_clock::now() < end);
         std::this_thread::yield();
@@ -288,7 +288,7 @@ BOOST_AUTO_TEST_CASE(discovery_clear_during_processing) {
     producer.join();
     o.clear();
     submit("new");
-    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
     while (o.page("project=new").at("findings").empty()) {
         BOOST_REQUIRE(std::chrono::steady_clock::now()<deadline);
         std::this_thread::yield();

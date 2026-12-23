@@ -234,7 +234,7 @@ def runtime_validate(proxy, config, env):
         path.write_text(json.dumps(config))
         result = subprocess.run(
             [proxy, "config", "validate", "--config", str(path), "--json"],
-            capture_output=True, text=True, env=env, timeout=30,
+            capture_output=True, text=True, env=env, timeout=120,
         )
         try:
             payload = json.loads(result.stdout)

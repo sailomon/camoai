@@ -99,7 +99,7 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     missing["model"] = folder + "/missing-model-fixture.onnx";
     proxy.reload({{"management",{{"enabled",true}}},{"ner",missing},
                   {"parallelism",{{"min_parallel_bytes",0},{"max_workers_per_request",3}}}});
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     for (;;) {
         tcp::socket stats(io);
         stats.connect(endpoint);

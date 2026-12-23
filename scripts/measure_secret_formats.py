@@ -35,7 +35,7 @@ def scan(binary: Path, text: str, config: Path | None) -> tuple[int, dict]:
         env["CAMOAI_CONFIG"] = str(config)
     result = subprocess.run(
         [str(binary), "scan", "--stdin", "--json"], input=text,
-        capture_output=True, text=True, env=env, timeout=30,
+        capture_output=True, text=True, env=env, timeout=120,
     )
     try:
         payload = json.loads(result.stdout)

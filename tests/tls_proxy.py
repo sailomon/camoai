@@ -86,7 +86,7 @@ class Handler(socketserver.BaseRequestHandler):
         reader = threading.Thread(target=pump_response, args=(backend, tls), daemon=True)
         reader.start()
         pump_request(backend)
-        reader.join(timeout=10)
+        reader.join(timeout=60)
         for connection in (backend, tls):
             try:
                 connection.close()

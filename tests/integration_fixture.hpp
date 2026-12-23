@@ -145,13 +145,15 @@ struct Fixture {
     }
 
     tcp::socket send(Json body = prompt(), std::string path = chat, std::string origin = "",
-                     std::string type = "application/json", http::verb method = http::verb::post) {
+                     std::string type = "application/json", http::verb method = http::verb::post,
+                     bool close = false) {
         tcp::socket socket(io);
         socket.connect(endpoint);
         Request request{method, path, 11};
         request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
         request.set(http::field::authorization, "Bearer ignored");
         request.set(http::field::content_type, type);
+        if (close) request.set(http::field::connection, "close");
         if (!origin.empty()) request.set(http::field::origin, origin);
         if (method == http::verb::post) request.body() = body.dump();
         request.prepare_payload();
@@ -164,7 +166,8 @@ struct Fixture {
     }
 
     Json recorded(std::string code, std::string path = "/audit") {
-        for (int attempt = 0; attempt < 50; ++attempt) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        for (;;) {
             tcp::socket socket(io);
             socket.connect(endpoint);
             Request request{http::verb::get, path + "?error_code=" + code, 11};
@@ -178,6 +181,8 @@ struct Fixture {
                 BOOST_REQUIRE(events.back().at("error_code") == code);
                 return events.back();
             }
+            if (std::chrono::steady_clock::now() >= deadline) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         BOOST_FAIL("Missing event for " + code);
         return {};

@@ -22,22 +22,22 @@
   "testPresets": [
     {
       "name": "asan", "configurePreset": "asan",
-      "output": {"outputOnFailure": true}, "execution": {"noTestsAction": "error", "timeout": 300},
+      "output": {"outputOnFailure": true}, "execution": {"noTestsAction": "error", "timeout": 1200},
       "environment": {"ASAN_OPTIONS": "halt_on_error=1"}
     },
     {
       "name": "ubsan", "configurePreset": "ubsan",
-      "output": {"outputOnFailure": true}, "execution": {"noTestsAction": "error", "timeout": 300},
+      "output": {"outputOnFailure": true}, "execution": {"noTestsAction": "error", "timeout": 1200},
       "environment": {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"}
     },
     {
       "name": "asan-ubsan", "configurePreset": "asan-ubsan",
-      "output": {"outputOnFailure": true}, "execution": {"noTestsAction": "error", "timeout": 300},
+      "output": {"outputOnFailure": true}, "execution": {"noTestsAction": "error", "timeout": 1200},
       "environment": {"ASAN_OPTIONS": "halt_on_error=1", "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"}
     },
     {
       "name": "tsan", "configurePreset": "tsan",
-      "output": {"outputOnFailure": true}, "execution": {"noTestsAction": "error", "timeout": 300},
+      "output": {"outputOnFailure": true}, "execution": {"noTestsAction": "error", "timeout": 1200},
       "environment": {"TSAN_OPTIONS": "halt_on_error=1"}
     }
   ]

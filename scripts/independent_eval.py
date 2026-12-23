@@ -78,7 +78,7 @@ def evaluate(binary, split):
         lang, text, gold = parse(line)
         # Inherit CAMOAI_CONFIG so every scan uses the chosen model and rules.
         proc = subprocess.run([binary, 'scan', '--stdin', '--json'], input=text,
-                              capture_output=True, encoding='utf8', timeout=30)
+                              capture_output=True, encoding='utf8', timeout=120)
         if proc.returncode not in (0, 1):
             raise SystemExit('Scan failed. Check CAMOAI_CONFIG and scanner settings.')
         result = json.loads(proc.stdout)

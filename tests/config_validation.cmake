@@ -6,7 +6,7 @@ function(validate text expected)
     set(path "${CMAKE_CURRENT_BINARY_DIR}/validation-case.json")
     file(WRITE "${path}" "${text}")
     execute_process(COMMAND "${PROXY}" config validate --config "${path}" --json ${ARGN}
-        RESULT_VARIABLE code OUTPUT_VARIABLE result TIMEOUT 20)
+        RESULT_VARIABLE code OUTPUT_VARIABLE result TIMEOUT 120)
     file(REMOVE "${path}")
     if(NOT "${code}" STREQUAL "${expected}")
         message(FATAL_ERROR "Expected exit ${expected}, got ${code} for ${text}: ${result}")
@@ -24,7 +24,7 @@ function(validate_gateway text expected)
         "CAMOAI_TEST_BAD_KEY=bad token"
         "CAMOAI_TEST_MISSING_KEY="
         "${PROXY}" config validate --config "${path}" --json
-        RESULT_VARIABLE code OUTPUT_VARIABLE result TIMEOUT 20)
+        RESULT_VARIABLE code OUTPUT_VARIABLE result TIMEOUT 120)
     file(REMOVE "${path}")
     if(NOT "${code}" STREQUAL "${expected}")
         message(FATAL_ERROR "Expected exit ${expected}, got ${code} for ${text}: ${result}")

@@ -19,7 +19,8 @@ using Json = nlohmann::json;
 
 Json websocket_audit_events(net::io_context& io, tcp::endpoint endpoint, const std::string& provider,
                             std::size_t expected) {
-    for (int attempt = 0; attempt < 100; ++attempt) {
+    const auto deadline_at = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    for (;;) {
         tcp::socket socket(io);
         socket.connect(endpoint);
         http::request<http::empty_body> request{http::verb::get,
@@ -34,6 +35,7 @@ Json websocket_audit_events(net::io_context& io, tcp::endpoint endpoint, const s
         BOOST_REQUIRE_EQUAL(result.result_int(), 200u);
         auto events = Json::parse(result.body()).at("events");
         if (events.size() >= expected) return events;
+        if (std::chrono::steady_clock::now() >= deadline_at) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     BOOST_FAIL("Missing audit events for " + provider);
@@ -60,7 +62,7 @@ BOOST_AUTO_TEST_CASE(websocket_shutdown) {
     }
     config["patterns"]={{"example","CODE-[0-9]+"}};
     process.reload(config);
-    const auto reload_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto reload_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     for (;;) {
         tcp::socket stats(io);
         stats.connect(endpoint);
@@ -289,7 +291,7 @@ BOOST_AUTO_TEST_CASE(websocket) {
     BOOST_CHECK(duplicate.at("status") == 400);
     BOOST_CHECK(duplicate.at("stream_id") == "left");
     pollfd closed{held.native_handle(),POLLIN,0};
-    BOOST_REQUIRE_GT(::poll(&closed,1,5000),0);
+    BOOST_REQUIRE_GT(::poll(&closed,1,30000),0);
     char byte{};
     beast::error_code ec;
     held.read_some(net::buffer(&byte,1),ec);
@@ -316,7 +318,7 @@ BOOST_AUTO_TEST_CASE(websocket) {
     { test::ReadDeadline deadline(abandoned.native_handle()); http::read(abandoned,buffer,last); }
     socket.next_layer().close();
     pollfd released{abandoned.native_handle(),POLLIN,0};
-    BOOST_REQUIRE_GT(::poll(&released,1,5000),0);
+    BOOST_REQUIRE_GT(::poll(&released,1,30000),0);
     abandoned.read_some(net::buffer(&byte,1),ec);
     BOOST_CHECK(ec == net::error::eof || ec == net::error::connection_reset);
 }

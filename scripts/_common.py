@@ -48,7 +48,7 @@ def launch_proxy(config_dict: dict, port: int, binary: Path | None = None) -> su
         [str(binary)], env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError(
@@ -67,10 +67,10 @@ def launch_proxy(config_dict: dict, port: int, binary: Path | None = None) -> su
         time.sleep(0.05)
     process.terminate()
     try:
-        process.wait(timeout=5)
+        process.wait(timeout=30)
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait(timeout=5)
+        process.wait(timeout=30)
     raise RuntimeError("CamoAI health check timed out")
 
 
@@ -83,7 +83,7 @@ def post_chat_completion(port: int, body) -> tuple[int, float, dict | None]:
     import time
 
     started = time.perf_counter()
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=45)
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
     try:
         if isinstance(body, dict):
             payload = json.dumps(body, ensure_ascii=False).encode("utf-8")

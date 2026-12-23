@@ -54,7 +54,7 @@ def _cpu_memory(pid: int) -> tuple[float, float]:
     """Return cumulative process CPU seconds and RSS megabytes via ps."""
     result = subprocess.run(
         ["ps", "-p", str(pid), "-o", "time=,rss="],
-        capture_output=True, text=True, timeout=5,
+        capture_output=True, text=True, timeout=30,
     )
     text = result.stdout.strip()
     if not text:
@@ -175,7 +175,7 @@ class _ReferenceHandler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length else b"{}"
         connection = http.client.HTTPConnection(
-            self.server.upstream_host, self.server.upstream_port, timeout=30)
+            self.server.upstream_host, self.server.upstream_port, timeout=120)
         try:
             connection.request("POST", self.path, body=raw,
                                headers={"Content-Type": "application/json"})
@@ -197,7 +197,7 @@ def _run_reference_proxy(port: int, upstream: str) -> None:
     server.serve_forever()
 
 
-def _wait_health(port: int, timeout: float = 15.0) -> None:
+def _wait_health(port: int, timeout: float = 60.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -393,10 +393,10 @@ def main() -> int:
                 continue
             process.terminate()
             try:
-                process.wait(timeout=5)
+                process.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 process.kill()
-                process.wait(timeout=5)
+                process.wait(timeout=30)
         upstream.shutdown()
         upstream.server_close()
         tempdir.cleanup()

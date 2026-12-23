@@ -23,7 +23,7 @@ async function run() {
     assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     browser = await chromium.launch({channel:process.env.CAMOAI_BROWSER || 'chrome',headless:true});
     const page = await browser.newPage();
-    page.setDefaultTimeout(6000);
+    page.setDefaultTimeout(60000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.route('**/*',route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());

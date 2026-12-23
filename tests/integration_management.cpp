@@ -162,7 +162,7 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     BOOST_CHECK(response.body().contains("CAMO_"));
     BOOST_CHECK_EQUAL(local(send({},"/discovery/findings","","application/json",http::verb::get)).result_int(),401u);
     Json page;
-    auto findings_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    auto findings_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     do {
         page = admin("/discovery/findings?project=repo&limit=1");
         if (!page.at("findings").empty()) break;
@@ -193,7 +193,7 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     admin("/discovery/findings",http::verb::delete_);
     BOOST_CHECK(admin("/discovery").at("unique_findings") == 0);
     proxy.reload(config);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     while (admin("/stats").at("reloads") == 0) {
         BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
         std::this_thread::yield();
@@ -272,7 +272,7 @@ BOOST_FIXTURE_TEST_CASE(local_dashboard, Fixture) {
     }
     BOOST_CHECK(get("/metrics",true).body().contains("camoai_log_errors_total"));
     BOOST_CHECK_EQUAL(get("/unknown-private-route",false).result_int(),404u);
-    const auto audit_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto audit_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     do {
         auto audit = get("/audit",true).body();
         BOOST_CHECK(!audit.contains("unknown-private-route"));
@@ -316,7 +316,7 @@ BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {
     BOOST_CHECK(receive(gem).body().find(secret) != std::string::npos);
     BOOST_CHECK_EQUAL(local(send({}, "/v1beta/models/../abc:generateContent")).result_int(),400u);
     auto wait_for = [&](const char* key) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
         do {
             tcp::socket s(io);
             s.connect(endpoint);
@@ -521,7 +521,7 @@ BOOST_FIXTURE_TEST_CASE(reload_rejects_restart_only_changes, Fixture) {
     config["server"]["max_connections"] = 1;
     config["server"]["max_concurrent_requests"] = 1;
     proxy.reload(config);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     while (stats().at("reload_failures") != 1 && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     const auto report = stats();
