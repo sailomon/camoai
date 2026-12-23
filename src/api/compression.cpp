@@ -6,6 +6,7 @@
 #include <zlib.h>
 #include <zstd.h>
 #include <array>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 
@@ -44,6 +45,8 @@ std::string decompress(std::string_view bytes, std::string_view encoding, std::s
         if (inflateInit2(&stream, encoding == "gzip" ? MAX_WBITS + 16 : MAX_WBITS) != Z_OK)
             throw std::runtime_error("Cannot initialize decoder");
         std::unique_ptr<z_stream, decltype(&inflateEnd)> cleanup(&stream, inflateEnd);
+        if (bytes.size() > std::numeric_limits<uInt>::max())
+            throw std::invalid_argument("Input too large");
         stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(bytes.data()));
         stream.avail_in = static_cast<uInt>(bytes.size());
         for (;;) {
