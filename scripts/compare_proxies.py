@@ -197,9 +197,22 @@ def _run_reference_proxy(port: int, upstream: str) -> None:
     server.serve_forever()
 
 
-def _wait_health(port: int, timeout: float = 60.0) -> None:
+def _wait_health(port: int, process: subprocess.Popen | None = None,
+                 timeout: float = 60.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if process is not None and process.poll() is not None:
+            stderr = ""
+            if process.stderr is not None:
+                try:
+                    stderr = process.stderr.read().strip()
+                except OSError:
+                    pass
+            detail = f": {stderr}" if stderr else ""
+            raise RuntimeError(
+                f"proxy on port {port} exited during startup with code "
+                f"{process.returncode}{detail}"
+            )
         try:
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
             connection.request("GET", "/healthz")
@@ -212,6 +225,32 @@ def _wait_health(port: int, timeout: float = 60.0) -> None:
             pass
         time.sleep(0.05)
     raise RuntimeError(f"proxy on port {port} did not become healthy")
+
+
+def _start_reference_proxy(upstream_port: int, attempts: int = 5) -> tuple[subprocess.Popen, int]:
+    """Start the reference proxy, retrying if the picked port was taken meanwhile."""
+    last_error: RuntimeError | None = None
+    for _ in range(attempts):
+        port = _free_port()
+        process = subprocess.Popen(
+            [sys.executable, __file__, "--reference-proxy", "--port", str(port),
+             "--upstream", f"127.0.0.1:{upstream_port}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            _wait_health(port, process)
+            return process, port
+        except RuntimeError as exc:
+            last_error = exc
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=10)
+    raise last_error or RuntimeError("failed to start reference proxy")
 
 
 def _probe(port: int, upstream: _Upstream, size: int) -> dict:
@@ -347,14 +386,7 @@ def main() -> int:
             processes["camoai"] = process
             pid_for["camoai"] = process.pid
         if "passthrough" in configured_systems:
-            port = _free_port()
-            process = subprocess.Popen(
-                [sys.executable, __file__, "--reference-proxy", "--port", str(port),
-                 "--upstream", f"127.0.0.1:{upstream_port}"],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            _wait_health(port)
+            process, port = _start_reference_proxy(upstream_port)
             ports["passthrough"] = port
             processes["passthrough"] = process
             pid_for["passthrough"] = process.pid
