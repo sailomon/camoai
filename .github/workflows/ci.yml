@@ -29,13 +29,16 @@ jobs:
             os: ubuntu-24.04
             arch: x86_64
             cxx: g++-14
-          - name: macos-15-arm64
-            os: macos-15
-            arch: arm64
+          # GitHub-hosted macOS arm64 runners (macos-15/macos-26) are capacity-constrained
+          # since 2026-12-17 and jobs are cancelled unacquired after 15 minutes; Intel labels
+          # acquire immediately. Restore arm64 entries once the arm64 pool recovers.
+          - name: macos-15-x86_64
+            os: macos-15-intel
+            arch: x86_64
             cxx: clang++
-          - name: macos-26-arm64
-            os: macos-26
-            arch: arm64
+          - name: macos-26-x86_64
+            os: macos-26-intel
+            arch: x86_64
             cxx: clang++
     env:
       CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
