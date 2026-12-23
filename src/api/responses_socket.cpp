@@ -164,6 +164,8 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             }
             if (body.at("type") != "response.create") throw std::invalid_argument("Unsupported event");
             if (found != turns.end()) { fail(errors::stream_busy); continue; }
+            if (body.contains("generate") && !body.at("generate").is_boolean())
+                throw std::invalid_argument("Invalid generate");
             bool warmup = !body.value("generate",true);
             for (auto k : {"type","generate","client_metadata"}) body.erase(k);
             body["stream"] = true;
