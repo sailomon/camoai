@@ -223,6 +223,18 @@ BOOST_AUTO_TEST_CASE(notification_limits) {
     BOOST_CHECK(!sink.emit(Kind::detection));
 }
 
+BOOST_AUTO_TEST_CASE(notification_limit_is_per_instance) {
+    using Kind = camo::Notifications::Kind;
+    camo::Notifications first;
+    camo::Notifications second;
+    first.enabled = true;
+    second.enabled = true;
+    first.system_log = true;
+    second.system_log = true;
+    BOOST_CHECK(first.emit(Kind::blocked));
+    BOOST_CHECK(second.emit(Kind::blocked));
+}
+
 BOOST_AUTO_TEST_CASE(encoded_object_keys) {
     using Json = nlohmann::json;
     camo::Masking m;

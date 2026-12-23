@@ -13,7 +13,27 @@ struct Notifications {
     bool enabled = false;
     bool system_log = false;
     unsigned interval_seconds = 60;
-    bool operator==(const Notifications&) const = default;
+    Notifications() = default;
+    Notifications(const Notifications& other)
+        : enabled(other.enabled), system_log(other.system_log), interval_seconds(other.interval_seconds) {}
+    Notifications& operator=(const Notifications& other) {
+        enabled = other.enabled;
+        system_log = other.system_log;
+        interval_seconds = other.interval_seconds;
+        return *this;
+    }
+    Notifications(Notifications&& other) noexcept
+        : enabled(other.enabled), system_log(other.system_log), interval_seconds(other.interval_seconds) {}
+    Notifications& operator=(Notifications&& other) noexcept {
+        enabled = other.enabled;
+        system_log = other.system_log;
+        interval_seconds = other.interval_seconds;
+        return *this;
+    }
+    bool operator==(const Notifications& other) const {
+        return enabled == other.enabled && system_log == other.system_log &&
+               interval_seconds == other.interval_seconds;
+    }
 
     struct Limiter {
         using Clock = std::chrono::steady_clock;
@@ -28,8 +48,9 @@ struct Notifications {
         }
     };
 
+    mutable Limiter limiter;
+
     bool emit(Kind kind) const {
-        static Limiter limiter;
         if (!enabled || !limiter.acquire(kind, interval_seconds)) return false;
         const char* message = kind == Kind::blocked ? "CamoAI: request blocked by policy" : "CamoAI: local detector failed";
         if (system_log) syslog(LOG_WARNING,"%s",message);
