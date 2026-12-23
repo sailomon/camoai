@@ -41,7 +41,9 @@ struct ResponsesSocket::State {
         beast::error_code error;
         bool complete = false;
         op([&](beast::error_code ec, auto...) { error = ec; complete = true; });
-        io.restart();
+        // restart() is only valid once the context is stopped; with a read still
+        // pending (timed-out receive) it would be undefined behaviour.
+        if (io.stopped()) io.restart();
         while (!complete) io.run_one();
         return error;
     }
@@ -60,7 +62,7 @@ struct ResponsesSocket::State {
             });
         }
         if (!ready && !closed) {
-            io.restart();
+            if (io.stopped()) io.restart();
             if (busy) io.run_one_for(std::chrono::milliseconds(5));
             else io.run_one();
         }
