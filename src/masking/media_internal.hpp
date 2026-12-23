@@ -1,0 +1,38 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace camo {
+class Masking;
+}
+
+namespace camo::media::detail {
+
+inline constexpr std::size_t max_media_bytes = 16 * 1024 * 1024;
+
+std::string lower(std::string_view input);
+std::string_view base_mime(std::string_view mime);
+bool is_space(unsigned char c);
+bool is_plain(unsigned char c);
+std::string decode_base64(std::string_view input, bool& ok);
+std::string encode_base64(std::string_view input);
+std::string percent_decode(std::string_view input);
+bool is_text_mime(std::string_view mime);
+bool is_zip_mime(std::string_view mime);
+bool has_raster_magic(std::string_view bytes);
+bool looks_utf8_text(std::string_view bytes);
+
+bool has_sensitive_binary(std::string_view bytes, std::string_view mime, Masking& masking);
+
+std::optional<std::string> run_ocr(const std::vector<std::string>& command, unsigned timeout_ms,
+                                   unsigned max_output_bytes, std::string_view bytes,
+                                   std::string_view mime);
+
+} // namespace camo::media::detail
