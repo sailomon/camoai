@@ -35,7 +35,7 @@ jobs:
             os: ubuntu-24.04
             arch: x86_64
             compiler: clang
-            cxx: clang++-18
+            cxx: clang++-19
             build_type: Release
           - name: linux-x86_64-debug-gcc
             os: ubuntu-24.04
@@ -47,7 +47,7 @@ jobs:
             os: ubuntu-24.04
             arch: x86_64
             compiler: clang
-            cxx: clang++-18
+            cxx: clang++-19
             build_type: Debug
           - name: linux-arm64-release-gcc
             os: ubuntu-24.04-arm
@@ -59,7 +59,7 @@ jobs:
             os: ubuntu-24.04-arm
             arch: aarch64
             compiler: clang
-            cxx: clang++-18
+            cxx: clang++-19
             build_type: Release
           - name: linux-arm64-debug-gcc
             os: ubuntu-24.04-arm
@@ -71,7 +71,7 @@ jobs:
             os: ubuntu-24.04-arm
             arch: aarch64
             compiler: clang
-            cxx: clang++-18
+            cxx: clang++-19
             build_type: Debug
           # macOS jobs disabled: GitHub-hosted macOS runners (macos-15, macos-26,
           # macos-15-intel, macos-26-intel) are not acquired and jobs are cancelled after
@@ -112,7 +112,7 @@ jobs:
             tesseract-ocr tesseract-ocr-eng
           )
           if [ "$COMPILER" = "clang" ]; then
-            packages+=(clang-18)
+            packages+=(clang-19)
           fi
           sudo apt-get install -y "${packages[@]}"
       - name: Install macOS dependencies
