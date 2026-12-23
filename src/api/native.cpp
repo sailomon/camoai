@@ -332,8 +332,9 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
         for (auto it = fragments_.begin(); it != fragments_.end();) {
             auto& fragment = it->second;
             const bool end_block = messages && type == "content_block_stop" &&
-                chunk.at("index") == fragment.chunk.at("index") &&
-                chunk.value("content_block_index", 0) == fragment.chunk.value("content_block_index", 0);
+                chunk.value("index", 0u) == fragment.chunk.value("index", 0u) &&
+                (!chunk.contains("content_block_index") ||
+                 chunk.value("content_block_index", 0) == fragment.chunk.value("content_block_index", 0));
             const bool end_output = !messages && type.ends_with(".done") &&
                 chunk.value("output_index", 0) == fragment.chunk.value("output_index", 0) &&
                 (type == "response.output_item.done" ||
@@ -358,7 +359,16 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
         if (masking_.scoped() && chunk.contains("arguments") && names_.contains(slot))
             restore_arguments(chunk.at("arguments"), masking_, names_.at(slot).value, true);
         else restore_native(chunk, masking_);
-        if (type == "content_block_stop" || type == "response.output_item.done") names_.erase(slot);
+        if (type == "content_block_stop" || type == "response.output_item.done") {
+            if (messages && !chunk.contains("content_block_index")) {
+                const auto prefix = "[" + std::to_string(chunk.value("index", 0u)) + ",";
+                for (auto it = names_.lower_bound(prefix);
+                     it != names_.end() && it->first.starts_with(prefix);)
+                    it = names_.erase(it);
+            } else {
+                names_.erase(slot);
+            }
+        }
     }
     send(chunk, event);
     if (terminal) done_ = true;
