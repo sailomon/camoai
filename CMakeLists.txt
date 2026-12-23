@@ -241,6 +241,8 @@ set(CAMO_NER_SOURCES
     src/ner/model_loader.cpp
     src/ner/bert_detector.cpp
     src/ner/bert_inference.cpp
+    src/ner/bert_detect.cpp
+    src/ner/bert_evidence.cpp
     src/ner/bert_text.cpp
     src/ner/bert_recheck.cpp
     src/ner/record_id_recovery.cpp)
