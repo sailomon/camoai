@@ -103,6 +103,7 @@ def main():
     args = parser.parse_args()
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(args.cert, args.key)
     if args.client_ca:
         context.verify_mode = ssl.CERT_REQUIRED

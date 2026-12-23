@@ -39,6 +39,7 @@ def start_proxy(certs, backend_port):
 
 def client_context(certs, present_client_certificate=True):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_verify_locations(cafile=str(certs["ca.pem"]))
     if present_client_certificate:
         context.load_cert_chain(certfile=str(certs["client.pem"]),
