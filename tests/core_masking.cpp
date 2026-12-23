@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
-#include "protocol.hpp"
+#include "api/protocol.hpp"
 #include "ner/entity_boundaries.hpp"
 #include "ner/person_evidence.hpp"
 #include "ner/record_id_recovery.hpp"
 #include "ner/structured_recovery.hpp"
-#include "mcp.hpp"
+#include "api/mcp.hpp"
 
 #define BOOST_TEST_MODULE CamoAI_Core
 #include <boost/test/unit_test.hpp>

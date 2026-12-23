@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include "api/protocol.hpp"
+#include "core/notifications.hpp"
+
+#include <chrono>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace camo {
+
+enum class Operation { generate, count_tokens, compact, models };
+enum class SensitiveMode { mask, route };
+
+struct Provider {
+    std::string upstream_url;
+    std::string base_url;
+    std::string api_key;
+    Api api = Api::chat;
+    Operation operation = Operation::generate;
+    std::string auth = "auto";
+    std::string pseudonym_scope;
+    std::string name = "default";
+    Patterns rules;
+    Json rule_counts;
+};
+
+struct ServerSettings {
+    bool operator==(const ServerSettings&) const = default;
+    unsigned short port;
+    unsigned workers;
+    unsigned max_connections;
+    unsigned stream_workers;
+    unsigned max_concurrent_requests;
+    long connect_timeout_seconds;
+    long upstream_timeout_seconds;
+    std::chrono::seconds client_timeout;
+    unsigned max_header_bytes;
+    unsigned max_request_bytes;
+    unsigned max_response_bytes;
+    unsigned max_sse_event_bytes;
+};
+
+struct ManagementSettings {
+    bool operator==(const ManagementSettings&) const = default;
+    std::string bearer;
+    unsigned capacity = defaults::event_capacity;
+    unsigned retention_minutes = defaults::retention_minutes;
+    unsigned max_streams = defaults::stream_workers;
+    bool logs = true;
+    bool audit = true;
+    bool timings = true;
+    bool counts = true;
+    bool warnings_only = false;
+    bool dashboard = false;
+    bool log_console = false;
+    std::string log_file;
+    unsigned log_queue = 1024;
+    unsigned log_bytes = 10485760;
+    unsigned log_retention = 3;
+    Notifications notifications;
+};
+
+struct GatewayCredential {
+    bool operator==(const GatewayCredential&) const = default;
+    std::string api_key;
+    std::string previous_api_key;
+    std::vector<std::string> projects;
+    std::vector<std::string> applications;
+    unsigned requests_per_minute = 0;
+    unsigned max_concurrent_requests = 0;
+};
+
+struct GatewaySettings {
+    bool operator==(const GatewaySettings&) const = default;
+    std::map<std::string, GatewayCredential> credentials;
+};
+
+struct Config {
+    ServerSettings server;
+    std::map<std::string, Provider> routes;
+    std::map<std::string, Provider> sensitive_routes;
+    SensitiveMode sensitive_mode = SensitiveMode::mask;
+    DetectionPolicy detection;
+    std::optional<PseudonymKey> pseudonym_key;
+    ManagementSettings management;
+    std::map<std::string, Patterns> applications;
+    Json parallelism;
+    std::shared_ptr<class Observation> observation;
+    std::shared_ptr<class Jobs> jobs;
+    std::map<std::string, Patterns> projects;
+    Json codex_models = Json::array();
+    GatewaySettings gateway;
+    std::shared_ptr<class GatewayAuth> gateway_auth;
+};
+
+class ConfigErrors : public std::invalid_argument {
+    std::vector<std::string> issues_;
+public:
+    explicit ConfigErrors(std::vector<std::string> issues);
+    const std::vector<std::string>& issues() const { return issues_; }
+};
+
+std::vector<std::string> restart_required_changes(const ServerSettings& requested,
+                                                  const ManagementSettings& management,
+                                                  const Json& parallelism,
+                                                  const Config& candidate);
+
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {});
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify);
+
+} // namespace camo

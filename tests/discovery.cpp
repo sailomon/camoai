@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
-#include "discovery.hpp"
-#include "observation.hpp"
-#include "notifications.hpp"
+#include "detection/discovery.hpp"
+#include "detection/observation.hpp"
+#include "core/notifications.hpp"
 #include <thread>
 #include <boost/test/unit_test.hpp>
 
-#include "async_log.hpp"
-#include "jobs.hpp"
+#include "core/async_log.hpp"
+#include "api/jobs.hpp"
 #include <chrono>
 #include <future>
 #include <fstream>

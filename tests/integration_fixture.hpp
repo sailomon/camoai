@@ -3,9 +3,9 @@
 
 #pragma once
 #include "proxy_process.hpp"
-#include "ner.hpp"
-#include "ner_context.hpp"
-#include "masking.hpp"
+#include "ner/ner.hpp"
+#include "ner/ner_context.hpp"
+#include "masking/masking.hpp"
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/write.hpp>

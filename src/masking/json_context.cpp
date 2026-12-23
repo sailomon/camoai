@@ -3,7 +3,7 @@
 
 #include "internal.hpp"
 
-#include "masking.hpp"
+#include "masking/masking.hpp"
 
 #include <algorithm>
 #include <cctype>

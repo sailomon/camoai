@@ -3,7 +3,7 @@
 
 #ifdef CAMOAI_WITH_ONNX
 #include "bert_detector.hpp"
-#include "ner.hpp"
+#include "ner/ner.hpp"
 
 #include <algorithm>
 #include <chrono>

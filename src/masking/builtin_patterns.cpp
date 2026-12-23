@@ -3,9 +3,9 @@
 
 #include "internal.hpp"
 
-#include "constants.hpp"
-#include "masking.hpp"
-#include "source_symbols.hpp"
+#include "core/constants.hpp"
+#include "masking/masking.hpp"
+#include "detection/source_symbols.hpp"
 
 #include <re2/re2.h>
 

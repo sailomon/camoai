@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "../ner.hpp"
+#include "ner/ner.hpp"
 
 #include <set>
 #include <string>

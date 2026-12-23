@@ -3,7 +3,7 @@
 
 #define BOOST_TEST_MODULE CamoAI_HTTP
 #include "integration_fixture.hpp"
-#include "pseudonyms.hpp"
+#include "core/pseudonyms.hpp"
 
 namespace {
 Json audit_events(net::io_context& io, const tcp::endpoint& endpoint, const std::string& provider,

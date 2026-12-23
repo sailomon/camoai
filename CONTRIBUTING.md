@@ -179,7 +179,7 @@ When adding or changing a setting:
    [docs/README.md](docs/README.md). Update [README.md](README.md) when
    user-facing behavior, prerequisites, compatibility or limits change.
 
-Source code changes should keep stable error codes in `src/errors.hpp`, use
+Source code changes should keep stable error codes in `src/core/errors.hpp`, use
 bounded parsing and decompression for untrusted input, and avoid writing
 prompts, secrets or reversal maps to logs, metrics, audit events or disk.
 

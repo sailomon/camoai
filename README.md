@@ -288,6 +288,12 @@ Optional local OCR for raster images is configured with `privacy.ocr.command`
 
 ## Architecture
 
+Source code is grouped under `src/`: `app/` (startup, configuration and server),
+`http/` (routing and transports), `api/` (protocol adapters and streaming),
+`detection/` (discovery, cache, observation and work sharing), `ops/`
+(management, dashboard and diagnostics), `core/` (shared primitives), plus
+`masking/` and `ner/` for the masking and NER engines.
+
 ```mermaid
 flowchart LR
     Client["Client"] -->|"Text request"| Proxy["CamoAI"]
@@ -296,53 +302,53 @@ flowchart LR
     Proxy -->|"Restored text"| Client
 ```
 
-- [main.cpp](src/main.cpp) initializes the process and reports startup errors.
-- [config.cpp](src/config.cpp) orchestrates cross-section validation, runtime
-  initialization and the routing table. [config_parse.cpp](src/config_parse.cpp)
+- [main.cpp](src/app/main.cpp) initializes the process and reports startup errors.
+- [config.cpp](src/app/config.cpp) orchestrates cross-section validation, runtime
+  initialization and the routing table. [config_parse.cpp](src/app/config_parse.cpp)
   owns duplicate-key JSON loading, typed server/management/privacy settings,
   provider URL parsing and aggregated validation issues. Restart-only settings
   are classified for atomic reload diagnostics. [schema/config.schema.json](schema/config.schema.json)
   publishes the versioned configuration schema; `config_schema` checks examples,
   generated [configuration documentation](docs/configuration.md) and runtime parity.
-- [errors.hpp](src/errors.hpp) is the single catalog of stable error codes,
+- [errors.hpp](src/core/errors.hpp) is the single catalog of stable error codes,
   HTTP statuses, safe messages and blocked flags shared by HTTP, WebSocket,
   audit, logs and Prometheus counters.
-- [server.cpp](src/server.cpp) owns listener admission, worker lifecycle, reload
-  snapshots and shutdown. [handler.cpp](src/handler.cpp) handles request parsing,
-  routing, concurrency slots and WebSocket turns. [client.hpp](src/client.hpp)
-  owns connections and replies; [transport.cpp](src/transport.cpp) owns libcurl
-  forwarding. [async_transport.cpp](src/async_transport.cpp) hands long-lived SSE
+- [server.cpp](src/app/server.cpp) owns listener admission, worker lifecycle, reload
+  snapshots and shutdown. [handler.cpp](src/http/handler.cpp) handles request parsing,
+  routing, concurrency slots and WebSocket turns. [client.hpp](src/http/client.hpp)
+  owns connections and replies; [transport.cpp](src/http/transport.cpp) owns libcurl
+  forwarding. [async_transport.cpp](src/http/async_transport.cpp) hands long-lived SSE
   streams to a dedicated Asio coroutine and curl multi pool, freeing HTTP workers
-  while retaining request-slot and cancellation accounting. [routing.cpp](src/routing.cpp) provides typed scope
+  while retaining request-slot and cancellation accounting. [routing.cpp](src/http/routing.cpp) provides typed scope
   parsing, local Host/media authorization and model-query validation;
-  [routes.cpp](src/routes.cpp) owns management, discovery and stream routes.
+  [routes.cpp](src/http/routes.cpp) owns management, discovery and stream routes.
   Eight worker threads handle concurrent connections by default and forward SSE
   events as they arrive. Request preparation returns
   `std::expected<PreparedRequest, RequestError>` so the handler can report a
   catalogued error or forward the masked payload.
-- [responses_socket.cpp](src/responses_socket.cpp) handles Codex WebSocket
+- [responses_socket.cpp](src/api/responses_socket.cpp) handles Codex WebSocket
   sessions and relays turns through the Responses HTTP endpoint.
-- [compression.cpp](src/compression.cpp) bounds decompression of incoming JSON.
-- [management.cpp](src/management.cpp) keeps bounded request logs and audit
+- [compression.cpp](src/api/compression.cpp) bounds decompression of incoming JSON.
+- [management.cpp](src/ops/management.cpp) keeps bounded request logs and audit
   events in memory. A dedicated pool serves live management streams.
 - [masking.cpp](src/masking/masking.cpp) uses RE2 to detect common ASCII email addresses,
   selected OpenAI, AWS, GitHub, GitLab, Azure, Google, Stripe and Slack credentials,
   connection strings, JWTs and PEM private
   key blocks. Each request gets a random prefix. Repeated values within a request
   share a token.
-- [adapters.hpp](src/adapters.hpp) and [adapters.cpp](src/adapters.cpp) dispatch
+- [adapters.hpp](src/api/adapters.hpp) and [adapters.cpp](src/api/adapters.cpp) dispatch
   each API through an explicit Chat Completions, Responses, Messages, Gemini or
   MCP adapter, sharing request validation, encoded inspection, response
   restoration and offline scan behavior across HTTP, WebSocket, MCP and CLI paths.
-- [streaming.hpp](src/streaming.hpp) separates SSE framing from per-API
+- [streaming.hpp](src/api/streaming.hpp) separates SSE framing from per-API
   decoders and owns a shared RAII byte budget for buffered tool names and
   arguments. Fragment restoration keeps partial tokens per choice, field,
   output index and item; errors reset framing and release pending budget.
-- [protocol.cpp](src/protocol.cpp) validates requests, masks message content and
+- [protocol.cpp](src/api/protocol.cpp) validates requests, masks message content and
   stop sequences, and restores response text in `content` and `refusal`. The SSE
   decoder tracks partial tokens separately for each choice and field.
-- [detection_cache.cpp](src/detection_cache.cpp) implements the shared LRU cache
-  and coordinates concurrent lookups. [work_sharing.cpp](src/work_sharing.cpp)
+- [detection_cache.cpp](src/detection/detection_cache.cpp) implements the shared LRU cache
+  and coordinates concurrent lookups. [work_sharing.cpp](src/detection/work_sharing.cpp)
   coordinates HTTP acceptance and parallel detection.
 - [tests/](tests/) contains core tests, an HTTP integration test with a local
   mock provider, and a request processing benchmark.

@@ -72,8 +72,8 @@ void expand_entity(std::string_view text, std::string_view category, Detection& 
 
 #ifdef CAMOAI_WITH_ONNX
 #include "bert_detector.hpp"
-#include "ner_context.hpp"
-#include "work_sharing.hpp"
+#include "ner/ner_context.hpp"
+#include "detection/work_sharing.hpp"
 
 #ifdef CAMOAI_TEST_NER_TRACE
 #include <iomanip>

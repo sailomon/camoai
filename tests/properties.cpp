@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #define BOOST_TEST_MODULE CamoAI_Properties
-#include "protocol.hpp"
-#include "mcp.hpp"
+#include "api/protocol.hpp"
+#include "api/mcp.hpp"
 
 #include <boost/test/unit_test.hpp>
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
-#include "config.hpp"
+#include "app/config.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>

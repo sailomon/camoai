@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include "constants.hpp"
-#include "masking.hpp"
+#include "core/constants.hpp"
+#include "masking/masking.hpp"
 
 #include <re2/re2.h>
 #include <nlohmann/json.hpp>

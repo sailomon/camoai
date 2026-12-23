@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "proxy_process.hpp"
-#include "pseudonyms.hpp"
+#include "core/pseudonyms.hpp"
 #include <chrono>
 #include <thread>
 #include <poll.h>

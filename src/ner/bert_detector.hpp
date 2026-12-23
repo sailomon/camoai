@@ -6,7 +6,7 @@
 #ifdef CAMOAI_WITH_ONNX
 
 #include "detail.hpp"
-#include "ner.hpp"
+#include "ner/ner.hpp"
 
 #include <onnxruntime_cxx_api.h>
 

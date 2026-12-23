@@ -7,11 +7,11 @@
 #include <set>
 #include <tuple>
 
-#include "constants.hpp"
-#include "detection_cache.hpp"
-#include "discovery.hpp"
-#include "masking.hpp"
-#include "work_sharing.hpp"
+#include "core/constants.hpp"
+#include "detection/detection_cache.hpp"
+#include "detection/discovery.hpp"
+#include "masking/masking.hpp"
+#include "detection/work_sharing.hpp"
 
 #include <re2/re2.h>
 #include <nlohmann/json.hpp>

@@ -1,0 +1,201 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
+#include "ops/management.hpp"
+#include "core/errors.hpp"
+
+#include <boost/asio/post.hpp>
+#include <algorithm>
+#include <charconv>
+
+namespace camo {
+
+EventQuery::EventQuery(std::string_view target) {
+    audit = target.starts_with("/audit");
+    const auto pos = target.find('?');
+    stream = target.substr(0, pos).ends_with("/stream");
+    if (pos == target.npos) return;
+    target.remove_prefix(pos + 1);
+    for (;;) {
+        auto sep = target.find('&');
+        auto pair = target.substr(0, sep);
+        auto eq = pair.find('=');
+        auto key = pair.substr(0, eq);
+        auto value = pair.substr(eq + 1);
+        if (eq == pair.npos || value.empty() || !filters.emplace(key, value).second)
+            throw std::invalid_argument("Invalid filter");
+        if (key == "limit" || key == "since") {
+            std::uint64_t n{};
+            auto end = value.data() + value.size();
+            auto result = std::from_chars(value.data(), end, n);
+            if (result.ec != std::errc{} || result.ptr != end) throw std::invalid_argument("Invalid number");
+            if (key == "since") since = n;
+            else if (!n || n > limits::event_page) throw std::invalid_argument("Invalid limit");
+            else limit = static_cast<unsigned>(n);
+        } else if (key != "application" && key != "provider" && key != "request_id" && key != "error_code" &&
+                   !(audit ? key == "decision" : key == "level" || key == "component")) {
+            throw std::invalid_argument("Unknown filter");
+        }
+        if (sep == target.npos) break;
+        target.remove_prefix(sep + 1);
+    }
+    filters.erase("since");
+    filters.erase("limit");
+}
+
+Management::Management(const ManagementSettings& settings) : output(settings), settings_(settings) {
+    // Discovery can be enabled on reload even when both histories are off.
+    if (!settings.bearer.empty())
+        pool_ = std::make_unique<boost::asio::thread_pool>(settings.max_streams);
+}
+
+bool Management::authorized(std::string_view header) const {
+    if (header.empty() || header.size() != settings_.bearer.size()) return false;
+    unsigned difference = 0;
+    for (std::size_t i = 0; i < header.size(); ++i) difference |= header[i] ^ settings_.bearer[i];
+    return difference == 0;
+}
+
+void Management::expire(Clock::time_point now) {
+    for (auto history : {&logs_, &audit_}) {
+        auto& entries = history->entries;
+        while (!entries.empty() && (entries.size() > settings_.capacity ||
+               now - entries.front().created >= std::chrono::minutes(settings_.retention_minutes))) {
+            history->dropped = entries.front().sequence;
+            entries.pop_front();
+        }
+    }
+}
+
+void Management::record(const RequestEvent& e) {
+    if (e.blocked) settings_.notifications.emit(Notifications::Kind::blocked);
+    if (e.error_code == errors::detector.code) settings_.notifications.emit(Notifications::Kind::detection);
+    if (!e.provider && !e.ingress) return;
+    const bool has_error = !e.error_code.empty();
+    if (settings_.bearer.empty() && !output.enabled()) {
+        if (has_error) {
+            std::lock_guard lock(mutex_);
+            ++errors_[std::string(e.error_code)];
+        }
+        return;
+    }
+    const auto now = Clock::now();
+    const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const bool failed = !e.status || e.status >= 400 || !e.error_code.empty();
+    const auto api = e.provider ? e.provider->api : Api::chat;
+    Json base{{"timestamp", timestamp}, {"provider", e.provider ? e.provider->name : "ingress"}, {"status", e.status},
+              {"protocol", e.ingress ? "http" : api == Api::chat ? "chat" : api == Api::messages ? "messages" : api == Api::gemini ? "gemini" : "responses"}};
+    if (!e.project.empty()) base["project"] = e.project;
+    if (!e.application.empty()) base["application"] = e.application;
+    if (!e.gateway_credential.empty()) base["gateway_credential"] = e.gateway_credential;
+    base["transport"] = e.websocket ? "websocket" : "http";
+    if (!e.error_code.empty()) base["error_code"] = e.error_code;
+    if (settings_.timings) base["duration_ms"] = std::chrono::duration<double, std::milli>(now - e.start).count();
+    std::unique_lock lock(mutex_);
+    base["request_id"] = std::to_string(++completed_);
+    if (has_error) ++errors_[std::string(e.error_code)];
+    if (output.enabled() && (failed || !settings_.warnings_only)) {
+        auto metadata = base;
+        metadata["level"] = failed ? "warn" : "info";
+        metadata["decision"] = e.blocked ? "blocked" : failed ? "failed" : e.counts.redacted ? "redacted" : e.counts.masked ? "masked" : "allowed";
+        output.submit(metadata);
+    }
+    if (settings_.bearer.empty()) return;
+    if (e.blocked) ++blocked_;
+    else if (failed) ++failed_;
+    auto append = [&](History& history, Json data) {
+        data.update(base);
+        history.entries.push_back({Clock::now(), completed_, std::make_shared<const Json>(std::move(data))});
+    };
+    if (settings_.logs && (failed || !settings_.warnings_only)) {
+        append(logs_, {{"level", failed ? "warn" : "info"}, {"component", "proxy"},
+                       {"message", e.blocked ? "Request blocked" : e.error_code == errors::stream_interrupted ? "Stream interrupted" :
+                                   failed ? "Request failed" : "Request completed"}});
+    }
+    if (settings_.audit) {
+        auto& c = e.counts;
+        auto rules = e.provider ? e.provider->rule_counts : Json{{"builtin",0},{"custom",0},{"ner",0},{"total",0}};
+        for (auto key : {"custom","total"}) rules[key] = rules.at(key).get<std::size_t>() + e.app_rules;
+        Json data{{"rules", rules}, {"decision", e.blocked ? "blocked" : failed ? "failed" :
+                               c.redacted ? "redacted" : c.masked ? "masked" : "allowed"},
+                  {"cache_hits", c.hits}, {"cache_misses", c.misses}, {"cache_waits", c.waits}};
+        if (settings_.counts) {
+            auto remaining = c.regex;
+            for (auto& [name, count] : c.types) remaining -= count;
+            data["detections"] = c.types;
+            data["detections"]["custom"] = remaining;
+            data["detections"]["ner"] = c.ner;
+            data["actions"] = {{"masked", c.masked}, {"redacted", c.redacted}};
+        }
+        if (settings_.timings) {
+            data["upstream_ms"] = e.upstream_ms;
+            data["processing_ms"] = e.processing_ms;
+        }
+        append(audit_, std::move(data));
+    }
+    expire(Clock::now());
+    const bool notify = streams_ != 0;
+    lock.unlock();
+    if (notify) changed_.notify_all();
+}
+
+std::string Management::error_metrics() {
+    std::lock_guard lock(mutex_);
+    std::string metrics;
+    for (const auto& [code,count] : errors_)
+        metrics += "camoai_request_errors_total{code=\"" + code + "\"} " + std::to_string(count) + "\n";
+    return metrics;
+}
+
+Json Management::stats(unsigned active) {
+    std::lock_guard lock(mutex_);
+    expire(Clock::now());
+    return {{"log_dropped",output.dropped.load()}, {"log_errors",output.errors.load()}, {"reloads",reloads.load()}, {"reload_failures",reload_failures.load()}, {"active", active}, {"completed", completed_}, {"failed", failed_}, {"blocked", blocked_},
+            {"streams", streams_}, {"logs", logs_.entries.size()}, {"audit", audit_.entries.size()}};
+}
+
+EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t> cursor) {
+    std::unique_lock lock(mutex_);
+    if (cursor) changed_.wait_for(lock, std::chrono::seconds(defaults::heartbeat_seconds),
+                                  [&] { return stopping || completed_ > *cursor; });
+    expire(Clock::now());
+    auto& history = query.audit ? audit_ : logs_;
+    EventPage page;
+    page.cursor = completed_;
+    page.gap = cursor && *cursor < history.dropped;
+    for (auto it = history.entries.rbegin(); it != history.entries.rend(); ++it) {
+        if (cursor && it->sequence <= *cursor) break;
+        const auto& data = *it->data;
+        if (data.at("timestamp") < query.since) continue;
+        if (!std::all_of(query.filters.begin(), query.filters.end(), [&](const auto& filter) {
+            return data.contains(filter.first) && data.at(filter.first) == filter.second;
+        })) continue;
+        if (page.events.size() == (cursor ? limits::event_page : query.limit)) {
+            page.gap = cursor.has_value();
+            break;
+        }
+        page.events.push_back(it->data);
+    }
+    std::reverse(page.events.begin(), page.events.end());
+    return page;
+}
+
+void Management::wait_for_change(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex_);
+    changed_.wait_for(lock, timeout);
+}
+
+bool Management::subscribe(std::function<void()> run) {
+    std::lock_guard lock(mutex_);
+    if (stopping || !pool_ || streams_ >= settings_.max_streams) return false;
+    boost::asio::post(*pool_, [this, run = std::move(run)] {
+        try { run(); } catch (const std::exception&) { /* Client disconnected. */ }
+        std::lock_guard guard(mutex_);
+        --streams_;
+    });
+    ++streams_;
+    return true;
+}
+
+} // namespace camo

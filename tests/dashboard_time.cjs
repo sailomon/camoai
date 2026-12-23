@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const header = fs.readFileSync(`${__dirname}/../src/dashboard.hpp`, 'utf8');
+const header = fs.readFileSync(`${__dirname}/../src/ops/dashboard.hpp`, 'utf8');
 const source = header.split('<script>')[1].split('</script>')[0];
 function element(tag) {
   return {tag, children: [], append(child) {this.children.push(child)}, replaceChildren() {this.children = []}};

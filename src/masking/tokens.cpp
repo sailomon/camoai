@@ -3,8 +3,8 @@
 
 #include "internal.hpp"
 
-#include "constants.hpp"
-#include "masking.hpp"
+#include "core/constants.hpp"
+#include "masking/masking.hpp"
 
 #include <charconv>
 #include <optional>

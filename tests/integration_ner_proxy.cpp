@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "integration_fixture.hpp"
-#include "ner.hpp"
-#include "ner_context.hpp"
-#include "masking.hpp"
+#include "ner/ner.hpp"
+#include "ner/ner_context.hpp"
+#include "masking/masking.hpp"
 
 #ifdef CAMOAI_TEST_NER_DIR
 BOOST_FIXTURE_TEST_CASE(ner, Fixture) {

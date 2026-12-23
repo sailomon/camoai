@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
-#include "masking.hpp"
+#include "masking/masking.hpp"
 #include <chrono>
 #include <iostream>
 #include <nlohmann/json.hpp>

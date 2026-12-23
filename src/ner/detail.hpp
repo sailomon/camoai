@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "ner.hpp"
+#include "ner/ner.hpp"
 
 #include <filesystem>
 #include <cstdint>

@@ -166,7 +166,7 @@ chosen model, language and input. The default benchmark uses regex only.
 ## Unknown JSON fields
 
 Native Responses, Messages, Gemini and MCP requests share the field policy in
-[`json_policy.hpp`](../src/json_policy.hpp). Protocol identifiers, text, tool
+[`json_policy.hpp`](../src/core/json_policy.hpp). Protocol identifiers, text, tool
 arguments, tool results, signed blocks and opaque fields are classified
 consistently; tool argument and schema property objects are treated as data.
 Keys, validated model identifiers, signed history and opaque values cannot be

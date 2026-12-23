@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
-#include "mcp.hpp"
-#include "protocol.hpp"
+#include "api/mcp.hpp"
+#include "api/protocol.hpp"
 
 #include <cstdint>
 #include <string_view>

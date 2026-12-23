@@ -244,8 +244,8 @@ set(CAMO_NER_SOURCES
     src/ner/bert_text.cpp
     src/ner/bert_recheck.cpp
     src/ner/record_id_recovery.cpp)
-add_library(camo_core STATIC src/adapters.cpp src/encoded.cpp src/media.cpp src/observation.cpp src/discovery.cpp src/compression.cpp ${CAMO_MASKING_SOURCES} src/protocol.cpp src/native.cpp src/streaming.cpp ${CAMO_NER_SOURCES} src/pseudonyms.cpp
-    src/detection_cache.cpp src/work_sharing.cpp)
+add_library(camo_core STATIC src/api/adapters.cpp src/masking/encoded.cpp src/masking/media.cpp src/detection/observation.cpp src/detection/discovery.cpp src/api/compression.cpp ${CAMO_MASKING_SOURCES} src/api/protocol.cpp src/api/native.cpp src/api/streaming.cpp ${CAMO_NER_SOURCES} src/core/pseudonyms.cpp
+    src/detection/detection_cache.cpp src/detection/work_sharing.cpp)
 target_link_libraries(camo_core PRIVATE ${CAMO_YAML_TARGET})
 target_compile_features(camo_core PUBLIC cxx_std_23)
 if(APPLE AND NOT ICU_ROOT)
@@ -271,7 +271,7 @@ if(CAMOAI_ONNXRUNTIME_ROOT)
     target_compile_definitions(camo_core PRIVATE CAMOAI_WITH_ONNX)
 endif()
 
-add_executable(camoai src/main.cpp src/config.cpp src/config_parse.cpp src/server.cpp src/handler.cpp src/routes.cpp src/routing.cpp src/transport.cpp src/async_transport.cpp src/responses_socket.cpp src/management.cpp)
+add_executable(camoai src/app/main.cpp src/app/config.cpp src/app/config_parse.cpp src/app/server.cpp src/http/handler.cpp src/http/routes.cpp src/http/routing.cpp src/http/transport.cpp src/http/async_transport.cpp src/api/responses_socket.cpp src/ops/management.cpp)
 target_compile_definitions(camoai PRIVATE CAMOAI_VERSION="${PROJECT_VERSION}")
 target_link_libraries(camoai PRIVATE camo_core Boost::headers CURL::libcurl Threads::Threads)
 install(TARGETS camoai RUNTIME DESTINATION bin)
@@ -321,7 +321,7 @@ if(BUILD_TESTING)
     target_compile_definitions(camo_exact_proxy PRIVATE CAMOAI_TEST_PROXY_SPANS CAMOAI_VERSION="${PROJECT_VERSION}")
     target_link_libraries(camo_exact_proxy PRIVATE camo_core CURL::libcurl re2::re2 Threads::Threads)
 
-    add_executable(camo_exact_spans tests/exact_spans.cpp ${CAMO_MASKING_SOURCES} src/config.cpp src/config_parse.cpp)
+    add_executable(camo_exact_spans tests/exact_spans.cpp ${CAMO_MASKING_SOURCES} src/app/config.cpp src/app/config_parse.cpp)
     target_compile_definitions(camo_exact_spans PRIVATE CAMOAI_TEST_SPANS)
     target_link_libraries(camo_exact_spans PRIVATE camo_core CURL::libcurl re2::re2 Threads::Threads)
 

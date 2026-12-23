@@ -1,0 +1,103 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
+#include "api/adapters.hpp"
+
+#include <stdexcept>
+
+namespace camo::adapters {
+
+bool ChatCompletionsAdapter::prepare(Json& body, Masking& masking) {
+    return mask_request(body, masking);
+}
+
+void ChatCompletionsAdapter::restore(Json& response, Masking& masking) {
+    restore_response(response, masking);
+}
+
+bool ResponsesAdapter::prepare(Json& body, Masking& masking) {
+    return mask_native(body, masking, Api::responses);
+}
+
+void ResponsesAdapter::restore(Json& response, Masking& masking) {
+    restore_native(response, masking);
+}
+
+bool MessagesAdapter::prepare(Json& body, Masking& masking) {
+    return mask_native(body, masking, Api::messages);
+}
+
+void MessagesAdapter::restore(Json& response, Masking& masking) {
+    restore_native(response, masking);
+}
+
+bool GeminiAdapter::prepare(Json& body, Masking& masking) {
+    return mask_native(body, masking, Api::gemini);
+}
+
+void GeminiAdapter::restore(Json& response, Masking& masking) {
+    restore_native(response, masking);
+}
+
+bool McpAdapter::prepare(Json& body, Masking& masking) {
+    return prepare_mcp(body, masking);
+}
+
+void McpAdapter::protect(Json& response, Masking& masking, const Json& id) {
+    protect_mcp_result(response, masking, id);
+}
+
+std::expected<PreparedRequest, RequestError>
+prepare(std::string_view input, Api api, Operation operation, Masking& masking) {
+    using errors::invalid;
+    try {
+        auto body = parse_json(input);
+        bool streaming = false;
+        switch (api) {
+            case Api::chat: streaming = ChatCompletionsAdapter::prepare(body, masking); break;
+            case Api::responses: streaming = ResponsesAdapter::prepare(body, masking); break;
+            case Api::messages: streaming = MessagesAdapter::prepare(body, masking); break;
+            case Api::gemini: streaming = GeminiAdapter::prepare(body, masking); break;
+            case Api::mcp: streaming = McpAdapter::prepare(body, masking); break;
+        }
+        if (streaming && operation != Operation::generate) return std::unexpected(invalid);
+        masking.inspect_encoded(body);
+        return PreparedRequest{body.dump(), streaming};
+    } catch (const ToolInjection&) {
+        return std::unexpected(errors::injection);
+    } catch (const ProtectedField& field) {
+        return std::unexpected(errors::field(field.kind));
+    } catch (const PolicyBlocked&) {
+        return std::unexpected(errors::policy);
+    } catch (const InferenceFailed&) {
+        return std::unexpected(errors::detector);
+    } catch (const Json::exception&) {
+        return std::unexpected(invalid);
+    } catch (const std::invalid_argument&) {
+        return std::unexpected(invalid);
+    } catch (const std::length_error&) {
+        return std::unexpected(invalid);
+    }
+}
+
+void restore(Api api, Json& response, Masking& masking) {
+    switch (api) {
+        case Api::chat: ChatCompletionsAdapter::restore(response, masking); break;
+        case Api::responses: ResponsesAdapter::restore(response, masking); break;
+        case Api::messages: MessagesAdapter::restore(response, masking); break;
+        case Api::gemini: GeminiAdapter::restore(response, masking); break;
+        case Api::mcp: throw std::invalid_argument("MCP results use protect_mcp_result");
+    }
+}
+
+ScanResult scan_text(Masking& masking, std::string_view text) {
+    try {
+        auto preview = masking.mask(text);
+        if (masking.decode_depth) masking.inspect_encoded(preview);
+        return {false, std::move(preview)};
+    } catch (const PolicyBlocked&) {
+        return {true, {}};
+    }
+}
+
+} // namespace camo::adapters

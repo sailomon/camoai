@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "../ner.hpp"
+#include "ner/ner.hpp"
 
 #include <re2/re2.h>
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "detail.hpp"
-#include "ner.hpp"
+#include "ner/ner.hpp"
 
 #include <nlohmann/json.hpp>
 
