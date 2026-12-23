@@ -25,21 +25,69 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: linux-x86_64
+          - name: linux-x86_64-release-gcc
             os: ubuntu-24.04
             arch: x86_64
+            compiler: gcc
             cxx: g++-14
+            build_type: Release
+          - name: linux-x86_64-release-clang
+            os: ubuntu-24.04
+            arch: x86_64
+            compiler: clang
+            cxx: clang++-18
+            build_type: Release
+          - name: linux-x86_64-debug-gcc
+            os: ubuntu-24.04
+            arch: x86_64
+            compiler: gcc
+            cxx: g++-14
+            build_type: Debug
+          - name: linux-x86_64-debug-clang
+            os: ubuntu-24.04
+            arch: x86_64
+            compiler: clang
+            cxx: clang++-18
+            build_type: Debug
+          - name: linux-arm64-release-gcc
+            os: ubuntu-24.04-arm
+            arch: aarch64
+            compiler: gcc
+            cxx: g++-14
+            build_type: Release
+          - name: linux-arm64-release-clang
+            os: ubuntu-24.04-arm
+            arch: aarch64
+            compiler: clang
+            cxx: clang++-18
+            build_type: Release
+          - name: linux-arm64-debug-gcc
+            os: ubuntu-24.04-arm
+            arch: aarch64
+            compiler: gcc
+            cxx: g++-14
+            build_type: Debug
+          - name: linux-arm64-debug-clang
+            os: ubuntu-24.04-arm
+            arch: aarch64
+            compiler: clang
+            cxx: clang++-18
+            build_type: Debug
           # macOS jobs disabled: GitHub-hosted macOS runners (macos-15, macos-26,
           # macos-15-intel, macos-26-intel) are not acquired and jobs are cancelled after
           # 15 minutes. Re-enable when the hosted macOS pool recovers:
           # - name: macos-15-arm64
           #   os: macos-15
           #   arch: arm64
+          #   compiler: clang
           #   cxx: clang++
+          #   build_type: Release
           # - name: macos-26-arm64
           #   os: macos-26
           #   arch: arm64
+          #   compiler: clang
           #   cxx: clang++
+          #   build_type: Release
     env:
       CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
     steps:
@@ -53,12 +101,20 @@ jobs:
         run: test "$(uname -m)" = "$EXPECTED_ARCH"
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
+        env:
+          COMPILER: ${{ matrix.compiler }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++-14 ccache libboost-dev libboost-test-dev \
-            libcurl4-openssl-dev libssl-dev libyaml-dev libicu-dev libzstd-dev \
-            nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema \
+          packages=(
+            cmake g++-14 ccache libboost-dev libboost-test-dev
+            libcurl4-openssl-dev libssl-dev libyaml-dev libicu-dev libzstd-dev
+            nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema
             tesseract-ocr tesseract-ocr-eng
+          )
+          if [ "$COMPILER" = "clang" ]; then
+            packages+=(clang-18)
+          fi
+          sudo apt-get install -y "${packages[@]}"
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: |
@@ -68,20 +124,20 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/ccache
-          key: ${{ runner.os }}-${{ matrix.name }}-ccache-${{ github.sha }}
+          key: ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.build_type }}-${{ matrix.compiler }}-ccache-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-${{ matrix.name }}-ccache-
+            ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.build_type }}-${{ matrix.compiler }}-ccache-
       - name: Cache FetchContent dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/_deps
-          key: ${{ runner.os }}-${{ matrix.name }}-deps-${{ hashFiles('CMakeLists.txt') }}
+          key: ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.build_type }}-${{ matrix.compiler }}-deps-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: |
-            ${{ runner.os }}-${{ matrix.name }}-deps-
+            ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.build_type }}-${{ matrix.compiler }}-deps-
       - name: Configure
         env:
           CXX: ${{ matrix.cxx }}
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build
         run: cmake --build build --parallel 2
       - name: Test
@@ -89,7 +145,7 @@ jobs:
       - name: Doctor check
         run: ./build/camoai doctor --json
       - name: Benchmark smoke
-        run: ./build/camoai benchmark --json --iterations 10000
+        run: ./build/camoai benchmark --json --iterations ${{ matrix.build_type == 'Debug' && 1000 || 10000 }}
 
   lint:
     name: lint
@@ -132,6 +188,13 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Cache pip
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('ruff.toml', 'requirements*.txt', 'pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
       - name: Install Ruff
         run: python -m pip install --disable-pip-version-check ruff==0.15.16
       - name: Lint Python
