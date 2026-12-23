@@ -225,6 +225,26 @@ BOOST_AUTO_TEST_CASE(notification_limits) {
     BOOST_CHECK(!sink.emit(Kind::detection));
 }
 
+BOOST_AUTO_TEST_CASE(oversized_log_record_is_dropped_before_queueing) {
+    char root[] = "/tmp/camo-oversized-XXXXXX";
+    BOOST_REQUIRE(mkdtemp(root));
+    camo::ManagementSettings settings;
+    settings.log_file = std::string(root) + "/events";
+    settings.log_bytes = 1024;
+    settings.log_queue = 1;
+    {
+        camo::AsyncLog log(settings);
+        log.submit({{"padding", std::string(2000, 'x')}});
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        while (!log.dropped.load() && !log.errors.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        BOOST_CHECK_EQUAL(log.dropped.load(), 1u);
+        BOOST_CHECK_EQUAL(log.errors.load(), 0u);
+        BOOST_CHECK(!std::filesystem::exists(settings.log_file));
+    }
+    std::filesystem::remove_all(root);
+}
+
 BOOST_AUTO_TEST_CASE(upstream_http_rejects_non_error_status) {
     using Status = camo::errors::Status;
     const auto non_error = camo::errors::upstream_http(static_cast<Status>(200));

@@ -90,9 +90,10 @@ public:
     bool enabled() const { return worker.joinable(); }
     void submit(const nlohmann::json& metadata) noexcept {
         try {
-            auto line = metadata.dump() + '\n';
             std::lock_guard lock(mutex);
             if (pending.size() >= settings.log_queue) { ++dropped; return; }
+            auto line = metadata.dump() + '\n';
+            if (!settings.log_file.empty() && line.size() > settings.log_bytes) { ++dropped; return; }
             pending.push_back(std::move(line));
             ready.notify_one();
         } catch (...) { ++dropped; }
