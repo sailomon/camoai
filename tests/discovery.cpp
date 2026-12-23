@@ -8,6 +8,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include "core/async_log.hpp"
+#include "core/errors.hpp"
 #include "core/pseudonyms.hpp"
 #include "api/jobs.hpp"
 #include <chrono>
@@ -222,6 +223,15 @@ BOOST_AUTO_TEST_CASE(notification_limits) {
     using Kind = camo::Notifications::Kind;
     BOOST_CHECK(!sink.emit(Kind::blocked));
     BOOST_CHECK(!sink.emit(Kind::detection));
+}
+
+BOOST_AUTO_TEST_CASE(upstream_http_rejects_non_error_status) {
+    using Status = camo::errors::Status;
+    const auto non_error = camo::errors::upstream_http(static_cast<Status>(200));
+    const auto out_of_range = camo::errors::upstream_http(static_cast<Status>(600));
+    BOOST_CHECK(non_error.status == Status::bad_gateway);
+    BOOST_CHECK(out_of_range.status == Status::bad_gateway);
+    BOOST_CHECK(camo::errors::upstream_http(Status::bad_request).status == Status::bad_request);
 }
 
 BOOST_AUTO_TEST_CASE(stable_token_domain_separation) {

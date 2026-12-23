@@ -78,6 +78,8 @@ inline constexpr RequestError upstream_timeout{Status::gateway_timeout,"Upstream
 inline constexpr RequestError upstream_transport{Status::bad_gateway,"Upstream connection or transfer failed","upstream_transport"};
 inline constexpr RequestError invalid_upstream_response{Status::bad_gateway,"Invalid upstream response","invalid_upstream_response"};
 inline constexpr RequestError upstream_http(Status status) {
+    const auto code = static_cast<unsigned>(status);
+    if (code < 400 || code > 599) status = Status::bad_gateway;
     return {status,"Upstream rejected the request","upstream_http"};
 }
 }
