@@ -54,6 +54,7 @@ struct Observation::State {
     Notifications notifications;
     std::map<std::string,std::unique_ptr<RE2>> detectors;
     Masking entropy{Patterns{}};
+    std::mutex regex_mutex;
     std::mutex mutex;
     std::condition_variable cv;
     std::deque<Job> jobs;
@@ -168,6 +169,7 @@ struct Observation::State {
                 }
             }
         };
+        std::lock_guard regex_lock(regex_mutex);
         visit(visit,body,"prompt","",0);
         return found;
     }

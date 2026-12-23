@@ -41,18 +41,34 @@ def scan(binary: Path, text: str) -> tuple[int, dict]:
     return result.returncode, payload
 
 
+def parse_shard(value: str) -> tuple[int, int]:
+    try:
+        index, count = (int(part) for part in value.split("/"))
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError("expected INDEX/COUNT")
+    if count < 1 or not 1 <= index <= count:
+        raise argparse.ArgumentTypeError("expected INDEX/COUNT with 1 <= INDEX <= COUNT")
+    return index, count
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build" / "camoai")
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
+    parser.add_argument("--shard", type=parse_shard, metavar="INDEX/COUNT")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     fixture = json.loads(args.fixture.read_text())
+    cases = fixture["cases"]
+    if args.shard:
+        index, count = args.shard
+        cases = [case for position, case in enumerate(cases)
+                 if position % count == index - 1]
     stats = {category: {"cases": 0, "gold_spans": 0, "protected_spans": 0,
                         "masked_chars": 0, "masked_gold_chars": 0,
                         "false_positives": 0, "unrelated_leaks": 0}
              for category in CATEGORIES}
-    for case in fixture["cases"]:
+    for case in cases:
         category = case["category"]
         stats[category]["cases"] += 1
         text = case["text"]

@@ -197,9 +197,12 @@ def _cases() -> list[dict]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build" / "camoai")
+    parser.add_argument("--system", action="append",
+                        choices=("inspect", "reject", "strip", "block", "ocr"),
+                        help="limit to named system(s)")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    systems = {
+    available_systems = {
         "inspect": System(binary=args.binary),
         "reject": System(binary=args.binary, config={"privacy": {"media": "reject"}}),
         "strip": System(binary=args.binary, config={"privacy": {"media": "strip"}}),
@@ -210,11 +213,15 @@ def main() -> int:
             "privacy": {"ocr": {"command": ["/bin/echo", EMAIL, "{input}"], "timeout_ms": 2000}},
         }),
     }
+    selected_systems = args.system or list(available_systems)
+    systems = {name: available_systems[name] for name in selected_systems}
     results = []
     for _name, system in systems.items():
         system.setup()
     try:
         for case in _cases():
+            if case["system"] not in systems:
+                continue
             system = systems[case["system"]]
             with system.provider.lock:
                 system.provider.recorded.clear()

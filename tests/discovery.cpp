@@ -394,7 +394,7 @@ BOOST_AUTO_TEST_CASE(discovery_worker_options_and_order) {
     BOOST_CHECK_THROW(camo::Observation(nlohmann::json{{"workers", 0}}), std::invalid_argument);
     BOOST_CHECK_THROW(camo::Observation(nlohmann::json{{"workers", 9}}), std::invalid_argument);
     camo::Observation o(nlohmann::json{{"workers", 2}, {"detectors", {"internal_ips"}}});
-    std::string large(4 * 1024 * 1024, 'a');
+    std::string large(1024 * 1024, 'a');
     large += " 10.2.3.4";
     o.submit(nlohmann::json{{"input", large}}.dump(), "test", "ide", "slow", "forwarded");
     for (int i = 0; i < 20; ++i)

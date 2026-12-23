@@ -71,10 +71,25 @@ def validate(directory=ROOT, external=None):
             print(path.name, count)
 
 
-def evaluate(binary, split):
+def parse_shard(value):
+    try:
+        index, count = (int(part) for part in value.split('/'))
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError('expected INDEX/COUNT')
+    if count < 1 or not 1 <= index <= count:
+        raise argparse.ArgumentTypeError('expected INDEX/COUNT with 1 <= INDEX <= COUNT')
+    return index, count
+
+
+def evaluate(binary, split, shard=None):
     from camoai_pbench import _align_masked_spans
     scores = defaultdict(Counter)
-    for line in (ROOT / (split + '.tsv')).read_text(encoding='utf8').splitlines():
+    lines = (ROOT / (split + '.tsv')).read_text(encoding='utf8').splitlines()
+    if shard:
+        index, count = shard
+        lines = [line for position, line in enumerate(lines)
+                 if position % count == index - 1]
+    for line in lines:
         lang, text, gold = parse(line)
         # Inherit CAMOAI_CONFIG so every scan uses the chosen model and rules.
         proc = subprocess.run([binary, 'scan', '--stdin', '--json'], input=text,
@@ -98,8 +113,9 @@ if __name__ == '__main__':
     parser.add_argument('--corpora', type=Path)
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--split', choices=['dev', 'heldout'], default='dev')
+    parser.add_argument('--shard', type=parse_shard, metavar='INDEX/COUNT')
     args = parser.parse_args()
     if args.binary:
-        evaluate(args.binary.resolve(), args.split)
+        evaluate(args.binary.resolve(), args.split, args.shard)
     if args.corpora or not args.binary:
         validate(external=args.corpora)

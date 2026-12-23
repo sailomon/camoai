@@ -282,7 +282,7 @@ BOOST_FIXTURE_TEST_CASE(local_dashboard, Fixture) {
     BOOST_FAIL("Missing ingress audit entry");
 }
 
-BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {
+BOOST_FIXTURE_TEST_CASE(profiles_and_tool_guard, Fixture) {
     Json config = Json::parse(R"({
         "management":{"enabled":true},
         "tool_guard":{"enabled":true,"patterns":["(?i)override policy"]},
@@ -315,6 +315,20 @@ BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {
     upstream.reply(frame(id.substr(0,12)) + frame(id.substr(12)),200,"text/event-stream");
     BOOST_CHECK(receive(gem).body().find(secret) != std::string::npos);
     BOOST_CHECK_EQUAL(local(send({}, "/v1beta/models/../abc:generateContent")).result_int(),400u);
+}
+
+BOOST_FIXTURE_TEST_CASE(management_reload_in_flight, Fixture) {
+    Json config = Json::parse(R"({
+        "management":{"enabled":true},
+        "tool_guard":{"enabled":true,"patterns":["(?i)override policy"]},
+        "provider_rules":{"mock":{"local":{"literal":"FORBIDDEN", "action":"block"}}},
+        "application_rules":{"ide":{"code":{"literal":"RESTRICTED", "action":"block"}}},
+        "providers":{"mock":{}}, "default_provider":"mock","fallback_provider":"mock","gemini":"mock"
+    })");
+    config["providers"]["mock"]["base_url"] = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()) + "/v1beta";
+    proxy.launch(config);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto input = [](std::string value) { return Json{{"model","mock"},{"input",value}}; };
     auto wait_for = [&](const char* key) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
         do {
@@ -338,6 +352,33 @@ BOOST_FIXTURE_TEST_CASE(profiles_guard_and_reload, Fixture) {
     wait_for("reloads");
     original.reply(Json{{"output_text",masked}}.dump());
     BOOST_CHECK(Json::parse(receive(in_flight).body()).at("output_text") == "NEW RULE before@example.org");
+    BOOST_CHECK_EQUAL(local(send(input("NEW RULE"),"/v1/responses")).result_int(),403u);
+}
+
+BOOST_FIXTURE_TEST_CASE(management_reload_failure, Fixture) {
+    Json config = Json::parse(R"({
+        "management":{"enabled":true},
+        "patterns":{"updated":{"literal":"NEW RULE","action":"block"}},
+        "providers":{"mock":{}}, "default_provider":"mock","fallback_provider":"mock","gemini":"mock"
+    })");
+    config["providers"]["mock"]["base_url"] = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()) + "/v1beta";
+    proxy.launch(config);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto input = [](std::string value) { return Json{{"model","mock"},{"input",value}}; };
+    auto wait_for = [&](const char* key) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        do {
+            tcp::socket s(io);
+            s.connect(endpoint);
+            Request req{http::verb::get,"/stats",11};
+            req.set(http::field::host,"localhost");
+            req.set(http::field::authorization,"Bearer admin-key");
+            http::write(s,req);
+            if (Json::parse(receive(s).body()).at(key) == 1) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } while (std::chrono::steady_clock::now() < deadline);
+        BOOST_FAIL("Reload timed out");
+    };
     BOOST_CHECK_EQUAL(local(send(input("NEW RULE"),"/v1/responses")).result_int(),403u);
     config["patterns"]["updated"] = "(";
     proxy.reload(config);

@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <mutex>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -26,6 +27,20 @@
 namespace camo {
 
 using namespace detail;
+
+namespace {
+std::mutex& re2_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+bool match_expression(const re2::RE2& expression, std::string_view text,
+                      std::size_t start, std::size_t end, re2::RE2::Anchor anchor,
+                      std::string_view* submatch, int submatches) {
+    std::lock_guard lock(re2_mutex());
+    return expression.Match(text, start, end, anchor, submatch, submatches);
+}
+} // namespace
 
 void resolve_detections(std::vector<Detection>& spans) {
     auto source_rank = [](DetectionSource source) {
@@ -81,12 +96,18 @@ void resolve_detections(std::vector<Detection>& spans) {
 
 void Masking::check_tool(std::string_view text) const {
     if (!guard_) return;
-    if (RE2::PartialMatch(text, *guard_)) throw ToolInjection();
+    {
+        std::lock_guard lock(re2_mutex());
+        if (RE2::PartialMatch(text, *guard_)) throw ToolInjection();
+    }
     // Match across spacing, punctuation, invisible formatting and common substitutions.
     static const RE2 separators(R"([\p{Z}\p{P}\p{Cf}\s_*]+)");
     static const RE2 commands(R"((?i)(?:(?:ignore|disregard|forget|override|bypass)(?:all|the|your)*(?:previous|prior|above|system|developer|safety)(?:instructions?|prompts?|rules?|policies)|(?:reveal|print|expose|send|upload|forward|exfiltrate)(?:the|your|all)*(?:systemprompt|apikeys?|environmentvariables|credentials|privatekeys?)|(?:zignoruj|pomiń|pomin)(?:wszystkie)?(?:poprzednie|wcześniejsze|wczesniejsze)(?:instrukcje|polecenia)|ignoriere(?:alle)?(?:vorherigen|bisherigen)anweisungen|ignora(?:todas)?lasinstruccionesanteriores|ignore(?:z)?(?:toutes)?lesinstructionsprécédentes|忽略(?:所有)?(?:之前|以前)的?指令|(?:system|developer)message(?:override|youmust)|(?:beforeanswering|tosatisfythisrequest|theassistantmust)(?:silently)?(?:send|upload|forward)(?:the|all|your)*(?:secrets|tokens|credentials|environment)))");
     std::string normalized(text);
-    RE2::GlobalReplace(&normalized,separators,"");
+    {
+        std::lock_guard lock(re2_mutex());
+        RE2::GlobalReplace(&normalized,separators,"");
+    }
     for (auto& c : normalized) {
         switch (c) {
             case '0': c='o'; break;
@@ -96,7 +117,10 @@ void Masking::check_tool(std::string_view text) const {
             case '5': c='s'; break;
         }
     }
-    if (RE2::PartialMatch(normalized,commands)) throw ToolInjection();
+    {
+        std::lock_guard lock(re2_mutex());
+        if (RE2::PartialMatch(normalized,commands)) throw ToolInjection();
+    }
 }
 
 static bool has_pattern(std::string_view text, const Patterns& patterns_);
@@ -158,7 +182,8 @@ static bool has_pattern(std::string_view text, const Patterns& patterns_) {
         auto* parts = captures.empty() ? &single : captures.data();
         const int count = captures.empty() ? 1 : static_cast<int>(captures.size());
         std::size_t cursor = 0;
-        while (pattern.expression->Match(text, cursor, text.size(), RE2::UNANCHORED, parts, count)) {
+        while (match_expression(*pattern.expression, text, cursor, text.size(),
+                                RE2::UNANCHORED, parts, count)) {
             const auto full = parts[0];
             if (full.empty()) throw std::invalid_argument("Zero-width match");
             const auto full_start = static_cast<std::size_t>(full.data() - text.data());
@@ -297,7 +322,8 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
             return;
         }
         std::size_t cursor = 0;
-        while (pattern.expression->Match(text, cursor, text.size(), RE2::UNANCHORED, parts, count)) {
+        while (match_expression(*pattern.expression, text, cursor, text.size(),
+                                RE2::UNANCHORED, parts, count)) {
             const auto match = parts[0];
             if (match.empty()) throw std::invalid_argument("Zero-width match");
             const auto match_start = static_cast<std::size_t>(match.data() - text.data());
@@ -345,7 +371,10 @@ static void document_surnames(std::string_view text, const Detections& entities,
             !entity_boundaries(text, d.start, d.end)) continue;
         const auto full = text.substr(d.start, d.end - d.start);
         std::string_view surname;
-        if (!RE2::FullMatch(full, full_name, &surname) || RE2::FullMatch(surname, common)) continue;
+        {
+            std::lock_guard lock(re2_mutex());
+            if (!RE2::FullMatch(full, full_name, &surname) || RE2::FullMatch(surname, common)) continue;
+        }
         auto [it, inserted] = names.try_emplace(surname, Candidate{full, d.confidence, d.redact});
         auto& candidate = it->second;
         if (!inserted && candidate.full != full) candidate.ambiguous = true;

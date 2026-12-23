@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "masking/masking.hpp"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -43,12 +44,17 @@ std::vector<Sample> reference_samples() {
 }
 }
 
-int main() {
+int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     const auto corpus = reference_samples();
     constexpr int repeats = 100;
     bool failed = false;
-    for (std::string mode : {"regex", "project_secret", "entropy", "combined"}) {
+    std::vector<std::string> selected;
+    for (int i = 1; i < argc; ++i) selected.emplace_back(argv[i]);
+    for (const char* candidate : {"regex", "project_secret", "entropy", "combined"}) {
+        if (!selected.empty() &&
+            std::find(selected.begin(), selected.end(), candidate) == selected.end()) continue;
+        std::string mode = candidate;
         bool all = mode == "combined";
         int tp = 0, fp = 0, fn = 0, wrong = 0, samples = 0;
         Clock::duration elapsed{};

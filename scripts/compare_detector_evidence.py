@@ -112,17 +112,54 @@ def evaluate(binary: Path, fixture: dict, detector: str | None,
     return stats
 
 
+def parse_shard(value: str) -> tuple[int, int]:
+    try:
+        index, count = (int(part) for part in value.split("/"))
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError("expected INDEX/COUNT")
+    if count < 1 or not 1 <= index <= count:
+        raise argparse.ArgumentTypeError("expected INDEX/COUNT with 1 <= INDEX <= COUNT")
+    return index, count
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build" / "camoai")
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
+    parser.add_argument("--detector", action="append",
+                        help="limit to combined or named detector(s)")
+    parser.add_argument("--shard", type=parse_shard, metavar="INDEX/COUNT")
+    parser.add_argument("--case-shard", type=parse_shard, metavar="INDEX/COUNT")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     fixture = json.loads(args.fixture.read_text())
-    detectors = fixture.get("detectors", [])
-    results = [evaluate(args.binary, fixture, None, None)]
+    if args.case_shard:
+        index, count = args.case_shard
+        fixture = {
+            **fixture,
+            "cases": [case for position, case in enumerate(fixture["cases"])
+                      if position % count == index - 1],
+        }
+    available_tasks: list[str | None] = [None, *fixture.get("detectors", [])]
+    tasks = available_tasks
+    if args.detector:
+        tasks = []
+        for name in args.detector:
+            task = None if name == "combined" else name
+            if task not in available_tasks:
+                parser.error(f"unknown detector: {name}")
+            if task not in tasks:
+                tasks.append(task)
+    elif args.shard:
+        index, count = args.shard
+        tasks = [task for position, task in enumerate(tasks)
+                 if position % count == index - 1]
+    results = []
     with tempfile.TemporaryDirectory(prefix="camoai-evidence-") as directory:
-        for detector in detectors:
+        for detector in tasks:
+            if detector is None:
+                results.append(evaluate(args.binary, fixture, None, None))
+                continue
             config_path = Path(directory) / f"{detector}.json"
             config_path.write_text(json.dumps({
                 "disabled": [name for name in BUILTINS if name != detector]
@@ -148,10 +185,11 @@ def main() -> int:
         for row in results
     }
     print(json.dumps(summary, indent=2, sort_keys=True))
-    combined = results[0]
-    failed = (combined["protected_spans"] != combined["gold_spans"]
-              or combined["unrelated_leaks"] or combined["false_positives"]
-              or combined["irreversible_satisfied"] != combined["irreversible_expected"])
+    combined = next((row for row in results if row["detector"] == "combined"), None)
+    failed = combined is not None and (
+        combined["protected_spans"] != combined["gold_spans"]
+        or combined["unrelated_leaks"] or combined["false_positives"]
+        or combined["irreversible_satisfied"] != combined["irreversible_expected"])
     return 1 if failed else 0
 
 

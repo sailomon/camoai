@@ -243,15 +243,83 @@ def runtime_validate(proxy, config, env):
         return result.returncode, payload
 
 
-def check(proxy):
+SCHEMA_GROUPS = (
+    "docs",
+    "examples_core",
+    "examples_integrations",
+    "invalid_server",
+    "invalid_privacy",
+    "invalid_detection",
+    "invalid_encoding_runtime",
+    "invalid_providers",
+    "invalid_gateway",
+    "valid_privacy",
+    "valid_runtime_controls",
+    "valid_routing",
+    "valid_gateway",
+)
+
+EXAMPLE_GROUPS = {
+    "camoai.agents.example.json": "examples_core",
+    "camoai.example.json": "examples_core",
+    "camoai.providers.example.json": "examples_core",
+    "camoai.rules.example.json": "examples_core",
+    "camoai.gateway.example.json": "examples_integrations",
+    "camoai.management.example.json": "examples_integrations",
+}
+
+INVALID_KEY_GROUPS = {
+    "unknown": "invalid_server",
+    "server": "invalid_server",
+    "management": "invalid_server",
+    "parallelism": "invalid_server",
+    "entropy": "invalid_server",
+    "privacy": "invalid_privacy",
+    "ner": "invalid_detection",
+    "discovery": "invalid_detection",
+    "credentials": "invalid_detection",
+    "json_context": "invalid_detection",
+    "encoded": "invalid_encoding_runtime",
+    "cache": "invalid_encoding_runtime",
+    "notifications": "invalid_encoding_runtime",
+    "jobs": "invalid_encoding_runtime",
+    "patterns": "invalid_encoding_runtime",
+    "restore": "invalid_encoding_runtime",
+    "providers": "invalid_providers",
+    "pseudonyms": "invalid_providers",
+    "secrets": "invalid_providers",
+    "mcp_servers": "invalid_providers",
+    "sensitive_provider": "invalid_providers",
+    "sensitive_mode": "invalid_providers",
+    "gateway": "invalid_gateway",
+}
+
+VALID_KEY_GROUPS = {
+    "privacy": "valid_privacy",
+    "encoded": "valid_runtime_controls",
+    "restore": "valid_runtime_controls",
+    "notifications": "valid_runtime_controls",
+    "jobs": "valid_runtime_controls",
+    "parallelism": "valid_runtime_controls",
+    "patterns": "valid_routing",
+    "json_context": "valid_routing",
+    "providers": "valid_routing",
+    "gateway": "valid_gateway",
+    "project_rules": "valid_gateway",
+    "application_rules": "valid_gateway",
+}
+
+
+def check(proxy, groups=None):
+    selected = set(groups) if groups else None
+
+    def enabled(name):
+        return selected is None or name in selected
+
     schema = schema_load()
     errors, validator = validate_examples(schema)
     if errors:
         print("\n".join(errors), file=sys.stderr)
-        return 1
-    expected_docs = docs(schema)
-    if not DOCS_PATH.exists() or DOCS_PATH.read_text() != expected_docs:
-        print(f"{DOCS_PATH} is out of date; run scripts/config_schema.py docs", file=sys.stderr)
         return 1
 
     env = os.environ.copy()
@@ -264,14 +332,28 @@ def check(proxy):
         "CAMOAI_INSTALL_KEY": "synthetic-install-key",
         "CAMOAI_INSTALL_PREVIOUS_KEY": "synthetic-install-previous",
     })
-    for path in sorted((ROOT / "examples").glob("camoai*.example.json")):
-        data = json.loads(path.read_text())
-        if "ner" in data:
-            continue  # Optional model and runtime build.
-        code, payload = runtime_validate(proxy, data, env)
-        if code != 0 or not payload.get("valid"):
-            print(f"example {path.name} failed runtime validation: {code} {payload}", file=sys.stderr)
+
+    if enabled("docs"):
+        expected_docs = docs(schema)
+        if not DOCS_PATH.exists() or DOCS_PATH.read_text() != expected_docs:
+            print(f"{DOCS_PATH} is out of date; run scripts/config_schema.py docs", file=sys.stderr)
             return 1
+
+    if enabled("examples_core") or enabled("examples_integrations"):
+        for path in sorted((ROOT / "examples").glob("camoai*.example.json")):
+            data = json.loads(path.read_text())
+            if "ner" in data:
+                continue  # Optional model and runtime build.
+            group = EXAMPLE_GROUPS.get(path.name)
+            if group is None:
+                print(f"unclassified example {path.name}", file=sys.stderr)
+                return 1
+            if not enabled(group):
+                continue
+            code, payload = runtime_validate(proxy, data, env)
+            if code != 0 or not payload.get("valid"):
+                print(f"example {path.name} failed runtime validation: {code} {payload}", file=sys.stderr)
+                return 1
 
     invalid = [
         {"unknown": 1},
@@ -346,18 +428,29 @@ def check(proxy):
         {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "max_concurrent_requests": 0}}}},
         {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "max_concurrent_requests": 1025}}}},
     ]
+    invalid_by_group = {name: [] for name in SCHEMA_GROUPS if name.startswith("invalid_")}
     for case in invalid:
-        schema_ok = validator.is_valid(case) and not semantic_errors(case)
-        code, payload = runtime_validate(proxy, case, env)
-        if schema_ok or code == 0:
-            print(f"schema/runtime accepted invalid case {case}: schema={schema_ok} runtime={code} {payload}", file=sys.stderr)
+        key = next(iter(case))
+        group = INVALID_KEY_GROUPS.get(key)
+        if group is None:
+            print(f"unclassified invalid config case {case}", file=sys.stderr)
             return 1
-        if payload.get("valid") is not False or not payload.get("errors"):
-            print(f"invalid case lacks validation errors array {case}: {payload}", file=sys.stderr)
-            return 1
-        if "json.exception" in json.dumps(payload):
-            print(f"invalid case leaked JSON exception details {case}: {payload}", file=sys.stderr)
-            return 1
+        invalid_by_group[group].append(case)
+    for group, cases in invalid_by_group.items():
+        if not enabled(group):
+            continue
+        for case in cases:
+            schema_ok = validator.is_valid(case) and not semantic_errors(case)
+            code, payload = runtime_validate(proxy, case, env)
+            if schema_ok or code == 0:
+                print(f"schema/runtime accepted invalid case {case}: schema={schema_ok} runtime={code} {payload}", file=sys.stderr)
+                return 1
+            if payload.get("valid") is not False or not payload.get("errors"):
+                print(f"invalid case lacks validation errors array {case}: {payload}", file=sys.stderr)
+                return 1
+            if "json.exception" in json.dumps(payload):
+                print(f"invalid case leaked JSON exception details {case}: {payload}", file=sys.stderr)
+                return 1
     valid = [
         {"privacy": {"unknown_fields": "reject"}},
         {"privacy": {"media": "inspect"}},
@@ -389,27 +482,45 @@ def check(proxy):
              "projects": ["demo"], "applications": ["desktop-app"],
              "requests_per_minute": 60, "max_concurrent_requests": 4}}}},
     ]
+    valid_by_group = {name: [] for name in SCHEMA_GROUPS if name.startswith("valid_")}
     for case in valid:
-        if not validator.is_valid(case) or semantic_errors(case):
-            print(f"schema rejected valid case {case}", file=sys.stderr)
+        key = next(iter(case))
+        group = VALID_KEY_GROUPS.get(key)
+        if group is None:
+            print(f"unclassified valid config case {case}", file=sys.stderr)
             return 1
-        code, payload = runtime_validate(proxy, case, env)
-        if code != 0 or not payload.get("valid"):
-            print(f"runtime rejected valid case {case}: {code} {payload}", file=sys.stderr)
-            return 1
+        valid_by_group[group].append(case)
+    for group, cases in valid_by_group.items():
+        if not enabled(group):
+            continue
+        for case in cases:
+            if not validator.is_valid(case) or semantic_errors(case):
+                print(f"schema rejected valid case {case}", file=sys.stderr)
+                return 1
+            code, payload = runtime_validate(proxy, case, env)
+            if code != 0 or not payload.get("valid"):
+                print(f"runtime rejected valid case {case}: {code} {payload}", file=sys.stderr)
+                return 1
     return 0
 
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: config_schema.py docs | check <camoai>", file=sys.stderr)
+        print(f"usage: config_schema.py docs | check <camoai> [{ '|'.join(SCHEMA_GROUPS) }]",
+              file=sys.stderr)
         return 2
     if sys.argv[1] == "docs":
         print(docs(schema_load()), end="")
         return 0
-    if sys.argv[1] == "check" and len(sys.argv) == 3:
-        return check(sys.argv[2])
-    print("usage: config_schema.py docs | check <camoai>", file=sys.stderr)
+    if sys.argv[1] == "check" and len(sys.argv) >= 3:
+        groups = sys.argv[3:]
+        unknown = set(groups) - set(SCHEMA_GROUPS)
+        if unknown:
+            print(f"unknown config_schema group(s): {', '.join(sorted(unknown))}", file=sys.stderr)
+            return 2
+        return check(sys.argv[2], groups or None)
+    print(f"usage: config_schema.py docs | check <camoai> [{ '|'.join(SCHEMA_GROUPS) }]",
+          file=sys.stderr)
     return 2
 
 

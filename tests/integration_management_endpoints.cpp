@@ -3,6 +3,22 @@
 
 #include "integration_fixture.hpp"
 
+#include <initializer_list>
+
+namespace {
+
+void expect_invalid_settings(std::initializer_list<const char*> configs) {
+    for (const auto* data : configs) {
+        BOOST_TEST_CONTEXT(data) {
+            test::ProxyProcess process;
+            process.launch(Json::parse(data), "http://127.0.0.1:1");
+            process.expect_failure();
+        }
+    }
+}
+
+} // namespace
+
 BOOST_AUTO_TEST_SUITE(integration)
 BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     Json config = {{"management", {{"enabled", true}, {"buffer_size", 2}, {"max_streams", 2},
@@ -83,37 +99,97 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     BOOST_CHECK(json("/stats").at("failed") == 1);
 }
 
-BOOST_AUTO_TEST_CASE(reject_invalid_settings) {
-    for (const auto* data : {
+BOOST_AUTO_TEST_CASE(reject_invalid_management_settings) {
+    expect_invalid_settings({
         R"({"management":{"enabled":true,"api_key_env":"MISSING"}})",
-        R"({"management":{"level":"debug"}})", R"({"management":{"max_streams":0}})",
-        R"({"management":{"extra":0}})", R"({"management":1})",
-        R"({"pseudonyms":{"bad":1}})", R"({"pseudonyms":{"key_env":"?"}})",
-        R"({"pseudonyms":{"key_env":"MISSING"}})", R"({"codex_models":false})",
-        R"({"codex_models":[{}]})", R"({"unknown":1})", R"({"patterns":[]})", R"({"server":true})",
+        R"({"management":{"level":"debug"}})",
+        R"({"management":{"max_streams":0}})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_management_shape) {
+    expect_invalid_settings({
+        R"({"management":{"extra":0}})",
+        R"({"management":1})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_pseudonyms) {
+    expect_invalid_settings({
+        R"({"pseudonyms":{"bad":1}})",
+        R"({"pseudonyms":{"key_env":"?"}})",
+        R"({"pseudonyms":{"key_env":"MISSING"}})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_codex_models) {
+    expect_invalid_settings({
+        R"({"codex_models":false})",
+        R"({"codex_models":[{}]})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_root_fields) {
+    expect_invalid_settings({
+        R"({"unknown":1})",
+        R"({"patterns":[]})",
+        R"({"server":true})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_detection_settings) {
+    expect_invalid_settings({
+        R"({"disabled":["typo"]})",
+        R"({"patterns":{"id":"("}})",
+        R"({"patterns":{"id":".*"}})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_provider_urls) {
+    expect_invalid_settings({
         R"({"providers":{"a":{"base_url":"http://example.org"}},"default_provider":"a"})",
         R"({"providers":{"a":{"base_url":"https://example.org?q=1"}},"default_provider":"a"})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_provider_credentials) {
+    expect_invalid_settings({
         R"({"providers":{"a":{"base_url":"https://example.org","auth":"bad"}},"default_provider":"a"})",
         R"({"providers":{"a":{"base_url":"https://example.org","api_key_env":"?"}},"default_provider":"a"})",
         R"({"providers":{"a":{"base_url":"https://example.org","api_key_env":"MISSING"}},"default_provider":"a"})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_provider_defaults) {
+    expect_invalid_settings({
         R"({"providers":{"a":{}},"default_provider":"a"})",
         R"({"providers":{"bad/name":{}},"default_provider":"bad/name"})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_server_timing) {
+    expect_invalid_settings({
         R"({"server":{"connect_timeout_seconds":10,"upstream_timeout_seconds":2}})",
         R"({"parallelism":{"mode":"fixed","work_stealing":false}})",
-        R"({"server":{"workers":0}})", R"({"server":{"workers":2,"max_concurrent_requests":3}})",
-        R"({"server":{"max_request_bytes":0.5}})", R"({"server":{"upstream_timeout_seconds":-1}})",
-        R"({"server":{"worker":4}})", R"({"server":{"max_connections":0}})",
-        R"({"server":{"stream_workers":0}})", R"({"disabled":["typo"]})",
-        R"({"patterns":{"id":"("}})", R"({"patterns":{"id":".*"}})",
-        R"({"privacy":{"unknown_fields":"skip"}})", R"({"privacy":{"unknown_fields":true}})",
-        R"({"privacy":{"other":true}})", R"({"privacy":true})"
-    }) {
-        BOOST_TEST_CONTEXT(data) {
-            test::ProxyProcess process;
-            process.launch(Json::parse(data), "http://127.0.0.1:1");
-            process.expect_failure();
-        }
-    }
+        R"({"server":{"upstream_timeout_seconds":-1}})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_server_workers) {
+    expect_invalid_settings({
+        R"({"server":{"workers":0}})",
+        R"({"server":{"workers":2,"max_concurrent_requests":3}})",
+        R"({"server":{"worker":4}})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_server_limits) {
+    expect_invalid_settings({
+        R"({"server":{"max_request_bytes":0.5}})",
+        R"({"server":{"max_connections":0}})",
+        R"({"server":{"stream_workers":0}})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_privacy_fields) {
+    expect_invalid_settings({
+        R"({"privacy":{"unknown_fields":"skip"}})",
+        R"({"privacy":{"unknown_fields":true}})",
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_privacy_shape) {
+    expect_invalid_settings({
+        R"({"privacy":{"other":true}})",
+        R"({"privacy":true})",
+    });
 }
 
 BOOST_FIXTURE_TEST_CASE(default_concurrency_leaves_http_capacity, Fixture) {

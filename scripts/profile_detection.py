@@ -114,26 +114,42 @@ def profile_detector(binary: Path, name: str, input_file: Path, repeats: int,
 
 
 def profile_full_proxy(binary: Path, text: str, repeats: int, requests: int,
-                       cold_runs: int) -> dict:
+                       cold_runs: int, skip_cold: bool = False,
+                       skip_warm: bool = False) -> dict:
     config = {"cache": {"enabled": False}}
     cold_startup = []
     first_request = []
     warm_samples = []
     throughputs = []
     body = {"model": "benchmark-model", "messages": [{"role": "user", "content": text}]}
-    for _ in range(cold_runs):
-        system = System(binary=binary, config=config)
-        started = time.perf_counter()
-        system.setup()
-        cold_startup.append((time.perf_counter() - started) * 1000)
-        try:
+    if not skip_cold:
+        for _ in range(cold_runs):
+            system = System(binary=binary, config=config)
             started = time.perf_counter()
-            status, _, _ = system._request("POST", "/v1/chat/completions", body)
-            first_request.append((time.perf_counter() - started) * 1000)
-            if status != 200:
-                raise RuntimeError(f"full proxy cold request returned HTTP {status}")
-        finally:
-            system.teardown()
+            system.setup()
+            cold_startup.append((time.perf_counter() - started) * 1000)
+            try:
+                started = time.perf_counter()
+                status, _, _ = system._request("POST", "/v1/chat/completions", body)
+                first_request.append((time.perf_counter() - started) * 1000)
+                if status != 200:
+                    raise RuntimeError(f"full proxy cold request returned HTTP {status}")
+            finally:
+                system.teardown()
+    if skip_warm:
+        return {
+            "cold_startup_ms": {
+                "runs": len(cold_startup),
+                "p50_ms": round(statistics.median(cold_startup), 3),
+                "min_ms": round(min(cold_startup), 3),
+            } if cold_startup else None,
+            "cold_first_request_ms": {
+                "runs": len(first_request),
+                "p50_ms": round(statistics.median(first_request), 3),
+                "min_ms": round(min(first_request), 3),
+            } if first_request else None,
+            "warm": None,
+        }
     system = System(binary=binary, config=config)
     system.setup()
     connection = http.client.HTTPConnection("127.0.0.1", system.port, timeout=120)
@@ -173,12 +189,12 @@ def profile_full_proxy(binary: Path, text: str, repeats: int, requests: int,
             "runs": len(cold_startup),
             "p50_ms": round(statistics.median(cold_startup), 3),
             "min_ms": round(min(cold_startup), 3),
-        },
+        } if cold_startup else None,
         "cold_first_request_ms": {
             "runs": len(first_request),
             "p50_ms": round(statistics.median(first_request), 3),
             "min_ms": round(min(first_request), 3),
-        },
+        } if first_request else None,
         "warm": summary,
     }
 
@@ -193,9 +209,13 @@ def main() -> int:
     parser.add_argument("--requests", type=int, default=100)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--detector", action="append", help="limit to named detector(s)")
+    parser.add_argument("--mode", choices=("all", "detector", "proxy"), default="all",
+                        help="run detector profiles, full proxy, or both")
+    parser.add_argument("--skip-cold", action="store_true", help="skip cold proxy runs")
+    parser.add_argument("--skip-warm", action="store_true", help="skip warm proxy runs")
     args = parser.parse_args()
     text = args.input.read_text()
-    detectors = args.detector or BUILTINS
+    detectors = (args.detector or BUILTINS) if args.mode != "proxy" else []
     report = {
         "schema": "camoai-detector-profile-v1",
         "aggregate_only": True,
@@ -206,25 +226,28 @@ def main() -> int:
                              args.iterations, args.cold_runs)
             for name in detectors
         ],
-        "full_proxy": profile_full_proxy(args.binary, text, args.repeats,
-                                         args.requests, args.cold_runs),
     }
+    if args.mode != "detector":
+        report["full_proxy"] = profile_full_proxy(args.binary, text, args.repeats,
+                                                  args.requests, args.cold_runs,
+                                                  args.skip_cold, args.skip_warm)
     rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered)
-    print(json.dumps({
-        "input_bytes": report["input_bytes"],
-        "full_proxy": report["full_proxy"]["warm"],
-        "slowest_detectors": sorted(
+    summary = {"input_bytes": report["input_bytes"]}
+    if report["detectors"]:
+        summary["slowest_detectors"] = sorted(
             ({"detector": item["detector"], "p50_us": item["warm"]["p50_us"]}
              for item in report["detectors"]),
-            key=lambda row: row["p50_us"], reverse=True)[:5],
-        "fastest_detectors": sorted(
+            key=lambda row: row["p50_us"], reverse=True)[:5]
+        summary["fastest_detectors"] = sorted(
             ({"detector": item["detector"], "p50_us": item["warm"]["p50_us"]}
              for item in report["detectors"]),
-            key=lambda row: row["p50_us"])[:5],
-    }, sort_keys=True))
+            key=lambda row: row["p50_us"])[:5]
+    if "full_proxy" in report:
+        summary["full_proxy"] = report["full_proxy"]["warm"]
+    print(json.dumps(summary, sort_keys=True))
     return 0
 
 

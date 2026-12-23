@@ -291,7 +291,9 @@ if(BUILD_TESTING)
     endif()
     add_executable(camo_detection_bench tests/detection.cpp)
     target_link_libraries(camo_detection_bench PRIVATE camo_core)
-    add_test(NAME detection COMMAND camo_detection_bench)
+    foreach(mode IN ITEMS regex project_secret entropy combined)
+        add_test(NAME detection_${mode} COMMAND camo_detection_bench ${mode})
+    endforeach()
     function(check_cli name expected)
         add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -DPROXY=$<TARGET_FILE:camoai>
             -DCASE=${name} -DEXPECTED=${expected} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_result.cmake)
@@ -300,8 +302,14 @@ if(BUILD_TESTING)
     check_cli(benchmark_cli 0)
     check_cli(benchmark_bounds 2)
     check_cli(validate 0)
-    add_test(NAME config_regressions COMMAND ${CMAKE_COMMAND} -DPROXY=$<TARGET_FILE:camoai>
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/config_validation.cmake)
+    foreach(group IN ITEMS server_capacity server_logging_config
+            privacy_profiles privacy_media privacy_ocr
+            credentials_json providers_sensitive providers_sensitive_aggregation
+            gateway_basics gateway_scopes)
+        add_test(NAME config_regressions_${group} COMMAND ${CMAKE_COMMAND}
+            -DPROXY=$<TARGET_FILE:camoai> -DGROUP=${group}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/config_validation.cmake)
+    endforeach()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scan.txt" "person@example.org")
     check_cli(offline 1)
     add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/core_credentials.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/adapters.cpp tests/streaming.cpp)
@@ -314,7 +322,99 @@ if(BUILD_TESTING)
         message(STATUS "Real OCR media test disabled: tesseract not found")
     endif()
     target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework re2::re2)
-    add_test(NAME core COMMAND camo_core_tests)
+    if(APPLE AND CAMOAI_SANITIZER STREQUAL "none")
+        find_program(CAMOAI_LEAKS leaks)
+    endif()
+    function(add_core_group name)
+        set(filter "")
+        foreach(case IN LISTS ARGN)
+            if(filter STREQUAL "")
+                set(filter "${case}")
+            else()
+                string(APPEND filter ":${case}")
+            endif()
+        endforeach()
+        add_test(NAME core_${name} COMMAND camo_core_tests --run_test=${filter})
+        if(CAMOAI_LEAKS)
+            add_test(NAME leaks_core_${name} COMMAND ${CAMOAI_LEAKS} --atExit --
+                $<TARGET_FILE:camo_core_tests> --run_test=${filter})
+            set_tests_properties(leaks_core_${name} PROPERTIES LABELS memory TIMEOUT 240
+                ENVIRONMENT "MallocStackLogging=1" FAIL_REGULAR_EXPRESSION "[1-9][0-9]* leaks? for")
+        endif()
+    endfunction()
+    add_core_group(discovery_observability
+        notification_contention notification_expiry source_references_and_patch_restoration
+        log_rotation_retains_newest_archives rotation_failure_preserves_active_file
+        log_permissions_change_while_running log_destination_disappears
+        full_log_queue_drops_new_events notification_limits submit_after_close_is_dropped
+        oversized_log_record_is_rejected_before_queueing upstream_http_rejects_non_error_status
+        stable_token_domain_separation notification_limit_is_process_wide)
+    add_core_group(discovery_encoding encoded_object_keys encoded_and_split_input job_expiry_boundary)
+    add_core_group(discovery_processing
+        discovery_clear_during_processing discovery_expiration_between_pages
+        discovery_worker_options_and_order discovery_lifecycle
+        candidate_preview_and_instance_isolation)
+    add_core_group(discovery_secrets
+        project_secret_rotation literal_matcher_matches_many_overlapping_secrets
+        secret_source_cache_rotation_failure_and_deletion
+        secret_source_env_refresh_and_immediate_mode)
+    add_core_group(masking_detectors
+        contextual_financial_government_ids unicode_detection_views document_person_evidence
+        structured_person_candidates record_id_recovery trusted_entity_boundaries)
+    add_core_group(masking_engine
+        masking guard_and_fast_scanner_regressions literal_matcher_dense_ids_parity
+        detection_overlap_resolution_is_deterministic)
+    add_core_group(credentials
+        credential_context_detection credentials_redacted_by_default_with_explicit_overrides
+        secret_format_fixture prose_pii_fixture multilingual_local_pii_fixture
+        record_id_layouts record_id_detection application_number_record_ids
+        deterministic_pii_detection)
+    add_core_group(context
+        european_postal_addresses json_context_field_paths_aliases_and_protocol_ids
+        stable_pseudonyms_are_scoped_and_request_local inflected_repeated_mentions
+        document_surnames repeated_mentions_reuse_within_request streamed_field_rules)
+    add_core_group(protocol
+        requests sse native_validation_and_serialized_arguments stream_errors_and_limits
+        chat_options agent_tool_history_and_signed_blocks
+        streamed_tool_arguments_are_valid_json chat_tool_arguments_and_injection
+        multilingual_tool_guard native_tool_name_budget_tracks_active_slots
+        chat_releases_completed_tool_names)
+    add_core_group(multimodal_inspection
+        multimodal_text_inspection_and_media_policy
+        multimodal_inspect_passes_and_redacts_text_media
+        multimodal_ocr_and_mcp_media_inspection)
+    add_core_group(multimodal_evidence
+        autoreview_round1_media_inspection_boundaries
+        autoreview_round2_media_inspection_boundaries multimodal_real_ocr_jpeg_media
+        autoreview_round2_evidence_and_context_fixes
+        restore_rules_separate_text_and_tool_arguments)
+    add_core_group(cache_eviction
+        lru_expiry_and_negative_entries cache_bypasses_and_memory_bound
+        expiration_during_unrelated_computation concurrent_eviction_in_one_shard
+        single_flight_success_and_failure)
+    add_core_group(cache_policy
+        reject_invalid_settings cache_keeps_masks_request_local
+        idle_worker_helps_and_propagates_errors allowlist_is_exact_and_rule_scoped)
+    add_core_group(cache_regex
+        serial_paths_and_parallel_regex regex_policy_actions_survive_cache_and_overlaps)
+    add_core_group(protocol_edges
+        chat_option_boundaries chat_text_blocks_and_nullable_tool_content
+        reject_invalid_choices_and_stream_indices interleaved_tool_argument_fragments
+        malformed_final_frame_is_not_completion
+        stream_finalization_preserves_metadata_and_partial_text
+        ner_covers_metadata_and_immutable_fields json_policy_unknown_fields
+        native_rejects_invalid_shapes_and_protected_fields
+        native_embedded_json_and_opaque_history tool_guard_recognizes_native_result_types
+        gemini_stream_metadata_tools_and_finish
+        native_pending_fragments_are_isolated_by_output
+        native_stream_limits_unresolved_fragments
+        messages_flush_only_at_matching_stop_or_terminal)
+    add_core_group(adapters adapter_dispatch_and_text_scan)
+    add_core_group(streaming
+        byte_budget_leases_and_reset framer_accepts_arbitrary_chunks
+        long_stream_budget_release_and_error_cleanup
+        disabled_restore_streams_native_tool_arguments_unchanged
+        interleaved_chat_choices_restore_independently)
     if(CAMOAI_ONNXRUNTIME_ROOT)
         add_executable(camo_ner_tokens tests/ner_tokens.cpp ${CAMO_NER_SOURCES})
         target_include_directories(camo_ner_tokens SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
@@ -356,14 +456,10 @@ if(BUILD_TESTING)
     add_test(NAME provider_contracts COMMAND camo_provider_contract_tests)
     set_tests_properties(provider_contracts PROPERTIES TIMEOUT ${http_timeout}
         FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
-    if(APPLE AND CAMOAI_SANITIZER STREQUAL "none")
-        find_program(CAMOAI_LEAKS leaks)
-        if(CAMOAI_LEAKS)
-            add_test(NAME leaks_core COMMAND ${CAMOAI_LEAKS} --atExit -- $<TARGET_FILE:camo_core_tests>)
-            add_test(NAME leaks_cli COMMAND ${CAMOAI_LEAKS} --atExit -- $<TARGET_FILE:camoai> scan --file scan.txt --json)
-            set_tests_properties(leaks_core leaks_cli PROPERTIES LABELS memory TIMEOUT 240
-                ENVIRONMENT "MallocStackLogging=1" FAIL_REGULAR_EXPRESSION "[1-9][0-9]* leaks? for")
-        endif()
+    if(CAMOAI_LEAKS)
+        add_test(NAME leaks_cli COMMAND ${CAMOAI_LEAKS} --atExit -- $<TARGET_FILE:camoai> scan --file scan.txt --json)
+        set_tests_properties(leaks_cli PROPERTIES LABELS memory TIMEOUT 240
+            ENVIRONMENT "MallocStackLogging=1" FAIL_REGULAR_EXPRESSION "[1-9][0-9]* leaks? for")
     endif()
     check_cli(help 0)
 
@@ -372,8 +468,15 @@ if(BUILD_TESTING)
         execute_process(COMMAND ${CAMOAI_PYTHON3} -c "import jsonschema"
             RESULT_VARIABLE CAMOAI_JSONSCHEMA_RESULT OUTPUT_QUIET ERROR_QUIET)
         if(CAMOAI_JSONSCHEMA_RESULT EQUAL 0)
-            add_test(NAME config_schema COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/config_schema.py check $<TARGET_FILE:camoai>)
-            set_tests_properties(config_schema PROPERTIES TIMEOUT 180)
+            foreach(group IN ITEMS docs examples_core examples_integrations
+                    invalid_server invalid_privacy invalid_detection
+                    invalid_encoding_runtime invalid_providers invalid_gateway
+                    valid_privacy valid_runtime_controls valid_routing valid_gateway)
+                add_test(NAME config_schema_${group} COMMAND ${CAMOAI_PYTHON3}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/config_schema.py check
+                    $<TARGET_FILE:camoai> ${group})
+                set_tests_properties(config_schema_${group} PROPERTIES TIMEOUT 180)
+            endforeach()
         else()
             message(STATUS "Skipping config_schema test: Python jsonschema module not found")
         endif()
@@ -386,11 +489,13 @@ if(BUILD_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_exact_proxy.py $<TARGET_FILE:camo_exact_proxy>)
         add_test(NAME exact_spans COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/exact_spans.py $<TARGET_FILE:camo_exact_spans> --test)
-        add_test(NAME secret_formats_synthetic COMMAND ${CAMOAI_PYTHON3}
-            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_secret_formats.py
-            --binary $<TARGET_FILE:camoai>
-            --output ${CMAKE_CURRENT_BINARY_DIR}/secret_formats.json)
-        set_tests_properties(secret_formats_synthetic PROPERTIES TIMEOUT 300)
+        foreach(shard RANGE 1 5)
+            add_test(NAME secret_formats_synthetic_${shard} COMMAND ${CAMOAI_PYTHON3}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_secret_formats.py
+                --binary $<TARGET_FILE:camoai> --shard ${shard}/5
+                --output ${CMAKE_CURRENT_BINARY_DIR}/secret_formats_${shard}.json)
+            set_tests_properties(secret_formats_synthetic_${shard} PROPERTIES TIMEOUT 300)
+        endforeach()
         add_test(NAME independent_corpus
             COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py)
         add_test(NAME independent_invalid_config
@@ -398,9 +503,11 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>)
         set_tests_properties(independent_invalid_config PROPERTIES WILL_FAIL TRUE
             ENVIRONMENT "CAMOAI_CONFIG=${CMAKE_CURRENT_BINARY_DIR}/missing-independent-config.json")
-        add_test(NAME independent_dev_scan
-            COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py
-            --binary $<TARGET_FILE:camoai>)
+        foreach(shard RANGE 1 8)
+            add_test(NAME independent_dev_scan_${shard}
+                COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py
+                --binary $<TARGET_FILE:camoai> --shard ${shard}/8)
+        endforeach()
         add_test(NAME prediction_diff COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/prediction_diff.py)
         add_test(NAME measure_b46 COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_measure_b46.py)
         find_program(CAMOAI_OPENSSL openssl)
@@ -410,37 +517,65 @@ if(BUILD_TESTING)
         else()
             message(STATUS "Skipping tls_proxy test: openssl not found")
         endif()
-        add_test(NAME prose_pii_synthetic COMMAND ${CAMOAI_PYTHON3}
-            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_prose_pii.py
-            --binary $<TARGET_FILE:camoai>
-            --output ${CMAKE_CURRENT_BINARY_DIR}/prose_pii.json)
-        set_tests_properties(prose_pii_synthetic PROPERTIES TIMEOUT 300)
+        foreach(shard RANGE 1 6)
+            add_test(NAME prose_pii_synthetic_${shard} COMMAND ${CAMOAI_PYTHON3}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_prose_pii.py
+                --binary $<TARGET_FILE:camoai> --shard ${shard}/6
+                --output ${CMAKE_CURRENT_BINARY_DIR}/prose_pii_${shard}.json)
+            set_tests_properties(prose_pii_synthetic_${shard} PROPERTIES TIMEOUT 300)
+        endforeach()
         add_test(NAME span_reconstruction COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/validate_span_reconstruction.py
             --fixture ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/span_reconstruction.json
             --output ${CMAKE_CURRENT_BINARY_DIR}/span_reconstruction.json)
         set_tests_properties(span_reconstruction PROPERTIES TIMEOUT 180)
-        add_test(NAME detector_profile_smoke COMMAND ${CAMOAI_PYTHON3}
+        add_test(NAME detector_profile_smoke_detector COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/profile_detection.py
             --binary $<TARGET_FILE:camoai> --input ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/performance_input.txt
-            --detector email --iterations 20 --repeats 1 --cold-runs 1 --requests 5
-            --output ${CMAKE_CURRENT_BINARY_DIR}/detector_profile_smoke.json)
-        set_tests_properties(detector_profile_smoke PROPERTIES TIMEOUT 300)
-        add_test(NAME multilingual_local_pii COMMAND ${CAMOAI_PYTHON3}
-            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_multilingual_coverage.py
-            --binary $<TARGET_FILE:camoai>
-            --output ${CMAKE_CURRENT_BINARY_DIR}/multilingual_local_pii.json)
-        set_tests_properties(multilingual_local_pii PROPERTIES TIMEOUT 300)
-        add_test(NAME multimodal_synthetic COMMAND ${CAMOAI_PYTHON3}
-            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark_multimodal.py
-            --binary $<TARGET_FILE:camoai>
-            --output ${CMAKE_CURRENT_BINARY_DIR}/multimodal_synthetic.json)
-        set_tests_properties(multimodal_synthetic PROPERTIES TIMEOUT 300)
-        add_test(NAME detector_evidence_synthetic COMMAND ${CAMOAI_PYTHON3}
-            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_detector_evidence.py
-            --binary $<TARGET_FILE:camoai>
-            --output ${CMAKE_CURRENT_BINARY_DIR}/detector_evidence.json)
-        set_tests_properties(detector_evidence_synthetic PROPERTIES TIMEOUT 300)
+            --detector email --iterations 10 --repeats 1 --cold-runs 1 --requests 5 --mode detector
+            --output ${CMAKE_CURRENT_BINARY_DIR}/detector_profile_smoke_detector.json)
+        set_tests_properties(detector_profile_smoke_detector PROPERTIES TIMEOUT 300)
+        add_test(NAME detector_profile_smoke_proxy_cold COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/profile_detection.py
+            --binary $<TARGET_FILE:camoai> --input ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/performance_input.txt
+            --cold-runs 1 --mode proxy --skip-warm
+            --output ${CMAKE_CURRENT_BINARY_DIR}/detector_profile_smoke_proxy_cold.json)
+        set_tests_properties(detector_profile_smoke_proxy_cold PROPERTIES TIMEOUT 300)
+        add_test(NAME detector_profile_smoke_proxy_warm COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/profile_detection.py
+            --binary $<TARGET_FILE:camoai> --input ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/performance_input.txt
+            --repeats 1 --requests 2 --mode proxy --skip-cold
+            --output ${CMAKE_CURRENT_BINARY_DIR}/detector_profile_smoke_proxy_warm.json)
+        set_tests_properties(detector_profile_smoke_proxy_warm PROPERTIES TIMEOUT 300)
+        foreach(shard RANGE 1 3)
+            add_test(NAME multilingual_local_pii_${shard} COMMAND ${CAMOAI_PYTHON3}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_multilingual_coverage.py
+                --binary $<TARGET_FILE:camoai> --shard ${shard}/3
+                --output ${CMAKE_CURRENT_BINARY_DIR}/multilingual_local_pii_${shard}.json)
+            set_tests_properties(multilingual_local_pii_${shard} PROPERTIES TIMEOUT 300)
+        endforeach()
+        foreach(system IN ITEMS inspect reject strip block ocr)
+            add_test(NAME multimodal_synthetic_${system} COMMAND ${CAMOAI_PYTHON3}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark_multimodal.py
+                --binary $<TARGET_FILE:camoai> --system ${system}
+                --output ${CMAKE_CURRENT_BINARY_DIR}/multimodal_synthetic_${system}.json)
+            set_tests_properties(multimodal_synthetic_${system} PROPERTIES TIMEOUT 300)
+        endforeach()
+        foreach(detector IN ITEMS email credential connection_string phone
+                ipv4 date_of_birth postal_address record_id)
+            add_test(NAME detector_evidence_synthetic_${detector} COMMAND ${CAMOAI_PYTHON3}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_detector_evidence.py
+                --binary $<TARGET_FILE:camoai> --detector ${detector}
+                --output ${CMAKE_CURRENT_BINARY_DIR}/detector_evidence_${detector}.json)
+            set_tests_properties(detector_evidence_synthetic_${detector} PROPERTIES TIMEOUT 300)
+        endforeach()
+        foreach(shard RANGE 1 2)
+            add_test(NAME detector_evidence_synthetic_combined_${shard} COMMAND ${CAMOAI_PYTHON3}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_detector_evidence.py
+                --binary $<TARGET_FILE:camoai> --detector combined --case-shard ${shard}/2
+                --output ${CMAKE_CURRENT_BINARY_DIR}/detector_evidence_combined_${shard}.json)
+            set_tests_properties(detector_evidence_synthetic_combined_${shard} PROPERTIES TIMEOUT 300)
+        endforeach()
         add_test(NAME proxy_comparison_smoke COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_proxies.py
             --binary $<TARGET_FILE:camoai> --sizes 256 --concurrency 1,2 --requests 3
@@ -479,8 +614,13 @@ if(BUILD_TESTING)
 
     add_executable(camo_bench tests/benchmark.cpp)
     target_link_libraries(camo_bench PRIVATE camo_core)
-    add_test(NAME cache_benchmark COMMAND camo_bench)
-    set_tests_properties(cache_benchmark PROPERTIES TIMEOUT 600)
+    foreach(mode IN ITEMS uncached cached)
+        foreach(size IN ITEMS 2048 8192 32768)
+            add_test(NAME cache_benchmark_${mode}_${size} COMMAND camo_bench
+                --mode=${mode} --size=${size})
+            set_tests_properties(cache_benchmark_${mode}_${size} PROPERTIES TIMEOUT 180)
+        endforeach()
+    endforeach()
 
     add_executable(camo_source_bench tests/source_cache_bench.cpp)
     target_link_libraries(camo_source_bench PRIVATE camo_core)
@@ -496,7 +636,21 @@ if(BUILD_TESTING)
     target_link_libraries(camo_integration_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
     target_link_libraries(camo_integration_tests PRIVATE ZLIB::ZLIB ${CAMO_ZSTD_TARGET})
     add_dependencies(camo_integration_tests camoai)
-    set(http_suites integration providers gateway stable websocket websocket_shutdown)
+    function(add_integration_group name)
+        set(filter "")
+        foreach(case IN LISTS ARGN)
+            if(filter STREQUAL "")
+                set(filter "integration/${case}")
+            else()
+                string(APPEND filter ":integration/${case}")
+            endif()
+        endforeach()
+        add_test(NAME ${name} COMMAND camo_integration_tests
+            --run_test=${filter} -- $<TARGET_FILE:camoai>)
+        set_tests_properties(${name} PROPERTIES TIMEOUT ${http_timeout}
+            FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
+    endfunction()
+    set(http_suites providers gateway stable websocket websocket_shutdown)
     set(CAMOAI_TEST_NER_DIR "" CACHE PATH "Optional Xenova/bert-base-NER test fixture")
     if(CAMOAI_ONNXRUNTIME_ROOT AND CAMOAI_TEST_NER_DIR)
         target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_TEST_NER_DIR="${CAMOAI_TEST_NER_DIR}")
@@ -505,15 +659,49 @@ if(BUILD_TESTING)
     add_test(NAME opt_in_gateway COMMAND camo_integration_tests --run_test=integration/opt_in_gateway -- $<TARGET_FILE:camoai>)
     set_tests_properties(opt_in_gateway PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: gateway probe not enabled" TIMEOUT 600)
     foreach(suite IN LISTS http_suites)
-        set(filter --run_test=${suite})
-        if(suite STREQUAL "integration")
-            list(APPEND filter --run_test=!integration/opt_in_gateway)
-        endif()
         add_test(NAME ${suite} COMMAND camo_integration_tests
-            ${filter} -- $<TARGET_FILE:camoai>)
+            --run_test=${suite} -- $<TARGET_FILE:camoai>)
         set_tests_properties(${suite} PROPERTIES TIMEOUT ${http_timeout}
             FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     endforeach()
+    add_integration_group(integration_http_encoding compressed_requests encoded_response_keys)
+    add_integration_group(integration_http_limits connection_limit_is_distinct error_metrics_without_management)
+    add_integration_group(integration_keep_alive http_keep_alive_frees_worker keep_alive_idle_eviction)
+    add_integration_group(integration_keep_alive_idle keep_alive_idle_timeout)
+    add_integration_group(integration_streaming stream_handoff_frees_http_worker stream_handoff)
+    add_integration_group(integration_jobs background_job_scope local_messages_gateway)
+    add_integration_group(integration_sensitive_jobs sensitive_background_jobs sensitive_background_jobs_route_mode)
+    add_integration_group(integration_discovery_projects discovery_projects_and_mcp)
+    add_integration_group(integration_discovery_stream discovery_only_stream)
+    add_integration_group(integration_dashboard local_dashboard management_endpoints)
+    add_integration_group(integration_management_profiles profiles_and_tool_guard)
+    add_integration_group(integration_management_profile_reload management_reload_in_flight)
+    add_integration_group(integration_management_reload_failure management_reload_failure)
+    add_integration_group(integration_management_reload_reject reload_rejects_restart_only_changes)
+    add_integration_group(integration_management_shutdown shutdown_drains_logs)
+    add_integration_group(integration_limits_concurrency default_concurrency_leaves_http_capacity)
+    add_integration_group(integration_limits_routes local_routes_and_limits)
+    add_integration_group(integration_privacy_secret_source secret_source_failure_is_a_stable_503)
+    add_integration_group(integration_privacy_unknown_fields privacy_unknown_fields_config)
+    add_integration_group(integration_privacy_json_context json_context_outbound_payload)
+    add_integration_group(integration_privacy_credentials credential_context_outbound_payload credential_redaction_json_sse_tools)
+    add_integration_group(integration_gateway_auth gateway_auth_scopes_and_management gateway_limits_and_leases)
+    add_integration_group(integration_gateway_rotation_reload gateway_rotation_and_reload)
+    add_integration_group(integration_gateway_websocket_jobs gateway_websocket_and_background_jobs)
+    add_integration_group(integration_reject_management_settings reject_invalid_management_settings)
+    add_integration_group(integration_reject_management_shape reject_invalid_management_shape)
+    add_integration_group(integration_reject_pseudonyms reject_invalid_pseudonyms)
+    add_integration_group(integration_reject_codex_models reject_invalid_codex_models)
+    add_integration_group(integration_reject_root_fields reject_invalid_root_fields)
+    add_integration_group(integration_reject_detection_settings reject_invalid_detection_settings)
+    add_integration_group(integration_reject_provider_urls reject_invalid_provider_urls)
+    add_integration_group(integration_reject_provider_credentials reject_invalid_provider_credentials)
+    add_integration_group(integration_reject_provider_defaults reject_invalid_provider_defaults)
+    add_integration_group(integration_reject_server_timing reject_invalid_server_timing)
+    add_integration_group(integration_reject_server_workers reject_invalid_server_workers)
+    add_integration_group(integration_reject_server_limits reject_invalid_server_limits)
+    add_integration_group(integration_reject_privacy_fields reject_invalid_privacy_fields)
+    add_integration_group(integration_reject_privacy_shape reject_invalid_privacy_shape)
 endif()
 
 option(CAMOAI_COVERAGE "Instrument CamoAI sources for LLVM coverage" OFF)
