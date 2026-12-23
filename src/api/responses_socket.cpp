@@ -96,7 +96,7 @@ ResponsesSocket::~ResponsesSocket() {
     if (!s.pending) return;
     beast::error_code ec;
     s.socket.next_layer().socket().close(ec);
-    s.io.restart();
+    if (s.io.stopped()) s.io.restart();
     while (s.pending && s.io.run_one()) {}
 }
 void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
