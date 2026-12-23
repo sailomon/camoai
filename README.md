@@ -105,9 +105,8 @@ Prefer to install dependencies yourself? Follow [Build](#build) below, then run
 
 ## Build
 
-You need CMake 3.24+, GCC 13+ or Clang 17+ with a C++23 standard library
-that provides `std::expected` (GCC 14+ or Clang 19+ recommended for more
-complete C++23 support), Boost 1.83+, libcurl 7.63+, zlib, zstd 1.4+,
+You need CMake 3.24+, GCC 14+ or Clang 19+ with a C++23 standard library
+that provides `std::expected`, Boost 1.83+, libcurl 7.63+, zlib, zstd 1.4+,
 libyaml and Git. CMake checks for `std::expected` during configuration.
 CMake uses compatible system, vcpkg or Conan packages when found. During
 initial configuration it fetches pinned versions of RE2 and Abseil when they are
@@ -159,7 +158,7 @@ ctest --test-dir build --output-on-failure
 Run the suite in parallel (four jobs by default) for a quick local check with
 `scripts/quick_test.sh`.
 
-Both ARM64 and x86_64 builds passed the Ubuntu 24.04 test suite with GCC 13.3,
+Both ARM64 and x86_64 builds passed the Ubuntu 24.04 test suite with GCC 14,
 CMake 3.28.3 and Boost 1.83, with and without [local NER](docs/privacy.md#local-named-entity-recognition).
 The x86_64 tests ran in a Linux amd64 container under Rosetta on an ARM64 Colima VM.
 Linux uses OpenSSL for HMAC. macOS uses CommonCrypto.
