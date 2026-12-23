@@ -8,6 +8,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include "core/async_log.hpp"
+#include "core/pseudonyms.hpp"
 #include "api/jobs.hpp"
 #include <chrono>
 #include <future>
@@ -221,6 +222,14 @@ BOOST_AUTO_TEST_CASE(notification_limits) {
     using Kind = camo::Notifications::Kind;
     BOOST_CHECK(!sink.emit(Kind::blocked));
     BOOST_CHECK(!sink.emit(Kind::detection));
+}
+
+BOOST_AUTO_TEST_CASE(stable_token_domain_separation) {
+    const auto key = camo::parse_pseudonym_key(std::string(64, '0'));
+    const std::string_view scope_with_nul("a\0b", 3);
+    const std::string_view value_with_nul("b\0c", 3);
+    BOOST_CHECK(camo::stable_token(key, scope_with_nul, "c") !=
+                camo::stable_token(key, "a", value_with_nul));
 }
 
 BOOST_AUTO_TEST_CASE(notification_limit_is_per_instance) {
