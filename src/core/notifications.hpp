@@ -4,6 +4,7 @@
 #pragma once
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <mutex>
 #include <syslog.h>
 
@@ -14,20 +15,16 @@ struct Notifications {
     bool system_log = false;
     unsigned interval_seconds = 60;
     Notifications() = default;
-    Notifications(const Notifications& other)
-        : enabled(other.enabled), system_log(other.system_log), interval_seconds(other.interval_seconds) {}
-    Notifications& operator=(const Notifications& other) {
-        enabled = other.enabled;
-        system_log = other.system_log;
-        interval_seconds = other.interval_seconds;
-        return *this;
-    }
+    Notifications(const Notifications&) = default;
+    Notifications& operator=(const Notifications&) = default;
     Notifications(Notifications&& other) noexcept
-        : enabled(other.enabled), system_log(other.system_log), interval_seconds(other.interval_seconds) {}
+        : enabled(other.enabled), system_log(other.system_log), interval_seconds(other.interval_seconds),
+          limiter(other.limiter) {}
     Notifications& operator=(Notifications&& other) noexcept {
         enabled = other.enabled;
         system_log = other.system_log;
         interval_seconds = other.interval_seconds;
+        limiter = other.limiter;
         return *this;
     }
     bool operator==(const Notifications& other) const {
@@ -48,10 +45,10 @@ struct Notifications {
         }
     };
 
-    mutable Limiter limiter;
+    std::shared_ptr<Limiter> limiter = std::make_shared<Limiter>();
 
     bool emit(Kind kind) const {
-        if (!enabled || !limiter.acquire(kind, interval_seconds)) return false;
+        if (!enabled || !limiter->acquire(kind, interval_seconds)) return false;
         const char* message = kind == Kind::blocked ? "CamoAI: request blocked by policy" : "CamoAI: local detector failed";
         if (system_log) syslog(LOG_WARNING,"%s",message);
         else std::fprintf(stderr,"%s\n",message);

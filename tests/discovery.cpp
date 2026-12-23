@@ -285,7 +285,7 @@ BOOST_AUTO_TEST_CASE(stable_token_domain_separation) {
                 camo::stable_token(key, "a", value_with_nul));
 }
 
-BOOST_AUTO_TEST_CASE(notification_limit_is_per_instance) {
+BOOST_AUTO_TEST_CASE(notification_limit_is_shared_across_copies) {
     using Kind = camo::Notifications::Kind;
     camo::Notifications first;
     camo::Notifications second;
@@ -295,6 +295,13 @@ BOOST_AUTO_TEST_CASE(notification_limit_is_per_instance) {
     second.system_log = true;
     BOOST_CHECK(first.emit(Kind::blocked));
     BOOST_CHECK(second.emit(Kind::blocked));
+    camo::Notifications copy = first;
+    BOOST_CHECK(!copy.emit(Kind::blocked));
+    camo::Notifications assigned;
+    assigned.enabled = true;
+    assigned.system_log = true;
+    assigned = first;
+    BOOST_CHECK(!assigned.emit(Kind::blocked));
 }
 
 BOOST_AUTO_TEST_CASE(encoded_object_keys) {
