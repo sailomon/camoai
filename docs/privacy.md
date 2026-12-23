@@ -39,8 +39,9 @@ or malformed key stops startup. The default without this section is a fresh
 random prefix for every request.
 
 The HMAC-SHA256 input includes the provider name and base URL, then the exact
-matched bytes. Changing the key or provider changes the pseudonym. Requests to
-the same provider with the same key can be correlated. Use different keys for
+matched bytes. Changing the key, provider or CamoAI derivation version changes
+the pseudonym. Requests to the same provider with the same key and derivation
+version can be correlated. Use different keys for
 different trust boundaries. Reversal uses only values seen in the current
 request. Include the relevant history in later turns when restoration is
 needed. A server-side conversation ID alone cannot recover prior values.
