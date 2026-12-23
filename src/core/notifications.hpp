@@ -14,7 +14,21 @@ struct Notifications {
     bool enabled = false;
     bool system_log = false;
     unsigned interval_seconds = 60;
+    struct Limiter {
+        using Clock = std::chrono::steady_clock;
+        std::mutex mutex;
+        Clock::time_point blocked{}, detector{};
+        bool acquire(Kind kind, unsigned seconds, Clock::time_point now = Clock::now()) {
+            std::lock_guard lock(mutex);
+            auto& next = kind == Kind::blocked ? blocked : detector;
+            if (now < next) return false;
+            next = now + std::chrono::seconds(seconds);
+            return true;
+        }
+    };
+
     Notifications() = default;
+    explicit Notifications(std::shared_ptr<Limiter> shared) : limiter(std::move(shared)) {}
     Notifications(const Notifications&) = default;
     Notifications& operator=(const Notifications&) = default;
     Notifications(Notifications&& other) noexcept
@@ -32,20 +46,11 @@ struct Notifications {
                interval_seconds == other.interval_seconds;
     }
 
-    struct Limiter {
-        using Clock = std::chrono::steady_clock;
-        std::mutex mutex;
-        Clock::time_point blocked{}, detector{};
-        bool acquire(Kind kind, unsigned seconds, Clock::time_point now = Clock::now()) {
-            std::lock_guard lock(mutex);
-            auto& next = kind == Kind::blocked ? blocked : detector;
-            if (now < next) return false;
-            next = now + std::chrono::seconds(seconds);
-            return true;
-        }
-    };
-
-    std::shared_ptr<Limiter> limiter = std::make_shared<Limiter>();
+    static std::shared_ptr<Limiter> process_limiter() {
+        static const auto shared = std::make_shared<Limiter>();
+        return shared;
+    }
+    std::shared_ptr<Limiter> limiter = process_limiter();
 
     bool emit(Kind kind) const {
         if (!enabled || !limiter->acquire(kind, interval_seconds)) return false;

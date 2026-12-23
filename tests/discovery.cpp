@@ -19,7 +19,7 @@
 
 BOOST_AUTO_TEST_CASE(notification_contention) {
     using Kind = camo::Notifications::Kind;
-    camo::Notifications sink;
+    camo::Notifications sink(std::make_shared<camo::Notifications::Limiter>());
     sink.enabled = true;
     struct FileCloser {
         void operator()(FILE* file) const { if (file) std::fclose(file); }
@@ -279,7 +279,7 @@ BOOST_AUTO_TEST_CASE(stable_token_domain_separation) {
                 camo::stable_token(key, "a", value_with_nul));
 }
 
-BOOST_AUTO_TEST_CASE(notification_limit_is_shared_across_copies) {
+BOOST_AUTO_TEST_CASE(notification_limit_is_process_wide) {
     using Kind = camo::Notifications::Kind;
     camo::Notifications first;
     camo::Notifications second;
@@ -288,7 +288,7 @@ BOOST_AUTO_TEST_CASE(notification_limit_is_shared_across_copies) {
     first.system_log = true;
     second.system_log = true;
     BOOST_CHECK(first.emit(Kind::blocked));
-    BOOST_CHECK(second.emit(Kind::blocked));
+    BOOST_CHECK(!second.emit(Kind::blocked));
     camo::Notifications copy = first;
     BOOST_CHECK(!copy.emit(Kind::blocked));
     camo::Notifications assigned;
