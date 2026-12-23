@@ -3,6 +3,7 @@
 
 #pragma once
 #include "api/protocol.hpp"
+#include <array>
 #include <condition_variable>
 #include <mutex>
 #include <random>
@@ -50,12 +51,20 @@ public:
                 expire();
             }
         });
-        std::string id = "job_";
+        std::array<unsigned,48> pool{};
         std::random_device rng;
-        for (unsigned i=0;i<48;++i) id += characters::lowercase_hex[rng() & 15];
+        for (auto& v : pool) v = rng();
+        std::string id;
+        for (unsigned attempt = 0; attempt < 8; ++attempt) {
+            id = "job_";
+            for (unsigned i=0;i<48;++i) id += characters::lowercase_hex[pool[i] & 15];
+            if (!entries.contains(id)) break;
+            id.clear();
+        }
+        if (id.empty()) return {};
         auto job = std::make_shared<Entry>(id,scope,now()+retention,masking);
         job->sensitive = sensitive;
-        if (!entries.emplace(id,job).second) return {};
+        entries.emplace(id,job);
         return job;
     }
     Handle lookup(const std::string& id,const std::string& scope) {
