@@ -228,23 +228,18 @@ BOOST_AUTO_TEST_CASE(notification_limits) {
 BOOST_AUTO_TEST_CASE(submit_after_close_is_dropped) {
     camo::ManagementSettings settings;
     settings.log_console = true;
-    std::promise<void> entered, resume;
-    auto ready = entered.get_future();
-    auto gate = resume.get_future();
     std::vector<int> delivered;
-    {
-        camo::AsyncLog log(settings, [&](std::string_view line) {
-            if (delivered.empty()) { entered.set_value(); gate.wait(); }
-            delivered.push_back(nlohmann::json::parse(line).at("id").get<int>());
-            return true;
-        });
-        log.submit({{"id", 1}});
-        BOOST_REQUIRE(ready.wait_for(std::chrono::seconds(120)) == std::future_status::ready);
-        log.close();
-        log.submit({{"id", 2}});
-        BOOST_CHECK_EQUAL(log.dropped.load(), 1u);
-        resume.set_value();
-    }
+    camo::AsyncLog log(settings, [&](std::string_view line) {
+        delivered.push_back(nlohmann::json::parse(line).at("id").get<int>());
+        return true;
+    });
+    log.submit({{"id", 1}});
+    log.close();
+    BOOST_CHECK(!log.enabled());
+    BOOST_CHECK(delivered == std::vector<int>({1}));
+    log.submit({{"id", 2}});
+    BOOST_CHECK_EQUAL(log.dropped.load(), 1u);
+    BOOST_CHECK_EQUAL(log.errors.load(), 0u);
     BOOST_CHECK(delivered == std::vector<int>({1}));
 }
 

@@ -19,7 +19,7 @@ namespace camo {
 class AsyncLog {
     const ManagementSettings settings;
     const std::function<bool(std::string_view)> console;
-    std::mutex mutex;
+    mutable std::mutex mutex;
     std::condition_variable ready;
     std::deque<std::string> pending;
     bool closing = false;
@@ -82,15 +82,20 @@ public:
         if (options.log_console || !options.log_file.empty()) worker = std::thread([this]{ run(); });
     }
     void close() {
-        { std::lock_guard lock(mutex); closing = true; }
+        std::thread current;
+        {
+            std::lock_guard lock(mutex);
+            closing = true;
+            current = std::move(worker);
+        }
         ready.notify_one();
+        if (current.joinable()) current.join();
     }
-    ~AsyncLog() {
-        if (!worker.joinable()) return;
-        close();
-        worker.join();
+    ~AsyncLog() { close(); }
+    bool enabled() const {
+        std::lock_guard lock(mutex);
+        return worker.joinable();
     }
-    bool enabled() const { return worker.joinable(); }
     void submit(const nlohmann::json& metadata) noexcept {
         try {
             std::lock_guard lock(mutex);
