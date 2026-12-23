@@ -81,17 +81,20 @@ public:
         : settings(options), console(std::move(sink)) {
         if (options.log_console || !options.log_file.empty()) worker = std::thread([this]{ run(); });
     }
-    ~AsyncLog() {
-        if (!worker.joinable()) return;
+    void close() {
         { std::lock_guard lock(mutex); closing = true; }
         ready.notify_one();
+    }
+    ~AsyncLog() {
+        if (!worker.joinable()) return;
+        close();
         worker.join();
     }
     bool enabled() const { return worker.joinable(); }
     void submit(const nlohmann::json& metadata) noexcept {
         try {
             std::lock_guard lock(mutex);
-            if (pending.size() >= settings.log_queue) { ++dropped; return; }
+            if (closing || pending.size() >= settings.log_queue) { ++dropped; return; }
             auto line = metadata.dump() + '\n';
             if (!settings.log_file.empty() && line.size() > settings.log_bytes) { ++dropped; return; }
             pending.push_back(std::move(line));
