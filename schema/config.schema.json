@@ -299,7 +299,7 @@
             "enabled": {"type": "boolean", "description": "Enable the bounded recheck pass."},
             "max_fragments": {"type": "integer", "minimum": 0, "maximum": 64, "description": "Maximum low-confidence fragments rechecked per window."},
             "context_chars": {"type": "integer", "minimum": 16, "maximum": 2048, "description": "Surrounding context characters included per recheck fragment."},
-            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "Wall-clock budget for starting additional recheck fragments; timeout keeps first-pass decisions."},
+            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "Wall-clock budget for recheck work; late fragments are discarded and timeout keeps first-pass decisions."},
             "margin": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.5, "description": "Confidence band below the active threshold considered uncertain."}
           }
         },
@@ -546,7 +546,7 @@
             "enabled": {"type": "boolean", "description": "Enable the bounded recheck pass."},
             "max_fragments": {"type": "integer", "minimum": 0, "maximum": 64, "description": "Maximum low-confidence fragments rechecked per window."},
             "context_chars": {"type": "integer", "minimum": 16, "maximum": 2048, "description": "Surrounding context characters included per recheck fragment."},
-            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "Wall-clock budget for starting additional recheck fragments; timeout keeps first-pass decisions."},
+            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "Wall-clock budget for recheck work; late fragments are discarded and timeout keeps first-pass decisions."},
             "margin": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.5, "description": "Confidence band below the active threshold considered uncertain."}
           }
         },
