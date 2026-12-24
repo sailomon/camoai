@@ -58,7 +58,7 @@ inline UnicodeView unicode_view(std::string_view input) {
             input[i-1] >= '0' && input[i-1] <= '9' && input[i+1] >= '0' && input[i+1] <= '9') split = true;
     }
     if (ascii && !split) return {};
-    if (ascii && input.size() > max_view_bytes) return {};
+    if (ascii && input.size() > max_view_bytes) throw PolicyBlocked{};
     UnicodeView view;
     const auto reserve = std::min(input.size(), max_view_bytes);
     view.bytes.reserve(reserve);
