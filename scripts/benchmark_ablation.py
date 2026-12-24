@@ -57,8 +57,11 @@ def score(text, gold, spans):
 def config(off):
     settings = json.loads((ROOT / 'examples/camoai.ner.privaite.example.json').read_text())
     model = settings['ner']['models']['privaite']
-    for spec, field in ((model, 'model'), (model, 'config'), (model['tokenizer'], 'path')):
-        spec[field] = str(ROOT / spec[field])
+    base = ROOT / 'examples'
+    for spec, field in ((model, 'model'), (model, 'fallback_model'),
+                        (model, 'config'), (model['tokenizer'], 'path')):
+        if field in spec:
+            spec[field] = str((base / spec[field]).resolve())
     model['recheck'] = {'enabled': off != 'recheck', 'margin': 0.3}
     if off == 'model':
         del settings['ner']

@@ -31,10 +31,10 @@ namespace camo::detail {
 using Json = nlohmann::json;
 
 inline const std::set<std::string_view> ner_option_keys{
-    "model", "vocab", "config", "tokenizer", "architecture", "labels",
-    "inputs", "output", "outputs", "threshold", "verified_samples",
-    "exceptions", "thresholds", "continuation_margin", "max_tokens", "intra_op_threads",
-    "actions", "default_action", "recheck"
+    "model", "fallback_model", "backend", "vocab", "config", "tokenizer",
+    "architecture", "labels", "inputs", "output", "outputs", "threshold",
+    "verified_samples", "exceptions", "thresholds", "continuation_margin",
+    "max_tokens", "intra_op_threads", "actions", "default_action", "recheck"
 };
 
 void validate_ner_options(const Json& options);

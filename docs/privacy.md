@@ -132,9 +132,39 @@ tokenizer settings, label schemes, missing or duplicate input mappings,
 missing output names and logits/label dimension mismatches at startup. Adapter
 examples and model notes are in [model evaluation](model-evaluation.md).
 
+### Core ML on Apple Silicon
+
+The pinned PrivAiTe profile uses `backend: auto` with the fixed-shape
+`pilot_ane_256.mlpackage` and an ONNX CPU `fallback_model`. Fetch and verify the
+pinned assets, including the license notices, with:
+
+```sh
+python3 scripts/fetch_privaite_model.py --dest build-assets/privaite
+python3 scripts/fetch_privaite_model.py --dest build-assets/privaite --check
+```
+
+On macOS 13+ ARM64 builds with Core ML, startup precompiles and warms up the
+Core ML model for `cpuAndNeuralEngine`. Missing Core ML support, an unavailable
+Neural Engine or load failure falls back once to Core ML CPU or the configured
+ONNX fallback and logs a warning; runtime inference failure degrades once
+without per-request backend switching. On other platforms `auto` uses the ONNX
+fallback when Core ML is unavailable. Validate the example before starting:
+
+```sh
+./build/camoai config validate --config examples/camoai.ner.privaite.example.json
+```
+
+`backend: ane` requires a Core ML model and uses CPU fallback; `backend: cpu`
+forces CPU only, and `fallback_model` requires a Core ML primary with a `.onnx`
+fallback at `max_tokens: 256` matching the packaged model shape. Existing ONNX
+model configurations are unchanged. The pinned revision, checksums and
+BSD-3-Clause license are in
+[`scripts/privaite_assets.json`](../scripts/privaite_assets.json).
+
 | Setting | Meaning |
 |---|---|
-| `model`, `vocab`, `config` | ONNX file, WordPiece vocabulary and BERT metadata with `id2label`. |
+| `model`, `fallback_model`, `config` | ONNX or Core ML model file, optional ONNX CPU fallback model and BERT metadata with `id2label`. |
+| `backend` | `auto` (default), `ane` or `cpu`. `auto` prefers Core ML ANE on macOS ARM64 and falls back to CPU; `ane` requires Core ML with CPU fallback; `cpu` forces CPU. |
 | `threshold` | Minimum per-token softmax score, 0 to 1. Default 0.85. |
 | `thresholds` | Optional category overrides in [0, 1]. Both B- and I- labels use the same cutoff. |
 | `exceptions` | Optional lists of exact, case-sensitive tokenizer words per active category. Each list accepts 1–1024 distinct words of up to 256 UTF-8 bytes each. |

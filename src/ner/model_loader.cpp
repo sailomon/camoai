@@ -19,6 +19,18 @@ void validate_ner_options(const Json& options) {
         (void)value;
         if (!ner_option_keys.contains(key)) throw std::invalid_argument("Unknown ner option: " + key);
     }
+    if (options.contains("backend")) {
+        const auto& backend = options.at("backend");
+        if (!backend.is_string()) throw std::invalid_argument("Expected ner.backend string");
+        const auto value = backend.get_ref<const std::string&>();
+        if (value != "auto" && value != "ane" && value != "cpu")
+            throw std::invalid_argument("Unsupported ner.backend: " + value);
+    }
+    if (options.contains("fallback_model")) {
+        const auto& fallback = options.at("fallback_model");
+        if (!fallback.is_string() || fallback.get_ref<const std::string&>().empty())
+            throw std::invalid_argument("Expected ner.fallback_model path");
+    }
 }
 
 #ifdef CAMOAI_WITH_ONNX
@@ -95,6 +107,8 @@ Detector load_single_model(const Json& options, const std::filesystem::path& dir
         throw std::invalid_argument("Expected ner.threshold number");
     if (options.contains("model") && !options.at("model").is_string())
         throw std::invalid_argument("Expected ner.model path");
+    if (options.contains("fallback_model") && !options.at("fallback_model").is_string())
+        throw std::invalid_argument("Expected ner.fallback_model path");
     return std::make_shared<BertDetector>(options, directory, std::move(workers), profile);
 }
 

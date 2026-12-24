@@ -233,6 +233,7 @@ set(CAMO_MASKING_SOURCES
     src/masking/credentials.cpp
     src/masking/json_context.cpp
     src/masking/repeated_mentions.cpp)
+set(CAMOAI_ONNXRUNTIME_ROOT "" CACHE PATH "Optional ONNX Runtime distribution")
 set(CAMO_NER_SOURCES
     src/ner/ner.cpp
     src/ner/tokenizer.cpp
@@ -246,6 +247,16 @@ set(CAMO_NER_SOURCES
     src/ner/bert_text.cpp
     src/ner/bert_recheck.cpp
     src/ner/record_id_recovery.cpp)
+set(CAMO_COREML_LIBS)
+if(APPLE AND CAMOAI_ONNXRUNTIME_ROOT)
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 23)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+    set(CMAKE_OBJCXX_EXTENSIONS OFF)
+    list(APPEND CAMO_NER_SOURCES src/ner/coreml_model.mm)
+    set_source_files_properties(src/ner/coreml_model.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set(CAMO_COREML_LIBS "-framework CoreML" "-framework Foundation")
+endif()
 set(CAMO_MEDIA_SOURCES
     src/masking/media.cpp
     src/masking/media_codec.cpp
@@ -270,12 +281,15 @@ if(NOT APPLE)
     target_link_libraries(camo_core PRIVATE OpenSSL::Crypto)
 endif()
 
-set(CAMOAI_ONNXRUNTIME_ROOT "" CACHE PATH "Optional ONNX Runtime distribution")
 if(CAMOAI_ONNXRUNTIME_ROOT)
     find_library(CAMOAI_ORT_LIBRARY onnxruntime PATHS "${CAMOAI_ONNXRUNTIME_ROOT}/lib" NO_DEFAULT_PATH REQUIRED NO_CACHE)
     target_include_directories(camo_core SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
     target_link_libraries(camo_core PRIVATE "${CAMOAI_ORT_LIBRARY}")
     target_compile_definitions(camo_core PRIVATE CAMOAI_WITH_ONNX)
+    if(CAMO_COREML_LIBS)
+        target_compile_definitions(camo_core PRIVATE CAMOAI_WITH_COREML)
+        target_link_libraries(camo_core PUBLIC ${CAMO_COREML_LIBS})
+    endif()
 endif()
 
 add_executable(camoai src/app/main.cpp src/app/config.cpp src/app/config_parse.cpp src/app/server.cpp src/http/handler.cpp src/http/routes.cpp src/http/routing.cpp src/http/transport.cpp src/http/async_transport.cpp src/api/responses_socket.cpp src/ops/management.cpp)
@@ -308,9 +322,11 @@ if(BUILD_TESTING)
     foreach(group IN ITEMS server_capacity server_logging_config
             privacy_profiles privacy_media privacy_ocr
             credentials_json providers_sensitive providers_sensitive_aggregation
-            gateway_basics gateway_scopes)
+            gateway_basics gateway_scopes ner_backend)
         add_test(NAME config_regressions_${group} COMMAND ${CMAKE_COMMAND}
             -DPROXY=$<TARGET_FILE:camoai> -DGROUP=${group}
+            -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -DONNX_ENABLED=${CAMOAI_ONNXRUNTIME_ROOT}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/config_validation.cmake)
     endforeach()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scan.txt" "person@example.org")
@@ -320,6 +336,9 @@ if(BUILD_TESTING)
     if(CAMOAI_ONNXRUNTIME_ROOT)
         target_include_directories(camo_core_tests SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
         target_compile_definitions(camo_core_tests PRIVATE CAMOAI_WITH_ONNX)
+        if(CAMO_COREML_LIBS)
+            target_compile_definitions(camo_core_tests PRIVATE CAMOAI_WITH_COREML)
+        endif()
     endif()
     target_compile_definitions(camo_core_tests PRIVATE CAMOAI_TEST_INTERNALS)
     find_program(CAMOAI_TESSERACT_EXECUTABLE tesseract)
@@ -384,7 +403,7 @@ if(BUILD_TESTING)
     add_core_group(masking_detectors
         contextual_financial_government_ids unicode_detection_views document_person_evidence
         structured_person_candidates structured_delimited_skips_non_header_delimiters
-        record_id_recovery trusted_entity_boundaries
+        record_id_recovery trusted_entity_boundaries filesystem_path_masking
         continuation_context_rejects_near_zero_probability)
     if(CAMOAI_ONNXRUNTIME_ROOT)
         add_core_group(ner_internals ner_extend_span_respects_digit_boundaries window_cache_accounts_container_overhead)
@@ -447,10 +466,17 @@ if(BUILD_TESTING)
         add_executable(camo_ner_tokens tests/ner_tokens.cpp ${CAMO_NER_SOURCES})
         target_include_directories(camo_ner_tokens SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
         target_compile_definitions(camo_ner_tokens PRIVATE CAMOAI_WITH_ONNX CAMOAI_TEST_NER_TRACE)
+        if(CAMO_COREML_LIBS)
+            target_compile_definitions(camo_ner_tokens PRIVATE CAMOAI_WITH_COREML)
+            target_link_libraries(camo_ner_tokens PRIVATE ${CAMO_COREML_LIBS})
+        endif()
         target_link_libraries(camo_ner_tokens PRIVATE camo_core re2::re2)
         add_executable(camo_ner_window_bench tests/ner_window_bench.cpp)
         target_include_directories(camo_ner_window_bench SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
         target_compile_definitions(camo_ner_window_bench PRIVATE CAMOAI_WITH_ONNX)
+        if(CAMO_COREML_LIBS)
+            target_compile_definitions(camo_ner_window_bench PRIVATE CAMOAI_WITH_COREML)
+        endif()
         target_link_libraries(camo_ner_window_bench PRIVATE camo_core re2::re2)
     endif()
 
@@ -512,6 +538,9 @@ if(BUILD_TESTING)
         else()
             message(STATUS "Skipping config_schema test: Python jsonschema module not found")
         endif()
+        add_test(NAME privaite_asset_manifest COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/privaite_assets.py)
+        set_tests_properties(privaite_asset_manifest PROPERTIES TIMEOUT 120)
         add_test(NAME privaite_bench_synthetic COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/privaite_bench.py synthetic
             --binary $<TARGET_FILE:camoai>
@@ -688,7 +717,7 @@ if(BUILD_TESTING)
         target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_TEST_NER_DIR="${CAMOAI_TEST_NER_DIR}")
         list(APPEND http_suites ner)
         add_test(NAME ner_regressions COMMAND camo_integration_tests
-            --run_test=ner_multilingual_verified_metrics:ner_multiple_models_overlapping_predictions_and_unicode:ner_unigram_tokenizer_unicode_offsets:ner_unigram_standalone_metaspace_offsets:ner_window_cache_reuses_prefix_windows:ner_recheck_discards_fragment_past_deadline:ner_privacy_profile_actions
+            --run_test=ner_multilingual_verified_metrics:ner_multiple_models_overlapping_predictions_and_unicode:ner_unigram_tokenizer_unicode_offsets:ner_unigram_standalone_metaspace_offsets:ner_window_cache_reuses_prefix_windows:ner_recheck_discards_fragment_past_deadline:ner_privacy_profile_actions:ner_coreml_backend_validation_and_fallback:ner_coreml_model_backends_and_shape:ner_coreml_runtime_failure_degrades_once
             -- $<TARGET_FILE:camoai>)
         set_tests_properties(ner_regressions PROPERTIES TIMEOUT ${http_timeout}
             FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")

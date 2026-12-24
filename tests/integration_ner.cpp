@@ -6,6 +6,10 @@
 #include "ner/ner_context.hpp"
 #include "masking/masking.hpp"
 
+#include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
+
 #ifdef CAMOAI_TEST_NER_DIR
 BOOST_FIXTURE_TEST_CASE(ner_multilingual_verified_metrics, Fixture) {
     const std::string folder = CAMOAI_TEST_NER_DIR;
@@ -289,5 +293,343 @@ BOOST_AUTO_TEST_CASE(ner_recheck_discards_fragment_past_deadline) {
     BOOST_CHECK_EQUAL(metric("camoai_ner_recheck_fragments_total"), 1u);
     BOOST_CHECK_EQUAL(metric("camoai_ner_recheck_timeouts_total"), 1u);
     BOOST_CHECK_EQUAL(metric("camoai_ner_recheck_detections_total"), 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ner_coreml_backend_validation_and_fallback) {
+    const std::string folder = CAMOAI_TEST_NER_DIR;
+    Json base = {
+        {"model", folder + "/model_quantized.onnx"}, {"vocab", folder + "/vocab.txt"},
+        {"config", folder + "/config.json"}, {"threshold", 0.8}, {"max_tokens", 64u},
+        {"intra_op_threads", 1}, {"default_action", "mask"},
+        {"actions", {{"PER", "mask"}, {"ORG", "mask"}, {"LOC", "mask"}, {"MISC", "allow"}}}
+    };
+    for (const auto& change : {
+             Json{{"backend", "gpu"}}, Json{{"backend", 1}}, Json{{"backend", ""}},
+             Json{{"fallback_model", ""}}, Json{{"fallback_model", 7}},
+             Json{{"fallback_model", folder + "/model_quantized.onnx"}},
+             Json{{"backend", "ane"}}, Json{{"model", folder + "/model.bin"}}
+         }) {
+        auto options = base;
+        options.update(change);
+        BOOST_TEST_CONTEXT(change.dump()) BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+    }
+    {
+        auto options = base;
+        options["model"] = folder + "/missing.mlpackage";
+        options["fallback_model"] = folder + "/model_quantized.onnx";
+        options["max_tokens"] = 64u;
+        auto detector = camo::load_ner(options, folder);
+        const auto metrics = detector->quality_metrics();
+        BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"onnx_fallback\"} 1\n") != std::string::npos);
+        BOOST_CHECK(metrics.find("camoai_ner_backend_switches_total 1\n") != std::string::npos);
+        std::vector<camo::Detection> spans;
+        const std::string text = "My name is Wolfgang and I work for Microsoft.";
+        detector->detect(text, spans);
+        BOOST_CHECK(!spans.empty());
+        detector->detect(text, spans);
+        BOOST_CHECK(detector->quality_metrics().find("camoai_ner_backend_switches_total 1\n") !=
+                    std::string::npos);
+    }
+    {
+        auto options = base;
+        options["model"] = folder + "/missing.mlpackage";
+        options["fallback_model"] = folder + "/bad.bin";
+        BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+        options.erase("fallback_model");
+        BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+    }
+    {
+        auto options = base;
+        options["backend"] = "cpu";
+        auto detector = camo::load_ner(options, folder);
+        const auto metrics = detector->quality_metrics();
+        BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"onnx_cpu\"} 1\n") != std::string::npos);
+        BOOST_CHECK(metrics.find("camoai_ner_backend_switches_total 0\n") != std::string::npos);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(ner_coreml_model_backends_and_shape) {
+    const char* model_env = std::getenv("CAMOAI_TEST_COREML_MODEL");
+    const char* folder_env = std::getenv("CAMOAI_TEST_PRIVAITE_DIR");
+    if (!model_env || !*model_env || !folder_env || !*folder_env) return;
+    const std::string model = model_env;
+    const std::string folder = folder_env;
+    Json base = {
+        {"model", model}, {"fallback_model", folder + "/model_int8.onnx"}, {"backend", "auto"},
+        {"tokenizer", {{"type", "unigram"}, {"path", folder + "/tokenizer.json"}}},
+        {"config", folder + "/config.json"}, {"architecture", "xlm-roberta"},
+        {"max_tokens", 256u}, {"threshold", 0.5}, {"intra_op_threads", 4},
+        {"default_action", "allow"},
+        {"actions", {
+            {"PERSON", "mask"}, {"ORGANIZATION", "redact"}, {"LOCATION", "mask"},
+            {"CONTACT", "mask"}, {"ADDRESS", "mask"}, {"GOV_ID", "mask"},
+            {"FINANCIAL", "mask"}, {"NETWORK_ID", "mask"}, {"RECORD_ID", "mask"},
+            {"DATE_OF_BIRTH", "mask"}, {"SECRET", "redact"}, {"DATE", "allow"},
+            {"AGE", "allow"}, {"DEMOGRAPHIC", "allow"}, {"OTHER", "allow"}
+        }}
+    };
+    const std::string text =
+        "My name is Anna Kowalska and I work for Microsoft in Warsaw. "
+        "Contact me at anna.kowalska@example.com.";
+    const bool expect_ane = [] {
+#if defined(__APPLE__) && defined(__arm64__)
+        if (__builtin_available(macOS 13.0, *)) return true;
+#endif
+        return false;
+    }();
+    const std::string expected_backend =
+        expect_ane ? "coreml_ane" : "coreml_cpu";
+    auto switch_count = [](const std::string& metrics) {
+        const auto prefix = std::string("camoai_ner_backend_switches_total ");
+        const auto pos = metrics.find(prefix);
+        BOOST_REQUIRE(pos != std::string::npos);
+        return metrics.substr(pos + prefix.size(), metrics.find('\n', pos) - pos - prefix.size());
+    };
+    {
+        auto detector = camo::load_ner(base, "");
+        const auto metrics = detector->quality_metrics();
+        BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"" + expected_backend + "\"} 1\n") !=
+                    std::string::npos);
+        BOOST_CHECK_EQUAL(switch_count(metrics), "0");
+        const auto switches = switch_count(metrics);
+        std::vector<camo::Detection> spans;
+        detector->detect(text, spans);
+        BOOST_CHECK(!spans.empty());
+        detector->detect(text, spans);
+        const auto after = detector->quality_metrics();
+        BOOST_CHECK_EQUAL(switch_count(after), switches);
+        BOOST_CHECK(after.find("camoai_ner_backend_info{backend=\"" + expected_backend + "\"} 1\n") !=
+                    std::string::npos);
+    }
+    {
+        auto options = base;
+        options["backend"] = "cpu";
+        auto detector = camo::load_ner(options, "");
+        const auto metrics = detector->quality_metrics();
+        BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"coreml_cpu\"} 1\n") != std::string::npos);
+        std::vector<camo::Detection> spans;
+        detector->detect(text, spans);
+        BOOST_CHECK(!spans.empty());
+    }
+    {
+        auto options = base;
+        options["backend"] = "ane";
+        auto detector = camo::load_ner(options, "");
+        const auto metrics = detector->quality_metrics();
+        BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"" + expected_backend + "\"} 1\n") !=
+                    std::string::npos);
+        BOOST_CHECK_EQUAL(switch_count(metrics), "0");
+    }
+    {
+        auto options = base;
+        options["max_tokens"] = 128u;
+        BOOST_CHECK_THROW(camo::load_ner(options, ""), std::exception);
+    }
+    {
+        auto options = base;
+        options["model"] = folder + "/missing.mlpackage";
+        options["backend"] = "ane";
+        auto detector = camo::load_ner(options, "");
+        const auto metrics = detector->quality_metrics();
+        BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"onnx_fallback\"} 1\n") != std::string::npos);
+        BOOST_CHECK(metrics.find("camoai_ner_backend_switches_total 1\n") != std::string::npos);
+    }
+}
+
+namespace {
+template <typename Action>
+std::string capture_stderr(Action&& action) {
+    std::fflush(stderr);
+    FILE* file = std::tmpfile();
+    BOOST_REQUIRE(file != nullptr);
+    const int copy = dup(fileno(stderr));
+    if (copy < 0) {
+        std::fclose(file);
+        BOOST_FAIL("Cannot duplicate stderr");
+    }
+    if (dup2(fileno(file), fileno(stderr)) < 0) {
+        close(copy);
+        std::fclose(file);
+        BOOST_FAIL("Cannot redirect stderr");
+    }
+    try {
+        action();
+    } catch (...) {
+        std::fflush(stderr);
+        dup2(copy, fileno(stderr));
+        close(copy);
+        std::fclose(file);
+        throw;
+    }
+    std::fflush(stderr);
+    dup2(copy, fileno(stderr));
+    close(copy);
+    std::string output;
+    if (std::fseek(file, 0, SEEK_END) == 0) {
+        const long size = std::ftell(file);
+        if (size > 0) {
+            output.resize(static_cast<std::size_t>(size));
+            std::fseek(file, 0, SEEK_SET);
+            const auto read = std::fread(output.data(), 1, output.size(), file);
+            output.resize(read);
+        }
+    }
+    std::fclose(file);
+    return output;
+}
+
+class ScopedCoreMlPredictFailure {
+public:
+    explicit ScopedCoreMlPredictFailure(const char* mode) {
+        if (setenv("CAMOAI_TEST_COREML_FAIL_PREDICT", mode, 1) != 0)
+            BOOST_FAIL("Cannot set Core ML failure test hook");
+    }
+    ~ScopedCoreMlPredictFailure() { unsetenv("CAMOAI_TEST_COREML_FAIL_PREDICT"); }
+    ScopedCoreMlPredictFailure(const ScopedCoreMlPredictFailure&) = delete;
+    ScopedCoreMlPredictFailure& operator=(const ScopedCoreMlPredictFailure&) = delete;
+};
+} // namespace
+
+BOOST_AUTO_TEST_CASE(ner_coreml_runtime_failure_degrades_once) {
+    const char* model_env = std::getenv("CAMOAI_TEST_COREML_MODEL");
+    const char* folder_env = std::getenv("CAMOAI_TEST_PRIVAITE_DIR");
+    if (!model_env || !*model_env || !folder_env || !*folder_env) return;
+    unsetenv("CAMOAI_TEST_COREML_FAIL_PREDICT");
+    const std::string model = model_env;
+    const std::string folder = folder_env;
+    Json base = {
+        {"model", model}, {"fallback_model", folder + "/model_int8.onnx"}, {"backend", "auto"},
+        {"tokenizer", {{"type", "unigram"}, {"path", folder + "/tokenizer.json"}}},
+        {"config", folder + "/config.json"}, {"architecture", "xlm-roberta"},
+        {"max_tokens", 256u}, {"threshold", 0.5}, {"intra_op_threads", 4},
+        {"default_action", "allow"},
+        {"actions", {
+            {"PERSON", "mask"}, {"ORGANIZATION", "redact"}, {"LOCATION", "mask"},
+            {"CONTACT", "mask"}, {"ADDRESS", "mask"}, {"GOV_ID", "mask"},
+            {"FINANCIAL", "mask"}, {"NETWORK_ID", "mask"}, {"RECORD_ID", "mask"},
+            {"DATE_OF_BIRTH", "mask"}, {"SECRET", "redact"}, {"DATE", "allow"},
+            {"AGE", "allow"}, {"DEMOGRAPHIC", "allow"}, {"OTHER", "allow"}
+        }}
+    };
+    const std::string text =
+        "My name is Anna Kowalska and I work for Microsoft in Warsaw. "
+        "Contact me at anna.kowalska@example.com.";
+    const bool expect_ane = [] {
+#if defined(__APPLE__) && defined(__arm64__)
+        if (__builtin_available(macOS 13.0, *)) return true;
+#endif
+        return false;
+    }();
+    const std::string initial_backend = expect_ane ? "coreml_ane" : "coreml_cpu";
+    auto switch_count = [](const std::string& metrics) {
+        const auto prefix = std::string("camoai_ner_backend_switches_total ");
+        const auto pos = metrics.find(prefix);
+        BOOST_REQUIRE(pos != std::string::npos);
+        return metrics.substr(pos + prefix.size(), metrics.find('\n', pos) - pos - prefix.size());
+    };
+    auto backend_info = [](const std::string& metrics, const std::string& backend) {
+        return metrics.find("camoai_ner_backend_info{backend=\"" + backend + "\"} 1\n") !=
+               std::string::npos;
+    };
+    auto warning_count = [](const std::string& warnings, std::string_view needle) {
+        std::size_t count = 0;
+        std::size_t pos = 0;
+        while ((pos = warnings.find(needle, pos)) != std::string::npos) {
+            ++count;
+            pos += needle.size();
+        }
+        return count;
+    };
+    {
+        auto detector = camo::load_ner(base, "");
+        auto metrics = detector->quality_metrics();
+        BOOST_CHECK(backend_info(metrics, initial_backend));
+        BOOST_CHECK_EQUAL(switch_count(metrics), "0");
+        std::vector<camo::Detection> spans;
+        std::string warnings;
+        {
+            ScopedCoreMlPredictFailure hook("1");
+            warnings = capture_stderr([&] { detector->detect(text, spans); });
+        }
+        BOOST_CHECK(!spans.empty());
+        BOOST_CHECK_EQUAL(warning_count(warnings, "injected Core ML prediction failure"), 1u);
+        const std::string degraded = expect_ane ? "coreml_cpu" : "onnx_fallback";
+        if (expect_ane) {
+            BOOST_CHECK(warnings.find("Neural Engine inference failed") != std::string::npos);
+            BOOST_CHECK(warnings.find("switched to CoreML CPUOnly") != std::string::npos);
+        } else {
+            BOOST_CHECK(warnings.find("switched to ONNX CPU fallback") != std::string::npos);
+        }
+        metrics = detector->quality_metrics();
+        BOOST_CHECK(backend_info(metrics, degraded));
+        BOOST_CHECK_EQUAL(switch_count(metrics), "1");
+        std::vector<camo::Detection> next;
+        const auto next_warnings = capture_stderr([&] { detector->detect(text, next); });
+        BOOST_CHECK(!next.empty());
+        BOOST_CHECK(next_warnings.find("NER Core ML") == std::string::npos);
+        const auto stable = detector->quality_metrics();
+        BOOST_CHECK(backend_info(stable, degraded));
+        BOOST_CHECK_EQUAL(switch_count(stable), "1");
+    }
+    {
+        auto detector = camo::load_ner(base, "");
+        const std::string expected_switches = expect_ane ? "2" : "1";
+        std::vector<camo::Detection> spans;
+        std::string warnings;
+        std::string next_warnings;
+        {
+            ScopedCoreMlPredictFailure hook("always");
+            warnings = capture_stderr([&] { detector->detect(text, spans); });
+            BOOST_CHECK(!spans.empty());
+            BOOST_CHECK_EQUAL(warning_count(warnings, "injected Core ML prediction failure"),
+                              static_cast<std::size_t>(expect_ane ? 2 : 1));
+            BOOST_CHECK(warnings.find("switched to ONNX CPU fallback") != std::string::npos);
+            if (expect_ane) {
+                BOOST_CHECK(warnings.find("switched to CoreML CPUOnly") != std::string::npos);
+            } else {
+                BOOST_CHECK(warnings.find("switched to CoreML CPUOnly") == std::string::npos);
+            }
+            const auto degraded = detector->quality_metrics();
+            BOOST_CHECK(backend_info(degraded, "onnx_fallback"));
+            BOOST_CHECK_EQUAL(switch_count(degraded), expected_switches);
+            std::vector<camo::Detection> next;
+            next_warnings = capture_stderr([&] { detector->detect(text, next); });
+            BOOST_CHECK(!next.empty());
+            const auto stable = detector->quality_metrics();
+            BOOST_CHECK(backend_info(stable, "onnx_fallback"));
+            BOOST_CHECK_EQUAL(switch_count(stable), expected_switches);
+        }
+        BOOST_CHECK(next_warnings.find("NER Core ML") == std::string::npos);
+    }
+    {
+        auto options = base;
+        options.erase("fallback_model");
+        auto detector = camo::load_ner(options, "");
+        const std::string expected_switches = expect_ane ? "2" : "1";
+        std::vector<camo::Detection> spans;
+        std::string warnings;
+        std::string next_warnings;
+        {
+            ScopedCoreMlPredictFailure hook("always");
+            warnings = capture_stderr([&] {
+                BOOST_CHECK_THROW(detector->detect(text, spans), camo::InferenceFailed);
+            });
+            BOOST_CHECK_EQUAL(warning_count(warnings, "injected Core ML prediction failure"),
+                              static_cast<std::size_t>(expect_ane ? 2 : 1));
+            BOOST_CHECK(warnings.find("no fallback backend is available") != std::string::npos);
+            if (expect_ane)
+                BOOST_CHECK(warnings.find("switched to CoreML CPUOnly") != std::string::npos);
+            const auto failed = detector->quality_metrics();
+            BOOST_CHECK(backend_info(failed, "failed"));
+            BOOST_CHECK_EQUAL(switch_count(failed), expected_switches);
+            next_warnings = capture_stderr([&] {
+                BOOST_CHECK_THROW(detector->detect(text, spans), camo::InferenceFailed);
+            });
+            const auto stable = detector->quality_metrics();
+            BOOST_CHECK(backend_info(stable, "failed"));
+            BOOST_CHECK_EQUAL(switch_count(stable), expected_switches);
+        }
+        BOOST_CHECK(next_warnings.find("NER Core ML") == std::string::npos);
+    }
 }
 #endif

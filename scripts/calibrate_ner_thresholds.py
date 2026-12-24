@@ -32,7 +32,7 @@ def _absolutize(value: object, base: Path) -> object:
     if isinstance(value, dict):
         result = {}
         for key, child in value.items():
-            if key in ("model", "vocab", "config", "path", "file") and isinstance(child, str):
+            if key in ("model", "fallback_model", "vocab", "config", "path", "file") and isinstance(child, str):
                 result[key] = str((base / child).resolve()) if not Path(child).is_absolute() else child
             else:
                 result[key] = _absolutize(child, base)

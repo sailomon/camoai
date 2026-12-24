@@ -307,6 +307,8 @@ def main() -> int:
                 if nested in value and isinstance(value[nested], str):
                     value[nested] = str((absolute / value[nested]).resolve())
     spec["model"] = str(model_path)
+    spec.pop("fallback_model", None)
+    spec.pop("backend", None)
     spec["config"] = str(config_path)
     if "tokenizer" in spec:
         if isinstance(spec["tokenizer"], str):

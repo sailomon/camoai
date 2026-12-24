@@ -109,10 +109,12 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `cache.detectors` | object, no extra keys |  |
 | `cache.detectors.regex` | boolean | Cache regex detections. |
 | `cache.detectors.ner` | boolean | Cache NER detections. |
-| `ner` | object, no extra keys | Local ONNX token classification policy, single model or named models. |
+| `ner` | object, no extra keys | Local token classification policy, single model or named models, with Core ML ANE preference and CPU fallback when supported. |
 | `ner.models` | object, extra keys: #/$defs/ner_model | Named local NER models combined into one detector. |
-| `ner.models.<name>` | object | Named local ONNX token classification model. |
-| `ner.models.<name>.model` | string | ONNX model path relative to configuration. |
+| `ner.models.<name>` | object | Named local ONNX or Core ML token classification model. |
+| `ner.models.<name>.model` | string | ONNX or Core ML model path relative to configuration. |
+| `ner.models.<name>.fallback_model` | string, min length: 1 | Optional ONNX CPU fallback model path relative to configuration. |
+| `ner.models.<name>.backend` | string, enum: auto, ane, cpu | Inference backend preference: auto prefers Core ML ANE on macOS and falls back to CPU; ane prefers ANE with CPU fallback; cpu forces CPU. |
 | `ner.models.<name>.vocab` | string | WordPiece vocabulary path. |
 | `ner.models.<name>.config` | string | Model metadata JSON path providing model_type and id2label. |
 | `ner.models.<name>.tokenizer` | one of: string, object | Tokenizer configuration. |
@@ -153,7 +155,9 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.models.<name>.verified_samples[].category` | string | Active entity category. |
 | `ner.models.<name>.verified_samples[].expected` | boolean | Whether the policy should detect the word. |
 | `ner.models.<name>.verified_samples[].language` | string, min length: 1, max length: 32, pattern: ^[A-Za-z0-9_-]+$ | Optional sample language label (for example en, pl or mixed). |
-| `ner.model` | string | ONNX model path relative to configuration. |
+| `ner.model` | string | ONNX or Core ML model path relative to configuration. |
+| `ner.fallback_model` | string, min length: 1 | Optional ONNX CPU fallback model path relative to configuration. |
+| `ner.backend` | string, enum: auto, ane, cpu | Inference backend preference: auto prefers Core ML ANE on macOS and falls back to CPU; ane prefers ANE with CPU fallback; cpu forces CPU. |
 | `ner.vocab` | string | WordPiece vocabulary path. |
 | `ner.config` | string | Model metadata JSON path providing model_type and id2label. |
 | `ner.tokenizer` | one of: string, object | Tokenizer configuration. |

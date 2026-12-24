@@ -223,7 +223,7 @@
     },
     "ner": {
       "type": "object",
-      "description": "Local ONNX token classification policy, single model or named models.",
+      "description": "Local token classification policy, single model or named models, with Core ML ANE preference and CPU fallback when supported.",
       "additionalProperties": false,
       "oneOf": [
         {"required": ["models"], "maxProperties": 1},
@@ -231,12 +231,30 @@
           "required": ["model"],
           "not": {"required": ["models"]},
           "anyOf": [{"required": ["tokenizer"]}, {"required": ["vocab"]}],
-          "allOf": [{"anyOf": [{"required": ["config"]}, {"required": ["labels"]}]}]
+          "allOf": [
+            {"anyOf": [{"required": ["config"]}, {"required": ["labels"]}]},
+            {"properties": {"model": {"pattern": "\\.(onnx|mlpackage|mlmodelc)$"}}},
+            {
+              "if": {"required": ["fallback_model"]},
+              "then": {
+                "properties": {
+                  "model": {"pattern": "\\.(mlpackage|mlmodelc)$"},
+                  "fallback_model": {"pattern": "\\.onnx$"}
+                }
+              }
+            },
+            {
+              "if": {"properties": {"backend": {"const": "ane"}}, "required": ["backend"]},
+              "then": {"properties": {"model": {"pattern": "\\.(mlpackage|mlmodelc)$"}}}
+            }
+          ]
         }
       ],
       "properties": {
         "models": {"type": "object", "minProperties": 1, "maxProperties": 16, "propertyNames": {"pattern": "^[A-Za-z0-9_-]{1,64}$"}, "additionalProperties": {"$ref": "#/$defs/ner_model"}, "description": "Named local NER models combined into one detector."},
-        "model": {"type": "string", "description": "ONNX model path relative to configuration."},
+        "model": {"type": "string", "description": "ONNX or Core ML model path relative to configuration."},
+        "fallback_model": {"type": "string", "minLength": 1, "description": "Optional ONNX CPU fallback model path relative to configuration."},
+        "backend": {"type": "string", "enum": ["auto", "ane", "cpu"], "default": "auto", "description": "Inference backend preference: auto prefers Core ML ANE on macOS and falls back to CPU; ane prefers ANE with CPU fallback; cpu forces CPU."},
         "vocab": {"type": "string", "description": "WordPiece vocabulary path."},
         "config": {"type": "string", "description": "Model metadata JSON path providing model_type and id2label."},
         "tokenizer": {
@@ -475,15 +493,31 @@
   "$defs": {
     "ner_model": {
       "type": "object",
-      "description": "Named local ONNX token classification model.",
+      "description": "Named local ONNX or Core ML token classification model.",
       "required": ["model"],
       "allOf": [
         {"anyOf": [{"required": ["tokenizer"]}, {"required": ["vocab"]}]},
-        {"anyOf": [{"required": ["config"]}, {"required": ["labels"]}]}
+        {"anyOf": [{"required": ["config"]}, {"required": ["labels"]}]},
+        {"properties": {"model": {"pattern": "\\.(onnx|mlpackage|mlmodelc)$"}}},
+        {
+          "if": {"required": ["fallback_model"]},
+          "then": {
+            "properties": {
+              "model": {"pattern": "\\.(mlpackage|mlmodelc)$"},
+              "fallback_model": {"pattern": "\\.onnx$"}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"backend": {"const": "ane"}}, "required": ["backend"]},
+          "then": {"properties": {"model": {"pattern": "\\.(mlpackage|mlmodelc)$"}}}
+        }
       ],
       "additionalProperties": false,
       "properties": {
-        "model": {"type": "string", "description": "ONNX model path relative to configuration."},
+        "model": {"type": "string", "description": "ONNX or Core ML model path relative to configuration."},
+        "fallback_model": {"type": "string", "minLength": 1, "description": "Optional ONNX CPU fallback model path relative to configuration."},
+        "backend": {"type": "string", "enum": ["auto", "ane", "cpu"], "default": "auto", "description": "Inference backend preference: auto prefers Core ML ANE on macOS and falls back to CPU; ane prefers ANE with CPU fallback; cpu forces CPU."},
         "vocab": {"type": "string", "description": "WordPiece vocabulary path."},
         "config": {"type": "string", "description": "Model metadata JSON path providing model_type and id2label."},
         "tokenizer": {

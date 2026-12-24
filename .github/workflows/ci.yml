@@ -175,6 +175,10 @@ jobs:
           do
             curl -fL "$model_url/$file" -o "build-assets/bert/${file##*/}"
           done
+      - name: Download and verify pinned PrivAiTe Core ML assets
+        run: |
+          python3 scripts/fetch_privaite_model.py --dest build-assets/privaite
+          python3 scripts/fetch_privaite_model.py --dest build-assets/privaite --check
       - name: Configure
         env:
           CXX: g++-14
@@ -188,7 +192,12 @@ jobs:
       - name: Test
         run: >
           ctest --test-dir build --output-on-failure --parallel 2
-          -R '^(core_ner_internals|ner|ner_regressions|ner_parity_comparison)$'
+          -R '^(core_ner_internals|ner|ner_regressions|ner_parity_comparison|privaite_asset_manifest|config_regressions_ner_backend)$'
+      - name: Validate pinned Core ML profile fallback
+        run: |
+          ./build/camoai config validate --config examples/camoai.ner.privaite.example.json
+          ./build/camoai config validate --json --config examples/camoai.ner.privaite.example.json \
+            | python3 -c 'import json, sys; payload = json.load(sys.stdin); assert payload["valid"] is True, payload'
 
   lint:
     name: lint

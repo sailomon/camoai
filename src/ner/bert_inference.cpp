@@ -36,24 +36,75 @@ void BertDetector::run_window(const std::vector<Piece>& pieces, std::size_t begi
     ids.push_back(tokenizer_->sep());
     std::vector<int64_t> attention(count, 1);
     std::vector<int64_t> segments(count, 0);
-    const std::array<int64_t, 2> shape{1, static_cast<int64_t>(count)};
-    auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-    std::vector<Ort::Value> tensors;
-    std::vector<const char*> names;
-    for (const auto& binding : inputs_) {
-        names.push_back(binding.name.c_str());
-        auto& data = binding.role == InputBinding::Role::ids ? ids :
-            binding.role == InputBinding::Role::mask ? attention : segments;
-        tensors.push_back(Ort::Value::CreateTensor<int64_t>(memory, data.data(), count, shape.data(), shape.size()));
+    std::vector<Ort::Value> onnx_result;
+    std::vector<float> coreml_logits;
+    const float* logits = nullptr;
+    for (int attempt = 0; attempt < 3 && !logits; ++attempt) {
+        BackendKind kind = BackendKind::failed;
+        std::shared_ptr<OnnxRuntime> onnx;
+#ifdef CAMOAI_WITH_COREML
+        std::shared_ptr<CoreMlModel> coreml;
+#endif
+        {
+            std::lock_guard lock(backend_mutex_);
+            kind = backend_kind_;
+            if (kind == BackendKind::onnx) onnx = onnx_primary_;
+            else if (kind == BackendKind::onnx_fallback) onnx = onnx_fallback_;
+#ifdef CAMOAI_WITH_COREML
+            else if (kind == BackendKind::coreml_ane || kind == BackendKind::coreml_cpu)
+                coreml = coreml_;
+#endif
+        }
+        if (kind == BackendKind::failed) throw InferenceFailed();
+#ifdef CAMOAI_WITH_COREML
+        if (coreml) {
+            const auto sequence = coreml->sequence_length();
+            if (count > sequence) throw InferenceFailed();
+            std::vector<int64_t> padded_ids(sequence, pad_token_id_);
+            std::vector<int64_t> padded_mask(sequence, 0);
+            std::copy(ids.begin(), ids.end(), padded_ids.begin());
+            std::fill(padded_mask.begin(), padded_mask.begin() + static_cast<std::ptrdiff_t>(count), 1);
+            std::string error;
+            if (!coreml->predict(padded_ids, padded_mask, coreml_logits, error)) {
+                if (degrade_coreml(coreml.get(), error)) continue;
+                throw InferenceFailed();
+            }
+            if (coreml_logits.size() < sequence * labels_.size()) {
+                coreml_logits.clear();
+                if (degrade_coreml(coreml.get(), "invalid output shape")) continue;
+                throw InferenceFailed();
+            }
+            logits = coreml_logits.data();
+            break;
+        }
+#endif
+        if (!onnx) throw InferenceFailed();
+        const std::array<int64_t, 2> shape{1, static_cast<int64_t>(count)};
+        auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        std::vector<Ort::Value> tensors;
+        std::vector<const char*> names;
+        for (const auto& binding : onnx->inputs) {
+            names.push_back(binding.name.c_str());
+            auto& data = binding.role == InputBinding::Role::ids ? ids :
+                binding.role == InputBinding::Role::mask ? attention : segments;
+            tensors.push_back(Ort::Value::CreateTensor<int64_t>(memory, data.data(), count, shape.data(), shape.size()));
+        }
+        const char* output = onnx->output_name.c_str();
+        try {
+            onnx_result = onnx->session->Run(Ort::RunOptions{nullptr}, names.data(), tensors.data(),
+                                             names.size(), &output, 1);
+        } catch (const Ort::Exception&) {
+            throw InferenceFailed();
+        }
+        const auto info = onnx_result.front().GetTensorTypeAndShapeInfo();
+        const auto dims = info.GetShape();
+        if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || dims.size() != 3 ||
+            dims[0] != 1 || dims[1] != static_cast<int64_t>(count) ||
+            dims[2] != static_cast<int64_t>(labels_.size())) throw InferenceFailed();
+        logits = onnx_result.front().GetTensorData<float>();
+        break;
     }
-    const char* output = output_name_.c_str();
-    auto result = session_.Run(Ort::RunOptions{nullptr}, names.data(), tensors.data(), names.size(), &output, 1);
-    const auto info = result.front().GetTensorTypeAndShapeInfo();
-    const auto dims = info.GetShape();
-    if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || dims.size() != 3 ||
-        dims[0] != 1 || dims[1] != static_cast<int64_t>(count) ||
-        dims[2] != static_cast<int64_t>(labels_.size())) throw InferenceFailed();
-    const auto* logits = result.front().GetTensorData<float>();
+    if (!logits) throw InferenceFailed();
     std::vector<std::size_t> person_labels;
     for (std::size_t j = 0; j < labels_.size(); ++j) {
         const auto& label = labels_[j];

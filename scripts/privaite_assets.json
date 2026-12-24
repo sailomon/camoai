@@ -1,0 +1,60 @@
+{
+  "schema": "camoai-privaite-assets-v1",
+  "repository": "crp4222/privaite-pii-minilm",
+  "revision": "e5f6a01d465c9a2489a74a95ff1151359b759213",
+  "license": {
+    "name": "BSD-3-Clause",
+    "file": "LICENSE",
+    "sha256": "b9acb3dc6565c6a4f6471e714686b98a5976f6fb16f31e08c7838795852f9e70"
+  },
+  "files": [
+    {
+      "source": "config.json",
+      "destination": "config.json",
+      "sha256": "21cd11839c2ce490d941cb954c797ea757fafd98fa053bdf04d38f57ec33fc3d",
+      "size": 2144
+    },
+    {
+      "source": "tokenizer.json",
+      "destination": "tokenizer.json",
+      "sha256": "6a6f2c02b4616015a30796de35f617d6a0edfb7d7ab666732f31492c2ebcaebd",
+      "size": 17098185
+    },
+    {
+      "source": "onnx/model_int8.onnx",
+      "destination": "model_int8.onnx",
+      "sha256": "35cb6a950f5b278e7e1b351a7a8b2c5abd568748b85cfdf86765bff4b5a81fe8",
+      "size": 118087010
+    },
+    {
+      "source": "coreml/pilot_ane_256.mlpackage/Manifest.json",
+      "destination": "pilot_ane_256.mlpackage/Manifest.json",
+      "sha256": "e8afa5bb8e58e43d2cf2054ba55709b04cb9db822a7af0d9a08afe22e9ad01c9",
+      "size": 617
+    },
+    {
+      "source": "coreml/pilot_ane_256.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+      "destination": "pilot_ane_256.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+      "sha256": "b270f5bbe390779d2d853192e7eb59e08ef79326bd0adc1612746062372a760c",
+      "size": 429920
+    },
+    {
+      "source": "coreml/pilot_ane_256.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+      "destination": "pilot_ane_256.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+      "sha256": "edb19fc2ec7210e67cd22921e027d95d52b4f1ecc70cdc77d83c2bbe321df529",
+      "size": 234856574
+    },
+    {
+      "source": "LICENSE",
+      "destination": "LICENSE",
+      "sha256": "b9acb3dc6565c6a4f6471e714686b98a5976f6fb16f31e08c7838795852f9e70",
+      "size": 1494
+    },
+    {
+      "source": "NOTICE",
+      "destination": "NOTICE",
+      "sha256": "94f6170f733153a39e2838408db106ac97f9f4d19fee226894b8d9dd475d4893",
+      "size": 4192
+    }
+  ]
+}

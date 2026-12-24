@@ -2,7 +2,9 @@
   "ner": {
     "models": {
       "privaite": {
-        "model": "../build-assets/privaite/model_int8.onnx",
+        "model": "../build-assets/privaite/pilot_ane_256.mlpackage",
+        "fallback_model": "../build-assets/privaite/model_int8.onnx",
+        "backend": "auto",
         "tokenizer": {
           "type": "unigram",
           "path": "../build-assets/privaite/tokenizer.json"

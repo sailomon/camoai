@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
 #include <memory>
 #include <set>
@@ -168,27 +169,46 @@ BertDetector::BertDetector(const Json& options, const std::filesystem::path& dir
             break;
         }
     }
-    Ort::SessionOptions settings;
-    auto intra = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+    unsigned intra = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
     if (options.contains("intra_op_threads")) {
         const auto& value = options.at("intra_op_threads");
         if (!value.is_number_integer() || value < 1 || value > 64)
             throw std::invalid_argument("Expected an integer ner.intra_op_threads from 1 to 64");
         intra = value.get<unsigned>();
     }
-    settings.SetIntraOpNumThreads(static_cast<int>(intra));
-    settings.SetInterOpNumThreads(1);
-    if (!options.contains("model") || !options.at("model").is_string())
+    intra_threads_ = intra;
+    if (has_metadata && metadata.contains("pad_token_id")) {
+        const auto& pad = metadata.at("pad_token_id");
+        if (!pad.is_number_integer() || pad.get<int64_t>() < 0)
+            throw std::invalid_argument("Invalid NER metadata pad_token_id");
+        pad_token_id_ = pad.get<int64_t>();
+    }
+    if (!options.contains("model") || !options.at("model").is_string() ||
+        options.at("model").get_ref<const std::string&>().empty())
         throw std::invalid_argument("Missing NER model path");
-    const auto file = directory / options.at("model").get<std::string>();
-    session_ = Ort::Session(env_, file.c_str(), settings);
+    options_ = options;
+    initialize_backend(options, directory);
+    std::vector<WindowToken> warmup;
+    run_window({}, 0, 0, warmup, nullptr);
+    if (options.contains("verified_samples")) evaluate(options.at("verified_samples"));
+}
+
+std::shared_ptr<BertDetector::OnnxRuntime> BertDetector::load_onnx_runtime(
+    const std::filesystem::path& file, const Json& options) const {
+    auto runtime = std::make_shared<OnnxRuntime>();
+    Ort::SessionOptions settings;
+    settings.SetIntraOpNumThreads(static_cast<int>(intra_threads_));
+    settings.SetInterOpNumThreads(1);
+    try {
+        runtime->session = std::make_unique<Ort::Session>(env_, file.c_str(), settings);
+    } catch (const Ort::Exception& error) {
+        throw std::invalid_argument("Cannot load NER ONNX model: " + std::string(error.what()));
+    }
     Ort::AllocatorWithDefaultOptions allocator;
     std::vector<std::string> model_inputs;
+    for (std::size_t i = 0; i < runtime->session->GetInputCount(); ++i)
+        model_inputs.push_back(runtime->session->GetInputNameAllocated(i, allocator).get());
     std::set<std::string> input_names;
-    for (std::size_t i = 0; i < session_.GetInputCount(); ++i) {
-        const std::string name = session_.GetInputNameAllocated(i, allocator).get();
-        model_inputs.push_back(name);
-    }
     Json input_config;
     if (options.contains("inputs")) {
         input_config = options.at("inputs");
@@ -219,14 +239,15 @@ BertDetector::BertDetector(const Json& options, const std::filesystem::path& dir
             if (required) throw std::invalid_argument(std::string("Missing NER model input: ") + name);
             return;
         }
-        inputs_.push_back({kind, name});
+        runtime->inputs.push_back({kind, name});
     };
     if (input_config.is_object()) {
         bind("input_ids", InputBinding::Role::ids, true);
         if (input_config.contains("attention_mask")) bind("attention_mask", InputBinding::Role::mask, false);
         if (input_config.contains("token_type_ids")) bind("token_type_ids", InputBinding::Role::types, false);
         for (const auto& name : model_inputs) {
-            const auto bound = std::ranges::any_of(inputs_, [&](const auto& binding) { return binding.name == name; });
+            const auto bound = std::ranges::any_of(runtime->inputs,
+                [&](const auto& binding) { return binding.name == name; });
             if (!bound) throw std::invalid_argument("Unmapped NER model input: " + name);
         }
     } else {
@@ -234,14 +255,14 @@ BertDetector::BertDetector(const Json& options, const std::filesystem::path& dir
         bind("attention_mask", InputBinding::Role::mask, false);
         bind("token_type_ids", InputBinding::Role::types, false);
         for (const auto& name : model_inputs) {
-            const auto bound = std::ranges::any_of(inputs_, [&](const auto& binding) { return binding.name == name; });
+            const auto bound = std::ranges::any_of(runtime->inputs,
+                [&](const auto& binding) { return binding.name == name; });
             if (!bound) throw std::invalid_argument("Unsupported NER model input: " + name);
         }
     }
-    Ort::AllocatorWithDefaultOptions output_allocator;
     std::vector<std::string> model_outputs;
-    for (std::size_t i = 0; i < session_.GetOutputCount(); ++i)
-        model_outputs.push_back(session_.GetOutputNameAllocated(i, output_allocator).get());
+    for (std::size_t i = 0; i < runtime->session->GetOutputCount(); ++i)
+        model_outputs.push_back(runtime->session->GetOutputNameAllocated(i, allocator).get());
     if (model_outputs.empty()) throw std::invalid_argument("NER model has no outputs");
     std::string configured_output;
     if (options.contains("output")) {
@@ -258,19 +279,229 @@ BertDetector::BertDetector(const Json& options, const std::filesystem::path& dir
         configured_output = outputs.at("logits").get<std::string>();
     }
     if (configured_output.empty()) {
-        output_name_ = model_outputs.front();
+        runtime->output_name = model_outputs.front();
     } else {
         if (std::find(model_outputs.begin(), model_outputs.end(), configured_output) == model_outputs.end())
             throw std::invalid_argument("Unknown NER output tensor: " + configured_output);
-        output_name_ = configured_output;
+        runtime->output_name = configured_output;
     }
-    std::vector<WindowToken> warmup;
-    run_window({}, 0, 0, warmup, nullptr);
-    if (options.contains("verified_samples")) evaluate(options.at("verified_samples"));
+    return runtime;
+}
+
+void BertDetector::emit_warning(std::string_view message) const {
+    std::fprintf(stderr, "CamoAI: %.*s\n", static_cast<int>(message.size()), message.data());
+    std::fflush(stderr);
+}
+
+void BertDetector::initialize_backend(const Json& options, const std::filesystem::path& directory) {
+    backend_setting_ = options.value("backend", std::string("auto"));
+    if (backend_setting_ != "auto" && backend_setting_ != "ane" && backend_setting_ != "cpu")
+        throw std::invalid_argument("Unsupported ner.backend: " + backend_setting_);
+    model_path_ = directory / options.at("model").get<std::string>();
+    const auto extension = model_path_.extension().string();
+    const bool coreml_model = extension == ".mlpackage" || extension == ".mlmodelc";
+    const bool onnx_model = extension == ".onnx";
+    if (!coreml_model && !onnx_model)
+        throw std::invalid_argument("Unsupported NER model type: " + extension);
+    if (backend_setting_ == "ane" && !coreml_model)
+        throw std::invalid_argument("ner.backend=ane requires a Core ML model");
+    if (options.contains("fallback_model")) {
+        if (!options.at("fallback_model").is_string() ||
+            options.at("fallback_model").get_ref<const std::string&>().empty())
+            throw std::invalid_argument("Expected ner.fallback_model path");
+        if (!coreml_model)
+            throw std::invalid_argument("ner.fallback_model requires a Core ML model");
+        fallback_model_path_ = directory / options.at("fallback_model").get<std::string>();
+        if (fallback_model_path_.extension() != ".onnx")
+            throw std::invalid_argument("ner.fallback_model must be an ONNX model");
+        has_fallback_model_ = true;
+    }
+    if (coreml_model) {
+        if (options.contains("inputs")) {
+            const auto& inputs = options.at("inputs");
+            if (!inputs.is_object()) throw std::invalid_argument("Expected ner.inputs object");
+            for (const auto& [role, name] : inputs.items()) {
+                if (role != "input_ids" && role != "attention_mask" && role != "token_type_ids")
+                    throw std::invalid_argument("Unknown NER input role: " + role);
+                if (!name.is_string() || name.get_ref<const std::string&>() != role)
+                    throw std::invalid_argument("NER Core ML input must be named " + role);
+            }
+        }
+        if (options.contains("output")) {
+            if (!options.at("output").is_string() || options.at("output").get_ref<const std::string&>() != "logits")
+                throw std::invalid_argument("NER Core ML output must be logits");
+        }
+        if (options.contains("outputs")) {
+            const auto& outputs = options.at("outputs");
+            if (!outputs.is_object() || outputs.size() != outputs.count("logits") ||
+                !outputs.at("logits").is_string() ||
+                outputs.at("logits").get_ref<const std::string&>() != "logits")
+                throw std::invalid_argument("NER Core ML output must be logits");
+            if (options.contains("output"))
+                throw std::invalid_argument("Specify only one NER output");
+        }
+    }
+    auto load_fallback = [&]() {
+        try {
+            return load_onnx_runtime(fallback_model_path_, options);
+        } catch (const std::exception& error) {
+            throw std::invalid_argument("Cannot load NER fallback model: " + std::string(error.what()));
+        }
+    };
+    if (onnx_model) {
+        onnx_primary_ = load_onnx_runtime(model_path_, options);
+        backend_kind_ = BackendKind::onnx;
+        return;
+    }
+    const bool prefer_ane = backend_setting_ != "cpu";
+#ifdef CAMOAI_WITH_COREML
+    if (!std::filesystem::exists(model_path_)) {
+        if (has_fallback_model_) {
+            onnx_fallback_ = load_fallback();
+            backend_kind_ = BackendKind::onnx_fallback;
+            ++backend_switches_;
+            emit_warning("NER Core ML model not found; using ONNX fallback");
+            return;
+        }
+        throw std::invalid_argument("Cannot load NER Core ML model: model file not found");
+    }
+    bool used_ane = false;
+    CoreMlError error_kind = CoreMlError::unavailable;
+    std::string load_error;
+    auto coreml = CoreMlModel::load(model_path_, prefer_ane, window_, labels_.size(),
+                                    used_ane, error_kind, load_error);
+    if (!coreml && error_kind == CoreMlError::unavailable && prefer_ane) {
+        const std::string first_error = load_error;
+        bool cpu_used_ane = false;
+        CoreMlError cpu_error_kind = CoreMlError::unavailable;
+        std::string cpu_error;
+        auto cpu = CoreMlModel::load(model_path_, false, window_, labels_.size(),
+                                     cpu_used_ane, cpu_error_kind, cpu_error);
+        if (cpu) {
+            coreml_cpu_fallback_ = std::move(cpu);
+            coreml_ = coreml_cpu_fallback_;
+            backend_kind_ = BackendKind::coreml_cpu;
+            ++backend_switches_;
+            emit_warning("NER Core ML Neural Engine unavailable (" + first_error +
+                         "); using CoreML CPUOnly");
+        } else if (cpu_error_kind == CoreMlError::incompatible) {
+            throw std::invalid_argument("Invalid NER Core ML model: " + cpu_error);
+        } else {
+            error_kind = cpu_error_kind;
+            load_error = cpu_error;
+        }
+    }
+    if (coreml) {
+        if (used_ane) {
+            coreml_ = std::move(coreml);
+            coreml_cpu_fallback_.reset();
+            backend_kind_ = BackendKind::coreml_ane;
+        } else {
+            coreml_cpu_fallback_ = std::move(coreml);
+            coreml_ = coreml_cpu_fallback_;
+            backend_kind_ = BackendKind::coreml_cpu;
+            if (prefer_ane) {
+                ++backend_switches_;
+                emit_warning("NER Neural Engine unavailable; using CoreML CPUOnly");
+            }
+        }
+        return;
+    }
+    if (backend_kind_ == BackendKind::coreml_cpu) return;
+    if (error_kind == CoreMlError::incompatible)
+        throw std::invalid_argument("Invalid NER Core ML model: " + load_error);
+    if (has_fallback_model_) {
+        onnx_fallback_ = load_fallback();
+        backend_kind_ = BackendKind::onnx_fallback;
+        ++backend_switches_;
+        emit_warning("NER Core ML model unavailable (" + load_error + "); using ONNX fallback");
+        return;
+    }
+    throw std::invalid_argument("Cannot load NER Core ML model: " + load_error);
+#else
+    (void)prefer_ane;
+    if (has_fallback_model_) {
+        onnx_fallback_ = load_fallback();
+        backend_kind_ = BackendKind::onnx_fallback;
+        ++backend_switches_;
+        emit_warning("NER Core ML support is unavailable in this build; using ONNX fallback");
+        return;
+    }
+    throw std::invalid_argument("NER Core ML model requires an Apple Core ML build");
+#endif
+}
+
+bool BertDetector::degrade_coreml(const void* failed_model, std::string_view reason) const {
+    std::lock_guard lock(backend_mutex_);
+    if (backend_kind_ == BackendKind::failed) return false;
+    if (backend_kind_ == BackendKind::onnx || backend_kind_ == BackendKind::onnx_fallback) return true;
+#ifdef CAMOAI_WITH_COREML
+    if (!coreml_ || failed_model != coreml_.get()) return true;
+#else
+    (void)failed_model;
+#endif
+#ifdef CAMOAI_WITH_COREML
+    if (backend_kind_ == BackendKind::coreml_ane) {
+        bool used_ane = false;
+        CoreMlError error_kind = CoreMlError::unavailable;
+        std::string error;
+        auto cpu = CoreMlModel::load(model_path_, false, window_, labels_.size(),
+                                     used_ane, error_kind, error);
+        if (cpu) {
+            coreml_cpu_fallback_ = std::move(cpu);
+            coreml_ = coreml_cpu_fallback_;
+            backend_kind_ = BackendKind::coreml_cpu;
+            ++backend_switches_;
+            emit_warning("NER Core ML Neural Engine inference failed (" + std::string(reason) +
+                         "); switched to CoreML CPUOnly");
+            return true;
+        }
+    }
+#endif
+    if (!onnx_fallback_ && has_fallback_model_) {
+        try {
+            onnx_fallback_ = load_onnx_runtime(fallback_model_path_, options_);
+        } catch (...) {
+            onnx_fallback_.reset();
+        }
+    }
+    if (onnx_fallback_) {
+#ifdef CAMOAI_WITH_COREML
+        coreml_.reset();
+        coreml_cpu_fallback_.reset();
+#endif
+        backend_kind_ = BackendKind::onnx_fallback;
+        ++backend_switches_;
+        emit_warning("NER Core ML inference failed (" + std::string(reason) +
+                     "); switched to ONNX CPU fallback");
+        return true;
+    }
+#ifdef CAMOAI_WITH_COREML
+    coreml_.reset();
+    coreml_cpu_fallback_.reset();
+#endif
+    backend_kind_ = BackendKind::failed;
+    ++backend_switches_;
+    emit_warning("NER Core ML inference failed (" + std::string(reason) +
+                 "); no fallback backend is available");
+    return false;
 }
 
 std::string BertDetector::quality_metrics() const {
+    std::string backend;
+    {
+        std::lock_guard lock(backend_mutex_);
+        switch (backend_kind_) {
+            case BackendKind::onnx: backend = "onnx_cpu"; break;
+            case BackendKind::coreml_ane: backend = "coreml_ane"; break;
+            case BackendKind::coreml_cpu: backend = "coreml_cpu"; break;
+            case BackendKind::onnx_fallback: backend = "onnx_fallback"; break;
+            case BackendKind::failed: backend = "failed"; break;
+        }
+    }
     return quality_ +
+        "camoai_ner_backend_info{backend=\"" + backend + "\"} 1\n" +
+        "camoai_ner_backend_switches_total " + std::to_string(backend_switches_.load()) + "\n" +
         "camoai_ner_recheck_fragments_total " + std::to_string(recheck_fragments_.load()) + "\n" +
         "camoai_ner_recheck_timeouts_total " + std::to_string(recheck_timeouts_.load()) + "\n" +
         "camoai_ner_recheck_detections_total " + std::to_string(recheck_detections_.load()) + "\n";

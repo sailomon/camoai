@@ -23,13 +23,17 @@ only). The comparison fixture is
 | Actions | PER mask, ORG redact, LOC mask, MISC allow | PERSON/LOCATION/CONTACT/ADDRESS/GOV_ID/FINANCIAL/NETWORK_ID/RECORD_ID/DATE_OF_BIRTH mask; ORGANIZATION/SECRET redact; DATE/AGE/DEMOGRAPHIC/OTHER allow |
 | Cache | disabled | disabled |
 
-Fetch the pinned specialist files (SHA-256 verified) with:
+Fetch the pinned specialist files (SHA-256 verified, including the fixed-shape
+Core ML package, ONNX CPU fallback and BSD-3-Clause notices) with:
 
 ```sh
 python3 scripts/fetch_privaite_model.py --dest build-assets/privaite
+python3 scripts/fetch_privaite_model.py --dest build-assets/privaite --check
 ```
 
-The ready-to-use configuration is
+The pinned source revision, files, sizes and digests are recorded in
+[`scripts/privaite_assets.json`](../scripts/privaite_assets.json). The
+ready-to-use Apple Silicon configuration is
 [`camoai.ner.privaite.example.json`](../examples/camoai.ner.privaite.example.json).
 
 Reproduce the comparison (aggregate output only):

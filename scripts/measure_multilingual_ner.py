@@ -69,7 +69,8 @@ def main() -> int:
     parser.add_argument("--model", help="model name when config uses ner.models")
     parser.add_argument("--output", type=Path, help="write aggregate JSON report")
     args = parser.parse_args()
-    config = json.loads(args.config.read_text())
+    from calibrate_ner_thresholds import _absolutize  # avoid circular import at module load
+    config = _absolutize(json.loads(args.config.read_text()), args.config.resolve().parent)
     if "ner" not in config:
         raise SystemExit("configuration has no ner object")
     samples = json.loads(args.samples.read_text())

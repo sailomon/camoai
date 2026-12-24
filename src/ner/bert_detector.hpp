@@ -7,12 +7,18 @@
 
 #include "detail.hpp"
 #include "ner/ner.hpp"
+#ifdef CAMOAI_WITH_COREML
+#include "ner/coreml_model.hpp"
+#endif
 
 #include <onnxruntime_cxx_api.h>
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
@@ -21,20 +27,40 @@
 namespace camo::detail {
 
 class BertDetector final : public EntityDetector {
-    Ort::Env env_{ORT_LOGGING_LEVEL_FATAL, "CamoAI"};
-    mutable Ort::Session session_{nullptr};
-    std::unique_ptr<Tokenizer> tokenizer_;
-    std::vector<Label> labels_;
+    mutable Ort::Env env_{ORT_LOGGING_LEVEL_FATAL, "CamoAI"};
     struct InputBinding {
         enum class Role { ids, mask, types } role;
         std::string name;
     };
-    std::vector<InputBinding> inputs_;
-    std::string output_name_;
+    struct OnnxRuntime {
+        std::unique_ptr<Ort::Session> session;
+        std::vector<InputBinding> inputs;
+        std::string output_name;
+        std::size_t fixed_sequence = 0;
+    };
+    enum class BackendKind { onnx, coreml_ane, coreml_cpu, onnx_fallback, failed };
+    std::unique_ptr<Tokenizer> tokenizer_;
+    std::vector<Label> labels_;
     std::size_t window_;
     double threshold_;
     double continuation_margin_ = 0;
     std::shared_ptr<WorkSharing> workers_;
+    Json options_;
+    std::filesystem::path model_path_;
+    std::filesystem::path fallback_model_path_;
+    bool has_fallback_model_ = false;
+    std::string backend_setting_ = "auto";
+    unsigned intra_threads_ = 1;
+    int64_t pad_token_id_ = 0;
+    mutable std::mutex backend_mutex_;
+    mutable BackendKind backend_kind_ = BackendKind::onnx;
+    mutable std::shared_ptr<OnnxRuntime> onnx_primary_;
+    mutable std::shared_ptr<OnnxRuntime> onnx_fallback_;
+#ifdef CAMOAI_WITH_COREML
+    mutable std::shared_ptr<CoreMlModel> coreml_;
+    mutable std::shared_ptr<CoreMlModel> coreml_cpu_fallback_;
+#endif
+    mutable std::atomic_size_t backend_switches_{0};
     mutable std::atomic_size_t inferences_{0};
     mutable WindowCache window_cache_;
     bool record_id_active_ = false;
@@ -55,6 +81,11 @@ class BertDetector final : public EntityDetector {
     };
     std::string quality_;
 
+    std::shared_ptr<OnnxRuntime> load_onnx_runtime(const std::filesystem::path& file,
+                                                   const Json& options) const;
+    void initialize_backend(const Json& options, const std::filesystem::path& directory);
+    bool degrade_coreml(const void* failed_model, std::string_view reason) const;
+    void emit_warning(std::string_view message) const;
     void run_window(const std::vector<Piece>& pieces, std::size_t begin, std::size_t end,
                     std::vector<WindowToken>& tokens, Probe* probe) const;
     void evaluate(const Json& samples);
