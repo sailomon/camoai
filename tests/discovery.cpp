@@ -325,6 +325,9 @@ BOOST_AUTO_TEST_CASE(encoded_and_split_input) {
     auto blocks = Json::parse(R"([{"text":"person@"},{"text":"example.org"}])");
     BOOST_CHECK_THROW(m.inspect_encoded(blocks),camo::PolicyBlocked);
     BOOST_CHECK_NO_THROW(m.inspect_encoded("hello%20world"));
+    BOOST_CHECK_NO_THROW(m.inspect_encoded("="));
+    BOOST_CHECK_NO_THROW(m.inspect_encoded("=="));
+    BOOST_CHECK_NO_THROW(m.inspect_encoded("a=="));
     m.decode_budget = 1;
     BOOST_CHECK_THROW(m.inspect_encoded("hello%20world"),camo::PolicyBlocked);
 }

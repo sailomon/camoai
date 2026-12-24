@@ -107,7 +107,7 @@ struct Inspector {
             while (start < end && (s[start] == ' ' || s[start] == '\t')) ++start;
             while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t')) --end;
             std::size_t padding = 0;
-            while (padding < 2 && end > start && s[end - 1 - padding] == '=') ++padding;
+            while (padding < 2 && end - start > padding && s[end - 1 - padding] == '=') ++padding;
             const auto content_end = end - padding;
             bool valid = content_end > start && padding < 2;
             if (padding == 2 && end - start == 2) valid = false;
