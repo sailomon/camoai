@@ -555,4 +555,15 @@ BOOST_AUTO_TEST_CASE(ner_extend_span_respects_digit_boundaries) {
     BOOST_CHECK_EQUAL(partial_word.start, 0u);
     BOOST_CHECK_EQUAL(partial_word.end, 8u);
 }
+
+BOOST_AUTO_TEST_CASE(window_cache_accounts_container_overhead) {
+    camo::detail::WindowCache cache(8, 500);
+    const std::string first(64, 'a');
+    const std::string second(64, 'b');
+    cache.store(first, {});
+    cache.store(second, {});
+    std::vector<camo::detail::WindowToken> tokens;
+    BOOST_CHECK(!cache.find(first, tokens));
+    BOOST_CHECK(cache.find(second, tokens));
+}
 #endif

@@ -153,14 +153,17 @@ class WindowCache {
         std::vector<WindowToken> tokens;
         std::size_t charge = 0;
     };
-    static constexpr std::size_t max_entries = 4096;
-    static constexpr std::size_t max_bytes = 32 * 1024 * 1024;
+    std::size_t max_entries = 4096;
+    std::size_t max_bytes = 32 * 1024 * 1024;
     mutable std::mutex mutex_;
     mutable std::list<Entry> entries_;
     mutable std::unordered_map<std::string, std::list<Entry>::iterator> index_;
     mutable std::size_t bytes_ = 0;
 
 public:
+    WindowCache() = default;
+    WindowCache(std::size_t entries_limit, std::size_t bytes_limit)
+        : max_entries(entries_limit), max_bytes(bytes_limit) {}
     bool find(const std::string& key, std::vector<WindowToken>& tokens) const;
     void store(std::string key, std::vector<WindowToken> tokens) const;
 };

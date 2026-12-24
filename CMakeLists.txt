@@ -368,7 +368,7 @@ if(BUILD_TESTING)
         structured_person_candidates record_id_recovery trusted_entity_boundaries
         continuation_context_rejects_near_zero_probability)
     if(CAMOAI_ONNXRUNTIME_ROOT)
-        add_core_group(ner_internals ner_extend_span_respects_digit_boundaries)
+        add_core_group(ner_internals ner_extend_span_respects_digit_boundaries window_cache_accounts_container_overhead)
     endif()
     add_core_group(masking_engine
         masking guard_and_fast_scanner_regressions literal_matcher_dense_ids_parity
