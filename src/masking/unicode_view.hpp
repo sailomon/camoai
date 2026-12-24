@@ -46,7 +46,7 @@ struct UnicodeView {
 };
 
 inline UnicodeView unicode_view(std::string_view input) {
-    const std::size_t expansion_limit = input.size() * 8 + 1024;
+    const std::size_t expansion_limit = input.size() * 24 + 1024;
     bool ascii = true, split = false;
     for (std::size_t i = 0; i < input.size(); ++i) {
         if (static_cast<unsigned char>(input[i]) >= 128) { ascii = false; break; }
@@ -93,13 +93,16 @@ inline UnicodeView unicode_view(std::string_view input) {
         const auto start = i;
         UChar32 c;
         U8_NEXT(input.data(), i, input.size(), c);
-        if (c < 0) throw PolicyBlocked{};
+        if (c < 0) {
+            if (i == start) ++i;
+            continue;
+        }
         if (u_hasBinaryProperty(c, UCHAR_DEFAULT_IGNORABLE_CODE_POINT)) continue;
         if (form->hasBoundaryBefore(c) && !flush()) throw PolicyBlocked{};
+        if (cluster.length() >= 64 && !flush()) throw PolicyBlocked{};
         if (cluster.isEmpty()) range.start = start;
         range.end = i;
         cluster.append(c);
-        if (cluster.length() > 64) throw PolicyBlocked{};
     }
     if (!flush()) throw PolicyBlocked{};
     return view;

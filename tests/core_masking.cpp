@@ -67,6 +67,10 @@ BOOST_AUTO_TEST_CASE(unicode_detection_views) {
     BOOST_CHECK_EQUAL(m.restore(large_masked), large_fullwidth);
     BOOST_CHECK(m.contains_secret(large_prefix + "ID-1234 5678"));
     BOOST_CHECK_THROW(m.mask(large_prefix + "ＤＥＮＹ"), camo::PolicyBlocked);
+    const std::string invalid_utf8 = "Ｉ\xFFＤ—١٢٣٤\u202f５６７８";
+    BOOST_CHECK(m.contains_secret(invalid_utf8));
+    BOOST_CHECK_EQUAL(m.restore(m.mask(invalid_utf8)), invalid_utf8);
+    BOOST_CHECK_THROW(m.mask("ＤＥ\xFFＮＹ"), camo::PolicyBlocked);
 }
 
 BOOST_AUTO_TEST_CASE(restore_budget_accounts_for_json_escaping) {
