@@ -139,7 +139,7 @@ struct Observation::State {
     std::vector<Hit> scan(const Job& job) {
         auto body = Json::parse(job.payload);
         std::vector<Hit> found;
-        static const RE2 token("CAMO_[0-9a-fA-F_]{16,}");
+        static const RE2 token("CAMO_(?:[a-f0-9]{32}_[0-9a-f]{4}|[a-f0-9]{64})_");
         auto visit = [&](auto&& self, const Json& node, std::string source, std::string tool, unsigned depth) -> void {
             if (depth > 64) return;
             if (node.is_object()) {

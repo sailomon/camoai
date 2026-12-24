@@ -446,6 +446,15 @@ BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
     BOOST_CHECK_EQUAL(many.summary().at("unique_findings"), 2048);
 }
 
+BOOST_AUTO_TEST_CASE(observation_preserves_secrets_resembling_mapping_tokens) {
+    camo::Observation o({{"detectors", {"unknown_credentials"}}});
+    o.submit(R"({"input":"token=CAMO_0123456789abcdef_beef CAMO_0123456789abcdef0123456789abcdef_0000_"})",
+             "test", "ide", "tokens", "forwarded");
+    await_scans(o, 1);
+    BOOST_CHECK_EQUAL(o.summary().at("failures_total"), 0);
+    BOOST_CHECK_EQUAL(o.summary().at("unique_findings"), 1);
+}
+
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
     std::atomic_int elapsed{0};
     camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}}, [&]{
