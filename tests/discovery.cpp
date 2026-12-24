@@ -19,6 +19,54 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
+namespace test_alloc_hook {
+std::atomic<bool> armed{false};
+std::atomic<std::size_t> minimum{0}, maximum{0};
+std::atomic<bool> entered{false}, release{true};
+
+void before(std::size_t size) {
+    if (!armed.load(std::memory_order_relaxed)) return;
+    if (size < minimum.load(std::memory_order_relaxed) || size > maximum.load(std::memory_order_relaxed)) return;
+    bool expected = false;
+    if (entered.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        while (!release.load(std::memory_order_acquire)) std::this_thread::yield();
+    }
+}
+void arm(std::size_t low, std::size_t high) {
+    minimum = low;
+    maximum = high;
+    entered = false;
+    release = false;
+    armed = true;
+}
+void release_allocation() { release = true; }
+void disarm() {
+    release = true;
+    armed = false;
+    entered = false;
+}
+} // namespace test_alloc_hook
+
+void* operator new(std::size_t size) {
+    test_alloc_hook::before(size);
+    if (void* memory = std::malloc(size ? size : 1)) return memory;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t size) { return ::operator new(size); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+    try { return ::operator new(size); } catch (...) { return nullptr; }
+}
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
+    try { return ::operator new[](size); } catch (...) { return nullptr; }
+}
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete[](void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
 
 BOOST_AUTO_TEST_CASE(notification_contention) {
     using Kind = camo::Notifications::Kind;
@@ -533,18 +581,24 @@ BOOST_AUTO_TEST_CASE(observation_oversized_submit_does_not_copy_payload) {
 BOOST_AUTO_TEST_CASE(observation_submit_does_not_hold_lock_while_building_job) {
     camo::Observation o({{"detectors", {"internal_ips"}}});
     std::string provider(128 * 1024 * 1024, 'p');
-    std::atomic_bool started{false};
+    test_alloc_hook::arm(64 * 1024 * 1024, 256 * 1024 * 1024);
+    struct Disarm { ~Disarm() { test_alloc_hook::disarm(); } } disarm;
     std::jthread submitter([&] {
-        started = true;
         o.submit(R"({"input":"10.2.3.4"})", provider, "ide", "slow-context", "forwarded");
     });
-    while (!started) std::this_thread::yield();
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    auto begin = std::chrono::steady_clock::now();
-    o.summary();
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!test_alloc_hook::entered.load()) {
+        BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::yield();
+    }
+    auto summary = std::async(std::launch::async, [&] { return o.summary(); });
+    const bool ready = summary.wait_for(std::chrono::milliseconds(500)) == std::future_status::ready;
+    if (!ready) test_alloc_hook::release_allocation();
+    const auto result = summary.get();
+    test_alloc_hook::release_allocation();
     submitter.join();
-    BOOST_CHECK_LT(elapsed, 2);
+    BOOST_CHECK(ready);
+    BOOST_CHECK_EQUAL(result.at("eligible_total"), 1);
 }
 
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
@@ -722,19 +776,27 @@ BOOST_AUTO_TEST_CASE(secret_source_refresh_does_not_block_existing_snapshot) {
         fs::resize_file(dir / name.get<std::string>(), 0);
         std::ofstream(dir / name.get<std::string>()) << big;
     }
-    std::atomic_bool started{false};
+    test_alloc_hook::arm(8 * 1024 * 1024, 9 * 1024 * 1024);
+    struct Disarm { ~Disarm() { test_alloc_hook::disarm(); } } disarm;
     std::jthread refreshing([&] {
-        started = true;
         camo::Masking refreshed(policy);
     });
-    while (!started) std::this_thread::yield();
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    auto begin = std::chrono::steady_clock::now();
-    camo::Masking existing(policy);
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!test_alloc_hook::entered.load()) {
+        BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::yield();
+    }
+    auto existing = std::async(std::launch::async, [&] {
+        camo::Masking snapshot(policy);
+        return snapshot.contains_secret("old_value");
+    });
+    const bool ready = existing.wait_for(std::chrono::milliseconds(500)) == std::future_status::ready;
+    if (!ready) test_alloc_hook::release_allocation();
+    const bool retained = existing.get();
+    test_alloc_hook::release_allocation();
     refreshing.join();
-    BOOST_CHECK_LT(elapsed, 50);
-    BOOST_TEST(existing.contains_secret("old_value"));
+    BOOST_CHECK(ready);
+    BOOST_CHECK(retained);
 }
 
 BOOST_AUTO_TEST_CASE(secret_source_rejects_oversized_env_value) {
