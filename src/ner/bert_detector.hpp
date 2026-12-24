@@ -36,7 +36,6 @@ class BertDetector final : public EntityDetector {
         std::unique_ptr<Ort::Session> session;
         std::vector<InputBinding> inputs;
         std::string output_name;
-        std::size_t fixed_sequence = 0;
     };
     enum class BackendKind { onnx, coreml_ane, coreml_cpu, onnx_fallback, failed };
     std::unique_ptr<Tokenizer> tokenizer_;

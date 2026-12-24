@@ -301,6 +301,8 @@ install(FILES LICENSE NOTICE README.md packaging/debian/copyright
 
 include(CTest)
 if(BUILD_TESTING)
+    # Test-only fault injection hooks are compiled out of non-test builds.
+    target_compile_definitions(camo_core PRIVATE CAMOAI_TEST_COREML_FAILURE_INJECTION)
     find_package(Boost 1.83 CONFIG QUIET COMPONENTS unit_test_framework)
     if(NOT TARGET Boost::unit_test_framework)
         find_package(Boost 1.83 REQUIRED COMPONENTS unit_test_framework)

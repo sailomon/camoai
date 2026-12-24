@@ -353,7 +353,12 @@ void BertDetector::initialize_backend(const Json& options, const std::filesystem
         backend_kind_ = BackendKind::onnx;
         return;
     }
-    const bool prefer_ane = backend_setting_ != "cpu";
+#ifdef CAMOAI_WITH_COREML
+    const bool prefer_ane = backend_setting_ == "ane" ||
+                            (backend_setting_ == "auto" && CoreMlModel::ane_available());
+#else
+    const bool prefer_ane = false;
+#endif
 #ifdef CAMOAI_WITH_COREML
     if (!std::filesystem::exists(model_path_)) {
         if (has_fallback_model_) {

@@ -48,6 +48,9 @@ public:
     bool predict(const std::vector<int64_t>& ids, const std::vector<int64_t>& mask,
                  std::vector<float>& logits, std::string& error);
 
+    // True when this platform can request Core ML CPU+NeuralEngine compute.
+    static bool ane_available();
+
 private:
     struct Impl;
     explicit CoreMlModel(std::unique_ptr<Impl> impl);

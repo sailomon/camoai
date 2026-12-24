@@ -36,6 +36,13 @@ The pinned source revision, files, sizes and digests are recorded in
 ready-to-use Apple Silicon configuration is
 [`camoai.ner.privaite.example.json`](../examples/camoai.ner.privaite.example.json).
 
+Core ML models must use the canonical `input_ids`, `attention_mask` (and
+optional `token_type_ids`) inputs and `logits` output. With `backend: auto`,
+only macOS 13+ ARM64 builds request `cpuAndNeuralEngine`; explicit
+`backend: ane` on a host without Neural Engine support logs a warning and
+records one backend switch. A `fallback_model` normally uses the same tensor
+mapping, so custom ONNX tensor names require an ONNX-only primary configuration.
+
 Reproduce the comparison (aggregate output only):
 
 ```sh

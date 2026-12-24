@@ -18,6 +18,7 @@
 #include <utility>
 
 namespace camo::detail {
+
 namespace {
 
 std::string error_text(NSError* error, std::string_view fallback) {
@@ -26,6 +27,7 @@ std::string error_text(NSError* error, std::string_view fallback) {
     return text && *text ? std::string(text) : std::string(fallback);
 }
 
+#ifdef CAMOAI_TEST_COREML_FAILURE_INJECTION
 bool inject_predict_failure(std::string& error) {
     const char* raw = std::getenv("CAMOAI_TEST_COREML_FAIL_PREDICT");
     static std::mutex hook_mutex;
@@ -57,6 +59,7 @@ bool inject_predict_failure(std::string& error) {
     error = "injected Core ML prediction failure (CAMOAI_TEST_COREML_FAIL_PREDICT)";
     return true;
 }
+#endif
 
 float half_to_float(uint16_t bits) {
     const uint32_t sign = static_cast<uint32_t>(bits & 0x8000u) << 16;
@@ -334,6 +337,13 @@ std::unique_ptr<CoreMlModel> CoreMlModel::load(const std::filesystem::path& path
     return std::unique_ptr<CoreMlModel>(new CoreMlModel(std::move(impl)));
 }
 
+bool CoreMlModel::ane_available() {
+#if defined(TARGET_CPU_ARM64)
+    if (@available(macOS 13.0, *)) return true;
+#endif
+    return false;
+}
+
 std::size_t CoreMlModel::sequence_length() const { return impl_->sequence; }
 std::size_t CoreMlModel::label_count() const { return impl_->labels; }
 
@@ -345,8 +355,14 @@ bool CoreMlModel::predict(const std::vector<int64_t>& ids,
         error = "NER Core ML input length does not match model shape";
         return false;
     }
+    if (mask.size() != impl_->sequence) {
+        error = "NER Core ML attention mask length does not match model shape";
+        return false;
+    }
     std::lock_guard lock(impl_->mutex);
+#ifdef CAMOAI_TEST_COREML_FAILURE_INJECTION
     if (inject_predict_failure(error)) return false;
+#endif
     std::string write_error;
     auto fill = [&](MLMultiArray* array, const std::vector<int64_t>& values, bool identity) {
         auto copy = [&](void* bytes, NSInteger size, NSArray<NSNumber*>* strides) {

@@ -418,7 +418,7 @@ BOOST_AUTO_TEST_CASE(ner_coreml_model_backends_and_shape) {
         const auto metrics = detector->quality_metrics();
         BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"" + expected_backend + "\"} 1\n") !=
                     std::string::npos);
-        BOOST_CHECK_EQUAL(switch_count(metrics), "0");
+        BOOST_CHECK_EQUAL(switch_count(metrics), expect_ane ? "0" : "1");
     }
     {
         auto options = base;
