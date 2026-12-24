@@ -167,7 +167,7 @@ EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t>
     auto& history = query.audit ? audit_ : logs_;
     EventPage page;
     page.cursor = completed_;
-    page.gap = cursor && *cursor < history.dropped;
+    page.gap = cursor ? *cursor < history.dropped : history.dropped > 0;
     for (auto it = history.entries.rbegin(); it != history.entries.rend(); ++it) {
         if (cursor && it->sequence <= *cursor) break;
         const auto& data = *it->data;
@@ -176,7 +176,7 @@ EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t>
             return data.contains(filter.first) && data.at(filter.first) == filter.second;
         })) continue;
         if (page.events.size() == (cursor ? limits::event_page : query.limit)) {
-            page.gap = cursor.has_value();
+            page.gap = true;
             break;
         }
         page.events.push_back(it->data);

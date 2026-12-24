@@ -58,6 +58,33 @@ BOOST_AUTO_TEST_CASE(management_audit_detection_counts) {
     BOOST_CHECK_EQUAL(second.at("ner").get<std::size_t>(), 2u);
 }
 
+BOOST_AUTO_TEST_CASE(management_initial_page_gap) {
+    auto settings = audit_settings();
+    settings.logs = true;
+    settings.capacity = 3;
+    camo::Management management(settings);
+    auto provider = provider_with_rules();
+    for (unsigned i = 0; i < 3; ++i) {
+        camo::RequestEvent event;
+        event.provider = &provider;
+        event.status = 200;
+        management.record(event);
+    }
+    auto complete = management.read(camo::EventQuery("/logs"));
+    BOOST_CHECK(!complete.gap);
+    BOOST_CHECK_EQUAL(complete.events.size(), 3u);
+    auto truncated = management.read(camo::EventQuery("/logs?limit=1"));
+    BOOST_CHECK(truncated.gap);
+    BOOST_CHECK_EQUAL(truncated.events.size(), 1u);
+    camo::RequestEvent extra;
+    extra.provider = &provider;
+    extra.status = 200;
+    management.record(extra);
+    auto evicted = management.read(camo::EventQuery("/logs"));
+    BOOST_CHECK(evicted.gap);
+    BOOST_CHECK_EQUAL(evicted.events.size(), 3u);
+}
+
 BOOST_AUTO_TEST_CASE(management_destructor_stops_streams) {
     auto settings = audit_settings();
     std::promise<void> started;
