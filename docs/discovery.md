@@ -49,7 +49,7 @@ admin -N "$base/stream"
 admin "$base/recommendations"
 ```
 
-Use the returned cursor as `after` for the next page. Limits range from 1 to 500. SSE replays retained findings and polls for updates. Repeated matches may be combined. `GET /discovery/findings/{id}` retrieves one entry. `POST /discovery/findings/{id}/dismiss` hides a finding from lists and recommendations until eviction. `DELETE /discovery/findings` clears history and pending jobs while preserving aggregate counters. Reconnect SSE after configuration reload.
+Use the returned cursor as `after` for the next page. `has_more` reports whether another matching page remains. Limits range from 1 to 500. SSE replays retained findings and polls for updates. Repeated matches may be combined. `GET /discovery/findings/{id}` retrieves one entry. `POST /discovery/findings/{id}/dismiss` hides a finding from lists and recommendations until eviction. `DELETE /discovery/findings` clears history and pending jobs while preserving aggregate counters. Reconnect SSE after configuration reload.
 
 `forwarded` means curl reported the full request body uploaded, even if the server rejected it. `partial`, `failed` and `unknown` record incomplete or unmeasured attempts. A partial upload does not prove which fields were sent. Recommendations count retained, undismissed matches from full uploads. Counts may overlap. The sample size covers the current observer lifetime. Review suggestions before merging them into the active configuration. Custom candidates reference the original pattern by name.
 

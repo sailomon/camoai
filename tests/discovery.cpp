@@ -381,12 +381,14 @@ BOOST_AUTO_TEST_CASE(discovery_expiration_between_pages) {
     submit("first"); submit("expires"); await_scans(o,2);
     ms=500; submit("last"); await_scans(o,3);
     auto page=o.page("limit=1");
+    BOOST_CHECK(page.at("has_more") == true);
     auto first=page.at("findings").at(0);
     BOOST_REQUIRE(first.at("project")=="first");
     ms=1000;
     auto next=o.page("after="+page.at("cursor").dump());
     BOOST_REQUIRE_EQUAL(next.at("findings").size(),1u);
     BOOST_CHECK(next.at("findings")[0].at("project")=="last");
+    BOOST_CHECK(!next.at("has_more"));
     BOOST_CHECK(o.detail(first.at("id").get<std::string>(),false).is_null());
 }
 
@@ -402,9 +404,13 @@ BOOST_AUTO_TEST_CASE(discovery_worker_options_and_order) {
     await_scans(o, 21);
     const auto page = o.page("limit=21");
     BOOST_REQUIRE_EQUAL(page.at("findings").size(), 21u);
+    BOOST_CHECK(!page.at("has_more"));
     BOOST_CHECK(page.at("findings").at(0).at("project") == "slow");
     for (int i = 0; i < 20; ++i)
         BOOST_CHECK(page.at("findings").at(i + 1).at("project") == "order-" + std::to_string(i));
+    const auto truncated = o.page("limit=20");
+    BOOST_REQUIRE_EQUAL(truncated.at("findings").size(), 20u);
+    BOOST_CHECK(truncated.at("has_more"));
 }
 
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {

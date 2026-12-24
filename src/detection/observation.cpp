@@ -314,11 +314,16 @@ Json Observation::page(std::string_view query, bool stream) {
         if (cursor > after) selected[cursor] = &item;
     }
     Json items = Json::array();
-    for (auto [cursor,item] : selected) {
-        items.push_back(*item); after = cursor;
-        if (items.size() >= limit) break;
+    bool has_more = false;
+    for (auto it = selected.begin(); it != selected.end(); ++it) {
+        if (items.size() == limit) {
+            has_more = true;
+            break;
+        }
+        items.push_back(*it->second);
+        after = it->first;
     }
-    return {{"findings",items},{"cursor",after}};
+    return {{"findings",items},{"cursor",after},{"has_more",has_more}};
 }
 Json Observation::detail(std::string_view id, bool dismiss) {
     auto& s = *state;

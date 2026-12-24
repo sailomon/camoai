@@ -17,7 +17,6 @@ body{font:15px system-ui;color:#172e32;background:#f3f6f5;margin:4vw auto;paddin
 const $=s=>document.querySelector(s), tabs=[...document.querySelectorAll('nav button')], panel=$('section');
 const paths=['/audit','/logs','/metrics','/discovery/findings','/discovery/recommendations'];
 let key='', tab=0, generation=0, after=0;
-const findingsPageSize=100;
 function node(parent,tag,text){const n=document.createElement(tag); n.textContent=text; parent.append(n); return n}
 function disconnect(message){generation++; key=''; after=0; $('main').hidden=true; $('form').hidden=false; $('#logout').hidden=true; panel.replaceChildren(); $('#cards').replaceChildren(); $('#status').textContent=message}
 async function api(path,method='GET'){
@@ -41,7 +40,7 @@ function show(data,g){
  try{await api('/discovery/findings/'+encodeURIComponent(row.id)+'/dismiss','POST');if(g===generation)refresh()}
  catch(e){if(g===generation)$('#status').textContent=e.message}};
  }
- if(data.findings){if(after)node(panel,'button','First page').onclick=()=>{after=0;refresh()};if(rows.length===findingsPageSize)node(panel,'button','Next page').onclick=()=>{after=data.cursor;refresh()}}
+ if(data.findings){if(after)node(panel,'button','First page').onclick=()=>{after=0;refresh()};if(data.has_more)node(panel,'button','Next page').onclick=()=>{after=data.cursor;refresh()}}
 }
 async function refresh(){const g=++generation;
  try{const stats=await api('/stats');if(g!==generation)return;
