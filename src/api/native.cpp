@@ -262,8 +262,22 @@ void SseResponse::gemini_event(std::string_view data) {
     }
     for (auto& candidate : chunk.at("candidates")) {
         if (!candidate.is_object()) continue;
-        const auto index = candidate.value("index", 0u);
-        if (index >= choice_limit) throw std::invalid_argument("Invalid candidate");
+        std::size_t index = 0;
+        if (candidate.contains("index")) {
+            const auto& value = candidate.at("index");
+            if (!value.is_number_integer()) continue;
+            if (value.is_number_unsigned()) {
+                const auto raw = value.get<Json::number_unsigned_t>();
+                if (raw >= choice_limit) throw std::invalid_argument("Invalid candidate");
+                index = static_cast<std::size_t>(raw);
+            } else {
+                const auto raw = value.get<Json::number_integer_t>();
+                if (raw < 0) continue;
+                if (static_cast<Json::number_unsigned_t>(raw) >= choice_limit)
+                    throw std::invalid_argument("Invalid candidate");
+                index = static_cast<std::size_t>(raw);
+            }
+        }
         auto& pending = pending_[index].content;
         if (candidate.contains("content")) {
             auto& content = candidate.at("content");

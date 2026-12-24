@@ -351,11 +351,13 @@ BOOST_AUTO_TEST_CASE(gemini_stream_metadata_tools_and_finish) {
         {"candidates":{}},{"candidates":[1]},{"candidates":[{"content":"bad"}]},
         {"candidates":[{"content":{"parts":{}}}]},
         {"candidates":[{"content":{"parts":[{"text":42}]}}]},
-        {"candidates":[{"finishReason":"STOP","content":"bad"}]}
+        {"candidates":[{"finishReason":"STOP","content":"bad"}]},
+        {"candidates":[{"index":null}]},{"candidates":[{"index":"0"}]},
+        {"candidates":[{"index":-1}]},{"candidates":[{"index":0.5}]}
     ])")) {
         BOOST_CHECK_NO_THROW(malformed.send(bad));
     }
-    BOOST_CHECK_EQUAL(malformed.events.size(), 6u);
+    BOOST_CHECK_EQUAL(malformed.events.size(), 10u);
     Stream broken_flush(Api::gemini);
     broken_flush.masking.mask("owner@example.org");
     broken_flush.send({{"candidates", Json::array({{{"content", {{"parts", Json::array({{{"text", "CAMO"}}})}}}}})}});
