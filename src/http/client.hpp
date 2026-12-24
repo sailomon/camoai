@@ -188,8 +188,9 @@ public:
         if (!stream.socket().is_open()) return false;
         char byte{};
         const auto peek = ::recv(stream.socket().native_handle(), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
-        if (peek > 0) return false;
-        if (peek == 0) return true;
+        // A zero peek is a FIN: the peer may have only half-closed its write side
+        // and still be waiting for the response, so it is not treated as gone.
+        if (peek >= 0) return false;
         return errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
     }
 
