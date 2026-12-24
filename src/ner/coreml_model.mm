@@ -338,7 +338,7 @@ std::unique_ptr<CoreMlModel> CoreMlModel::load(const std::filesystem::path& path
 }
 
 bool CoreMlModel::ane_available() {
-#if defined(TARGET_CPU_ARM64)
+#if defined(TARGET_CPU_ARM64) && TARGET_CPU_ARM64
     if (@available(macOS 13.0, *)) return true;
 #endif
     return false;

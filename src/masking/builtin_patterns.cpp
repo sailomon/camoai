@@ -40,6 +40,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"phone", {}},
         {"ipv4", {}},
         {"ipv6", {}},
+        {"mac_address", {}},
         {"payment_card", {}},
         {"iban", {}},
         {"passport", {}},
@@ -59,6 +60,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"date_of_birth", {}},
         {"record_id", {}},
         {"credential", {}},
+        {"filesystem_path", {}},
     };
     // Capture only the value. Keep labels on the same line and reject token fragments.
     auto labeled_id = [](std::string label, std::string format) {
@@ -90,6 +92,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"phone", {R"((?:\+\d[\d ().-]{6,}\d|\b00\d[\d ().-]{6,}\d))", validate_phone}},
         {"ipv4", {R"(\b(?:\d{1,3}\.){3}\d{1,3}\b)", validate_ipv4}},
         {"ipv6", {R"((?i:[0-9a-f:]*:[0-9a-f:]*[0-9a-f](?:\.[0-9]{1,3}){0,3}))", validate_ipv6}},
+        {"mac_address", {R"((?i:\b(?:[0-9a-f]{2}(?::[0-9a-f]{2}){5}|[0-9a-f]{2}(?:-[0-9a-f]{2}){5}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})\b))", validate_mac_address}},
         {"payment_card", {R"(\b(?:\d[ -]?){12,18}\d\b)", validate_credit_card}},
         {"iban", {R"(\b[A-Za-z]{2}\d{2}(?:[A-Za-z0-9]{11,30}|(?: [A-Za-z0-9]{4}){2,7}(?: [A-Za-z0-9]{1,4})?)\b)", validate_iban}},
         {"pesel", {R"(\b\d{11}\b)", validate_pesel}},
@@ -112,6 +115,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"postal_address", {postal_address_expression(), validate_postal_address}},
         {"date_of_birth", {date_of_birth_expression(), validate_date_of_birth, PatternAction::mask, 2, {2}}},
         {"record_id", {record_id_expression(), validate_record_id, PatternAction::mask, 2, {2}}},
+        {"filesystem_path", {{}, {}, PatternAction::mask}},
     };
     if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
     for (const auto& key : config.items()) {

@@ -406,7 +406,7 @@ if(BUILD_TESTING)
         contextual_financial_government_ids unicode_detection_views document_person_evidence
         structured_person_candidates structured_delimited_skips_non_header_delimiters
         record_id_recovery trusted_entity_boundaries filesystem_path_masking
-        continuation_context_rejects_near_zero_probability)
+        mac_address_masking continuation_context_rejects_near_zero_probability)
     if(CAMOAI_ONNXRUNTIME_ROOT)
         add_core_group(ner_internals ner_extend_span_respects_digit_boundaries window_cache_accounts_container_overhead)
     endif()
@@ -721,12 +721,49 @@ if(BUILD_TESTING)
     set(CAMOAI_TEST_NER_DIR "" CACHE PATH "Optional Xenova/bert-base-NER test fixture")
     if(CAMOAI_ONNXRUNTIME_ROOT AND CAMOAI_TEST_NER_DIR)
         target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_TEST_NER_DIR="${CAMOAI_TEST_NER_DIR}")
+        if(CAMO_COREML_LIBS)
+            target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_TEST_HAS_COREML)
+        endif()
         list(APPEND http_suites ner)
+        set(ner_regression_cases
+            ner_multilingual_verified_metrics
+            ner_multiple_models_overlapping_predictions_and_unicode
+            ner_unigram_tokenizer_unicode_offsets
+            ner_unigram_standalone_metaspace_offsets
+            ner_window_cache_reuses_prefix_windows
+            ner_recheck_discards_fragment_past_deadline
+            ner_privacy_profile_actions
+            ner_coreml_backend_validation_and_fallback)
+        set(coremml_assets_dir "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/privaite")
+        set(coremml_test_model "${coremml_assets_dir}/pilot_ane_256.mlpackage")
+        set(coremml_test_env "")
+        if(CAMO_COREML_LIBS AND EXISTS "${coremml_test_model}"
+                AND EXISTS "${coremml_assets_dir}/model_int8.onnx"
+                AND EXISTS "${coremml_assets_dir}/tokenizer.json"
+                AND EXISTS "${coremml_assets_dir}/config.json")
+            list(APPEND ner_regression_cases
+                ner_coreml_model_backends_and_shape
+                ner_coreml_runtime_failure_degrades_once)
+            set(coremml_test_env
+                "CAMOAI_TEST_COREML_MODEL=${coremml_test_model}"
+                "CAMOAI_TEST_PRIVAITE_DIR=${coremml_assets_dir}")
+        endif()
+        set(ner_filter "")
+        foreach(case IN LISTS ner_regression_cases)
+            if(ner_filter STREQUAL "")
+                set(ner_filter "${case}")
+            else()
+                string(APPEND ner_filter ":${case}")
+            endif()
+        endforeach()
         add_test(NAME ner_regressions COMMAND camo_integration_tests
-            --run_test=ner_multilingual_verified_metrics:ner_multiple_models_overlapping_predictions_and_unicode:ner_unigram_tokenizer_unicode_offsets:ner_unigram_standalone_metaspace_offsets:ner_window_cache_reuses_prefix_windows:ner_recheck_discards_fragment_past_deadline:ner_privacy_profile_actions:ner_coreml_backend_validation_and_fallback:ner_coreml_model_backends_and_shape:ner_coreml_runtime_failure_degrades_once
+            --run_test=${ner_filter}
             -- $<TARGET_FILE:camoai>)
         set_tests_properties(ner_regressions PROPERTIES TIMEOUT ${http_timeout}
             FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
+        if(coremml_test_env)
+            set_tests_properties(ner_regressions PROPERTIES ENVIRONMENT "${coremml_test_env}")
+        endif()
     endif()
     add_test(NAME opt_in_gateway COMMAND camo_integration_tests --run_test=integration/opt_in_gateway -- $<TARGET_FILE:camoai>)
     set_tests_properties(opt_in_gateway PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: gateway probe not enabled" TIMEOUT 600)

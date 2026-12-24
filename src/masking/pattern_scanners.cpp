@@ -135,10 +135,326 @@ void scan_record_ids(Cell text, Cell, std::vector<Detection>& out) {
     }
     if (text.contains('\n')) scan_record_layouts(text, out);
 }
+
+bool path_component_word(uint32_t cp) {
+    if (cp < 0x80) {
+        const auto c = static_cast<unsigned char>(cp);
+        return std::isalnum(c) || c == '_';
+    }
+    return unicode_word_codepoint(cp);
+}
+
+bool path_component_char(uint32_t cp) {
+    if (cp < 0x80) {
+        const auto c = static_cast<unsigned char>(cp);
+        if (path_component_word(cp)) return true;
+        return c == '~' || c == '@' || c == '%' || c == '+' || c == '$' || c == '=' || c == '-' ||
+               c == ' ' || c == '.' || c == '\'' || c == '(' || c == ')' || c == '[' ||
+               c == ']' || c == ',' || c == '&' || c == '#';
+    }
+    return cp == 0x2019 || unicode_word_codepoint(cp);
+}
+
+struct PathComponent {
+    std::size_t next = 0;
+    std::size_t end = 0;
+    bool ok = false;
+    bool separated = false;
+};
+
+PathComponent parse_path_component(std::string_view text, std::size_t start, char separator) {
+    PathComponent result;
+    if (start >= text.size()) return result;
+    const auto [first_cp, first_size] = decode_codepoint(text, start);
+    (void)first_size;
+    if (first_cp == ' ' || first_cp == ',' || first_cp == ')' || first_cp == ']') return result;
+    std::size_t pos = start;
+    while (pos < text.size()) {
+        if (text[pos] == separator) break;
+        const auto [cp, size] = decode_codepoint(text, pos);
+        if (!path_component_char(cp)) break;
+        pos += size;
+    }
+    const std::size_t raw_end = pos;
+    if (raw_end == start) return result;
+    const bool separated = raw_end < text.size() && text[raw_end] == separator;
+    result.next = separated ? raw_end + 1 : raw_end;
+    result.separated = separated;
+    std::size_t end = raw_end;
+    if (!separated) {
+        auto has_extension_after_space = [&](std::size_t limit) {
+            for (std::size_t i = start; i < limit; ++i) {
+                if (text[i] != ' ') continue;
+                for (std::size_t j = i + 1; j + 1 < limit; ++j) {
+                    if (text[j] != '.') continue;
+                    const auto [cp, size] = decode_codepoint(text, j + 1);
+                    (void)size;
+                    if (j + 1 < limit && path_component_word(cp)) return true;
+                }
+            }
+            return false;
+        };
+        const bool filename_like = has_extension_after_space(end);
+        if (!filename_like) {
+            for (std::size_t i = start; i < end;) {
+                const auto [cp, size] = decode_codepoint(text, i);
+                if ((cp == '.' || cp == ',' || cp == ';' || cp == ':') && i + size < end &&
+                    text[i + size] == ' ') {
+                    end = i;
+                    break;
+                }
+                i += size;
+            }
+        }
+        const auto first_space = text.find(' ', start);
+        if (first_space != std::string_view::npos && first_space < end && !filename_like) {
+            bool capitalized = true;
+            for (std::size_t i = first_space; i < end;) {
+                if (text[i] != ' ') {
+                    const auto [cp, size] = decode_codepoint(text, i);
+                    const bool starts_ok = cp == '(' ||
+                        (cp < 0x80 && (std::isupper(static_cast<unsigned char>(cp)) ||
+                                      std::isdigit(static_cast<unsigned char>(cp)))) ||
+                        cp >= 0x80;
+                    if (!starts_ok) {
+                        capitalized = false;
+                        break;
+                    }
+                    i += size;
+                } else {
+                    ++i;
+                }
+                while (i < end && text[i] != ' ') ++i;
+            }
+            if (!capitalized) end = first_space;
+        }
+    }
+    for (;;) {
+        if (end <= start) break;
+        if (text[end - 1] == ' ') {
+            --end;
+            continue;
+        }
+        const auto last = text[end - 1];
+        if (last == ')' || last == ']') {
+            const char open = last == ')' ? '(' : '[';
+            int balance = 0;
+            for (std::size_t i = start; i < end; ++i) {
+                if (text[i] == open) ++balance;
+                else if (text[i] == last) --balance;
+            }
+            if (balance < 0) {
+                --end;
+                continue;
+            }
+            break;
+        }
+        if (last == '.' || last == ',' || last == '\'' || last == '(' || last == '[' ||
+            last == '&' || last == '#') {
+            --end;
+            continue;
+        }
+        if (end >= start + 3 && text.substr(end - 3, 3) == "\xE2\x80\x99") {
+            end -= 3;
+            continue;
+        }
+        break;
+    }
+    if (end <= start) return result;
+    bool has_word = false;
+    for (std::size_t i = start; i < end;) {
+        const auto [cp, size] = decode_codepoint(text, i);
+        if (path_component_word(cp)) {
+            has_word = true;
+            break;
+        }
+        i += size;
+    }
+    if (!has_word) return result;
+    result.end = end;
+    result.ok = true;
+    if (separated && end != raw_end) {
+        result.separated = false;
+        result.next = end;
+    }
+    return result;
+}
+
+struct PathSegments {
+    std::size_t end = 0;
+    bool ok = false;
+};
+
+PathSegments parse_path_segments(std::string_view text, std::size_t pos, char separator,
+                                 std::size_t minimum) {
+    PathSegments result;
+    while (pos < text.size() && text[pos] == separator) ++pos;
+    std::size_t count = 0;
+    std::size_t last_end = pos;
+    while (pos < text.size()) {
+        auto component = parse_path_component(text, pos, separator);
+        if (!component.ok) break;
+        last_end = component.end;
+        ++count;
+        if (!component.separated) break;
+        pos = component.next;
+        while (pos < text.size() && text[pos] == separator) ++pos;
+    }
+    if (count < minimum) return result;
+    result.end = last_end;
+    result.ok = true;
+    return result;
+}
+
+bool path_iequals(std::string_view text, std::size_t pos, std::string_view needle) {
+    if (pos + needle.size() > text.size()) return false;
+    for (std::size_t i = 0; i < needle.size(); ++i) {
+        const auto a = static_cast<unsigned char>(text[pos + i]);
+        const auto b = static_cast<unsigned char>(needle[i]);
+        if (std::tolower(a) != std::tolower(b)) return false;
+    }
+    return true;
+}
+
+bool filesystem_url_context(std::string_view text, std::size_t start) {
+    std::size_t pos = start;
+    while (pos > 0) {
+        const auto c = static_cast<unsigned char>(text[pos - 1]);
+        if (std::isspace(c)) break;
+        --pos;
+    }
+    return text.substr(pos, start - pos).find("://") != std::string_view::npos;
+}
+
+bool filesystem_start_boundary(std::string_view text, std::size_t start) {
+    if (start == 0) return true;
+    if (filesystem_url_context(text, start)) return false;
+    const auto previous_start = previous_codepoint_start(text, start);
+    const auto [cp, size] = decode_codepoint(text, previous_start);
+    (void)size;
+    if (path_component_word(cp)) return false;
+    if (cp < 0x80) {
+        const auto c = static_cast<unsigned char>(cp);
+        if (c == '.' || c == '~' || c == '/' || c == '\\' || c == '@' || c == '%' ||
+            c == '+' || c == '$') return false;
+    }
+    return true;
+}
+
+bool filesystem_end_boundary(std::string_view text, std::size_t end) {
+    if (end >= text.size()) return true;
+    const auto [cp, size] = decode_codepoint(text, end);
+    if (path_component_word(cp)) return false;
+    if (cp == '.' && end + size < text.size()) {
+        const auto [next_cp, next_size] = decode_codepoint(text, end + size);
+        (void)next_size;
+        if (path_component_word(next_cp)) return false;
+    }
+    return true;
+}
+
+bool filesystem_drive_users(std::string_view text, std::size_t pos, std::size_t& after) {
+    if (pos + 9 > text.size()) return false;
+    if (!std::isalpha(static_cast<unsigned char>(text[pos])) || text[pos + 1] != ':' ||
+        text[pos + 2] != '\\' || !path_iequals(text, pos + 3, "Users") ||
+        text[pos + 8] != '\\')
+        return false;
+    after = pos + 9;
+    return true;
+}
+
+void scan_filesystem_paths(std::string_view text, std::string_view, std::vector<Detection>& out) {
+    for (std::size_t i = 0; i < text.size();) {
+        std::size_t end = 0;
+        bool matched = false;
+        if (filesystem_start_boundary(text, i)) {
+            const bool extended = i + 4 <= text.size() &&
+                (text.substr(i, 4) == "\\\\?\\" || text.substr(i, 4) == "\\\\.\\");
+            if (extended) {
+                const std::size_t pos = i + 4;
+                std::size_t after = 0;
+                if (filesystem_drive_users(text, pos, after)) {
+                    auto run = parse_path_segments(text, after, '\\', 1);
+                    if (run.ok) {
+                        end = run.end;
+                        matched = true;
+                    }
+                } else if (path_iequals(text, pos, "UNC\\")) {
+                    auto run = parse_path_segments(text, pos + 4, '\\', 3);
+                    if (run.ok) {
+                        end = run.end;
+                        matched = true;
+                    }
+                }
+            } else {
+                std::size_t after = 0;
+                if (filesystem_drive_users(text, i, after)) {
+                    auto run = parse_path_segments(text, after, '\\', 1);
+                    if (run.ok) {
+                        end = run.end;
+                        matched = true;
+                    }
+                } else if (i + 1 < text.size() && text[i] == '\\' && text[i + 1] == '\\') {
+                    auto run = parse_path_segments(text, i + 2, '\\', 3);
+                    if (run.ok) {
+                        end = run.end;
+                        matched = true;
+                    }
+                } else if (text.compare(i, 7, "/Users/") == 0) {
+                    auto run = parse_path_segments(text, i + 7, '/', 1);
+                    if (run.ok) {
+                        end = run.end;
+                        matched = true;
+                    }
+                } else if (text.compare(i, 6, "/home/") == 0) {
+                    auto run = parse_path_segments(text, i + 6, '/', 1);
+                    if (run.ok) {
+                        end = run.end;
+                        matched = true;
+                    }
+                } else if (text.compare(i, 5, "/root") == 0) {
+                    const std::size_t after_root = i + 5;
+                    if (after_root == text.size()) {
+                        end = after_root;
+                        matched = true;
+                    } else if (text[after_root] == '/') {
+                        auto run = parse_path_segments(text, after_root + 1, '/', 1);
+                        if (run.ok) {
+                            end = run.end;
+                            matched = true;
+                        } else {
+                            end = after_root;
+                            matched = true;
+                        }
+                    } else {
+                        const auto [cp, size] = decode_codepoint(text, after_root);
+                        bool reject = path_component_word(cp);
+                        if (!reject && cp == '.' && after_root + size < text.size()) {
+                            const auto [next_cp, next_size] = decode_codepoint(text, after_root + size);
+                            (void)next_size;
+                            reject = path_component_word(next_cp);
+                        }
+                        if (!reject) {
+                            end = after_root;
+                            matched = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (matched && end > i && filesystem_end_boundary(text, end)) {
+            out.emplace_back(i, end);
+            i = end;
+        } else {
+            ++i;
+        }
+    }
+}
 } // namespace
 
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view name) {
     if (name == "record_id") return make_fast_scanner(scan_record_ids);
+    if (name == "filesystem_path") return make_fast_scanner(scan_filesystem_paths);
     using Factory = std::shared_ptr<const Pattern::FastScanner> (*)();
     static constexpr std::pair<std::string_view, Factory> scanners[] = {
         {"email", fast_scanner_email},
@@ -191,6 +507,15 @@ GuardPtr builtin_prefilter(std::string_view name) {
     });
     if (name == "ipv6") return guard([](std::string_view text, std::string_view) {
         return text.find(':') != std::string_view::npos && has_ascii_hex(text);
+    });
+    if (name == "mac_address") return guard([](std::string_view text, std::string_view) {
+        if (text.find(':') == std::string_view::npos &&
+            text.find('-') == std::string_view::npos &&
+            text.find('.') == std::string_view::npos) return false;
+        std::size_t hex = 0;
+        for (unsigned char c : text)
+            if (std::isxdigit(c) && ++hex == 12) return true;
+        return false;
     });
     if (name == "payment_card") return guard([](std::string_view text, std::string_view) {
         return count_ascii_digits(text) >= 13;
@@ -253,6 +578,9 @@ GuardPtr builtin_prefilter(std::string_view name) {
     if (name == "record_id") return any_literal({{"customer", true}, {"invoice", true}, {"patient", true},
                                                  {"case", true}, {"record", true}, {"policy", true},
                                                  {"member", true}, {"claim", true}, {"order", true}});
+    if (name == "filesystem_path") return any_literal({{"/users/", false}, {"/home/", false},
+                                                       {"/root", false}, {":\\users\\", true},
+                                                       {"\\\\", false}});
     return nullptr;
 }
 

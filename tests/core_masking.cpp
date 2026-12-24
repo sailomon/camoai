@@ -346,6 +346,170 @@ BOOST_AUTO_TEST_CASE(masking) {
     BOOST_CHECK_MESSAGE(masking.restore(token.substr(0, 20)) == token.substr(0, 20), "incomplete token should pass through");
 }
 
+BOOST_AUTO_TEST_CASE(filesystem_path_masking) {
+    camo::Masking masking;
+    const std::vector<std::string> paths = {
+        "/Users/piotrowskim/work/project",
+        "/Users/alice project/file.txt",
+        "/Users/żółw/project",
+        "/Users/alice/Żółw/file",
+        "/Users/aliceé",
+        "/Users/alice/Documents/My Folder/report (final).pdf",
+        "/home/alice/.ssh/id_rsa",
+        "/root/secret",
+        "C:\\Users\\Bob\\Documents",
+        "c:\\users\\bob\\Documents",
+        "C:\\Users\\John Doe\\Documents",
+        "C:\\Users\\Żółw\\Documents",
+        "\\\\?\\C:\\Users\\Bob\\Documents",
+        "\\\\server\\share\\alice\\file.txt",
+        "\\\\server\\My Share\\Żółw\\file name.txt",
+    };
+    for (const auto& path : paths) {
+        const auto text = "path=" + path + ".";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(masked.starts_with("path=CAMO_"), masked);
+        BOOST_CHECK_MESSAGE(masked.ends_with("."), masked);
+        BOOST_CHECK(!masked.contains(path));
+        BOOST_REQUIRE_GT(masked.size(), std::string("path=.").size());
+        const auto token = masked.substr(5, masked.size() - 6);
+        BOOST_CHECK_EQUAL(masked, "path=" + token + ".");
+        BOOST_CHECK_EQUAL(masking.restore(token), path);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    const auto classified = camo::load_patterns(Json::object(), true);
+    camo::Masking classify_masking(classified);
+    const auto classified_path = classify_masking.mask("C:\\Users\\Bob\\Documents");
+    BOOST_CHECK(classified_path.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(classify_masking.restore(classified_path), "C:\\Users\\Bob\\Documents");
+
+    const auto path_list = "PATH=/Users/alice/bin:/home/bob/bin:/root/.local/bin";
+    const auto masked_list = masking.mask(path_list);
+    BOOST_CHECK(masked_list.starts_with("PATH=CAMO_"));
+    BOOST_CHECK(!masked_list.contains("/Users/alice"));
+    BOOST_CHECK(!masked_list.contains("/home/bob"));
+    BOOST_CHECK(!masked_list.contains("/root/"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_list), path_list);
+
+    const std::string label = "label:/Users/alice/project";
+    const auto masked_label = masking.mask(label);
+    BOOST_REQUIRE(masked_label.starts_with("label:CAMO_"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_label.substr(6)), "/Users/alice/project");
+    BOOST_CHECK_EQUAL(masking.restore(masked_label), label);
+
+    for (const std::string text : {
+             "https://example.com/Users/foo",
+             "https://example.com/home/alice/project",
+             "https://example.com/root/secret",
+             "https://example.com/?path=/Users/alice/project",
+             "https://example.com/#/Users/alice/project",
+             "https://example.com/foo(/Users/alice/project)",
+             "Users home root C: drive",
+             "chars C:\\Users\\ chars",
+             "/rooted/secret",
+             "/rooté",
+             "é/Users/alice/project",
+             "/Users/",
+             "/home/",
+             "\\\\alpha\\beta"}) {
+        BOOST_CHECK_EQUAL(masking.mask(text), text);
+        BOOST_CHECK_EQUAL(masking.restore(text), text);
+    }
+
+    camo::Masking disabled(camo::load_patterns(Json::parse(R"({"disabled":["filesystem_path"]})")));
+    BOOST_CHECK_EQUAL(disabled.mask("/Users/alice/project"), "/Users/alice/project");
+
+    camo::Masking redact(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"filesystem_path":"redact"}})")));
+    BOOST_CHECK_EQUAL(redact.mask("/Users/alice/project"), "[REDACTED]");
+    BOOST_CHECK_EQUAL(redact.restore("[REDACTED]"), "[REDACTED]");
+
+    camo::Masking blocked(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"filesystem_path":"block"}})")));
+    BOOST_CHECK_THROW(blocked.mask("/Users/alice/project"), camo::PolicyBlocked);
+    BOOST_CHECK_EQUAL(blocked.mask("ordinary text"), "ordinary text");
+
+    camo::Masking allowed(camo::load_patterns(Json::parse(R"({
+        "allowlist": {"builtin": {"filesystem_path": ["/Users/alice/project"]}}
+    })")));
+    BOOST_CHECK_EQUAL(allowed.mask("/Users/alice/project"), "/Users/alice/project");
+    const auto still_masked = allowed.mask("/Users/alice/other");
+    BOOST_CHECK(still_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(allowed.restore(still_masked), "/Users/alice/other");
+}
+
+BOOST_AUTO_TEST_CASE(mac_address_masking) {
+    camo::Masking masking;
+    const std::vector<std::string> addresses = {
+        "00:1a:2b:3c:4d:5e",
+        "00:1A:2B:3C:4D:5E",
+        "AA-bb-CC-dd-EE-ff",
+        "aabb.ccdd.eeff",
+        "0123.4567.89ab",
+    };
+    for (const auto& address : addresses) {
+        const auto text = "mac=" + address + ".";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(masked.starts_with("mac=CAMO_"), masked);
+        BOOST_CHECK_MESSAGE(masked.ends_with("."), masked);
+        BOOST_CHECK(!masked.contains(address));
+        BOOST_REQUIRE_GT(masked.size(), std::string("mac=.").size());
+        const auto token = masked.substr(4, masked.size() - 5);
+        BOOST_CHECK_EQUAL(masked, "mac=" + token + ".");
+        BOOST_CHECK_EQUAL(masking.restore(token), address);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    const auto list = "src 00:1a:2b:3c:4d:5e dst aa-bb-cc-dd-ee-ff";
+    const auto masked_list = masking.mask(list);
+    BOOST_CHECK(!masked_list.contains("00:1a:2b:3c:4d:5e"));
+    BOOST_CHECK(!masked_list.contains("aa-bb-cc-dd-ee-ff"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_list), list);
+
+    camo::Masking without_ipv4_phone(
+        camo::load_patterns(Json::parse(R"({"disabled":["ipv4","phone"]})")));
+    for (const std::string text : {
+             "192.168.1.1",
+             "10.0.0.1",
+             "001122334455",
+             "deadbeefcafe",
+             "00:1a:2b:3c:4d",
+             "00:1a:2b:3c:4d:5e:6f",
+             "00:1a:2b:3c:4d:5e-00",
+             "00:1a-2b:3c-4d:5e",
+             "00:1a:2b:3c:4d:5g",
+             "001a.2b3c.4d5e.6f70",
+             "001a.2b3c.4d5",
+             "aabb.ccdd.eeff.0011",
+             "00.11.22.33.44.55",
+             "x00:1a:2b:3c:4d:5e",
+             "00:1a:2b:3c:4d:5ez",
+             "550e8400-e29b-41d4-a716-446655440000"}) {
+        BOOST_CHECK_EQUAL(without_ipv4_phone.mask(text), text);
+    }
+
+    camo::Masking disabled(
+        camo::load_patterns(Json::parse(R"({"disabled":["mac_address"]})")));
+    BOOST_CHECK_EQUAL(disabled.mask("00:1a:2b:3c:4d:5e"), "00:1a:2b:3c:4d:5e");
+
+    camo::Masking redact(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"mac_address":"redact"}})")));
+    BOOST_CHECK_EQUAL(redact.mask("00:1a:2b:3c:4d:5e"), "[REDACTED]");
+    BOOST_CHECK_EQUAL(redact.restore("[REDACTED]"), "[REDACTED]");
+
+    camo::Masking blocked(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"mac_address":"block"}})")));
+    BOOST_CHECK_THROW(blocked.mask("00:1a:2b:3c:4d:5e"), camo::PolicyBlocked);
+    BOOST_CHECK_EQUAL(blocked.mask("ordinary text"), "ordinary text");
+
+    camo::Masking allowed(camo::load_patterns(Json::parse(R"({
+        "allowlist": {"builtin": {"mac_address": ["00:1a:2b:3c:4d:5e"]}}
+    })")));
+    BOOST_CHECK_EQUAL(allowed.mask("00:1a:2b:3c:4d:5e"), "00:1a:2b:3c:4d:5e");
+    const auto still_masked = allowed.mask("AA-bb-CC-dd-EE-ff");
+    BOOST_CHECK(still_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(allowed.restore(still_masked), "AA-bb-CC-dd-EE-ff");
+}
+
 BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
     camo::Masking masking;
     const auto hex_ipv6 = masking.mask("host abcd::cafe");

@@ -184,6 +184,47 @@ bool validate_ipv6(std::string_view text, std::size_t start, std::size_t end) {
     return true;
 }
 
+bool validate_mac_address(std::string_view text, std::size_t start, std::size_t end) {
+    if (!token_boundaries(text, start, end)) return false;
+    const auto raw = text.substr(start, end - start);
+    char separator = 0;
+    std::size_t width = 0;
+    if (raw.size() == 17 && (raw[2] == ':' || raw[2] == '-')) {
+        separator = raw[2];
+        width = 2;
+    } else if (raw.size() == 14 && raw[4] == '.') {
+        separator = '.';
+        width = 4;
+    } else {
+        return false;
+    }
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if ((i + 1) % (width + 1) == 0) {
+            if (raw[i] != separator) return false;
+        } else if (std::isxdigit(static_cast<unsigned char>(raw[i])) == 0) {
+            return false;
+        }
+    }
+    auto is_separator = [](char c) { return c == ':' || c == '-' || c == '.'; };
+    auto hex_range = [&](std::size_t from, std::size_t count) {
+        if (from > text.size() || count > text.size() - from) return false;
+        for (std::size_t i = 0; i < count; ++i)
+            if (std::isxdigit(static_cast<unsigned char>(text[from + i])) == 0) return false;
+        return true;
+    };
+    // Reject a MAC-shaped slice embedded in a longer separated hex run.
+    if (start && is_separator(text[start - 1])) {
+        const auto sep = start - 1;
+        if (sep >= width && hex_range(sep - width, width) &&
+            (sep == width || is_separator(text[sep - width - 1]))) return false;
+    }
+    if (end < text.size() && is_separator(text[end])) {
+        if (hex_range(end + 1, width) &&
+            (end + 1 + width == text.size() || is_separator(text[end + 1 + width]))) return false;
+    }
+    return true;
+}
+
 bool validate_iban(std::string_view text, std::size_t start, std::size_t end) {
     if (!token_boundaries(text, start, end)) return false;
     std::string normalized;

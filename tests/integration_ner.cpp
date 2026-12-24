@@ -348,10 +348,12 @@ BOOST_AUTO_TEST_CASE(ner_coreml_backend_validation_and_fallback) {
     }
 }
 
+#ifdef CAMOAI_TEST_HAS_COREML
 BOOST_AUTO_TEST_CASE(ner_coreml_model_backends_and_shape) {
     const char* model_env = std::getenv("CAMOAI_TEST_COREML_MODEL");
     const char* folder_env = std::getenv("CAMOAI_TEST_PRIVAITE_DIR");
-    if (!model_env || !*model_env || !folder_env || !*folder_env) return;
+    BOOST_REQUIRE_MESSAGE(model_env && *model_env && folder_env && *folder_env,
+        "CAMOAI_TEST_COREML_MODEL and CAMOAI_TEST_PRIVAITE_DIR must point to the pinned PrivAiTe assets");
     const std::string model = model_env;
     const std::string folder = folder_env;
     Json base = {
@@ -493,7 +495,8 @@ public:
 BOOST_AUTO_TEST_CASE(ner_coreml_runtime_failure_degrades_once) {
     const char* model_env = std::getenv("CAMOAI_TEST_COREML_MODEL");
     const char* folder_env = std::getenv("CAMOAI_TEST_PRIVAITE_DIR");
-    if (!model_env || !*model_env || !folder_env || !*folder_env) return;
+    BOOST_REQUIRE_MESSAGE(model_env && *model_env && folder_env && *folder_env,
+        "CAMOAI_TEST_COREML_MODEL and CAMOAI_TEST_PRIVAITE_DIR must point to the pinned PrivAiTe assets");
     unsetenv("CAMOAI_TEST_COREML_FAIL_PREDICT");
     const std::string model = model_env;
     const std::string folder = folder_env;
@@ -632,4 +635,5 @@ BOOST_AUTO_TEST_CASE(ner_coreml_runtime_failure_degrades_once) {
         BOOST_CHECK(next_warnings.find("NER Core ML") == std::string::npos);
     }
 }
+#endif
 #endif

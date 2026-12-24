@@ -247,12 +247,19 @@ To disable individual built-ins, set e.g. `"disabled": ["aws", "slack"]`.
 Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,
-`prose_secret`, `payment_code`, `postal_address`, `date_of_birth` and
-`credential`. These match selected formats such
+`prose_secret`, `payment_code`, `postal_address`, `date_of_birth`, `record_id`,
+`filesystem_path`, `mac_address` and `credential`. These match selected formats such
 as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
 keys, Stripe secret and webhook keys, credential-bearing database URLs and
-password assignments. Detection depends on the text format. Custom names
-are independent of built-in names. Keep at least one detector enabled.
+password assignments. `filesystem_path` masks username-bearing macOS/Linux
+paths (`/Users/<user>/...`, `/home/<user>/...`, `/root/...`), case-insensitive
+Windows user paths (`C:\Users\<user>\...`, including `\\?\C:\...`), and UNC
+paths (`\\server\share\...`, including `\\?\UNC\...`). Path segments may contain
+spaces, common punctuation, and Unicode characters. Matches embedded in words
+or in URLs (including query strings and fragments) are skipped. Detection
+depends on the text format. `mac_address` masks 48-bit MAC addresses in
+colon, hyphen and dotted notation with validated, case-insensitive hex octets.
+Custom names are independent of built-in names. Keep at least one detector enabled.
 
 Patterns compile once at startup. An unreadable file, invalid regex, unknown
 setting, or unknown detector stops startup. Use patterns that consume text.
@@ -311,13 +318,15 @@ Regex-only scanning validates structured PII without NER: international phone
 numbers (`+` or `00` forms with 7–15 digits and no leading-zero country code),
 IPv4 addresses (four decimal octets, no leading zeros, loopback/multicast/
 unspecified skipped, version-like context rejected), IPv6 addresses validated by
-`inet_pton` (loopback/unspecified/multicast skipped), payment cards (13–19
+`inet_pton` (loopback/unspecified/multicast skipped), 48-bit MAC addresses in
+colon, hyphen and dotted notation (case-insensitive hex octets; unseparated hex
+strings and MAC-shaped slices of longer hex runs rejected), payment cards (13–19
 digits with Luhn), IBANs (country-specific length and mod-97), Polish PESEL,
 NIP and 9/14-digit REGON checksums, and US SSN syntax/range checks. Invalid
 checksums, version strings and unrelated numeric values stay untouched.
 
-Built-in names are `phone`, `ipv4`, `ipv6`, `payment_card`, `iban`, `pesel`,
-`nip`, `regon` and `ssn`; they support `disabled`, `builtin_actions` and
+Built-in names are `phone`, `ipv4`, `ipv6`, `mac_address`, `payment_card`,
+`iban`, `pesel`, `nip`, `regon` and `ssn`; they support `disabled`, `builtin_actions` and
 `allowlist.builtin`. The country-specific checks live in the shared validator
 layer alongside PESEL, NIP, REGON and IBAN rules, so the same country
 rules can be reused by future detectors.
@@ -402,9 +411,9 @@ Detected credentials are redacted irreversibly by default. This covers
 tool results. Their values are replaced with `[REDACTED]` and never enter the
 request/local reversal map, so a provider response or streamed delta cannot
 restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
-`ipv6`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`,
-`postal_address`, `date_of_birth` and `record_id` remain reversible masks by
-default.
+`ipv6`, `mac_address`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`,
+`postal_address`, `date_of_birth`, `record_id` and `filesystem_path` remain
+reversible masks by default.
 
 Existing policies that depended on reversible tokens for credentials should
 migrate by accepting redaction, or opt in explicitly (for example):

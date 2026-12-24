@@ -80,22 +80,33 @@ void wait_for_reloads(GatewayContext& ctx, unsigned expected) {
     }
 }
 
-void busy_request_until_released(GatewayContext& ctx) {
+tcp::socket send_busy_until_admitted(GatewayContext& ctx, const Json& body) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while (std::chrono::steady_clock::now() < deadline) {
-        auto socket = ctx.send(prompt(), chat, {{"x-api-key", "busy-key"}});
-        pollfd pending{ctx.listener.native_handle(), POLLIN, 0};
-        if (::poll(&pending, 1, 5000) > 0 && (pending.revents & POLLIN)) {
-            Exchange provider(ctx.listener);
-            const auto id = provider.token();
-            provider.complete(id);
-            BOOST_REQUIRE_EQUAL(receive(socket).result_int(), 200u);
-            return;
+    for (;;) {
+        BOOST_REQUIRE_MESSAGE(std::chrono::steady_clock::now() < deadline,
+                              "Gateway concurrency slot was not released");
+        auto socket = ctx.send(body, chat, {{"x-api-key", "busy-key"}});
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        pollfd pending[2]{{ctx.listener.native_handle(), POLLIN, 0},
+                          {socket.native_handle(), POLLIN, 0}};
+        const int ready = remaining > 0 ? ::poll(pending, 2, static_cast<int>(remaining)) : 0;
+        if (ready > 0 && (pending[0].revents & POLLIN)) return socket;
+        if (ready > 0 && (pending[1].revents & POLLIN)) {
+            expect_error(receive(socket), 503, "overloaded");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
         }
-        expect_error(receive(socket), 503, "overloaded");
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        BOOST_REQUIRE_MESSAGE(ready > 0, "Gateway did not respond");
     }
-    BOOST_FAIL("Gateway concurrency slot was not released");
+}
+
+void busy_request_until_released(GatewayContext& ctx) {
+    auto socket = send_busy_until_admitted(ctx, prompt());
+    Exchange provider(ctx.listener);
+    const auto id = provider.token();
+    provider.complete(id);
+    BOOST_REQUIRE_EQUAL(receive(socket).result_int(), 200u);
 }
 
 } // namespace
@@ -216,7 +227,7 @@ BOOST_AUTO_TEST_CASE(gateway_limits_and_leases) {
     complete_ok(ctx, first);
     expect_error(receive(ctx.send(prompt(), chat, {{"x-api-key", "limited-key"}})), 429, "rate_limited");
 
-    auto held = ctx.send(prompt(), chat, {{"x-api-key", "busy-key"}});
+    auto held = send_busy_until_admitted(ctx, prompt());
     Exchange provider(ctx.listener);
     const auto id = provider.token();
     expect_error(receive(ctx.send(prompt(), chat, {{"x-api-key", "busy-key"}})), 503, "overloaded");
@@ -224,7 +235,7 @@ BOOST_AUTO_TEST_CASE(gateway_limits_and_leases) {
     BOOST_REQUIRE_EQUAL(receive(held).result_int(), 200u);
     busy_request_until_released(ctx);
 
-    auto streaming = ctx.send(prompt("mock", true), chat, {{"x-api-key", "busy-key"}});
+    auto streaming = send_busy_until_admitted(ctx, prompt("mock", true));
     Exchange stream_provider(ctx.listener);
     const auto stream_id = stream_provider.token();
     const std::string headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n";
