@@ -143,7 +143,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.models.<name>.recheck.enabled` | boolean | Enable the bounded recheck pass. |
 | `ner.models.<name>.recheck.max_fragments` | integer, minimum: 0, maximum: 64 | Maximum low-confidence fragments rechecked per window. |
 | `ner.models.<name>.recheck.context_chars` | integer, minimum: 16, maximum: 2048 | Surrounding context characters included per recheck fragment. |
-| `ner.models.<name>.recheck.timeout_ms` | integer, minimum: 1, maximum: 5000 | Wall-clock budget for starting additional recheck fragments; timeout keeps first-pass decisions. |
+| `ner.models.<name>.recheck.timeout_ms` | integer, minimum: 1, maximum: 5000 | Wall-clock budget for recheck work; late fragments are discarded and timeout keeps first-pass decisions. |
 | `ner.models.<name>.recheck.margin` | number, maximum: 0.5, exclusive minimum: 0 | Confidence band below the active threshold considered uncertain. |
 | `ner.models.<name>.exceptions` | object, extra keys: array | Exact case-sensitive tokenizer word exceptions per active category. |
 | `ner.models.<name>.exceptions.<name>` | array, minimum items: 1, maximum items: 1024, unique items: True |  |
@@ -184,7 +184,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `ner.recheck.enabled` | boolean | Enable the bounded recheck pass. |
 | `ner.recheck.max_fragments` | integer, minimum: 0, maximum: 64 | Maximum low-confidence fragments rechecked per window. |
 | `ner.recheck.context_chars` | integer, minimum: 16, maximum: 2048 | Surrounding context characters included per recheck fragment. |
-| `ner.recheck.timeout_ms` | integer, minimum: 1, maximum: 5000 | Wall-clock budget for starting additional recheck fragments; timeout keeps first-pass decisions. |
+| `ner.recheck.timeout_ms` | integer, minimum: 1, maximum: 5000 | Wall-clock budget for recheck work; late fragments are discarded and timeout keeps first-pass decisions. |
 | `ner.recheck.margin` | number, maximum: 0.5, exclusive minimum: 0 | Confidence band below the active threshold considered uncertain. |
 | `ner.exceptions` | object, extra keys: array | Exact case-sensitive tokenizer word exceptions per active category. |
 | `ner.exceptions.<name>` | array, minimum items: 1, maximum items: 1024, unique items: True |  |

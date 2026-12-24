@@ -261,4 +261,33 @@ BOOST_AUTO_TEST_CASE(ner_window_cache_reuses_prefix_windows) {
     };
     BOOST_CHECK(spans(second) == spans(baseline));
 }
+
+BOOST_AUTO_TEST_CASE(ner_recheck_discards_fragment_past_deadline) {
+    const std::string folder = CAMOAI_TEST_NER_DIR;
+    Json options = {
+        {"model", folder + "/model_quantized.onnx"}, {"vocab", folder + "/vocab.txt"},
+        {"config", folder + "/config.json"}, {"threshold", 0.99}, {"max_tokens", 512u},
+        {"intra_op_threads", 1}, {"default_action", "mask"},
+        {"actions", {{"PER", "mask"}, {"ORG", "mask"}, {"LOC", "mask"}, {"MISC", "allow"}}},
+        {"recheck", {{"enabled", true}, {"max_fragments", 1u}, {"context_chars", 2048u},
+                     {"timeout_ms", 1u}, {"margin", 0.49}}}
+    };
+    auto detector = camo::load_ner(options, folder);
+    std::string text =
+        "Pani Anna Kowalska mieszka w Warszawie. Wczoraj rozmawiała z Anną Kowalską o projekcie. ";
+    for (int i = 0; i < 30; ++i)
+        text += "Quarterly planning notes contain routine status updates for the local record review. ";
+    std::vector<camo::Detection> detections;
+    detector->detect(text, detections);
+    const auto metrics = detector->quality_metrics();
+    auto metric = [&](std::string_view name) {
+        const auto prefix = std::string(name) + " ";
+        const auto pos = metrics.find(prefix);
+        BOOST_REQUIRE(pos != std::string::npos);
+        return std::stoull(metrics.substr(pos + prefix.size()));
+    };
+    BOOST_CHECK_EQUAL(metric("camoai_ner_recheck_fragments_total"), 1u);
+    BOOST_CHECK_EQUAL(metric("camoai_ner_recheck_timeouts_total"), 1u);
+    BOOST_CHECK_EQUAL(metric("camoai_ner_recheck_detections_total"), 0u);
+}
 #endif

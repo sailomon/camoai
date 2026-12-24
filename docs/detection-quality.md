@@ -254,9 +254,10 @@ probability falls in the `margin` band below its threshold (defaults:
 `enabled=true`, `margin=0.1`, `max_fragments=4`, `context_chars=128`,
 `timeout_ms=50`). Up to `max_fragments` fragments are re-evaluated in a context
 snippet around the fragment; only active predictions overlapping the fragment
-are added. The wall-clock deadline is checked before starting each fragment: on
-timeout the remaining fragments are skipped and the first-pass decision is kept
-(no request failure); the deadline cannot interrupt an already running ONNX
+are added. The wall-clock deadline is checked before starting each fragment
+and again after inference: on timeout the remaining fragments are skipped and
+the late fragment result is discarded, so the first-pass decision is kept
+(no request failure). The deadline cannot interrupt an already running ONNX
 inference. `/metrics` exposes `camoai_ner_recheck_fragments_total`,
 `camoai_ner_recheck_timeouts_total` and `camoai_ner_recheck_detections_total`.
 `scripts/measure_recheck.py` runs the real proxy with recheck disabled and

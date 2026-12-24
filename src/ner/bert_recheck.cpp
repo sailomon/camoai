@@ -48,12 +48,13 @@ void BertDetector::recheck(std::string_view text, const std::vector<WindowToken>
     }
     const auto deadline = std::chrono::steady_clock::now() +
         std::chrono::milliseconds(recheck_timeout_ms_);
+    const auto expired = [&] { return std::chrono::steady_clock::now() >= deadline; };
     for (const auto& fragment : fragments) {
-        ++recheck_fragments_;
-        if (std::chrono::steady_clock::now() >= deadline) {
+        if (expired()) {
             ++recheck_timeouts_;
             break;
         }
+        ++recheck_fragments_;
         std::size_t context_start = fragment.start;
         for (std::size_t count = 0; count < recheck_context_chars_ && context_start > 0; ++count) {
             --context_start;
@@ -85,9 +86,17 @@ void BertDetector::recheck(std::string_view text, const std::vector<WindowToken>
                 first = context_pieces.size() > capacity ? context_pieces.size() - capacity : 0;
             last = std::min(context_pieces.size(), first + capacity);
         }
+        if (expired()) {
+            ++recheck_timeouts_;
+            break;
+        }
         std::vector<WindowToken> rechecked;
         ++inferences_;
         run_window(context_pieces, first, last, rechecked, nullptr);
+        if (expired()) {
+            ++recheck_timeouts_;
+            break;
+        }
         bool added = false;
         for (const auto& token : rechecked) {
             if (!token.active) continue;
