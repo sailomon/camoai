@@ -171,12 +171,14 @@ void restore_response(Json& response, Masking& masking) {
             restore_field(message, "content", masking);
             restore_field(message, "refusal", masking);
         }
-        if (masking.restore_rules.arguments && message.contains("tool_calls")) {
+        if (masking.restore_rules.arguments && message.contains("tool_calls") && message.at("tool_calls").is_array()) {
             for (auto& call : message.at("tool_calls")) {
-                if (call.contains("function")) {
-                    auto& fn = call.at("function");
-                    restore_arguments(fn.at("arguments"), masking, fn.value("name", ""), true);
-                }
+                if (!call.is_object() || !call.contains("function") || !call.at("function").is_object()) continue;
+                auto& fn = call.at("function");
+                if (!fn.contains("arguments")) continue;
+                const auto name = fn.contains("name") && fn.at("name").is_string()
+                    ? fn.at("name").get<std::string>() : std::string();
+                restore_arguments(fn.at("arguments"), masking, name, true);
             }
         }
     }

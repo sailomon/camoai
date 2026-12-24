@@ -102,6 +102,14 @@ BOOST_AUTO_TEST_CASE(reject_invalid_choices_and_stream_indices) {
         BOOST_CHECK_THROW(stream.send(chunk), std::invalid_argument);
         BOOST_CHECK(stream.events.empty());
     }
+    for (const auto& message : Json::parse(R"([
+        {"tool_calls":[null,{"function":null},{"function":{}},{"function":{"name":42,"arguments":null}},
+            {"function":{"arguments":"CAMO"}}]},
+        {"tool_calls":{"function":{"arguments":"CAMO"}}}
+    ])")) {
+        Json response{{"choices", Json::array({{{"index", 0}, {"message", message}}})}};
+        BOOST_CHECK_NO_THROW(camo::restore_response(response, masking));
+    }
 }
 
 BOOST_AUTO_TEST_CASE(interleaved_tool_argument_fragments) {
