@@ -6,11 +6,12 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      CAMOAI_PORT: "8080"
-      CAMOAI_UPSTREAM: "${CAMOAI_UPSTREAM:-https://api.openai.com/v1}"
-      CAMOAI_API_KEY: "${CAMOAI_API_KEY:-}"
+      - "CAMOAI_PORT=8080"
+      - "CAMOAI_UPSTREAM=${CAMOAI_UPSTREAM:-https://api.openai.com/v1}"
+      - CAMOAI_API_KEY
+      - OPENAI_API_KEY
       # Uncomment to load a policy file mounted below:
-      # CAMOAI_CONFIG: /etc/camoai/config.json
+      # - CAMOAI_CONFIG=/etc/camoai/config.json
     # volumes:
     #   - ./examples/camoai.example.json:/etc/camoai/config.json:ro
     #   - ./logs:/var/log/camoai

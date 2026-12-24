@@ -50,8 +50,9 @@ docker inspect --format '{{.State.Health.Status}}' <container>
 
 The `HEALTHCHECK` calls `curl` against
 `http://127.0.0.1:${CAMOAI_PORT:-8080}/healthz` every 30 seconds. `EXPOSE 8080`
-documents the default port; map another container port if you change
-`CAMOAI_PORT`.
+documents the default port. If you change `CAMOAI_PORT`, publish the same port
+number on the host (for example `-p 127.0.0.1:9090:9090 -e CAMOAI_PORT=9090`),
+because `Host` validation checks the configured port.
 
 The entrypoint is the `camoai` binary, so subcommands can be run directly:
 
@@ -103,8 +104,10 @@ and drops all Linux capabilities.
 OPENAI_API_KEY=sk-... docker compose up --build
 ```
 
-For a mounted policy file and writable logs, uncomment the corresponding
-`volumes` and `CAMOAI_CONFIG` entries in `compose.yaml`. Use
+Compose forwards `OPENAI_API_KEY`, `CAMOAI_API_KEY` and `CAMOAI_UPSTREAM` from
+the host environment when set; `CAMOAI_API_KEY` takes precedence when both
+provider keys are set. For a mounted policy file and writable logs, uncomment
+the corresponding `volumes` and `CAMOAI_CONFIG` entries in `compose.yaml`. Use
 `docker compose config` to check the rendered configuration.
 
 ## Published image

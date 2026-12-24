@@ -71,8 +71,15 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
           PLATFORM_PAIR: ${{ matrix.platform_pair }}
         run: |
+          case "${DIGEST}" in
+            sha256:*) ;;
+            *)
+              echo "Unexpected platform digest: ${DIGEST}" >&2
+              exit 1
+              ;;
+          esac
           install -d /tmp/digests
-          printf '%s\n' "${DIGEST}" > "/tmp/digests/${PLATFORM_PAIR}"
+          printf '%s\n' "${DIGEST#sha256:}" > "/tmp/digests/${PLATFORM_PAIR}"
       - name: Upload digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -144,7 +151,12 @@ jobs:
           fi
           refs=()
           for digest in "${digests[@]}"; do
-            refs+=("${REGISTRY}/${IMAGE_NAME}@sha256:$(< "${digest}")")
+            value="$(< "${digest}")"
+            if [ -z "${value}" ]; then
+              echo "Empty digest in ${digest}" >&2
+              exit 1
+            fi
+            refs+=("${REGISTRY}/${IMAGE_NAME}@sha256:${value}")
           done
           docker buildx imagetools create "${args[@]}" "${refs[@]}"
       - name: Inspect image
