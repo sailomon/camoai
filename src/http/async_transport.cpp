@@ -74,11 +74,13 @@ public:
                 if (state.completed()) return 0;
             }
             return size * count;
-        } catch (const std::length_error&) {
+        } catch (const std::length_error& error) {
             state.callback_failed_ = true;
-            state.frame_limit_ = true;
-            if (state.client_.event.error_code.empty())
+            state.frame_limit_ = std::string_view(error.what()).starts_with("SSE ");
+            if (state.frame_limit_ && state.client_.event.error_code.empty())
                 state.client_.event.error_code = errors::invalid_upstream_response.code;
+            else if (!state.frame_limit_ && state.client_.event.error_code.empty())
+                state.client_.event.error_code = errors::stream_interrupted;
             return 0;
         } catch (...) {
             state.callback_failed_ = true;
