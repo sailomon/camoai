@@ -175,7 +175,7 @@ EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t>
         if (!std::all_of(query.filters.begin(), query.filters.end(), [&](const auto& filter) {
             return data.contains(filter.first) && data.at(filter.first) == filter.second;
         })) continue;
-        if (page.events.size() == (cursor ? limits::event_page : query.limit)) {
+        if (page.events.size() == query.limit) {
             page.gap = true;
             break;
         }

@@ -85,6 +85,30 @@ BOOST_AUTO_TEST_CASE(management_initial_page_gap) {
     BOOST_CHECK_EQUAL(evicted.events.size(), 3u);
 }
 
+BOOST_AUTO_TEST_CASE(management_stream_batch_respects_limit) {
+    auto settings = audit_settings();
+    settings.logs = true;
+    camo::Management management(settings);
+    auto provider = provider_with_rules();
+    auto record = [&](unsigned count) {
+        for (unsigned i = 0; i < count; ++i) {
+            camo::RequestEvent event;
+            event.provider = &provider;
+            event.status = 200;
+            management.record(event);
+        }
+    };
+    record(1);
+    auto query = camo::EventQuery("/logs?limit=1");
+    auto first = management.read(query);
+    BOOST_REQUIRE_EQUAL(first.events.size(), 1u);
+    record(3);
+    auto next = management.read(query, first.cursor);
+    BOOST_CHECK_EQUAL(next.events.size(), 1u);
+    BOOST_CHECK(next.gap);
+    BOOST_CHECK_EQUAL(next.events.front()->at("request_id"), "4");
+}
+
 BOOST_AUTO_TEST_CASE(management_destructor_stops_streams) {
     auto settings = audit_settings();
     std::promise<void> started;
