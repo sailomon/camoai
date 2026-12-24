@@ -45,13 +45,14 @@ public:
     ~AsyncStreamState() { if (headers_) curl_slist_free_all(headers_); }
 
     bool flush_pending() {
+        const auto before = client_.pending_offset;
         if (!client_.drain_stream()) return false;
         if (!client_.stream_pending()) {
             pending_deadline_ = {};
             return true;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (pending_deadline_ == std::chrono::steady_clock::time_point{})
+        if (client_.pending_offset != before || pending_deadline_ == std::chrono::steady_clock::time_point{})
             pending_deadline_ = now + client_.server.client_timeout;
         if (now >= pending_deadline_) {
             if (client_.event.error_code.empty()) client_.event.error_code = errors::client_write_failed;
