@@ -7,9 +7,11 @@
 #include <boost/test/unit_test.hpp>
 
 #include <chrono>
+#include <cstdlib>
 #include <future>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <streambuf>
 
@@ -72,6 +74,29 @@ BOOST_AUTO_TEST_CASE(diagnostics_reports_output_failure) {
     std::ostringstream successful;
     BOOST_CHECK(camo::emit_diagnostics(successful, "{}"));
     BOOST_CHECK_EQUAL(successful.str(), "{}\n");
+}
+
+BOOST_AUTO_TEST_CASE(diagnostics_restores_config_environment) {
+    std::optional<std::string> original;
+    if (const char* value = std::getenv("CAMOAI_CONFIG")) original = value;
+    auto restore = [&] {
+        if (original) setenv("CAMOAI_CONFIG", original->c_str(), 1);
+        else unsetenv("CAMOAI_CONFIG");
+    };
+    unsetenv("CAMOAI_CONFIG");
+    {
+        camo::ConfigEnvironmentGuard guard("/tmp/first.json");
+        BOOST_CHECK_EQUAL(std::getenv("CAMOAI_CONFIG"), std::string("/tmp/first.json"));
+    }
+    BOOST_CHECK(std::getenv("CAMOAI_CONFIG") == nullptr);
+    setenv("CAMOAI_CONFIG", "/tmp/original.json", 1);
+    {
+        camo::ConfigEnvironmentGuard guard("/tmp/second.json");
+        BOOST_CHECK_EQUAL(std::getenv("CAMOAI_CONFIG"), std::string("/tmp/second.json"));
+    }
+    BOOST_CHECK_EQUAL(std::getenv("CAMOAI_CONFIG"), std::string("/tmp/original.json"));
+    BOOST_CHECK_THROW(camo::ConfigEnvironmentGuard{""}, std::invalid_argument);
+    restore();
 }
 
 BOOST_AUTO_TEST_CASE(management_audit_detection_counts) {

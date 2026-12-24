@@ -5,11 +5,33 @@
 #include "app/config.hpp"
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <optional>
+#include <stdexcept>
 #include <sys/utsname.h>
 
 namespace camo {
+class ConfigEnvironmentGuard {
+    std::optional<std::string> previous_;
+    bool changed_ = false;
+public:
+    explicit ConfigEnvironmentGuard(const char* path) {
+        if (!path) return;
+        if (!*path) throw std::invalid_argument("Invalid diagnostic arguments");
+        if (const char* previous = std::getenv("CAMOAI_CONFIG")) previous_ = previous;
+        if (setenv("CAMOAI_CONFIG", path, 1)) throw std::invalid_argument("Invalid diagnostic arguments");
+        changed_ = true;
+    }
+    ~ConfigEnvironmentGuard() {
+        if (!changed_) return;
+        if (previous_) setenv("CAMOAI_CONFIG", previous_->c_str(), 1);
+        else unsetenv("CAMOAI_CONFIG");
+    }
+    ConfigEnvironmentGuard(const ConfigEnvironmentGuard&) = delete;
+    ConfigEnvironmentGuard& operator=(const ConfigEnvironmentGuard&) = delete;
+};
 inline bool emit_diagnostics(std::ostream& output, std::string_view line) {
     output << line << '\n' << std::flush;
     return static_cast<bool>(output);
@@ -35,7 +57,7 @@ inline int diagnostics(int argc,char** argv) {
                 iterations_set = true;
             } else invalid();
         }
-        if (path && (!*path || setenv("CAMOAI_CONFIG",path,1))) invalid();
+        ConfigEnvironmentGuard config_environment(path);
         auto cfg = config_from_env();
         utsname platform{};
         if (uname(&platform)) invalid();
