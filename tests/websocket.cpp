@@ -322,4 +322,66 @@ BOOST_AUTO_TEST_CASE(websocket) {
     abandoned.read_some(net::buffer(&byte,1),ec);
     BOOST_CHECK(ec == net::error::eof || ec == net::error::connection_reset);
 }
+
+BOOST_AUTO_TEST_CASE(websocket_invalid_completion_preserves_history) {
+    net::io_context io;
+    tcp::acceptor upstream(io, {net::ip::address_v4::loopback(), 0});
+    const auto root = "http://127.0.0.1:" + std::to_string(upstream.local_endpoint().port());
+    test::ProxyProcess process;
+    process.launch({{"default_provider", "mock"}, {"responses", "mock"},
+                    {"providers", {{"mock", {{"base_url", root + "/v1"}}}}}});
+    beast::websocket::stream<tcp::socket> socket(io);
+    socket.next_layer().connect({net::ip::address_v4::loopback(), process.port()});
+    socket.handshake("localhost", "/v1/responses");
+    auto socket_read = [&] {
+        beast::flat_buffer data;
+        test::ReadDeadline deadline(socket.next_layer().native_handle());
+        socket.read(data);
+        return Json::parse(beast::buffers_to_string(data.data()));
+    };
+    auto send = [&](const Json& request) { socket.write(net::buffer(request.dump())); };
+    struct Post {
+        tcp::socket provider;
+        Json body;
+    };
+    auto read_post = [&] {
+        auto provider = test::accept(upstream);
+        beast::flat_buffer buffer;
+        http::request<http::string_body> post;
+        { test::ReadDeadline deadline(provider.native_handle()); http::read(provider, buffer, post); }
+        return Post{std::move(provider), Json::parse(post.body())};
+    };
+    auto reply = [&](tcp::socket& provider, const Json& response) {
+        http::response<http::string_body> message{http::status::ok, 11};
+        message.set(http::field::content_type, "text/event-stream");
+        message.body() = "event: response.completed\ndata: " +
+            Json{{"type", "response.completed"}, {"response", response}}.dump() + "\n\n";
+        message.prepare_payload();
+        http::write(provider, message);
+    };
+    Json request{{"type", "response.create"}, {"model", "mock"}, {"input", "first@example.org"},
+                 {"generate", false}};
+    send(request);
+    const auto warm = socket_read().at("response").at("id");
+    request.erase("generate");
+    request["previous_response_id"] = warm;
+    request["input"] = "second@example.org";
+    send(request);
+    auto [provider, body] = read_post();
+    BOOST_CHECK(body.at("input")[0].at("content").get<std::string>().starts_with("CAMO_"));
+    reply(provider, Json{{"id", "resp_1"}});
+    BOOST_CHECK(socket_read().at("type") == "response.completed");
+    reply(provider, Json{{"id", 42}, {"output", Json::array()}});
+    BOOST_CHECK(socket_read().at("type") == "response.completed");
+    reply(provider, Json{{"id", "resp_1"}, {"output", Json::array()}});
+    BOOST_CHECK(socket_read().at("response").at("id") == "resp_1");
+    request["previous_response_id"] = "resp_1";
+    request["input"] = "third@example.org";
+    send(request);
+    auto [next, next_body] = read_post();
+    BOOST_REQUIRE_EQUAL(next_body.at("input").size(), 3u);
+    BOOST_CHECK(next_body.at("input")[2].at("content").get<std::string>().starts_with("CAMO_"));
+    reply(next, Json{{"id", "resp_2"}, {"output", Json::array()}});
+    BOOST_CHECK(socket_read().at("response").at("id") == "resp_2");
+}
 } // namespace

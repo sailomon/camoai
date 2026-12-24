@@ -68,17 +68,18 @@ struct ResponsesSocket::State {
         }
     }
     void remember(Json input, const Json& response) {
-        if (auto old = histories.find(stream_id); old != histories.end()) {
-            history_bytes -= old->second.bytes;
-            histories.erase(old);
-        }
-        if (!response.contains("id") || !response.contains("output") || !response.at("output").is_array()) return;
+        if (!response.contains("id") || !response.at("id").is_string() ||
+            !response.contains("output") || !response.at("output").is_array()) return;
         auto& output = response.at("output");
-        input.insert(input.end(),output.begin(),output.end());
-        auto bytes = input.dump().size() + response.at("id").dump().size();
-        if (history_bytes + bytes > settings.max_request_bytes || histories.size() >= max_histories) return;
+        input.insert(input.end(), output.begin(), output.end());
+        const auto bytes = input.dump().size() + response.at("id").dump().size();
+        auto old = histories.find(stream_id);
+        const auto existing = old == histories.end() ? 0 : old->second.bytes;
+        if (history_bytes - existing + bytes > settings.max_request_bytes) return;
+        if (old == histories.end() && histories.size() >= max_histories) return;
+        if (old != histories.end()) histories.erase(old);
         histories.emplace(stream_id,History{std::move(input),response.at("id").get<std::string>(),bytes});
-        history_bytes += bytes;
+        history_bytes = history_bytes - existing + bytes;
     }
 };
 ResponsesSocket::ResponsesSocket(beast::tcp_stream& stream, net::io_context& io,
