@@ -1,0 +1,276 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag starting with v (default: v<CMake project version>)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: prepare release metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Determine release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          project_version=$(sed -nE 's/^project\(CamoAI VERSION ([0-9][^ ]*).*/\1/p' CMakeLists.txt | head -n 1)
+          if [ -z "$project_version" ]; then
+            echo "Could not read the project version from CMakeLists.txt" >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="v$project_version"
+          fi
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag must look like v0.1.0 or v0.1.0-rc.1: $tag" >&2
+            exit 1
+          fi
+          version=${tag#v}
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release metadata"
+            echo "- Tag: \`$tag\`"
+            echo "- Version: \`$version\`"
+            echo "- CMake project version: \`$project_version\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: build (${{ matrix.platform }}-${{ matrix.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            arch: x86_64
+            uname_arch: x86_64
+            runner: ubuntu-24.04
+            cxx: g++-14
+          - platform: linux
+            arch: arm64
+            uname_arch: aarch64
+            runner: ubuntu-24.04-arm
+            cxx: g++-14
+          # macOS jobs disabled: GitHub-hosted macOS runners (macos-15,
+          # macos-15-intel, macos-26, macos-26-intel) are not acquired and jobs
+          # time out. Re-enable when the hosted macOS pool recovers:
+          # - platform: macos
+          #   arch: arm64
+          #   uname_arch: arm64
+          #   runner: macos-15
+          #   cxx: clang++
+          # - platform: macos
+          #   arch: x86_64
+          #   uname_arch: x86_64
+          #   runner: macos-15-intel
+          #   cxx: clang++
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.uname_arch }}
+        run: test "$(uname -m)" = "$EXPECTED_ARCH"
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake g++-14 libboost-dev libcurl4-openssl-dev libssl-dev \
+            libyaml-dev libicu-dev libzstd-dev nlohmann-json3-dev zlib1g-dev \
+            patchelf
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake boost zstd libyaml icu4c nlohmann-json
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-${{ matrix.arch }}-release-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.arch }}-release-deps-
+      - name: Configure
+        env:
+          CXX: ${{ matrix.cxx }}
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PWD/stage"
+      - name: Build
+        run: cmake --build build --parallel 2 --target camoai
+      - name: Install
+        run: cmake --install build
+      - name: Smoke test
+        run: |
+          "$PWD/stage/bin/camoai" --help >/dev/null
+          "$PWD/stage/bin/camoai" doctor --json >/dev/null
+      - name: Package release archive
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/package-release.sh \
+            --binary "$PWD/stage/bin/camoai" \
+            --version "$VERSION" \
+            --platform "$PLATFORM" \
+            --arch "$ARCH" \
+            --out-dir dist
+      - name: Verify packaged archive
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p verify
+          tar -xzf "dist/camoai-${VERSION}-${PLATFORM}-${ARCH}.tar.gz" -C verify
+          "./verify/camoai-${VERSION}-${PLATFORM}-${ARCH}/bin/camoai" --help >/dev/null
+      - name: Upload release archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish GitHub release
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download release archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+          pattern: release-*
+      - name: Create source archive
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          git archive --format=tar.gz --prefix="camoai-${VERSION}/" \
+            -o "dist/camoai-${VERSION}-source.tar.gz" HEAD
+      - name: Generate checksums
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          for target in linux-x86_64 linux-arm64; do
+            test -f "dist/camoai-${VERSION}-${target}.tar.gz"
+          done
+          (
+            cd dist
+            sha256sum ./*.tar.gz > SHA256SUMS
+          )
+      - name: Generate release notes
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          {
+            echo "# CamoAI ${TAG}"
+            echo
+            echo "Prebuilt CamoAI ${VERSION} archives for Linux and macOS."
+            echo
+            echo "## Downloads"
+            echo
+            echo "| Platform | Asset |"
+            echo "|---|---|"
+            echo "| Linux x86_64 | \`camoai-${VERSION}-linux-x86_64.tar.gz\` |"
+            echo "| Linux arm64 | \`camoai-${VERSION}-linux-arm64.tar.gz\` |"
+            echo "| Source | \`camoai-${VERSION}-source.tar.gz\` |"
+            echo "| Checksums | \`SHA256SUMS\` |"
+            echo
+            echo "Each binary archive contains \`bin/camoai\`, bundled non-system"
+            echo "runtime libraries in \`lib/\`, \`LICENSE\`, \`NOTICE\` and"
+            echo "\`RUNNING.md\`. Keep \`bin/\` and \`lib/\` together."
+            echo
+            echo "\`\`\`sh"
+            echo "curl -fsSLO https://github.com/sailomon/camoai/releases/download/${TAG}/camoai-${VERSION}-linux-x86_64.tar.gz"
+            echo "curl -fsSLO https://github.com/sailomon/camoai/releases/download/${TAG}/SHA256SUMS"
+            echo "grep \"camoai-${VERSION}-linux-x86_64.tar.gz\" SHA256SUMS | sha256sum -c -"
+            echo "tar -xzf camoai-${VERSION}-linux-x86_64.tar.gz"
+            echo "./camoai-${VERSION}-linux-x86_64/bin/camoai --help"
+            echo "\`\`\`"
+            echo
+            echo "Linux archives require glibc 2.39 or newer (built on Ubuntu 24.04)."
+            echo "macOS builds are currently compiled from source; GitHub-hosted"
+            echo "macOS runners are unavailable, so macOS release jobs are disabled."
+            echo
+            echo "## Changes"
+            echo
+            previous=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+            if [ -n "$previous" ] && [ "$previous" != "$TAG" ]; then
+              git log --pretty='- %h %s' "${previous}..HEAD"
+            else
+              git log --pretty='- %h %s' -20 HEAD
+            fi
+            echo
+            if [ -n "$previous" ] && [ "$previous" != "$TAG" ]; then
+              echo "Full changes: https://github.com/sailomon/camoai/compare/${previous}...${TAG}"
+            else
+              echo "Full history: https://github.com/sailomon/camoai/commits/${TAG}"
+            fi
+          } > release-notes.md
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" \
+              --title "CamoAI ${VERSION}" \
+              --notes-file release-notes.md
+          else
+            gh release create "$TAG" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "CamoAI ${VERSION}" \
+              --notes-file release-notes.md
+          fi

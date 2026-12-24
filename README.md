@@ -153,6 +153,37 @@ are no prebuilt bottles yet. Update an existing installation with
 `brew update && brew upgrade sailomon/camoai/camoai`. New GitHub releases update
 the formula automatically through [homebrew.yml](.github/workflows/homebrew.yml).
 
+## Prebuilt binaries
+
+Tagged releases publish prebuilt Linux archives on
+[GitHub Releases](https://github.com/sailomon/camoai/releases) for x86_64 and
+arm64. Each binary archive contains `bin/camoai`, the non-system runtime
+libraries it needs in `lib/`, `LICENSE`, `NOTICE` and `RUNNING.md`; keep `bin/`
+and `lib/` together. Releases also include `camoai-VERSION-source.tar.gz` and a
+`SHA256SUMS` file.
+
+Linux archives are built on Ubuntu 24.04 and require glibc 2.39 or newer.
+GitHub-hosted macOS runners are currently unavailable, so macOS release jobs are
+disabled and macOS users should follow [Build](#build) below. Windows is not
+supported.
+
+Download and run a Linux x86_64 binary (replace `0.1.0` with the release you
+want; use `linux-arm64` on ARM64):
+
+```sh
+version=0.1.0
+base=https://github.com/sailomon/camoai/releases/latest/download
+curl -fsSLO "$base/camoai-$version-linux-x86_64.tar.gz"
+curl -fsSLO "$base/SHA256SUMS"
+grep "camoai-$version-linux-x86_64.tar.gz" SHA256SUMS | sha256sum -c -
+tar -xzf "camoai-$version-linux-x86_64.tar.gz"
+CAMOAI_API_KEY=sk-... "./camoai-$version-linux-x86_64/bin/camoai"
+```
+
+The executable works from the extracted directory without installing anything
+else; `--help` lists the CLI commands. Optional OCR support uses the `tesseract`
+executable from `PATH` when `privacy.ocr` is configured.
+
 ## Build
 
 You need CMake 3.24+, GCC 14+ or Clang 19+ with a C++23 standard library
@@ -227,6 +258,11 @@ publishes a Linux Clang line-coverage artifact and summary; the `Coverage > 90%`
 badge is green only when line coverage is above 90%, and red otherwise.
 [sanitizers.yml](.github/workflows/sanitizers.yml) runs the `asan`, `ubsan` and
 `tsan` CMake presets as separate Linux jobs.
+[release.yml](.github/workflows/release.yml)
+builds the Linux release archives on `v*` tags or a manual `workflow_dispatch`
+run and publishes them with checksums, sources and release notes on GitHub
+Releases. macOS release matrix entries are kept commented out until
+GitHub-hosted macOS runners are available again.
 [container.yml](.github/workflows/container.yml) builds and publishes the
 multi-platform image to GHCR for version tags and published releases.
 [packages.yml](.github/workflows/packages.yml) builds `.deb` and `.rpm` packages
