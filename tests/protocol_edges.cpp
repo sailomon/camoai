@@ -336,6 +336,17 @@ BOOST_AUTO_TEST_CASE(gemini_stream_metadata_tools_and_finish) {
     BOOST_CHECK_EQUAL(malformed.events.size(), 6u);
 }
 
+BOOST_AUTO_TEST_CASE(native_stream_tolerates_malformed_event_shapes) {
+    Stream stream(Api::responses);
+    for (const auto& bad : Json::parse(R"([
+        null,[],{},{"type":42},{"type":"response.output_text.delta","delta":42}
+    ])")) {
+        BOOST_CHECK_NO_THROW(stream.send(bad));
+    }
+    BOOST_CHECK_EQUAL(stream.events.size(), 5u);
+    BOOST_CHECK(!stream.decoder.done());
+}
+
 BOOST_AUTO_TEST_CASE(native_pending_fragments_are_isolated_by_output) {
     Stream stream(Api::responses);
     stream.masking.mask("owner@example.org");

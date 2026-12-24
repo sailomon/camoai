@@ -293,14 +293,18 @@ void SseResponse::gemini_event(std::string_view data) {
 
 void SseResponse::native_event(std::string_view event, std::string_view data) {
     auto chunk = parse_json(data);
+    const auto send = [&](const Json& value, std::string_view event_name) {
+        emit_((event_name.empty() ? "" : std::string(event_name) + "\n") + "data: " + value.dump() + "\n\n");
+    };
+    if (!chunk.is_object() || !chunk.contains("type") || !chunk.at("type").is_string()) {
+        send(chunk, event);
+        return;
+    }
     const auto type = chunk.at("type").get<std::string>();
     const bool messages = api_ == Api::messages;
     const bool terminal = messages ? type == "message_stop" :
         type == "response.completed" || type == "response.incomplete" || type == "response.failed";
     const bool error = type == "error" || type == "response.failed";
-    const auto send = [&](const Json& value, std::string_view event_name) {
-        emit_((event_name.empty() ? "" : std::string(event_name) + "\n") + "data: " + value.dump() + "\n\n");
-    };
     if (error) {
         send(chunk, event);
         done_ = true;
@@ -330,7 +334,7 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
                 if (payload.contains(name)) field = name;
             }
         }
-        if ((!messages && payload.is_string()) || !field.empty()) {
+        if ((!messages && payload.is_string()) || (!field.empty() && payload.at(field).is_string())) {
             const auto key = messages ? slot :
                 Json::array({type, chunk.value("output_index", 0), chunk.value("content_index", 0), chunk.value("summary_index", 0),
                              chunk.value("item_id", "")}).dump();
