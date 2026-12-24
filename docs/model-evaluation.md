@@ -99,3 +99,8 @@ input/output names and label mappings, and multiple model instances while
 retaining the existing WordPiece BERT path. GLiNER models are not selected
 because they add a span architecture and larger PyTorch dependencies; OpenAI
 Privacy Filter is not selected because of its size and lower benchmark score.
+
+The window-size comparison for the selected model (128/192/256/512, quality and
+CPU latency on 2/8/32 KiB inputs) is recorded in
+[NER window benchmark](ner-window-benchmark.md). It keeps `max_tokens: 256` as
+the default.

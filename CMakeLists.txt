@@ -446,6 +446,10 @@ if(BUILD_TESTING)
         target_include_directories(camo_ner_tokens SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
         target_compile_definitions(camo_ner_tokens PRIVATE CAMOAI_WITH_ONNX CAMOAI_TEST_NER_TRACE)
         target_link_libraries(camo_ner_tokens PRIVATE camo_core re2::re2)
+        add_executable(camo_ner_window_bench tests/ner_window_bench.cpp)
+        target_include_directories(camo_ner_window_bench SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
+        target_compile_definitions(camo_ner_window_bench PRIVATE CAMOAI_WITH_ONNX)
+        target_link_libraries(camo_ner_window_bench PRIVATE camo_core re2::re2)
     endif()
 
     # Reuse the production proxy entry point and configuration, instrumenting only masking.
