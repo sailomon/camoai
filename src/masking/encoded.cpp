@@ -123,6 +123,7 @@ struct Inspector {
                     phase_start[offset % 4] = offset;
                 }
                 ++folded_lines;
+                if (padding) flush_folded();
             } else {
                 flush_folded();
             }

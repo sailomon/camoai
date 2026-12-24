@@ -379,6 +379,10 @@ BOOST_AUTO_TEST_CASE(encoded_and_split_input) {
     BOOST_CHECK_NO_THROW(m.inspect_encoded("="));
     BOOST_CHECK_NO_THROW(m.inspect_encoded("=="));
     BOOST_CHECK_NO_THROW(m.inspect_encoded("a=="));
+    const std::string wrapped_padded = "Y29udHJhY3RAZXhhbXBsZS5vcmc=";
+    BOOST_CHECK_THROW(m.inspect_encoded(wrapped_padded.substr(0, 24) + "\n" +
+                                        wrapped_padded.substr(24) + "\nnotes"),
+                      camo::PolicyBlocked);
     m.decode_budget = 1;
     BOOST_CHECK_THROW(m.inspect_encoded("hello%20world"),camo::PolicyBlocked);
 }
