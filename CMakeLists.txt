@@ -541,6 +541,10 @@ if(BUILD_TESTING)
         add_test(NAME privaite_asset_manifest COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/privaite_assets.py)
         set_tests_properties(privaite_asset_manifest PROPERTIES TIMEOUT 120)
+        add_test(NAME ner_ablation_scripts COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ablation.py)
+        set_tests_properties(ner_ablation_scripts PROPERTIES TIMEOUT 180
+            ENVIRONMENT "CAMOAI_EXACT_SPANS=$<TARGET_FILE:camo_exact_spans>")
         add_test(NAME privaite_bench_synthetic COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/privaite_bench.py synthetic
             --binary $<TARGET_FILE:camoai>
