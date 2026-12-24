@@ -9,9 +9,10 @@ from __future__ import annotations
 import http.client
 import json
 import os
-import socket
+import select
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -22,20 +23,71 @@ CHAT_ENDPOINT = "/v1/chat/completions"
 DEFAULT_JSON_HEADERS = {"Content-Type": "application/json"}
 
 
-def _free_port() -> int:
-    """Return a free port on localhost (127.0.0.1)."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+LISTEN_PREFIX = "CamoAI listening on http://127.0.0.1:"
 
 
-def launch_proxy(config_dict: dict, port: int, binary: Path | None = None) -> subprocess.Popen:
-    """Start a CamoAI proxy with the given config dict on the given port.
+def _drain_output(pipe) -> None:
+    try:
+        while pipe.read(4096):
+            pass
+    except OSError:
+        pass
+    finally:
+        try:
+            pipe.close()
+        except OSError:
+            pass
 
-    Writes the config to a temporary file, sets CAMOAI_CONFIG and CAMOAI_PORT,
-    starts the subprocess, and waits for the health check to pass.
 
-    Returns the subprocess.Popen handle.
+def read_listening_port(process: subprocess.Popen,
+                        prefix: str = LISTEN_PREFIX,
+                        timeout: float = 60.0) -> int:
+    """Read the port a proxy printed after binding an ephemeral socket."""
+    if process.stdout is None:
+        raise RuntimeError("Proxy stdout is not piped")
+    fd = process.stdout.fileno()
+    deadline = time.monotonic() + timeout
+    line = bytearray()
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                f"CamoAI exited during startup with code {process.returncode}"
+            )
+        ready, _, _ = select.select([fd], [], [], 0.2)
+        if not ready:
+            continue
+        chunk = os.read(fd, 1)
+        if not chunk:
+            raise RuntimeError("CamoAI exited before reporting a listening port")
+        if chunk == b"\n":
+            text = line.decode("utf-8", errors="replace").rstrip("\r")
+            if text.startswith(prefix):
+                port = int(text[len(prefix):])
+                threading.Thread(target=_drain_output, args=(process.stdout,),
+                                 daemon=True).start()
+                return port
+            line.clear()
+        else:
+            line.extend(chunk)
+    raise RuntimeError("CamoAI did not report a listening port")
+
+
+def _stop_process(process: subprocess.Popen) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=30)
+
+
+def launch_proxy(config_dict: dict, binary: Path | None = None) -> subprocess.Popen:
+    """Start a CamoAI proxy on a kernel-assigned ephemeral port.
+
+    Writes the config to a temporary file, sets CAMOAI_CONFIG and CAMOAI_PORT=0,
+    starts the subprocess, reads the actual port from stdout and waits for the
+    health check to pass. The returned Popen handle exposes the assigned port as
+    ``process.port``.
     """
     if binary is None:
         binary = DEFAULT_BINARY
@@ -43,35 +95,35 @@ def launch_proxy(config_dict: dict, port: int, binary: Path | None = None) -> su
     config_path.write_text(json.dumps(config_dict))
     env = os.environ.copy()
     env["CAMOAI_CONFIG"] = str(config_path)
-    env["CAMOAI_PORT"] = str(port)
+    env["CAMOAI_PORT"] = "0"
     process = subprocess.Popen(
         [str(binary)], env=env, stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
     )
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError(
-                f"CamoAI exited during startup with code {process.returncode}"
-            )
-        try:
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
-            conn.request("GET", "/healthz")
-            response = conn.getresponse()
-            response.read()
-            conn.close()
-            if response.status == 200:
-                return process
-        except OSError:
-            pass
-        time.sleep(0.05)
-    process.terminate()
     try:
-        process.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait(timeout=30)
-    raise RuntimeError("CamoAI health check timed out")
+        port = read_listening_port(process)
+        process.port = port
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError(
+                    f"CamoAI exited during startup with code {process.returncode}"
+                )
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                conn.request("GET", "/healthz")
+                response = conn.getresponse()
+                response.read()
+                conn.close()
+                if response.status == 200:
+                    return process
+            except OSError:
+                pass
+            time.sleep(0.05)
+        raise RuntimeError("CamoAI health check timed out")
+    except Exception:
+        _stop_process(process)
+        raise
 
 
 def post_chat_completion(port: int, body) -> tuple[int, float, dict | None]:

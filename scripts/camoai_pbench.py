@@ -21,7 +21,7 @@ import http.server
 import json
 import os
 import re
-import socket
+import select
 import subprocess
 import tempfile
 import threading
@@ -33,10 +33,51 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BINARY = REPO_ROOT / "build" / "camoai"
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+LISTEN_PREFIX = "CamoAI listening on http://127.0.0.1:"
+
+
+def _drain_output(pipe) -> None:
+    try:
+        while pipe.read(4096):
+            pass
+    except OSError:
+        pass
+    finally:
+        try:
+            pipe.close()
+        except OSError:
+            pass
+
+
+def _read_listening_port(process: subprocess.Popen, timeout: float = 60.0) -> int:
+    """Read the port a proxy printed after binding an ephemeral socket."""
+    if process.stdout is None:
+        raise RuntimeError("CamoAI stdout is not piped")
+    fd = process.stdout.fileno()
+    deadline = time.monotonic() + timeout
+    line = bytearray()
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                f"CamoAI exited during startup with code {process.returncode}"
+            )
+        ready, _, _ = select.select([fd], [], [], 0.2)
+        if not ready:
+            continue
+        chunk = os.read(fd, 1)
+        if not chunk:
+            raise RuntimeError("CamoAI exited before reporting a listening port")
+        if chunk == b"\n":
+            text = line.decode("utf-8", errors="replace").rstrip("\r")
+            if text.startswith(LISTEN_PREFIX):
+                port = int(text[len(LISTEN_PREFIX):])
+                threading.Thread(target=_drain_output, args=(process.stdout,),
+                                 daemon=True).start()
+                return port
+            line.clear()
+        else:
+            line.extend(chunk)
+    raise RuntimeError("CamoAI did not report a listening port")
 
 
 class _Provider(http.server.BaseHTTPRequestHandler):
@@ -277,20 +318,25 @@ class System:
         mock_port = self.provider.server_address[1]
         thread = threading.Thread(target=self.provider.serve_forever, daemon=True)
         thread.start()
-        self.port = _free_port()
+        self.port = 0
         self.tempdir = tempfile.TemporaryDirectory(prefix="camoai-pbench-")
         self.config_path = Path(self.tempdir.name) / "config.json"
-        self.config_path.write_text(json.dumps(self._proxy_config(mock_port, self.port)))
+        self.config_path.write_text(json.dumps(self._proxy_config(mock_port, 0)))
         env = os.environ.copy()
         env["CAMOAI_CONFIG"] = str(self.config_path)
-        env["CAMOAI_PORT"] = str(self.port)
+        env["CAMOAI_PORT"] = "0"
         if self.exact_proxy:
             self.trace = Path(self.tempdir.name) / 'decisions.jsonl'
             env['CAMOAI_TEST_SPAN_FILE'] = str(self.trace)
         self.process = subprocess.Popen(
             [str(self.binary)], env=env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
+        try:
+            self.port = _read_listening_port(self.process)
+        except Exception:
+            self.teardown()
+            raise
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if self.process.poll() is not None:

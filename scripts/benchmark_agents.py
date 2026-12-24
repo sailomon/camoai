@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Add the project root (parent of scripts/) to sys.path so that `scripts._common` is importable.
 sys.path.insert(0, str(ROOT))
 
-from scripts._common import _free_port
+from scripts._common import read_listening_port
 
 DEFAULT_BINARY = ROOT / "build" / "camoai"
 TOKEN_RE = re.compile(r"CAMO_[0-9a-f]{32}_[0-9a-f]{4}_")
@@ -106,13 +106,13 @@ class _ProjectProxy:
     def __init__(self, binary: Path, provider_port: int):
         self.binary = binary
         self.provider_port = provider_port
-        self.port = _free_port()
+        self.port = 0
         self.tempdir = tempfile.TemporaryDirectory(prefix="camoai-agent-replay-")
         self.process: subprocess.Popen | None = None
 
     def start(self) -> None:
         config = {
-            "server": {"port": self.port, "workers": 4, "max_concurrent_requests": 4},
+            "server": {"port": 0, "workers": 4, "max_concurrent_requests": 4},
             "providers": {"mock": {"base_url": f"http://127.0.0.1:{self.provider_port}/v1"}},
             "default_provider": "mock",
             "fallback_provider": "mock",
@@ -126,11 +126,16 @@ class _ProjectProxy:
         path.write_text(json.dumps(config))
         env = os.environ.copy()
         env["CAMOAI_CONFIG"] = str(path)
-        env["CAMOAI_PORT"] = str(self.port)
+        env["CAMOAI_PORT"] = "0"
         self.process = subprocess.Popen(
             [str(self.binary)], env=env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
+        try:
+            self.port = read_listening_port(self.process)
+        except Exception:
+            self.teardown()
+            raise
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if self.process.poll() is not None:

@@ -28,7 +28,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # Add the project root (parent of scripts/) to sys.path so that `scripts._common` is importable.
 sys.path.insert(0, str(ROOT))
 
-from scripts._common import _free_port, launch_proxy, post_chat_completion
+from scripts._common import launch_proxy, post_chat_completion, read_listening_port
+
+REFERENCE_LISTEN_PREFIX = "Reference proxy listening on 127.0.0.1:"
 
 DEFAULT_BINARY = ROOT / "build" / "camoai"
 
@@ -194,6 +196,7 @@ class _ReferenceHandler(http.server.BaseHTTPRequestHandler):
 
 def _run_reference_proxy(port: int, upstream: str) -> None:
     server = _ReferenceProxy(("127.0.0.1", port), upstream)
+    print(f"{REFERENCE_LISTEN_PREFIX}{server.server_address[1]}", flush=True)
     server.serve_forever()
 
 
@@ -227,30 +230,26 @@ def _wait_health(port: int, process: subprocess.Popen | None = None,
     raise RuntimeError(f"proxy on port {port} did not become healthy")
 
 
-def _start_reference_proxy(upstream_port: int, attempts: int = 5) -> tuple[subprocess.Popen, int]:
-    """Start the reference proxy, retrying if the picked port was taken meanwhile."""
-    last_error: RuntimeError | None = None
-    for _ in range(attempts):
-        port = _free_port()
-        process = subprocess.Popen(
-            [sys.executable, __file__, "--reference-proxy", "--port", str(port),
-             "--upstream", f"127.0.0.1:{upstream_port}"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE, text=True,
-        )
-        try:
-            _wait_health(port, process)
-            return process, port
-        except RuntimeError as exc:
-            last_error = exc
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=10)
-    raise last_error or RuntimeError("failed to start reference proxy")
+def _start_reference_proxy(upstream_port: int) -> tuple[subprocess.Popen, int]:
+    """Start the reference proxy on a kernel-assigned ephemeral port."""
+    process = subprocess.Popen(
+        [sys.executable, __file__, "--reference-proxy", "--port", "0",
+         "--upstream", f"127.0.0.1:{upstream_port}"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        port = read_listening_port(process, REFERENCE_LISTEN_PREFIX)
+        _wait_health(port, process)
+        return process, port
+    except Exception:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
+        raise
 
 
 def _probe(port: int, upstream: _Upstream, size: int) -> dict:
@@ -333,7 +332,7 @@ def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--reference-proxy":
         parser = argparse.ArgumentParser()
         parser.add_argument("--reference-proxy", action="store_true")
-        parser.add_argument("--port", type=int, required=True)
+        parser.add_argument("--port", type=int, default=0)
         parser.add_argument("--upstream", required=True)
         args = parser.parse_args()
         _run_reference_proxy(args.port, args.upstream)
@@ -363,12 +362,10 @@ def main() -> int:
     pid_for: dict[str, int] = {}
     try:
         if "camoai" in configured_systems:
-            port = _free_port()
-            port_value = port
             process = launch_proxy(
                 {
                     "server": {
-                        "port": port,
+                        "port": 0,
                         "workers": max(4, max(levels) + 2),
                         "max_concurrent_requests": max(2, max(levels) + 2),
                     },
@@ -379,10 +376,9 @@ def main() -> int:
                     "responses": "mock",
                     "messages": "mock",
                 },
-                port,
                 args.binary,
             )
-            ports["camoai"] = port_value
+            ports["camoai"] = process.port
             processes["camoai"] = process
             pid_for["camoai"] = process.pid
         if "passthrough" in configured_systems:
