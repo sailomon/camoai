@@ -455,6 +455,23 @@ BOOST_AUTO_TEST_CASE(observation_preserves_secrets_resembling_mapping_tokens) {
     BOOST_CHECK_EQUAL(o.summary().at("unique_findings"), 1);
 }
 
+BOOST_AUTO_TEST_CASE(observation_submit_does_not_hold_lock_while_building_job) {
+    camo::Observation o({{"detectors", {"internal_ips"}}});
+    std::string provider(128 * 1024 * 1024, 'p');
+    std::atomic_bool started{false};
+    std::jthread submitter([&] {
+        started = true;
+        o.submit(R"({"input":"10.2.3.4"})", provider, "ide", "slow-context", "forwarded");
+    });
+    while (!started) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    auto begin = std::chrono::steady_clock::now();
+    o.summary();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+    submitter.join();
+    BOOST_CHECK_LT(elapsed, 2);
+}
+
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
     std::atomic_int elapsed{0};
     camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}}, [&]{

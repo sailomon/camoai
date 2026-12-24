@@ -255,14 +255,15 @@ void Observation::submit(std::string_view payload, const std::string& provider, 
     try {
         thread_local std::mt19937 rng(std::random_device{}());
         if (!std::bernoulli_distribution(s.rate)(rng)) return;
+        std::string copy(payload);
+        Json context{{"provider",provider},{"application",app},{"project",project},{"outcome",outcome}};
         std::lock_guard lock(s.mutex);
         if (s.outstanding >= s.max_jobs || payload.size() > queue_bytes - s.bytes) { ++s.dropped; return; }
         if (s.workers.empty()) {
             for (std::size_t i = 0; i < s.worker_count; ++i)
                 s.workers.emplace_back([&s](std::stop_token stop) { background_priority(); s.run(stop); });
         }
-        s.jobs.push_back({std::string(payload),{{"provider",provider},{"application",app},{"project",project},{"outcome",outcome}},
-                          s.generation, s.next_sequence++});
+        s.jobs.push_back({std::move(copy), std::move(context), s.generation, s.next_sequence++});
         ++s.outstanding;
         s.bytes += payload.size();
         s.cv.notify_one();
