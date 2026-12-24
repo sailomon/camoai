@@ -17,6 +17,8 @@
 #include <boost/beast/http/write.hpp>
 
 #include <sys/socket.h>
+#include <poll.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -157,6 +159,7 @@ public:
             no_sigpipe_ = true;
         }
 #endif
+        const auto deadline = std::chrono::steady_clock::now() + server.client_timeout;
         while (!bytes.empty()) {
             const auto written = ::send(fd, bytes.data(), bytes.size(), send_flags);
             if (written > 0) {
@@ -164,6 +167,18 @@ public:
                 continue;
             }
             if (written < 0 && errno == EINTR) continue;
+            if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    deadline - std::chrono::steady_clock::now()).count();
+                if (remaining > 0) {
+                    pollfd pending{fd, POLLOUT, 0};
+                    const int ready = ::poll(&pending, 1, static_cast<int>(std::min<long long>(remaining, 1000)));
+                    if (ready > 0 && (pending.revents & POLLOUT) &&
+                        !(pending.revents & (POLLERR | POLLHUP | POLLNVAL)))
+                        continue;
+                    if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+                }
+            }
             if (event.error_code.empty()) event.error_code = errors::client_write_failed;
             throw std::runtime_error("Client disconnected");
         }
