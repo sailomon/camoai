@@ -276,7 +276,7 @@ Detections discover(const Masking& m, std::string_view text, DetectionCounts* co
         m.literal_snapshot->matcher->scan(text, add);
     else if (m.literal_snapshot)
         linear(m.literal_snapshot->values);
-    if (!m.literals.empty()) LiteralMatcher(m.literals).scan(text, add);
+    if (!m.literals.empty()) m.cached_literals_matcher()->scan(text, add);
     if (!m.entropy_threshold || hits.size() >= max_results) return hits;
     constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-/";
     for (size_t i = 0; hits.size() < max_results &&

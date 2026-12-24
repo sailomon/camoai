@@ -451,6 +451,25 @@ BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
     BOOST_CHECK_EQUAL(many.summary().at("truncated_requests_total"), 1);
 }
 
+BOOST_AUTO_TEST_CASE(public_literals_matcher_is_cached) {
+    camo::Masking masking;
+    for (int i = 0; i < 4096; ++i)
+        masking.literals.push_back("PUBLIC" + std::to_string(i) + "_" + std::string(64, 'a'));
+    const std::string text = masking.literals.back();
+    auto measure = [&] {
+        const auto begin = std::chrono::steady_clock::now();
+        const auto found = camo::discover(masking, text, nullptr);
+        const auto elapsed = std::chrono::steady_clock::now() - begin;
+        BOOST_CHECK_EQUAL(found.size(), 1u);
+        return elapsed;
+    };
+    const auto first = measure();
+    const auto repeated = measure();
+    BOOST_CHECK_LT(repeated * 4, first);
+    masking.literals = {"CHANGED_LITERAL"};
+    BOOST_CHECK_EQUAL(camo::discover(masking, "CHANGED_LITERAL", nullptr).size(), 1u);
+}
+
 BOOST_AUTO_TEST_CASE(observation_stops_scanning_after_hit_limit) {
     const std::string token = "Gg1Gg1Gg1Gg1Gg1Gg1Gg1Gg1";
     std::string tail;

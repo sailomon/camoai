@@ -172,6 +172,16 @@ public:
     RestoreRules restore_rules;
     std::vector<std::string> literals;
     std::shared_ptr<const SecretSet> literal_snapshot;
+    const std::shared_ptr<const LiteralMatcher>& cached_literals_matcher() const {
+        if (!literals_matcher || literals_matcher_values != literals) {
+            auto matcher = std::make_shared<LiteralMatcher>(literals);
+            literals_matcher_values = literals;
+            literals_matcher = std::move(matcher);
+        }
+        return literals_matcher;
+    }
+    mutable std::shared_ptr<const LiteralMatcher> literals_matcher;
+    mutable std::vector<std::string> literals_matcher_values;
     std::size_t literal_count() const { return (literal_snapshot ? literal_snapshot->size() : 0) + literals.size(); }
     PrivacySettings privacy;
     unsigned decode_depth = 0;
