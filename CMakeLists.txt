@@ -301,6 +301,7 @@ if(BUILD_TESTING)
     check_cli(doctor 0)
     check_cli(benchmark_cli 0)
     check_cli(benchmark_bounds 2)
+    check_cli(duplicate_iterations 2)
     check_cli(validate 0)
     foreach(group IN ITEMS server_capacity server_logging_config
             privacy_profiles privacy_media privacy_ocr

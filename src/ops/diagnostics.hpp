@@ -18,6 +18,7 @@ inline int diagnostics(int argc,char** argv) {
     const bool benchmark = std::string_view(argv[1]) == "benchmark";
     bool json = false;
     unsigned iterations = 1000;
+    bool iterations_set = false;
     const char* path = nullptr;
     const char* input_file = nullptr;
     auto invalid = []{ throw std::invalid_argument("Invalid diagnostic arguments"); };
@@ -27,10 +28,11 @@ inline int diagnostics(int argc,char** argv) {
             if (arg == "--json") json = true;
             else if (arg == "--config" && !path && i+1<argc) path = argv[++i];
             else if (benchmark && arg == "--file" && !input_file && i+1<argc) input_file = argv[++i];
-            else if (benchmark && arg == "--iterations" && i+1<argc) {
+            else if (benchmark && arg == "--iterations" && !iterations_set && i+1<argc) {
                 std::string_view number(argv[++i]);
                 auto [end,error] = std::from_chars(number.data(),number.data()+number.size(),iterations);
                 if (error != std::errc{} || end != number.data()+number.size() || iterations < 1 || iterations > 100000) invalid();
+                iterations_set = true;
             } else invalid();
         }
         if (path && (!*path || setenv("CAMOAI_CONFIG",path,1))) invalid();
