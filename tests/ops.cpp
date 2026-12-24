@@ -155,6 +155,41 @@ BOOST_AUTO_TEST_CASE(management_initial_page_gap) {
     BOOST_CHECK_EQUAL(evicted.events.size(), 3u);
 }
 
+BOOST_AUTO_TEST_CASE(management_initial_page_gap_respects_query) {
+    auto settings = audit_settings();
+    settings.logs = true;
+    settings.capacity = 2;
+    camo::Management management(settings);
+    camo::Provider dropped;
+    dropped.name = "dropped";
+    dropped.rule_counts = {{"builtin", 1}, {"custom", 0}, {"ner", 0}, {"total", 1}};
+    camo::Provider retained;
+    retained.name = "retained";
+    retained.rule_counts = {{"builtin", 1}, {"custom", 0}, {"ner", 0}, {"total", 1}};
+    auto record = [&](camo::Provider& provider) {
+        camo::RequestEvent event;
+        event.provider = &provider;
+        event.status = 200;
+        management.record(event);
+    };
+    record(dropped);
+    record(retained);
+    record(retained);
+    auto complete = management.read(camo::EventQuery("/logs"));
+    BOOST_CHECK(complete.gap);
+    BOOST_REQUIRE_EQUAL(complete.events.size(), 2u);
+    auto filtered = management.read(camo::EventQuery("/logs?provider=retained"));
+    BOOST_CHECK(!filtered.gap);
+    BOOST_CHECK_EQUAL(filtered.events.size(), 2u);
+    auto matching = management.read(camo::EventQuery("/logs?provider=dropped"));
+    BOOST_CHECK(matching.gap);
+    BOOST_CHECK(matching.events.empty());
+    const auto since = complete.events.back()->at("timestamp").get<std::uint64_t>() + 1;
+    auto future = management.read(camo::EventQuery("/logs?since=" + std::to_string(since)));
+    BOOST_CHECK(!future.gap);
+    BOOST_CHECK(future.events.empty());
+}
+
 BOOST_AUTO_TEST_CASE(management_stream_batch_respects_limit) {
     auto settings = audit_settings();
     settings.logs = true;

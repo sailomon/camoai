@@ -55,7 +55,44 @@ std::size_t saturating_add(std::size_t value, std::size_t increment) {
         ? std::numeric_limits<std::size_t>::max() : value + increment;
 }
 
+// Bounded evicted-entry summaries let initial gap checks honor since and filters.
+// Older evictions fall back to the conservative history-wide gap.
+constexpr std::size_t dropped_gap_limit = 4096;
+
 } // namespace
+
+Management::Dropped Management::summarize(const Json& data) {
+    Dropped dropped;
+    dropped.timestamp = data.at("timestamp").get<std::uint64_t>();
+    auto read = [&](const char* key, std::string& value) {
+        const auto it = data.find(key);
+        if (it != data.end() && it->is_string()) value = it->get<std::string>();
+    };
+    read("application", dropped.application);
+    read("provider", dropped.provider);
+    read("request_id", dropped.request_id);
+    read("error_code", dropped.error_code);
+    read("decision", dropped.decision);
+    read("level", dropped.level);
+    read("component", dropped.component);
+    return dropped;
+}
+
+bool Management::matches_query(const Dropped& dropped, const EventQuery& query) {
+    if (dropped.timestamp < query.since) return false;
+    for (const auto& [key, expected] : query.filters) {
+        const std::string* actual = nullptr;
+        if (key == "application") actual = &dropped.application;
+        else if (key == "provider") actual = &dropped.provider;
+        else if (key == "request_id") actual = &dropped.request_id;
+        else if (key == "error_code") actual = &dropped.error_code;
+        else if (key == "decision") actual = &dropped.decision;
+        else if (key == "level") actual = &dropped.level;
+        else if (key == "component") actual = &dropped.component;
+        if (!actual || *actual != expected) return false;
+    }
+    return true;
+}
 
 EventQuery::EventQuery(std::string_view target) {
     audit = target.starts_with("/audit");
@@ -113,7 +150,14 @@ void Management::expire(Clock::time_point now) {
         auto& entries = history->entries;
         while (!entries.empty() && (entries.size() > settings_.capacity ||
                now - entries.front().created >= std::chrono::minutes(settings_.retention_minutes))) {
+            const auto& data = *entries.front().data;
             history->dropped = entries.front().sequence;
+            history->dropped_timestamp = std::max(history->dropped_timestamp, data.at("timestamp").get<std::uint64_t>());
+            if (history->dropped_entries.size() == dropped_gap_limit) {
+                history->dropped_entries.pop_front();
+                history->dropped_overflow = true;
+            }
+            history->dropped_entries.push_back(summarize(data));
             entries.pop_front();
         }
     }
@@ -223,7 +267,15 @@ EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t>
     auto& history = query.audit ? audit_ : logs_;
     EventPage page;
     page.cursor = completed_;
-    page.gap = cursor ? *cursor < history.dropped : history.dropped > 0;
+    if (cursor) page.gap = *cursor < history.dropped;
+    else if (history.dropped && query.since <= history.dropped_timestamp) {
+        if (query.filters.empty()) page.gap = true;
+        else {
+            page.gap = std::any_of(history.dropped_entries.begin(), history.dropped_entries.end(),
+                                   [&](const auto& dropped) { return matches_query(dropped, query); });
+            if (!page.gap && history.dropped_overflow) page.gap = true;
+        }
+    }
     for (auto it = history.entries.rbegin(); it != history.entries.rend(); ++it) {
         if (cursor && it->sequence <= *cursor) break;
         const auto& data = *it->data;

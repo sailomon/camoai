@@ -82,10 +82,19 @@ private:
         std::uint64_t sequence;
         std::shared_ptr<const Json> data;
     };
+    struct Dropped {
+        std::uint64_t timestamp{};
+        std::string application, provider, request_id, error_code, decision, level, component;
+    };
     struct History {
         std::deque<Entry> entries;
+        std::deque<Dropped> dropped_entries;
         std::uint64_t dropped = 0;
+        std::uint64_t dropped_timestamp = 0;
+        bool dropped_overflow = false;
     };
+    static Dropped summarize(const Json& data);
+    static bool matches_query(const Dropped& dropped, const EventQuery& query);
     void expire(Clock::time_point now);
     ManagementSettings settings_;
     std::mutex mutex_;

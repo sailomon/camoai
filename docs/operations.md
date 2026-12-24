@@ -152,8 +152,9 @@ accept `application`, `provider`, `request_id`, `since` (inclusive Unix millisec
 The newest matching records appear in chronological order. Streams replay
 that initial page and continue with new matches. Idle streams send comment
 heartbeats every ten seconds. A slow reader receives an SSE `gap` event if
-retention or a batch exceeding the query limit skips records. Reconnect using
-`since` and deduplicate by `request_id` within one process lifetime.
+retention or a batch exceeding the query limit skips matching records.
+Reconnect using `since` and deduplicate by `request_id` within one process
+lifetime.
 
 ### Event fields and scope
 
