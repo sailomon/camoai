@@ -465,6 +465,17 @@ BOOST_AUTO_TEST_CASE(mac_address_masking) {
     BOOST_CHECK(!masked_list.contains("aa-bb-cc-dd-ee-ff"));
     BOOST_CHECK_EQUAL(masking.restore(masked_list), list);
 
+    const auto classified = camo::load_patterns(Json::object(), true);
+    camo::Masking classify_masking(classified);
+    const auto classified_mac = classify_masking.mask("00:1a:2b:3c:4d:5e");
+    BOOST_CHECK(classified_mac.starts_with("CAMO_"));
+    BOOST_CHECK(classify_masking.counts.types["mac_address"] == 1u);
+    BOOST_CHECK_EQUAL(classify_masking.restore(classified_mac), "00:1a:2b:3c:4d:5e");
+
+    const auto labeled_mac = masking.mask("value:00:1a:2b:3c:4d:5e");
+    BOOST_CHECK(!labeled_mac.contains("00:1a:2b:3c:4d:5e"));
+    BOOST_CHECK_EQUAL(masking.restore(labeled_mac), "value:00:1a:2b:3c:4d:5e");
+
     camo::Masking without_ipv4_phone(
         camo::load_patterns(Json::parse(R"({"disabled":["ipv4","phone"]})")));
     for (const std::string text : {
@@ -485,6 +496,21 @@ BOOST_AUTO_TEST_CASE(mac_address_masking) {
              "00:1a:2b:3c:4d:5ez",
              "550e8400-e29b-41d4-a716-446655440000"}) {
         BOOST_CHECK_EQUAL(without_ipv4_phone.mask(text), text);
+    }
+
+    camo::Masking without_competing_mac_detectors(
+        camo::load_patterns(Json::parse(R"({"disabled":["ipv4","ipv6","phone"]})")));
+    for (const std::string text : {
+             "2001::0a:0b:0c:0d:0e:0f",
+             "ff02::0a:0b:0c:0d:0e:0f",
+             "::0a:0b:0c:0d:0e:0f",
+             "00:1a:2b:3c:4d:5e::1",
+             "00:1a:2b:3c:4d:5e::",
+             "0:00:1a:2b:3c:4d:5e",
+             "00:1a:2b:3c:4d:5e:0",
+             "001.aabb.ccdd.eeff",
+             "aabb.ccdd.eeff.001"}) {
+        BOOST_CHECK_EQUAL(without_competing_mac_detectors.mask(text), text);
     }
 
     camo::Masking disabled(

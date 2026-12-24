@@ -509,12 +509,24 @@ GuardPtr builtin_prefilter(std::string_view name) {
         return text.find(':') != std::string_view::npos && has_ascii_hex(text);
     });
     if (name == "mac_address") return guard([](std::string_view text, std::string_view) {
-        if (text.find(':') == std::string_view::npos &&
-            text.find('-') == std::string_view::npos &&
-            text.find('.') == std::string_view::npos) return false;
-        std::size_t hex = 0;
-        for (unsigned char c : text)
-            if (std::isxdigit(c) && ++hex == 12) return true;
+        auto hex = [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; };
+        auto shape = [&](std::size_t start, char separator, std::size_t width, std::size_t groups) {
+            for (std::size_t group = 0; group < groups; ++group) {
+                if (start + width > text.size()) return false;
+                for (std::size_t i = 0; i < width; ++i)
+                    if (!hex(text[start + i])) return false;
+                start += width;
+                if (group + 1 < groups) {
+                    if (start >= text.size() || text[start] != separator) return false;
+                    ++start;
+                }
+            }
+            return true;
+        };
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            if (!hex(text[i])) continue;
+            if (shape(i, ':', 2, 6) || shape(i, '-', 2, 6) || shape(i, '.', 4, 3)) return true;
+        }
         return false;
     });
     if (name == "payment_card") return guard([](std::string_view text, std::string_view) {

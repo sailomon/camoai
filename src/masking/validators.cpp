@@ -206,21 +206,37 @@ bool validate_mac_address(std::string_view text, std::size_t start, std::size_t 
         }
     }
     auto is_separator = [](char c) { return c == ':' || c == '-' || c == '.'; };
-    auto hex_range = [&](std::size_t from, std::size_t count) {
-        if (from > text.size() || count > text.size() - from) return false;
-        for (std::size_t i = 0; i < count; ++i)
-            if (std::isxdigit(static_cast<unsigned char>(text[from + i])) == 0) return false;
-        return true;
+    auto is_hex = [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; };
+    auto is_word = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
     };
-    // Reject a MAC-shaped slice embedded in a longer separated hex run.
+    // Reject a MAC-shaped slice embedded in a longer separated hex run,
+    // including IPv6-style "::" and groups of any hex width.
     if (start && is_separator(text[start - 1])) {
-        const auto sep = start - 1;
-        if (sep >= width && hex_range(sep - width, width) &&
-            (sep == width || is_separator(text[sep - width - 1]))) return false;
+        std::size_t pos = start;
+        char previous = 0;
+        while (pos > 0 && is_separator(text[pos - 1])) {
+            const char current = text[pos - 1];
+            if (previous == ':' && current == ':') return false;
+            previous = current;
+            --pos;
+        }
+        auto hex_start = pos;
+        while (hex_start > 0 && is_hex(text[hex_start - 1])) --hex_start;
+        if (hex_start < pos && (hex_start == 0 || !is_word(text[hex_start - 1]))) return false;
     }
     if (end < text.size() && is_separator(text[end])) {
-        if (hex_range(end + 1, width) &&
-            (end + 1 + width == text.size() || is_separator(text[end + 1 + width]))) return false;
+        std::size_t pos = end;
+        char previous = 0;
+        while (pos < text.size() && is_separator(text[pos])) {
+            const char current = text[pos];
+            if (previous == ':' && current == ':') return false;
+            previous = current;
+            ++pos;
+        }
+        auto hex_end = pos;
+        while (hex_end < text.size() && is_hex(text[hex_end])) ++hex_end;
+        if (hex_end > pos && (hex_end == text.size() || !is_word(text[hex_end]))) return false;
     }
     return true;
 }

@@ -257,8 +257,13 @@ Windows user paths (`C:\Users\<user>\...`, including `\\?\C:\...`), and UNC
 paths (`\\server\share\...`, including `\\?\UNC\...`). Path segments may contain
 spaces, common punctuation, and Unicode characters. Matches embedded in words
 or in URLs (including query strings and fragments) are skipped. Detection
-depends on the text format. `mac_address` masks 48-bit MAC addresses in
-colon, hyphen and dotted notation with validated, case-insensitive hex octets.
+depends on the text format. `mac_address` masks 48-bit MAC addresses with one
+consistent separator: six two-digit hex octets separated by colons or hyphens
+(for example `00:1a:2b:3c:4d:5e` or `00-1a-2b-3c-4d-5e`), or three four-digit
+16-bit hex groups separated by dots (`aabb.ccdd.eeff`), case-insensitive.
+Matches adjacent to `:`, `-` or `.` that continue a separated hex run are
+rejected, including IPv6-style `::` prefixes or suffixes and adjacent groups of
+any hex width.
 Custom names are independent of built-in names. Keep at least one detector enabled.
 
 Patterns compile once at startup. An unreadable file, invalid regex, unknown
