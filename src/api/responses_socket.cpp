@@ -6,6 +6,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 namespace camo {
 namespace beast = boost::beast;
@@ -103,16 +104,28 @@ ResponsesSocket::~ResponsesSocket() {
 void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
     auto& s = *state_;
     std::map<std::string,std::unique_ptr<Turn>> turns;
+    std::vector<std::unique_ptr<Turn>> retired;
+    std::atomic_uint live{0};
     struct Cleanup {
         decltype(turns)& running;
-        std::atomic_uint& active;
+        decltype(retired)& cancelled;
         ~Cleanup() {
             for (auto& [id,t] : running) t->worker.request_stop();
-            auto extra = running.empty() ? 0 : running.size()-1;
-            running.clear(); active -= extra;
+            for (auto& t : cancelled) t->worker.request_stop();
+            running.clear();
+            cancelled.clear();
         }
-    } cleanup{turns,active};
+    } cleanup{turns,retired};
     while (!s.closed) {
+        for (auto it = retired.begin(); it != retired.end();) {
+            bool finished;
+            {
+                std::lock_guard lock((*it)->mutex);
+                finished = (*it)->finished;
+            }
+            if (finished) it = retired.erase(it);
+            else ++it;
+        }
         for (auto it = turns.begin(); it != turns.end();) {
             s.stream_id = it->first;
             auto& turn = *it->second;
@@ -141,12 +154,10 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
                 if (event.at("type") == "response.completed" && event.contains("response")) s.remember(std::move(turn.input),event.at("response"));
                 s.write(std::move(event));
             }
-            if (finished) {
-                it = turns.erase(it);
-                if (!turns.empty()) --active;
-            } else ++it;
+            if (finished) it = turns.erase(it);
+            else ++it;
         }
-        s.receive(!turns.empty());
+        s.receive(!turns.empty() || !retired.empty());
         if (!s.ready) continue;
         s.ready = false; s.stream_id.clear();
         try {
@@ -160,8 +171,14 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             auto found = turns.find(s.stream_id);
             if (body.at("type") == "response.cancel") {
                 if (found == turns.end() || found->second->cancelled) throw std::invalid_argument("Unknown stream");
-                found->second->cancelled = true;
-                found->second->worker.request_stop();
+                auto cancelled = std::move(found->second);
+                turns.erase(found);
+                {
+                    std::lock_guard lock(cancelled->mutex);
+                    cancelled->cancelled = true;
+                }
+                cancelled->worker.request_stop();
+                retired.push_back(std::move(cancelled));
                 s.write({{"type","response.cancelled"}});
                 continue;
             }
@@ -189,28 +206,40 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             if (payload.size() > s.settings.max_request_bytes) throw std::length_error("Context limit");
             auto turn = std::make_unique<Turn>();
             turn->input = std::move(input);
-            bool extra = !turns.empty();
+            auto previous = live.fetch_add(1);
+            const bool extra = previous > 0;
             if (extra && active.fetch_add(1) >= s.settings.max_concurrent_requests) {
-                --active; fail(errors::overloaded); continue;
+                --active; --live; fail(errors::overloaded); continue;
             }
             try {
                 auto* t = turn.get();
                 t->worker = std::jthread([&,t,warmup,payload=std::move(payload)](std::stop_token stop){
+                    struct Done {
+                        std::atomic_uint& live;
+                        std::atomic_uint& active;
+                        ~Done() { if (live.fetch_sub(1) > 1) --active; }
+                    } done{live,active};
                     auto emit = [&](Json event) {
                         if (stop.stop_requested()) return;
                         std::lock_guard lock(t->mutex);
+                        if (t->cancelled) return;
                         if ((t->queued += event.dump().size()) > s.settings.max_response_bytes) throw std::length_error("Queue limit");
                         t->events.push_back(std::move(event));
                     };
                     try { process(payload,warmup,stop,emit); }
                     catch (...) {
                         std::lock_guard lock(t->mutex);
-                        t->events.push_back({{"type","error"},{"status",502},{"error",{{"code","stream_failed"}}}});
+                        if (!t->cancelled)
+                            t->events.push_back({{"type","error"},{"status",502},{"error",{{"code","stream_failed"}}}});
                     }
                     std::lock_guard lock(t->mutex); t->finished = true;
                 });
                 turns.emplace(s.stream_id,std::move(turn));
-            } catch (...) { if (extra) --active; throw; }
+            } catch (...) {
+                if (extra) --active;
+                --live;
+                throw;
+            }
         } catch (const beast::system_error&) { throw; }
         catch (const std::exception&) { fail(errors::invalid_event); }
     }
