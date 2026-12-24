@@ -315,6 +315,10 @@ if(BUILD_TESTING)
     check_cli(offline 1)
     add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/core_credentials.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/adapters.cpp tests/streaming.cpp tests/ops.cpp src/ops/management.cpp)
     target_compile_definitions(camo_core_tests PRIVATE CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    if(CAMOAI_ONNXRUNTIME_ROOT)
+        target_include_directories(camo_core_tests SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
+        target_compile_definitions(camo_core_tests PRIVATE CAMOAI_WITH_ONNX)
+    endif()
     find_program(CAMOAI_TESSERACT_EXECUTABLE tesseract)
     if(CAMOAI_TESSERACT_EXECUTABLE)
         target_compile_definitions(camo_core_tests PRIVATE
@@ -362,6 +366,9 @@ if(BUILD_TESTING)
     add_core_group(masking_detectors
         contextual_financial_government_ids unicode_detection_views document_person_evidence
         structured_person_candidates record_id_recovery trusted_entity_boundaries)
+    if(CAMOAI_ONNXRUNTIME_ROOT)
+        add_core_group(ner_internals ner_extend_span_respects_digit_boundaries)
+    endif()
     add_core_group(masking_engine
         masking guard_and_fast_scanner_regressions literal_matcher_dense_ids_parity
         detection_overlap_resolution_is_deterministic)

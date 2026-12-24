@@ -6,6 +6,10 @@
 #include "ner/person_evidence.hpp"
 #include "ner/record_id_recovery.hpp"
 #include "ner/structured_recovery.hpp"
+#ifdef CAMOAI_WITH_ONNX
+#include "ner/bert_detector.hpp"
+#include "ner/detail.hpp"
+#endif
 #include "api/mcp.hpp"
 #include "masking/internal.hpp"
 
@@ -512,3 +516,32 @@ BOOST_AUTO_TEST_CASE(detection_overlap_resolution_is_deterministic) {
     camo::resolve_detections(adjacent);
     BOOST_CHECK_EQUAL(adjacent.size(), 2u);
 }
+
+#ifdef CAMOAI_WITH_ONNX
+BOOST_AUTO_TEST_CASE(ner_extend_span_respects_digit_boundaries) {
+    using camo::detail::BertDetector;
+    const std::string suffixed = "Kowalski123";
+    camo::Detection trailing_digits{0, 8};
+    BertDetector::extend_span(suffixed, trailing_digits);
+    BOOST_CHECK_EQUAL(trailing_digits.start, 0u);
+    BOOST_CHECK_EQUAL(trailing_digits.end, 8u);
+
+    const std::string prefixed = "123Kowalski";
+    camo::Detection leading_digits{3, 8};
+    BertDetector::extend_span(prefixed, leading_digits);
+    BOOST_CHECK_EQUAL(leading_digits.start, 3u);
+    BOOST_CHECK_EQUAL(leading_digits.end, 11u);
+
+    const std::string digits = "12345";
+    camo::Detection partial_digits{0, 3};
+    BertDetector::extend_span(digits, partial_digits);
+    BOOST_CHECK_EQUAL(partial_digits.start, 0u);
+    BOOST_CHECK_EQUAL(partial_digits.end, 5u);
+
+    const std::string word = "Kowalski";
+    camo::Detection partial_word{2, 5};
+    BertDetector::extend_span(word, partial_word);
+    BOOST_CHECK_EQUAL(partial_word.start, 0u);
+    BOOST_CHECK_EQUAL(partial_word.end, 8u);
+}
+#endif
