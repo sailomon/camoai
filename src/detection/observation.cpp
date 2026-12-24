@@ -141,20 +141,24 @@ struct Observation::State {
         std::vector<Hit> found;
         static const RE2 token("CAMO_(?:[a-f0-9]{32}_[0-9a-f]{4}|[a-f0-9]{64})_");
         auto visit = [&](auto&& self, const Json& node, std::string source, std::string tool, unsigned depth) -> void {
-            if (depth > 64) return;
+            if (depth > 64 || found.size() >= max_hits) return;
             if (node.is_object()) {
                 if (node.value("role",Json()) == "tool" || node.value("type",Json()) == "tool_result" || node.value("type",Json()) == "function_call_output") source = "tool_result";
                 if (node.value("method",Json()) == "tools/call" || node.value("type",Json()) == "tool_use") source = "tool_call";
                 for (auto known : {"Read","Write","Bash","exec_command"}) if (node.value("name",Json()) == known) tool = known;
             }
             if (node.is_structured()) {
-                for (auto& [k,v] : node.items()) self(self,v,k == "tool_calls" ? "tool_call" : source,tool,depth+1);
+                for (auto& [k,v] : node.items()) {
+                    if (found.size() >= max_hits) return;
+                    self(self,v,k == "tool_calls" ? "tool_call" : source,tool,depth+1);
+                }
                 return;
             }
             if (!node.is_string()) return;
             auto text = node.get<std::string>();
             RE2::GlobalReplace(&text,token," ");
             for (auto& [name,re] : detectors) {
+                if (found.size() >= max_hits) break;
                 auto add = [&](std::string_view value) {
                     if (value.empty()) invalid();
                     if (found.size() >= max_hits) return;
@@ -162,10 +166,16 @@ struct Observation::State {
                     found.push_back({stable_token(key,scope,value).substr(5),name,source,tool});
                 };
                 if (name == "entropy") {
-                    for (auto& hit : discover(entropy,text,nullptr)) add(std::string_view(text).substr(hit.start, hit.end-hit.start));
+                    const auto remaining = max_hits - found.size();
+                    for (auto& hit : discover(entropy,text,nullptr,remaining)) {
+                        add(std::string_view(text).substr(hit.start, hit.end-hit.start));
+                        if (found.size() >= max_hits) break;
+                    }
                 } else {
                     std::string_view match;
-                    for (size_t i = 0; re->Match(text,i,text.size(),RE2::UNANCHORED,&match,1); i = match.data()-text.data()+match.size()) add(match);
+                    for (size_t i = 0; found.size() < max_hits &&
+                        re->Match(text,i,text.size(),RE2::UNANCHORED,&match,1);
+                        i = match.data()-text.data()+match.size()) add(match);
                 }
             }
         };

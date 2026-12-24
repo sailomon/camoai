@@ -255,9 +255,12 @@ void configure_discovery(Json& settings, const std::filesystem::path& root, Dete
     }
 }
 
-Detections discover(const Masking& m, std::string_view text, DetectionCounts* counts) {
+Detections discover(const Masking& m, std::string_view text, DetectionCounts* counts,
+                    std::size_t max_results) {
     Detections hits;
+    if (!max_results) return hits;
     auto add = [&](std::size_t start, std::size_t end) {
+        if (hits.size() >= max_results) return;
         if (counts) ++counts->types["project_secret"];
         if (!hits.empty() && hits.back().start <= start && hits.back().end >= start && hits.back().end <= end)
             hits.back().end = end;
@@ -274,9 +277,10 @@ Detections discover(const Masking& m, std::string_view text, DetectionCounts* co
     else if (m.literal_snapshot)
         linear(m.literal_snapshot->values);
     if (!m.literals.empty()) LiteralMatcher(m.literals).scan(text, add);
-    if (!m.entropy_threshold) return hits;
+    if (!m.entropy_threshold || hits.size() >= max_results) return hits;
     constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-/";
-    for (size_t i = 0; (i = text.find_first_of(alphabet, i)) != text.npos;) {
+    for (size_t i = 0; hits.size() < max_results &&
+        (i = text.find_first_of(alphabet, i)) != text.npos;) {
         const auto start = i;
         i = std::min(text.find_first_not_of(alphabet, i), text.size());
         auto token = text.substr(start, i - start);

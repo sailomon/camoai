@@ -446,6 +446,31 @@ BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
     BOOST_CHECK_EQUAL(many.summary().at("unique_findings"), 2048);
 }
 
+BOOST_AUTO_TEST_CASE(observation_stops_scanning_after_hit_limit) {
+    const std::string token = "Gg1Gg1Gg1Gg1Gg1Gg1Gg1Gg1";
+    std::string tail;
+    tail.reserve(8 * 1024 * 1024);
+    while (tail.size() + token.size() + 1 < 8 * 1024 * 1024) {
+        tail += token;
+        tail += ' ';
+    }
+    std::string hits;
+    for (int i = 0; i < 2048; ++i) hits += "AB12AAAAAAAAAAA ";
+    auto measure = [](const std::string& content) {
+        camo::Observation o({{"detectors", {"bank_accounts", "email", "entropy", "internal_ips",
+            "national_ids", "personal_names", "unknown_credentials"}}, {"workers", 1}, {"min_length", 24}});
+        const auto begin = std::chrono::steady_clock::now();
+        o.submit(R"({"input":")" + content + R"("})", "test", "ide", "timing", "forwarded");
+        await_scans(o, 1);
+        const auto elapsed = std::chrono::steady_clock::now() - begin;
+        BOOST_CHECK_EQUAL(o.summary().at("failures_total"), 0);
+        return elapsed;
+    };
+    const auto full = measure(tail);
+    const auto capped = measure(hits + tail);
+    BOOST_CHECK_LT(capped, full * 0.5);
+}
+
 BOOST_AUTO_TEST_CASE(observation_preserves_secrets_resembling_mapping_tokens) {
     camo::Observation o({{"detectors", {"unknown_credentials"}}});
     o.submit(R"({"input":"token=CAMO_0123456789abcdef_beef CAMO_0123456789abcdef0123456789abcdef_0000_"})",
