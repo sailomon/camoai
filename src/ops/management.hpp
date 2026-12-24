@@ -52,6 +52,7 @@ struct EventPage {
 class Management {
 public:
     explicit Management(const ManagementSettings& settings);
+    ~Management() { join_streams(); }
     bool authorized(std::string_view header) const;
     void record(const RequestEvent& event);
     Json stats(unsigned active);
@@ -64,7 +65,13 @@ public:
         stopping = true;
         changed_.notify_all();
     }
-    void join_streams() { if (pool_) pool_->join(); }
+    void join_streams() {
+        stop_streams();
+        if (pool_ && !joined_) {
+            pool_->join();
+            joined_ = true;
+        }
+    }
     EventPage read(const EventQuery& query, std::optional<std::uint64_t> cursor = {});
     void wait_for_change(std::chrono::milliseconds timeout);
     bool subscribe(std::function<void()> run);
@@ -87,6 +94,7 @@ private:
     std::map<std::string,std::uint64_t> errors_;
     std::uint64_t completed_{}, failed_{}, blocked_{};
     unsigned streams_{};
+    bool joined_{};
     std::unique_ptr<boost::asio::thread_pool> pool_;
 };
 

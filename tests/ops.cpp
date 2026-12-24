@@ -5,6 +5,10 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <chrono>
+#include <future>
+#include <memory>
+
 namespace {
 
 camo::ManagementSettings audit_settings() {
@@ -52,4 +56,23 @@ BOOST_AUTO_TEST_CASE(management_audit_detection_counts) {
     BOOST_CHECK_EQUAL(second.at("email").get<std::size_t>(), 1u);
     BOOST_CHECK_EQUAL(second.at("custom").get<std::size_t>(), 3u);
     BOOST_CHECK_EQUAL(second.at("ner").get<std::size_t>(), 2u);
+}
+
+BOOST_AUTO_TEST_CASE(management_destructor_stops_streams) {
+    auto settings = audit_settings();
+    std::promise<void> started;
+    std::promise<void> finished;
+    auto started_future = started.get_future();
+    auto finished_future = finished.get_future();
+    {
+        auto management = std::make_unique<camo::Management>(settings);
+        auto* stream = management.get();
+        BOOST_REQUIRE(management->subscribe([&, stream] {
+            started.set_value();
+            while (!stream->stopping) stream->wait_for_change(std::chrono::milliseconds(10));
+            finished.set_value();
+        }));
+        BOOST_REQUIRE(started_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    }
+    BOOST_CHECK(finished_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
 }
