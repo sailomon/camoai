@@ -151,7 +151,7 @@ struct Observation::State {
             }
             if (node.is_structured()) {
                 for (auto& [k,v] : node.items()) {
-                    if (found.size() >= max_hits) return;
+                    if (found.size() >= max_hits) { truncated = true; return; }
                     self(self,v,k == "tool_calls" ? "tool_call" : source,tool,depth+1);
                 }
                 return;
@@ -160,7 +160,7 @@ struct Observation::State {
             auto text = node.get<std::string>();
             RE2::GlobalReplace(&text,token," ");
             for (auto& [name,re] : detectors) {
-                if (found.size() >= max_hits) break;
+                if (found.size() >= max_hits) { truncated = true; break; }
                 auto add = [&](std::string_view value) {
                     if (value.empty()) invalid();
                     if (found.size() >= max_hits) return;
@@ -169,21 +169,25 @@ struct Observation::State {
                 };
                 if (name == "entropy") {
                     const auto remaining = max_hits - found.size();
-                    for (auto& hit : discover(entropy,text,nullptr,remaining)) {
+                    for (auto& hit : discover(entropy,text,nullptr,remaining + 1)) {
+                        if (found.size() >= max_hits) { truncated = true; break; }
                         add(std::string_view(text).substr(hit.start, hit.end-hit.start));
-                        if (found.size() >= max_hits) break;
                     }
                 } else {
                     std::string_view match;
-                    for (size_t i = 0; found.size() < max_hits &&
-                        re->Match(text,i,text.size(),RE2::UNANCHORED,&match,1);
-                        i = match.data()-text.data()+match.size()) add(match);
+                    for (size_t i = 0; re->Match(text,i,text.size(),RE2::UNANCHORED,&match,1);) {
+                        add(match);
+                        i = match.data()-text.data()+match.size();
+                        if (found.size() >= max_hits) {
+                            if (i < text.size()) truncated = true;
+                            break;
+                        }
+                    }
                 }
             }
         };
         std::lock_guard regex_lock(regex_mutex);
         visit(visit,body,"prompt","",0);
-        if (found.size() >= max_hits) truncated = true;
         return found;
     }
     void commit(std::unique_lock<std::mutex>& lock) {
