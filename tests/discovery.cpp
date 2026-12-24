@@ -416,6 +416,36 @@ BOOST_AUTO_TEST_CASE(discovery_worker_options_and_order) {
     BOOST_CHECK(truncated.at("has_more"));
 }
 
+BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
+    auto settle = [](camo::Observation& o) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (;;) {
+            auto s = o.summary();
+            if (s.at("scanned_requests_total").get<uint64_t>() + s.at("failures_total").get<uint64_t>()) return;
+            BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::yield();
+        }
+    };
+    camo::Observation deep({{"detectors", {"internal_ips"}}});
+    nlohmann::json nested = "10.2.3.4";
+    for (int i = 0; i < 100; ++i) nested = nlohmann::json::array({nested});
+    deep.submit(nested.dump(), "test", "ide", "deep", "forwarded");
+    settle(deep);
+    BOOST_CHECK_EQUAL(deep.summary().at("failures_total"), 0);
+    BOOST_CHECK_EQUAL(deep.summary().at("scanned_requests_total"), 1);
+
+    camo::Observation many({{"detectors", {"internal_ips"}}});
+    std::string payload = R"({"input":")";
+    for (int i = 0; i < 2100; ++i)
+        payload += "10.0." + std::to_string((i / 256) % 256) + "." + std::to_string(i % 256) + " ";
+    payload += R"("})";
+    many.submit(payload, "test", "ide", "many", "forwarded");
+    settle(many);
+    BOOST_CHECK_EQUAL(many.summary().at("failures_total"), 0);
+    BOOST_CHECK_EQUAL(many.summary().at("scanned_requests_total"), 1);
+    BOOST_CHECK_EQUAL(many.summary().at("unique_findings"), 2048);
+}
+
 BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
     std::atomic_int elapsed{0};
     camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}}, [&]{

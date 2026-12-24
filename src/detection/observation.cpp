@@ -141,7 +141,7 @@ struct Observation::State {
         std::vector<Hit> found;
         static const RE2 token("CAMO_[0-9a-fA-F_]{16,}");
         auto visit = [&](auto&& self, const Json& node, std::string source, std::string tool, unsigned depth) -> void {
-            if (depth > 64) invalid();
+            if (depth > 64) return;
             if (node.is_object()) {
                 if (node.value("role",Json()) == "tool" || node.value("type",Json()) == "tool_result" || node.value("type",Json()) == "function_call_output") source = "tool_result";
                 if (node.value("method",Json()) == "tools/call" || node.value("type",Json()) == "tool_use") source = "tool_call";
@@ -157,7 +157,7 @@ struct Observation::State {
             for (auto& [name,re] : detectors) {
                 auto add = [&](std::string_view value) {
                     if (value.empty()) invalid();
-                    if (found.size() >= max_hits) invalid();
+                    if (found.size() >= max_hits) return;
                     auto scope = Json::array({job.context,name,source,tool}).dump();
                     found.push_back({stable_token(key,scope,value).substr(5),name,source,tool});
                 };
