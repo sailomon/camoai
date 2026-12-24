@@ -58,6 +58,14 @@ BOOST_AUTO_TEST_CASE(unicode_detection_views) {
     BOOST_CHECK_EQUAL(m.restore(m.mask("HI\u2060DE")), "[REDACTED]");
     BOOST_CHECK_EQUAL(m.mask("ID-1234\n5678"), "ID-1234\n5678");
     BOOST_CHECK_THROW(m.mask(std::string(262145, ' ') + "DENY"), camo::PolicyBlocked);
+    const std::string large_prefix(262145, 'x');
+    const std::string large_fullwidth = large_prefix + "Ｉ\u200bＤ—١٢٣٤\u202f５６７８";
+    BOOST_CHECK(m.contains_secret(large_fullwidth));
+    const auto large_masked = m.mask(large_fullwidth);
+    BOOST_CHECK(large_masked.starts_with(large_prefix + "CAMO_"));
+    BOOST_CHECK_EQUAL(m.restore(large_masked), large_fullwidth);
+    BOOST_CHECK(m.contains_secret(large_prefix + "ID-1234 5678"));
+    BOOST_CHECK_THROW(m.mask(large_prefix + "ＤＥＮＹ"), camo::PolicyBlocked);
 }
 
 BOOST_AUTO_TEST_CASE(document_person_evidence) {

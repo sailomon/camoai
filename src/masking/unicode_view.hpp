@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "ner/ner.hpp"
+
 #include <unicode/normalizer2.h>
 #include <unicode/utf8.h>
 #include <cstdint>
@@ -44,8 +46,7 @@ struct UnicodeView {
 };
 
 inline UnicodeView unicode_view(std::string_view input) {
-    constexpr std::size_t limit = 256 * 1024;
-    if (input.size() > limit) return {};
+    const std::size_t expansion_limit = input.size() * 8 + 1024;
     bool ascii = true, split = false;
     for (std::size_t i = 0; i < input.size(); ++i) {
         if (static_cast<unsigned char>(input[i]) >= 128) { ascii = false; break; }
@@ -63,7 +64,7 @@ inline UnicodeView unicode_view(std::string_view input) {
     }
     UErrorCode status = U_ZERO_ERROR;
     const auto* form = icu::Normalizer2::getNFKCInstance(status);
-    if (U_FAILURE(status)) return {};
+    if (U_FAILURE(status)) throw PolicyBlocked{};
     icu::UnicodeString cluster, normalized;
     UnicodeView::Range range{};
     auto flush = [&] {
@@ -80,7 +81,7 @@ inline UnicodeView unicode_view(std::string_view input) {
             int n = 0;
             U8_APPEND_UNSAFE(buffer, n, c);
             view.text.append(buffer, n);
-            if (view.text.size() > limit * 2) return false;
+            if (view.text.size() > expansion_limit) throw PolicyBlocked{};
             view.bytes.insert(view.bytes.end(), n, range);
         }
         cluster.remove();
@@ -92,15 +93,15 @@ inline UnicodeView unicode_view(std::string_view input) {
         const auto start = i;
         UChar32 c;
         U8_NEXT(input.data(), i, input.size(), c);
-        if (c < 0) return {};
+        if (c < 0) throw PolicyBlocked{};
         if (u_hasBinaryProperty(c, UCHAR_DEFAULT_IGNORABLE_CODE_POINT)) continue;
-        if (form->hasBoundaryBefore(c) && !flush()) return {};
+        if (form->hasBoundaryBefore(c) && !flush()) throw PolicyBlocked{};
         if (cluster.isEmpty()) range.start = start;
         range.end = i;
         cluster.append(c);
-        if (cluster.length() > 64) return {};
+        if (cluster.length() > 64) throw PolicyBlocked{};
     }
-    if (!flush()) return {};
+    if (!flush()) throw PolicyBlocked{};
     return view;
 }
 
