@@ -84,6 +84,8 @@ inline std::pair<uint32_t, std::size_t> decode_codepoint(std::string_view text, 
         if ((next & 0xC0) != 0x80) return {first, 1};
         cp = (cp << 6) | (next & 0x3F);
     }
+    constexpr uint32_t minimum[] = {0, 0, 0x80, 0x800, 0x10000};
+    if (cp < minimum[length] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return {first, 1};
     return {cp, length};
 }
 

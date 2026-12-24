@@ -7,6 +7,7 @@
 #include "ner/record_id_recovery.hpp"
 #include "ner/structured_recovery.hpp"
 #include "api/mcp.hpp"
+#include "masking/internal.hpp"
 
 #define BOOST_TEST_MODULE CamoAI_Core
 #include <boost/test/unit_test.hpp>
@@ -87,6 +88,21 @@ BOOST_AUTO_TEST_CASE(keyed_tokens_respect_distinct_limit) {
     BOOST_CHECK_THROW(m.mask("N4096"), std::length_error);
     BOOST_CHECK_THROW(m.mask("N4096"), std::length_error);
     BOOST_CHECK(m.mask("N0").starts_with("CAMO_"));
+}
+
+BOOST_AUTO_TEST_CASE(utf8_codepoint_validation) {
+    using camo::detail::decode_codepoint;
+    for (const std::string invalid : {
+             std::string("\xC0\xAF", 2), std::string("\xE0\x80\xAF", 3),
+             std::string("\xED\xA0\x80", 3), std::string("\xF4\x90\x80\x80", 4),
+             std::string("\xF8\x88\x80\x80\x80", 5)}) {
+        const auto [cp, length] = decode_codepoint(invalid, 0);
+        BOOST_CHECK_EQUAL(length, 1u);
+        BOOST_CHECK_EQUAL(cp, static_cast<uint32_t>(static_cast<unsigned char>(invalid[0])));
+    }
+    const auto [cp, length] = decode_codepoint("\xC3\xA9", 0);
+    BOOST_CHECK_EQUAL(cp, 0xE9u);
+    BOOST_CHECK_EQUAL(length, 2u);
 }
 
 BOOST_AUTO_TEST_CASE(document_person_evidence) {
