@@ -39,8 +39,28 @@ class AsyncStreamState {
 public:
     AsyncStreamState(Client& client, Masking& masking, Api api, std::stop_token stop)
         : client_(client), api_(api), stop_(stop),
-          sse_(masking, [&client](std::string_view frame) { client.chunk(frame); }, api, client.server.max_sse_event_bytes) {}
+          sse_(masking, [&client](std::string_view frame) { client.chunk(frame); }, api, client.server.max_sse_event_bytes) {
+        client_.deferred_stream = true;
+    }
     ~AsyncStreamState() { if (headers_) curl_slist_free_all(headers_); }
+
+    bool flush_pending() {
+        if (!client_.drain_stream()) return false;
+        if (!client_.stream_pending()) {
+            pending_deadline_ = {};
+            return true;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (pending_deadline_ == std::chrono::steady_clock::time_point{})
+            pending_deadline_ = now + client_.server.client_timeout;
+        if (now >= pending_deadline_) {
+            if (client_.event.error_code.empty()) client_.event.error_code = errors::client_write_failed;
+            return false;
+        }
+        return true;
+    }
+
+    bool has_pending() const { return client_.stream_pending(); }
 
     static std::size_t receive(char* data, std::size_t size, std::size_t count, void* context) noexcept {
         try {
@@ -60,7 +80,8 @@ public:
 
     static int progress(void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
         auto& state = *static_cast<AsyncStreamState*>(data);
-        return (state.stop_.stop_requested() || state.client_.peer_disconnected()) ? 1 : 0;
+        if (state.stop_.stop_requested() || state.client_.peer_disconnected()) return 1;
+        return state.flush_pending() ? 0 : 1;
     }
 
     void consume(std::string_view bytes) {
@@ -127,6 +148,7 @@ private:
     Api api_;
     std::stop_token stop_;
     bool started_ = false;
+    std::chrono::steady_clock::time_point pending_deadline_{};
     SseResponse sse_;
 };
 
@@ -150,7 +172,7 @@ CURL* make_easy(CURL* curl, AsyncStreamState& state, const ServerSettings& setti
 }
 
 struct CurlEvent {
-    enum class Type { socket, timeout, stop };
+    enum class Type { socket, timeout, stop, flush };
     Type type;
     curl_socket_t fd = 0;
     int revents = 0;
@@ -306,7 +328,7 @@ struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
     }
 };
 
-asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_token stop) {
+asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_token stop, AsyncStreamState& stream) {
     const auto strand = asio::make_strand(co_await asio::this_coro::executor);
     co_await asio::post(strand, asio::use_awaitable);
     auto state = std::make_shared<MultiWaitState>(strand, multi);
@@ -330,6 +352,16 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
     std::stop_callback on_stop(stop, [state] {
         state->events.try_send(boost::system::error_code{}, CurlEvent{CurlEvent::Type::stop});
     });
+    asio::steady_timer flush_timer(strand);
+    const auto schedule_flush = [&] {
+        flush_timer.expires_after(std::chrono::milliseconds(10));
+        auto weak = std::weak_ptr<MultiWaitState>(state);
+        flush_timer.async_wait([weak](boost::system::error_code error) {
+            if (error) return;
+            if (auto locked = weak.lock())
+                locked->events.try_send(boost::system::error_code{}, CurlEvent{CurlEvent::Type::flush});
+        });
+    };
     if (curl_multi_socket_action(multi, CURL_SOCKET_TIMEOUT, 0, &running) != CURLM_OK)
         co_return CURLE_FAILED_INIT;
     for (;;) {
@@ -346,6 +378,11 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
             result = CURLE_ABORTED_BY_CALLBACK;
             break;
         }
+        if (!stream.flush_pending()) {
+            result = CURLE_WRITE_ERROR;
+            break;
+        }
+        if (stream.has_pending()) schedule_flush();
         state->ensure_armed();
         auto event = co_await state->events.async_receive(
             asio::bind_executor(strand, asio::use_awaitable));
@@ -353,6 +390,7 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
             result = CURLE_ABORTED_BY_CALLBACK;
             break;
         }
+        if (event.type == CurlEvent::Type::flush) continue;
         CURLMcode status = CURLM_OK;
         if (event.type == CurlEvent::Type::timeout) {
             if (event.generation != state->timer_generation) continue;
@@ -456,10 +494,19 @@ asio::awaitable<void> forward_stream(Client& client, StreamPool& pool,
         CURL* curl = make_easy(easy.get(), state, client.server, *provider, payload, headers);
         state.set_curl(curl);
         const auto start = std::chrono::steady_clock::now();
-        const auto result = co_await perform_multi(curl, lease.multi, stop);
+        const auto result = co_await perform_multi(curl, lease.multi, stop, state);
         client.event.upstream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         observe_upstream_upload(client, curl, *provider, payload);
         state.finish(result);
+        if (state.has_pending()) {
+            const auto executor = co_await asio::this_coro::executor;
+            while (state.has_pending() && state.flush_pending()) {
+                asio::steady_timer timer(executor, std::chrono::milliseconds(10));
+                co_await timer.async_wait(asio::use_awaitable);
+            }
+            if (state.has_pending() && client.event.error_code.empty())
+                client.event.error_code = errors::client_write_failed;
+        }
     } catch (...) {
         if (client.event.status != 200) {
             if (client.event.error_code.empty()) client.event.error_code = errors::upstream_transport.code;

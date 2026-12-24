@@ -77,6 +77,9 @@ public:
         stop = {};
         socket.reset();
         no_sigpipe_ = false;
+        deferred_stream = false;
+        pending_stream.clear();
+        pending_offset = 0;
     }
 
     void reset_for_reuse() {
@@ -97,6 +100,40 @@ public:
     std::stop_token stop;
     std::unique_ptr<ResponsesSocket> socket;
     bool no_sigpipe_ = false;
+    // Async stream workers buffer unwritable bytes instead of blocking their
+    // shared io_context thread.
+    bool deferred_stream = false;
+    std::string pending_stream;
+    std::size_t pending_offset = 0;
+
+#ifdef MSG_NOSIGNAL
+    static constexpr int stream_send_flags = MSG_DONTWAIT | MSG_NOSIGNAL;
+#else
+    static constexpr int stream_send_flags = MSG_DONTWAIT;
+#endif
+
+    bool drain_stream() {
+        const auto fd = stream.socket().native_handle();
+        while (pending_offset < pending_stream.size()) {
+            const auto written = ::send(fd, pending_stream.data() + pending_offset,
+                                        pending_stream.size() - pending_offset, stream_send_flags);
+            if (written > 0) {
+                pending_offset += static_cast<std::size_t>(written);
+                continue;
+            }
+            if (written < 0 && errno == EINTR) continue;
+            if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return true;
+            pending_stream.clear();
+            pending_offset = 0;
+            if (event.error_code.empty()) event.error_code = errors::client_write_failed;
+            return false;
+        }
+        pending_stream.clear();
+        pending_offset = 0;
+        return true;
+    }
+
+    bool stream_pending() const { return pending_offset < pending_stream.size(); }
     void upgrade(const boost::beast::http::request<boost::beast::http::string_body>& request) {
         socket = std::make_unique<ResponsesSocket>(stream, io_, server, request);
     }
@@ -147,11 +184,6 @@ public:
 
     void write_stream(std::string_view bytes) {
         const auto fd = stream.socket().native_handle();
-#ifdef MSG_NOSIGNAL
-        constexpr int send_flags = MSG_DONTWAIT | MSG_NOSIGNAL;
-#else
-        constexpr int send_flags = MSG_DONTWAIT;
-#endif
 #ifdef SO_NOSIGPIPE
         if (!no_sigpipe_) {
             const int one = 1;
@@ -159,9 +191,20 @@ public:
             no_sigpipe_ = true;
         }
 #endif
+        if (deferred_stream) {
+            pending_stream.append(bytes);
+            const auto limit = std::max<std::size_t>(server.max_sse_event_bytes * 2 + 4096, 1024 * 1024);
+            if (pending_stream.size() - pending_offset > limit || !drain_stream()) {
+                pending_stream.clear();
+                pending_offset = 0;
+                if (event.error_code.empty()) event.error_code = errors::client_write_failed;
+                throw std::runtime_error("Client disconnected");
+            }
+            return;
+        }
         const auto deadline = std::chrono::steady_clock::now() + server.client_timeout;
         while (!bytes.empty()) {
-            const auto written = ::send(fd, bytes.data(), bytes.size(), send_flags);
+            const auto written = ::send(fd, bytes.data(), bytes.size(), stream_send_flags);
             if (written > 0) {
                 bytes.remove_prefix(static_cast<std::size_t>(written));
                 continue;
