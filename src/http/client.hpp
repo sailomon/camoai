@@ -109,6 +109,8 @@ public:
 
     void reply_body(boost::beast::http::status status, std::string payload, const char* type) {
         event.status = static_cast<unsigned>(status);
+        // Release a failed background job before the caller can observe the error and retry.
+        if (job && job->upstream.empty()) jobs->remove(job);
         boost::beast::http::response<boost::beast::http::string_body> response{status, version};
         response.keep_alive(keep_alive);
         response.set(boost::beast::http::field::content_type, type);
