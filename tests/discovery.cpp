@@ -691,8 +691,24 @@ BOOST_AUTO_TEST_CASE(secret_source_truncates_at_distinct_secret_limit) {
         BOOST_TEST(initial.contains_secret("SEC00000"));
     }
     write(camo::limits::max_distinct_secrets + 1);
+    struct FileCloser { void operator()(FILE* file) const { if (file) std::fclose(file); } };
+    std::unique_ptr<FILE, FileCloser> captured(std::tmpfile());
+    BOOST_REQUIRE(captured);
+    std::fflush(stderr);
+    int saved = dup(STDERR_FILENO);
+    BOOST_REQUIRE(saved >= 0);
+    BOOST_REQUIRE(dup2(fileno(captured.get()), STDERR_FILENO) >= 0);
     camo::Masking grown(policy);
+    std::fflush(stderr);
+    const auto restored = dup2(saved, STDERR_FILENO);
+    close(saved);
+    BOOST_REQUIRE(restored >= 0);
+    std::rewind(captured.get());
+    char warning[256]{};
+    const std::string message(warning, std::fread(warning, 1, sizeof warning, captured.get()));
     BOOST_TEST(grown.contains_secret("SEC00000"));
+    BOOST_TEST(!grown.contains_secret("SEC04096"));
+    BOOST_TEST(message.find("secret source truncated") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(secret_source_env_refresh_and_immediate_mode) {

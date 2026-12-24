@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -20,7 +21,7 @@
 namespace camo {
 namespace {
 using Json = nlohmann::json;
-using Values = std::set<std::string>;
+using Values = std::set<std::string, std::less<>>;
 constexpr size_t max_source_bytes = 1024 * 1024;
 constexpr size_t max_sources = 32;
 [[noreturn]] void invalid() { throw std::invalid_argument("Invalid secret source or discovery configuration"); }
@@ -103,10 +104,12 @@ struct Sources {
     SourceSnapshot read() const {
         Values values;
         SourceSnapshot snapshot;
+        bool truncated = false;
         auto add = [&](std::string_view s) {
             if (s.size() < minimum) return;
             if (s.size() > max_source_bytes) invalid();
             if (values.size() < limits::max_distinct_secrets) values.emplace(s);
+            else if (!values.contains(s)) truncated = true;
         };
         for (auto& name : env) if (auto* s = std::getenv(name.c_str())) add(std::string_view(s));
         for (auto& path : files) {
@@ -144,6 +147,9 @@ struct Sources {
             }
             snapshot.fingerprints[path.string()] = file_fingerprint(path);
         }
+        if (truncated)
+            std::fprintf(stderr, "CamoAI: secret source truncated to %zu distinct secrets\n",
+                         limits::max_distinct_secrets);
         auto secret_set = std::make_shared<SecretSet>();
         secret_set->values.assign(values.begin(), values.end());
         if (!secret_set->values.empty())
