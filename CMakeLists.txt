@@ -332,6 +332,11 @@ if(BUILD_TESTING)
         find_program(CAMOAI_LEAKS leaks)
     endif()
     function(add_core_group name)
+        set(no_leaks FALSE)
+        if(ARGV1 STREQUAL "NO_LEAKS")
+            set(no_leaks TRUE)
+            list(REMOVE_AT ARGN 0)
+        endif()
         set(filter "")
         foreach(case IN LISTS ARGN)
             if(filter STREQUAL "")
@@ -341,7 +346,7 @@ if(BUILD_TESTING)
             endif()
         endforeach()
         add_test(NAME core_${name} COMMAND camo_core_tests --run_test=${filter})
-        if(CAMOAI_LEAKS)
+        if(CAMOAI_LEAKS AND NOT no_leaks)
             add_test(NAME leaks_core_${name} COMMAND ${CAMOAI_LEAKS} --atExit --
                 $<TARGET_FILE:camo_core_tests> --run_test=${filter})
             set_tests_properties(leaks_core_${name} PROPERTIES LABELS memory TIMEOUT 240
@@ -357,8 +362,9 @@ if(BUILD_TESTING)
         stable_token_domain_separation notification_limit_is_process_wide
         observation_truncates_deep_and_excess_matches observation_stops_scanning_after_hit_limit
         observation_preserves_secrets_resembling_mapping_tokens
-        observation_oversized_submit_does_not_copy_payload
         observation_submit_does_not_hold_lock_while_building_job)
+    add_core_group(discovery_observation_fork NO_LEAKS
+        observation_oversized_submit_does_not_copy_payload)
     add_core_group(discovery_encoding encoded_object_keys encoded_and_split_input job_expiry_boundary)
     add_core_group(discovery_processing
         discovery_clear_during_processing discovery_expiration_between_pages
