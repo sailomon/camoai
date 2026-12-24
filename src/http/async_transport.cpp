@@ -20,6 +20,7 @@
 #include <curl/curl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <stdexcept>
@@ -213,6 +214,7 @@ struct MultiWaitState : std::enable_shared_from_this<MultiWaitState> {
     std::unordered_map<curl_socket_t, std::shared_ptr<Watcher>> watchers;
     std::uint64_t timer_generation = 0;
     std::uint64_t descriptor_token = 0;
+    std::atomic_bool stop_flag{false};
 
     MultiWaitState(asio::any_io_executor ex, CURLM* handle)
         : executor(std::move(ex)), events(executor, 256), timer(executor), multi(handle) {}
@@ -351,6 +353,7 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
     } cleanup{state, multi, easy, added == CURLM_OK};
     if (added != CURLM_OK) co_return CURLE_FAILED_INIT;
     std::stop_callback on_stop(stop, [state] {
+        state->stop_flag.store(true, std::memory_order_relaxed);
         state->events.try_send(boost::system::error_code{}, CurlEvent{CurlEvent::Type::stop});
     });
     asio::steady_timer flush_timer(strand);
@@ -375,7 +378,7 @@ asio::awaitable<CURLcode> perform_multi(CURL* easy, CURLM* multi, std::stop_toke
             }
         }
         if (done || !running) break;
-        if (stop.stop_requested()) {
+        if (stop.stop_requested() || state->stop_flag.load(std::memory_order_relaxed)) {
             result = CURLE_ABORTED_BY_CALLBACK;
             break;
         }
