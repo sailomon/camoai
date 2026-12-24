@@ -10,6 +10,10 @@
 #include <sys/utsname.h>
 
 namespace camo {
+inline bool emit_diagnostics(std::ostream& output, std::string_view line) {
+    output << line << '\n' << std::flush;
+    return static_cast<bool>(output);
+}
 inline int diagnostics(int argc,char** argv) {
     const bool benchmark = std::string_view(argv[1]) == "benchmark";
     bool json = false;
@@ -83,12 +87,13 @@ inline int diagnostics(int argc,char** argv) {
                          {"total_us",total_us},
                          {"throughput_per_s",total_us>0 ? iterations/(total_us/1e6) : 0.0}});
         }
-        std::cout << report.dump(json ? -1 : 2) << '\n';
+        if (!emit_diagnostics(std::cout, report.dump(json ? -1 : 2))) return 1;
         return 0;
     } catch (...) {
-        if (json) std::cout << R"({"error":"Invalid arguments, configuration or local detector failure"})" << '\n';
-        else std::cerr << "Check arguments, configuration, local model files and key references.\n";
-        return 2;
+        const bool written = json
+            ? emit_diagnostics(std::cout, R"({"error":"Invalid arguments, configuration or local detector failure"})")
+            : emit_diagnostics(std::cerr, "Check arguments, configuration, local model files and key references.");
+        return written ? 2 : 1;
     }
 }
 }

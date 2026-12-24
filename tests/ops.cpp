@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ops/management.hpp"
+#include "ops/diagnostics.hpp"
 
 #include <boost/test/unit_test.hpp>
 
 #include <chrono>
 #include <future>
+#include <iostream>
 #include <memory>
+#include <sstream>
+#include <streambuf>
 
 namespace {
 
@@ -55,6 +59,19 @@ BOOST_AUTO_TEST_CASE(management_query_allows_empty_pairs) {
     auto trailing = camo::EventQuery("/logs?application=foo&");
     BOOST_CHECK_EQUAL(trailing.filters.size(), 1u);
     BOOST_CHECK_EQUAL(trailing.filters.at("application"), "foo");
+}
+
+BOOST_AUTO_TEST_CASE(diagnostics_reports_output_failure) {
+    struct FailingBuffer : std::streambuf {
+        int overflow(int) override { return traits_type::eof(); }
+        std::streamsize xsputn(const char*, std::streamsize) override { return 0; }
+    };
+    FailingBuffer buffer;
+    std::ostream failing(&buffer);
+    BOOST_CHECK(!camo::emit_diagnostics(failing, "{}"));
+    std::ostringstream successful;
+    BOOST_CHECK(camo::emit_diagnostics(successful, "{}"));
+    BOOST_CHECK_EQUAL(successful.str(), "{}\n");
 }
 
 BOOST_AUTO_TEST_CASE(management_audit_detection_counts) {
