@@ -356,6 +356,18 @@ BOOST_AUTO_TEST_CASE(gemini_stream_metadata_tools_and_finish) {
         BOOST_CHECK_NO_THROW(malformed.send(bad));
     }
     BOOST_CHECK_EQUAL(malformed.events.size(), 6u);
+    Stream broken_flush(Api::gemini);
+    broken_flush.masking.mask("owner@example.org");
+    broken_flush.send({{"candidates", Json::array({{{"content", {{"parts", Json::array({{{"text", "CAMO"}}})}}}}})}});
+    broken_flush.send({{"candidates", Json::array({{{"finishReason", "STOP"}, {"content", "bad"}}})}});
+    BOOST_REQUIRE_EQUAL(broken_flush.events.size(), 2u);
+    BOOST_CHECK(broken_flush.events[1].at("candidates")[0].at("content").at("parts")[0].at("text") == "CAMO");
+    Stream broken_parts(Api::gemini);
+    broken_parts.masking.mask("owner@example.org");
+    broken_parts.send({{"candidates", Json::array({{{"content", {{"parts", Json::array({{{"text", "CAMO"}}})}}}}})}});
+    broken_parts.send({{"candidates", Json::array({{{"finishReason", "STOP"}, {"content", {{"parts", "bad"}}}}})}});
+    BOOST_REQUIRE_EQUAL(broken_parts.events.size(), 2u);
+    BOOST_CHECK(broken_parts.events[1].at("candidates")[0].at("content").at("parts")[0].at("text") == "CAMO");
 }
 
 BOOST_AUTO_TEST_CASE(native_stream_tolerates_malformed_event_shapes) {

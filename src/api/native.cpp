@@ -279,13 +279,13 @@ void SseResponse::gemini_event(std::string_view data) {
             }
         }
         if (candidate.contains("finishReason") && !pending.empty()) {
-            if (!candidate.contains("content")) candidate["content"] = Json::object();
+            if (!candidate.contains("content") || !candidate.at("content").is_object())
+                candidate["content"] = Json::object();
             auto& content = candidate.at("content");
-            if (!content.is_object()) continue;
-            if (!content.contains("parts")) content["parts"] = Json::array();
+            if (!content.contains("parts") || !content.at("parts").is_array())
+                content["parts"] = Json::array();
             content["role"] = "model";
-            if (content.at("parts").is_array())
-                content["parts"].push_back({{"text",masking_.restore_fragment({}, pending, true)}});
+            content["parts"].push_back({{"text",masking_.restore_fragment({}, pending, true)}});
         }
     }
     emit_json(chunk);
