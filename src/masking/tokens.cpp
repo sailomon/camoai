@@ -29,9 +29,13 @@ std::string Masking::mapping_token(std::string_view match) {
     if (key_) {
         if (prefix_.empty()) prefix_ = token::prefix;
         const auto id = stable_token(*key_, scope_, match);
-        if (tokens_.empty()) tokens_.reserve(16);
-        tokens_.try_emplace(id, match);
-        if (tokens_.size() > limits::max_distinct_secrets) throw std::length_error("Too many distinct secrets");
+        if (tokens_.find(id) == tokens_.end()) {
+            if (tokens_.size() >= limits::max_distinct_secrets) {
+                throw std::length_error("Too many distinct secrets");
+            }
+            if (tokens_.empty()) tokens_.reserve(16);
+            tokens_.emplace(id, std::string(match));
+        }
         return id;
     }
     auto found = indices_.find(match);
@@ -66,8 +70,12 @@ void Masking::rescope(std::string& payload, std::string scope) {
     updated.reserve(tokens_.size());
     for (const auto& [old_id, match] : tokens_) {
         auto new_id = stable_token(*key_, scope_, match);
-        if (!updated.try_emplace(new_id, match).second) continue;
-        if (updated.size() > limits::max_distinct_secrets) throw std::length_error("Too many distinct secrets");
+        if (updated.find(new_id) == updated.end()) {
+            if (updated.size() >= limits::max_distinct_secrets) {
+                throw std::length_error("Too many distinct secrets");
+            }
+            updated.emplace(new_id, match);
+        }
         replacements.emplace(old_id, std::move(new_id));
     }
     std::string output;

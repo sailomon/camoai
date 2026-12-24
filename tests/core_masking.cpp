@@ -77,6 +77,18 @@ BOOST_AUTO_TEST_CASE(restore_budget_accounts_for_json_escaping) {
     BOOST_CHECK_THROW(m.restore_fragment(token, pending, true, true), std::length_error);
 }
 
+BOOST_AUTO_TEST_CASE(keyed_tokens_respect_distinct_limit) {
+    const auto patterns = camo::load_patterns(Json::parse(R"({"patterns":{"custom":"N[0-9]+"}})"));
+    camo::Masking m(patterns, {}, camo::parse_pseudonym_key(std::string(64, 'a')));
+    for (std::size_t i = 0; i < 4096; ++i) {
+        const auto value = "N" + std::to_string(i);
+        BOOST_REQUIRE(m.mask(value).starts_with("CAMO_"));
+    }
+    BOOST_CHECK_THROW(m.mask("N4096"), std::length_error);
+    BOOST_CHECK_THROW(m.mask("N4096"), std::length_error);
+    BOOST_CHECK(m.mask("N0").starts_with("CAMO_"));
+}
+
 BOOST_AUTO_TEST_CASE(document_person_evidence) {
     struct Piece { std::size_t start, end; bool active; float person_score; };
     const std::string_view text = "Kowalski, Jan Kowalski. Kowalski";
