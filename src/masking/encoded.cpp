@@ -71,19 +71,65 @@ struct Inspector {
             auto raw = base64(part);
             if (!raw.empty() && std::ranges::all_of(raw,[](unsigned char c){ return c >= 32 || c == '\n' || c == '\r' || c == '\t'; })) decoded(raw,depth);
         }
-        static const RE2 folded("(?:[A-Za-z0-9+/_-]{8,}[ \\t]*\\r?\\n[ \\t]*)+[A-Za-z0-9+/_-]{8,}={0,2}");
-        std::string_view block;
-        for (size_t i = 0; folded.Match(s,i,s.size(),RE2::UNANCHORED,&block,1); i = block.data()-s.data()+block.size()) {
-            std::string joined;
-            joined.reserve(block.size());
-            for (char c : block) {
-                if (c == '\r' || c == '\n' || c == ' ' || c == '\t' || c == '=') continue;
-                joined += c;
+        auto is_base64_char = [](char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                   c == '+' || c == '/' || c == '_' || c == '-';
+        };
+        std::string joined;
+        std::array<std::size_t, 4> phase_start{};
+        std::array<bool, 4> has_phase{};
+        unsigned folded_lines = 0;
+        auto flush_folded = [&] {
+            if (folded_lines >= 2 && joined.size() >= 8) {
+                for (std::size_t phase = 0; phase < 4; ++phase) {
+                    if (!has_phase[phase]) continue;
+                    const std::string_view candidate_view(joined.data() + phase_start[phase],
+                                                          joined.size() - phase_start[phase]);
+                    if (candidate_view.starts_with("CAMO_")) continue;
+                    auto raw = base64(candidate_view);
+                    if (!raw.empty() && std::ranges::all_of(raw, [](unsigned char c) {
+                            return c >= 32 || c == '\n' || c == '\r' || c == '\t';
+                        }))
+                        decoded(raw, depth);
+                }
             }
-            if (joined.starts_with("CAMO_")) continue;
-            auto raw = base64(joined);
-            if (!raw.empty() && std::ranges::all_of(raw,[](unsigned char c){ return c >= 32 || c == '\n' || c == '\r' || c == '\t'; })) decoded(raw,depth);
+            joined.clear();
+            phase_start.fill(0);
+            has_phase.fill(false);
+            folded_lines = 0;
+        };
+        for (std::size_t pos = 0; pos <= s.size();) {
+            const auto newline = s.find('\n', pos);
+            const auto line_end = newline == std::string_view::npos ? s.size() : newline;
+            auto start = pos;
+            auto end = line_end;
+            if (end > start && s[end - 1] == '\r') --end;
+            while (start < end && (s[start] == ' ' || s[start] == '\t')) ++start;
+            while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t')) --end;
+            std::size_t padding = 0;
+            while (padding < 2 && end > start && s[end - 1 - padding] == '=') ++padding;
+            const auto content_end = end - padding;
+            bool valid = content_end > start && padding < 2;
+            if (padding == 2 && end - start == 2) valid = false;
+            if (padding == 0 && content_end > start && content_end < end) valid = false;
+            for (std::size_t i = start; valid && i < content_end; ++i) {
+                if (!is_base64_char(s[i])) valid = false;
+            }
+            if (valid) {
+                const auto offset = joined.size();
+                joined.append(s.data() + start, content_end - start);
+                if (!has_phase[offset % 4]) {
+                    has_phase[offset % 4] = true;
+                    phase_start[offset % 4] = offset;
+                }
+                ++folded_lines;
+            } else {
+                flush_folded();
+            }
+            if (newline == std::string_view::npos) break;
+            pos = newline + 1;
         }
+        flush_folded();
         auto start = s.find_first_not_of(" \t\r\n");
         if (start == s.npos || (s[start] != '{' && s[start] != '[' && s[start] != '"')) return;
         charge(s.size());
