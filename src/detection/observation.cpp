@@ -53,6 +53,7 @@ struct Observation::State {
     PseudonymKey key{};
     Notifications notifications;
     std::map<std::string,std::unique_ptr<RE2>> detectors;
+    std::map<std::string,std::unique_ptr<RE2>> combined_detectors;
     Masking entropy{Patterns{}};
     std::mutex regex_mutex;
     std::mutex mutex;
@@ -140,8 +141,49 @@ struct Observation::State {
         auto body = Json::parse(job.payload);
         std::vector<Hit> found;
         truncated = false;
-        constexpr size_t max_probe_bytes = 4096;
         static const RE2 token("CAMO_(?:[a-f0-9]{32}_[0-9a-f]{4}|[a-f0-9]{64})_");
+        auto has_match_from = [&](std::string_view text, std::string_view first) {
+            if (text.empty()) return false;
+            auto [probe, inserted] = combined_detectors.try_emplace(std::string(first));
+            if (inserted) {
+                std::string pattern;
+                bool active = false;
+                for (auto& [name, re] : detectors) {
+                    if (!active) {
+                        if (name != first) continue;
+                        active = true;
+                    }
+                    if (name == "entropy") continue;
+                    if (!pattern.empty()) pattern += '|';
+                    pattern += "(?:" + re->pattern() + ")";
+                }
+                RE2::Options options;
+                options.set_log_errors(false);
+                probe->second = std::make_unique<RE2>(pattern.empty() ? "(?!)" : pattern, options);
+            }
+            const RE2* combined = probe->second.get();
+            if (combined && combined->ok()) {
+                std::string_view match;
+                if (combined->Match(text, 0, text.size(), RE2::UNANCHORED, &match, 1)) return true;
+            } else {
+                bool active = false;
+                for (auto& [name, re] : detectors) {
+                    if (!active) {
+                        if (name != first) continue;
+                        active = true;
+                    }
+                    if (name == "entropy") continue;
+                    std::string_view match;
+                    if (re->Match(text, 0, text.size(), RE2::UNANCHORED, &match, 1)) return true;
+                }
+            }
+            bool active = false, check_entropy = false;
+            for (auto& [name, re] : detectors) {
+                if (name == first) active = true;
+                if (active && name == "entropy") { check_entropy = true; break; }
+            }
+            return check_entropy && !discover(entropy, text, nullptr, 1).empty();
+        };
         auto visit = [&](auto&& self, const Json& node, std::string source, std::string tool, unsigned depth) -> void {
             if (depth > 64) { truncated = true; return; }
             if (truncated) return;
@@ -160,8 +202,16 @@ struct Observation::State {
             if (!node.is_string()) return;
             auto text = node.get<std::string>();
             RE2::GlobalReplace(&text,token," ");
+            if (found.size() >= max_hits) {
+                if (has_match_from(text, detectors.begin()->first)) truncated = true;
+                return;
+            }
             for (auto& [name,re] : detectors) {
-                if (truncated) break;
+                if (truncated) return;
+                if (found.size() >= max_hits) {
+                    if (has_match_from(text, name)) truncated = true;
+                    return;
+                }
                 auto add = [&](std::string_view value) {
                     if (value.empty()) invalid();
                     if (found.size() >= max_hits) { truncated = true; return; }
@@ -180,10 +230,9 @@ struct Observation::State {
                         re->Match(text,i,text.size(),RE2::UNANCHORED,&match,1);) {
                         add(match);
                         i = match.data()-text.data()+match.size();
-                        if (found.size() >= max_hits && !truncated) {
-                            const auto next = text.find_first_not_of(" \t\r\n", i);
-                            if (next == std::string_view::npos) break;
-                            if (text.size() - next > max_probe_bytes) { truncated = true; break; }
+                        if (found.size() >= max_hits) {
+                            if (has_match_from(std::string_view(text).substr(i), name)) truncated = true;
+                            return;
                         }
                     }
                 }

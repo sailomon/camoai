@@ -511,6 +511,20 @@ BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
     BOOST_CHECK_EQUAL(exact.summary().at("scanned_requests_total"), 1);
     BOOST_CHECK_EQUAL(exact.summary().at("truncated_requests_total"), 0);
 
+    camo::Observation exact_tail({{"detectors", {"unknown_credentials"}}});
+    std::string tail_payload = R"({"input":")";
+    for (int i = 0; i < 2048; ++i) {
+        if (i) tail_payload += ' ';
+        tail_payload += "token=abcdefgh";
+    }
+    tail_payload += " " + std::string(5000, 'z');
+    tail_payload += R"("})";
+    exact_tail.submit(tail_payload, "test", "ide", "exact-tail", "forwarded");
+    settle(exact_tail);
+    BOOST_CHECK_EQUAL(exact_tail.summary().at("failures_total"), 0);
+    BOOST_CHECK_EQUAL(exact_tail.summary().at("scanned_requests_total"), 1);
+    BOOST_CHECK_EQUAL(exact_tail.summary().at("truncated_requests_total"), 0);
+
     camo::Observation exact_multi({{"detectors", {"bank_accounts", "unknown_credentials"}}});
     std::string multi_payload = R"({"input":")";
     for (int i = 0; i < 2048; ++i) {
@@ -546,7 +560,7 @@ BOOST_AUTO_TEST_CASE(public_literals_matcher_is_cached) {
 
 BOOST_AUTO_TEST_CASE(observation_stops_scanning_after_hit_limit) {
     const std::string token = "Gg1Gg1Gg1Gg1Gg1Gg1Gg1Gg1";
-    std::string tail;
+    std::string tail = "10.0.0.1 ";
     tail.reserve(8 * 1024 * 1024);
     while (tail.size() + token.size() + 1 < 8 * 1024 * 1024) {
         tail += token;
