@@ -191,6 +191,31 @@ BOOST_AUTO_TEST_CASE(management_copies_settings) {
     BOOST_CHECK_EQUAL(page.events.size(), 1u);
 }
 
+BOOST_AUTO_TEST_CASE(management_handles_incomplete_rule_counts) {
+    auto settings = audit_settings();
+    camo::Management management(settings);
+    camo::Provider provider;
+    provider.rule_counts = {{"builtin", 2}, {"custom", "unexpected"}, {"total", nullptr}};
+    camo::RequestEvent event;
+    event.provider = &provider;
+    event.status = 200;
+    event.app_rules = 3;
+    management.record(event);
+    auto page = management.read(camo::EventQuery("/audit"));
+    BOOST_REQUIRE_EQUAL(page.events.size(), 1u);
+    const auto& rules = page.events.front()->at("rules");
+    BOOST_CHECK_EQUAL(rules.at("builtin").get<unsigned>(), 2u);
+    BOOST_CHECK_EQUAL(rules.at("custom").get<std::size_t>(), 3u);
+    BOOST_CHECK_EQUAL(rules.at("total").get<std::size_t>(), 3u);
+    provider.rule_counts = camo::Json::array();
+    event.app_rules = 1;
+    management.record(event);
+    auto second = management.read(camo::EventQuery("/audit"));
+    BOOST_REQUIRE_EQUAL(second.events.size(), 2u);
+    BOOST_CHECK_EQUAL(second.events.back()->at("rules").at("custom").get<std::size_t>(), 1u);
+    BOOST_CHECK_EQUAL(second.events.back()->at("rules").at("total").get<std::size_t>(), 1u);
+}
+
 BOOST_AUTO_TEST_CASE(management_destructor_stops_streams) {
     auto settings = audit_settings();
     std::promise<void> started;

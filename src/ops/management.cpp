@@ -7,6 +7,7 @@
 #include <boost/asio/post.hpp>
 #include <algorithm>
 #include <charconv>
+#include <limits>
 
 namespace camo {
 
@@ -35,6 +36,23 @@ std::string decode_query(std::string_view value) {
         i += 2;
     }
     return decoded;
+}
+
+std::size_t rule_count(const Json& rules, const char* key) {
+    if (!rules.is_object()) return 0;
+    const auto it = rules.find(key);
+    if (it == rules.end()) return 0;
+    if (it->is_number_unsigned()) return it->get<std::size_t>();
+    if (it->is_number_integer()) {
+        const auto value = it->get<std::int64_t>();
+        return value > 0 ? static_cast<std::size_t>(value) : 0;
+    }
+    return 0;
+}
+
+std::size_t saturating_add(std::size_t value, std::size_t increment) {
+    return increment > std::numeric_limits<std::size_t>::max() - value
+        ? std::numeric_limits<std::size_t>::max() : value + increment;
 }
 
 } // namespace
@@ -149,8 +167,10 @@ void Management::record(const RequestEvent& e) {
     }
     if (settings_.audit) {
         auto& c = e.counts;
-        auto rules = e.provider ? e.provider->rule_counts : Json{{"builtin",0},{"custom",0},{"ner",0},{"total",0}};
-        for (auto key : {"custom","total"}) rules[key] = rules.at(key).get<std::size_t>() + e.app_rules;
+        Json rules = e.provider ? e.provider->rule_counts : Json{{"builtin",0},{"custom",0},{"ner",0},{"total",0}};
+        if (!rules.is_object()) rules = Json{{"builtin",0},{"custom",0},{"ner",0},{"total",0}};
+        for (auto key : {"custom","total"})
+            rules[key] = saturating_add(rule_count(rules, key), e.app_rules);
         Json data{{"rules", rules}, {"decision", e.blocked ? "blocked" : failed ? "failed" :
                                c.redacted ? "redacted" : c.masked ? "masked" : "allowed"},
                   {"cache_hits", c.hits}, {"cache_misses", c.misses}, {"cache_waits", c.waits}};
