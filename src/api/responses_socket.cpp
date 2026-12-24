@@ -218,28 +218,33 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             }
             try {
                 auto* t = turn.get();
-                t->worker = std::jthread([&,t,warmup,payload=std::move(payload)](std::stop_token stop){
-                    struct Done {
-                        std::atomic_uint& live;
-                        std::atomic_uint& active;
-                        ~Done() { if (live.fetch_sub(1) > 1) --active; }
-                    } done{live,active};
-                    auto emit = [&](Json event) {
-                        if (stop.stop_requested()) return;
-                        std::lock_guard lock(t->mutex);
-                        if (t->cancelled) return;
-                        if ((t->queued += event.dump().size()) > s.settings.max_response_bytes) throw std::length_error("Queue limit");
-                        t->events.push_back(std::move(event));
-                    };
-                    try { process(payload,warmup,stop,emit); }
-                    catch (...) {
-                        std::lock_guard lock(t->mutex);
-                        if (!t->cancelled)
-                            t->events.push_back({{"type","error"},{"status",502},{"error",{{"code","stream_failed"}}}});
-                    }
-                    std::lock_guard lock(t->mutex); t->finished = true;
-                });
                 turns.emplace(s.stream_id,std::move(turn));
+                try {
+                    t->worker = std::jthread([&,t,warmup,payload=std::move(payload)](std::stop_token stop){
+                        struct Done {
+                            std::atomic_uint& live;
+                            std::atomic_uint& active;
+                            ~Done() { if (live.fetch_sub(1) > 1) --active; }
+                        } done{live,active};
+                        auto emit = [&](Json event) {
+                            if (stop.stop_requested()) return;
+                            std::lock_guard lock(t->mutex);
+                            if (t->cancelled) return;
+                            if ((t->queued += event.dump().size()) > s.settings.max_response_bytes) throw std::length_error("Queue limit");
+                            t->events.push_back(std::move(event));
+                        };
+                        try { process(payload,warmup,stop,emit); }
+                        catch (...) {
+                            std::lock_guard lock(t->mutex);
+                            if (!t->cancelled)
+                                t->events.push_back({{"type","error"},{"status",502},{"error",{{"code","stream_failed"}}}});
+                        }
+                        std::lock_guard lock(t->mutex); t->finished = true;
+                    });
+                } catch (...) {
+                    turns.erase(s.stream_id);
+                    throw;
+                }
             } catch (...) {
                 if (extra) --active;
                 --live;
