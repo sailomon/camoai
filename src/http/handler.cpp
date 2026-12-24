@@ -286,7 +286,9 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     client.processing = &active;
     RequestSlot slot{client};
-    auto headers = forward_headers(request.base(), route->second);
+    auto forwarded = forward_headers(request.base(), route->second);
+    if (!forwarded) return client.error(forwarded.error());
+    auto headers = std::move(*forwarded);
     auto launch_stream = [&](std::shared_ptr<const Provider> provider, std::string payload, Masking context) {
         client.keep_alive = false;
         auto owner = connection;

@@ -10,6 +10,7 @@
 
 #include <curl/curl.h>
 
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -152,13 +153,37 @@ std::string interrupted_stream_frame(Api api) {
     return prefix + "data: " + frame.dump() + "\n\n";
 }
 
-ForwardHeaders forward_headers(const http::fields& fields, const Provider& provider) {
+namespace {
+
+bool safe_header_value(std::string_view value) {
+    return std::ranges::none_of(value, [](unsigned char c) {
+        return (c < 0x20 && c != '\t') || c == 0x7f;
+    });
+}
+
+} // namespace
+
+std::expected<ForwardHeaders, RequestError> forward_headers(const http::fields& fields, const Provider& provider) {
     ForwardHeaders result;
     if (provider.api == Api::messages) {
-        result.anthropic_version = std::string(fields["anthropic-version"]);
-        if (fields.count("anthropic-beta")) result.anthropic_beta = std::string(fields["anthropic-beta"]);
+        if (fields.count("anthropic-version") > 1 || fields.count("anthropic-beta") > 1)
+            return std::unexpected(errors::invalid);
+        if (fields.count("anthropic-version")) {
+            const auto value = std::string_view(fields["anthropic-version"]);
+            if (!safe_header_value(value)) return std::unexpected(errors::invalid);
+            result.anthropic_version = std::string(value);
+        }
+        if (fields.count("anthropic-beta")) {
+            const auto value = std::string_view(fields["anthropic-beta"]);
+            if (!safe_header_value(value)) return std::unexpected(errors::invalid);
+            result.anthropic_beta = std::string(value);
+        }
     } else if (provider.api == Api::mcp && fields.count("MCP-Protocol-Version")) {
-        result.mcp_protocol_version = std::string(fields["MCP-Protocol-Version"]);
+        if (fields.count("MCP-Protocol-Version") != 1) return std::unexpected(errors::invalid);
+        const auto version = std::string_view(fields["MCP-Protocol-Version"]);
+        if (version.size() != 10 || version.find_first_not_of("0123456789-") != version.npos)
+            return std::unexpected(errors::invalid);
+        result.mcp_protocol_version = std::string(version);
     }
     return result;
 }

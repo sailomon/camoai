@@ -9,6 +9,7 @@
 #include <boost/beast/http.hpp>
 #include <curl/curl.h>
 
+#include <expected>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -28,7 +29,7 @@ struct ForwardHeaders {
     std::optional<std::string> mcp_protocol_version;
 };
 
-ForwardHeaders forward_headers(const boost::beast::http::fields& fields, const Provider& provider);
+std::expected<ForwardHeaders, RequestError> forward_headers(const boost::beast::http::fields& fields, const Provider& provider);
 std::string interrupted_stream_frame(Api api);
 curl_slist* build_forward_headers(const Provider& config, const ForwardHeaders& headers, bool streaming);
 void configure_upstream(CURL* curl, const Provider& config, const ServerSettings& settings, curl_slist* headers);
