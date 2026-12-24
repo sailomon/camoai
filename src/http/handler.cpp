@@ -147,13 +147,6 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.gateway_lease = std::move(*admitted);
         client.event.gateway_credential = client.gateway_lease.credential();
     }
-    if (request.method() == http::verb::get && target.starts_with("/v1/models?client_version=") &&
-        config.routes.contains("/v1/responses")) {
-        // Codex uses a different model catalog schema from Anthropic and OpenAI.
-        client.keep_alive = allow_keep_alive && parser.is_done();
-        client.reply(http::status::ok, {{"models", config.codex_models}});
-        return;
-    }
     if (target == "/v1/messages?beta=true" || target == "/v1/messages/count_tokens?beta=true") {
         target.resize(target.find('?'));
     }
@@ -196,6 +189,13 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.event.app_rules = (app_rules ? app_rules->size() : 0) + (project_rules ? project_rules->size() : 0);
     };
     attach_route();
+    if (request.method() == http::verb::get && target == "/v1/models" &&
+        query.starts_with("?client_version=") && config.routes.contains("/v1/responses")) {
+        // Codex uses a different model catalog schema from Anthropic and OpenAI.
+        client.keep_alive = allow_keep_alive && parser.is_done();
+        client.reply(http::status::ok, {{"models", config.codex_models}});
+        return;
+    }
     const auto route_for = [&](bool sensitive) -> const Provider* {
         if (!sensitive) return nullptr;
         auto match = config.sensitive_routes.find(target);
