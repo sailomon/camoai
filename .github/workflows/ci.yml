@@ -147,6 +147,49 @@ jobs:
       - name: Benchmark smoke
         run: ./build/camoai benchmark --json --iterations ${{ matrix.build_type == 'Debug' && 1000 || 10000 }}
 
+  ner:
+    name: ner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake g++-14 ccache libboost-dev libboost-test-dev \
+            libcurl4-openssl-dev libssl-dev libyaml-dev libicu-dev libzstd-dev \
+            nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema \
+            tesseract-ocr tesseract-ocr-eng
+      - name: Download ONNX Runtime and NER fixture
+        run: |
+          runtime=onnxruntime-linux-x64-1.22.0
+          mkdir -p build-assets/bert
+          curl -fL "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/$runtime.tgz" -o build-assets/ort.tgz
+          tar -xzf build-assets/ort.tgz -C build-assets
+          model_url=https://huggingface.co/Xenova/bert-base-NER/resolve/8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa
+          for file in config.json vocab.txt onnx/model_quantized.onnx
+          do
+            curl -fL "$model_url/$file" -o "build-assets/bert/${file##*/}"
+          done
+      - name: Configure
+        env:
+          CXX: g++-14
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCAMOAI_ONNXRUNTIME_ROOT="$PWD/build-assets/onnxruntime-linux-x64-1.22.0"
+          -DCAMOAI_TEST_NER_DIR="$PWD/build-assets/bert"
+      - name: Build
+        run: cmake --build build --parallel 2 --target camo_core_tests camo_integration_tests camoai
+      - name: Test
+        run: >
+          ctest --test-dir build --output-on-failure --parallel 2
+          -R '^(core_ner_internals|ner|ner_regressions|ner_parity_comparison)$'
+
   lint:
     name: lint
     runs-on: ubuntu-24.04

@@ -675,6 +675,11 @@ if(BUILD_TESTING)
     if(CAMOAI_ONNXRUNTIME_ROOT AND CAMOAI_TEST_NER_DIR)
         target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_TEST_NER_DIR="${CAMOAI_TEST_NER_DIR}")
         list(APPEND http_suites ner)
+        add_test(NAME ner_regressions COMMAND camo_integration_tests
+            --run_test=ner_multilingual_verified_metrics:ner_multiple_models_overlapping_predictions_and_unicode:ner_unigram_tokenizer_unicode_offsets:ner_unigram_standalone_metaspace_offsets:ner_window_cache_reuses_prefix_windows:ner_recheck_discards_fragment_past_deadline:ner_privacy_profile_actions
+            -- $<TARGET_FILE:camoai>)
+        set_tests_properties(ner_regressions PROPERTIES TIMEOUT ${http_timeout}
+            FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     endif()
     add_test(NAME opt_in_gateway COMMAND camo_integration_tests --run_test=integration/opt_in_gateway -- $<TARGET_FILE:camoai>)
     set_tests_properties(opt_in_gateway PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: gateway probe not enabled" TIMEOUT 600)
