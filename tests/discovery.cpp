@@ -774,3 +774,16 @@ BOOST_AUTO_TEST_CASE(source_macro_at_end_of_file) {
     BOOST_CHECK(!namespace_masking.mask("Outer::TrailingScope").contains("TrailingScope"));
     std::filesystem::remove_all(root);
 }
+
+BOOST_AUTO_TEST_CASE(source_trailing_qualified_namespace_terminator) {
+    using Json = nlohmann::json;
+    char root[] = "/tmp/camo-source-trailing-scope-XXXXXX";
+    BOOST_REQUIRE(mkdtemp(root));
+    auto header = std::string(root) + "/trailing.hpp";
+    std::ofstream(header) << "namespace Ignored::";
+    Json source{{"files", Json::array({header})}, {"symbols", Json::array({"KnownSymbol"})}};
+    auto rules = camo::extra_patterns({{"internal", {{"source", source}}}});
+    camo::Masking masking(rules);
+    BOOST_CHECK(!masking.mask("KnownSymbol").contains("KnownSymbol"));
+    std::filesystem::remove_all(root);
+}
