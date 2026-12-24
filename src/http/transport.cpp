@@ -171,9 +171,15 @@ bool valid_mcp_version(std::string_view version) {
         if (i == 4 || i == 7) continue;
         if (version[i] < '0' || version[i] > '9') return false;
     }
+    const int year = (version[0] - '0') * 1000 + (version[1] - '0') * 100 +
+                     (version[2] - '0') * 10 + (version[3] - '0');
     const int month = (version[5] - '0') * 10 + (version[6] - '0');
     const int day = (version[8] - '0') * 10 + (version[9] - '0');
-    return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+    if (month < 1 || month > 12) return false;
+    static constexpr int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    const int max_day = month == 2 && leap ? 29 : days[month - 1];
+    return day >= 1 && day <= max_day;
 }
 
 } // namespace
