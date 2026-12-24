@@ -256,26 +256,36 @@ void restore_native(Json& body, Masking& masking) {
 
 void SseResponse::gemini_event(std::string_view data) {
     auto chunk = parse_json(data);
-    if (!chunk.contains("candidates")) {
+    if (!chunk.is_object() || !chunk.contains("candidates") || !chunk.at("candidates").is_array()) {
         restore_native(chunk, masking_);
         return emit_json(chunk);
     }
     for (auto& candidate : chunk.at("candidates")) {
+        if (!candidate.is_object()) continue;
         const auto index = candidate.value("index", 0u);
         if (index >= choice_limit) throw std::invalid_argument("Invalid candidate");
         auto& pending = pending_[index].content;
         if (candidate.contains("content")) {
-            for (auto& part : candidate.at("content").at("parts")) {
-                if (part.contains("text")) {
-                    auto& text = part.at("text").get_ref<std::string&>();
-                    if (masking_.restore_rules.text) text = masking_.restore_fragment(text, pending, false);
-                } else restore_native(part, masking_);
+            auto& content = candidate.at("content");
+            if (content.is_object() && content.contains("parts") && content.at("parts").is_array()) {
+                for (auto& part : content.at("parts")) {
+                    if (!part.is_object()) continue;
+                    if (part.contains("text")) {
+                        if (!part.at("text").is_string()) continue;
+                        auto& text = part.at("text").get_ref<std::string&>();
+                        if (masking_.restore_rules.text) text = masking_.restore_fragment(text, pending, false);
+                    } else restore_native(part, masking_);
+                }
             }
         }
         if (candidate.contains("finishReason") && !pending.empty()) {
-            auto& content = candidate["content"];
+            if (!candidate.contains("content")) candidate["content"] = Json::object();
+            auto& content = candidate.at("content");
+            if (!content.is_object()) continue;
+            if (!content.contains("parts")) content["parts"] = Json::array();
             content["role"] = "model";
-            content["parts"].push_back({{"text",masking_.restore_fragment({}, pending, true)}});
+            if (content.at("parts").is_array())
+                content["parts"].push_back({{"text",masking_.restore_fragment({}, pending, true)}});
         }
     }
     emit_json(chunk);

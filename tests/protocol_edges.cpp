@@ -324,6 +324,16 @@ BOOST_AUTO_TEST_CASE(gemini_stream_metadata_tools_and_finish) {
     BOOST_CHECK(stream.events[2].at("candidates")[0].at("content").at("parts")[0].at("text") == "CAMO");
     chunk["candidates"][0]["index"] = camo::choice_limit;
     BOOST_CHECK_THROW(stream.send(chunk), std::invalid_argument);
+    Stream malformed(Api::gemini);
+    for (const auto& bad : Json::parse(R"([
+        {"candidates":{}},{"candidates":[1]},{"candidates":[{"content":"bad"}]},
+        {"candidates":[{"content":{"parts":{}}}]},
+        {"candidates":[{"content":{"parts":[{"text":42}]}}]},
+        {"candidates":[{"finishReason":"STOP","content":"bad"}]}
+    ])")) {
+        BOOST_CHECK_NO_THROW(malformed.send(bad));
+    }
+    BOOST_CHECK_EQUAL(malformed.events.size(), 6u);
 }
 
 BOOST_AUTO_TEST_CASE(native_pending_fragments_are_isolated_by_output) {
