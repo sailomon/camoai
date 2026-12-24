@@ -49,6 +49,14 @@ BOOST_AUTO_TEST_CASE(management_query_decodes_percent_encoding) {
     BOOST_CHECK_EQUAL(page.events.front()->at("application"), "foo-bar");
 }
 
+BOOST_AUTO_TEST_CASE(management_query_allows_empty_pairs) {
+    BOOST_CHECK(camo::EventQuery("/logs?").filters.empty());
+    BOOST_CHECK(camo::EventQuery("/logs?&").filters.empty());
+    auto trailing = camo::EventQuery("/logs?application=foo&");
+    BOOST_CHECK_EQUAL(trailing.filters.size(), 1u);
+    BOOST_CHECK_EQUAL(trailing.filters.at("application"), "foo");
+}
+
 BOOST_AUTO_TEST_CASE(management_audit_detection_counts) {
     auto settings = audit_settings();
     camo::Management management(settings);

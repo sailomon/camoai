@@ -48,25 +48,27 @@ EventQuery::EventQuery(std::string_view target) {
     for (;;) {
         auto sep = target.find('&');
         auto pair = target.substr(0, sep);
-        auto eq = pair.find('=');
-        auto encoded_key = pair.substr(0, eq);
-        auto encoded_value = pair.substr(eq + 1);
-        if (eq == pair.npos) throw std::invalid_argument("Invalid filter");
-        auto key = decode_query(encoded_key);
-        auto value = decode_query(encoded_value);
-        if (value.empty() || !filters.emplace(key, value).second)
-            throw std::invalid_argument("Invalid filter");
-        if (key == "limit" || key == "since") {
-            std::uint64_t n{};
-            auto end = value.data() + value.size();
-            auto result = std::from_chars(value.data(), end, n);
-            if (result.ec != std::errc{} || result.ptr != end) throw std::invalid_argument("Invalid number");
-            if (key == "since") since = n;
-            else if (!n || n > limits::event_page) throw std::invalid_argument("Invalid limit");
-            else limit = static_cast<unsigned>(n);
-        } else if (key != "application" && key != "provider" && key != "request_id" && key != "error_code" &&
-                   !(audit ? key == "decision" : key == "level" || key == "component")) {
-            throw std::invalid_argument("Unknown filter");
+        if (!pair.empty()) {
+            auto eq = pair.find('=');
+            auto encoded_key = pair.substr(0, eq);
+            auto encoded_value = pair.substr(eq + 1);
+            if (eq == pair.npos) throw std::invalid_argument("Invalid filter");
+            auto key = decode_query(encoded_key);
+            auto value = decode_query(encoded_value);
+            if (value.empty() || !filters.emplace(key, value).second)
+                throw std::invalid_argument("Invalid filter");
+            if (key == "limit" || key == "since") {
+                std::uint64_t n{};
+                auto end = value.data() + value.size();
+                auto result = std::from_chars(value.data(), end, n);
+                if (result.ec != std::errc{} || result.ptr != end) throw std::invalid_argument("Invalid number");
+                if (key == "since") since = n;
+                else if (!n || n > limits::event_page) throw std::invalid_argument("Invalid limit");
+                else limit = static_cast<unsigned>(n);
+            } else if (key != "application" && key != "provider" && key != "request_id" && key != "error_code" &&
+                       !(audit ? key == "decision" : key == "level" || key == "component")) {
+                throw std::invalid_argument("Unknown filter");
+            }
         }
         if (sep == target.npos) break;
         target.remove_prefix(sep + 1);
