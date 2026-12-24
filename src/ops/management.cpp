@@ -167,10 +167,12 @@ void Management::record(const RequestEvent& e) {
     }
     if (settings_.audit) {
         auto& c = e.counts;
-        Json rules = e.provider ? e.provider->rule_counts : Json{{"builtin",0},{"custom",0},{"ner",0},{"total",0}};
-        if (!rules.is_object()) rules = Json{{"builtin",0},{"custom",0},{"ner",0},{"total",0}};
-        for (auto key : {"custom","total"})
-            rules[key] = saturating_add(rule_count(rules, key), e.app_rules);
+        Json rules = Json::object();
+        if (e.provider && e.provider->rule_counts.is_object()) rules = e.provider->rule_counts;
+        for (auto key : {"builtin","custom","ner","total"})
+            rules[key] = rule_count(rules, key);
+        rules["custom"] = saturating_add(rules["custom"].get<std::size_t>(), e.app_rules);
+        rules["total"] = saturating_add(rules["total"].get<std::size_t>(), e.app_rules);
         Json data{{"rules", rules}, {"decision", e.blocked ? "blocked" : failed ? "failed" :
                                c.redacted ? "redacted" : c.masked ? "masked" : "allowed"},
                   {"cache_hits", c.hits}, {"cache_misses", c.misses}, {"cache_waits", c.waits}};

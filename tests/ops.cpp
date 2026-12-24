@@ -204,16 +204,30 @@ BOOST_AUTO_TEST_CASE(management_handles_incomplete_rule_counts) {
     auto page = management.read(camo::EventQuery("/audit"));
     BOOST_REQUIRE_EQUAL(page.events.size(), 1u);
     const auto& rules = page.events.front()->at("rules");
-    BOOST_CHECK_EQUAL(rules.at("builtin").get<unsigned>(), 2u);
+    BOOST_CHECK_EQUAL(rules.at("builtin").get<std::size_t>(), 2u);
     BOOST_CHECK_EQUAL(rules.at("custom").get<std::size_t>(), 3u);
+    BOOST_CHECK_EQUAL(rules.at("ner").get<std::size_t>(), 0u);
     BOOST_CHECK_EQUAL(rules.at("total").get<std::size_t>(), 3u);
     provider.rule_counts = camo::Json::array();
     event.app_rules = 1;
     management.record(event);
     auto second = management.read(camo::EventQuery("/audit"));
     BOOST_REQUIRE_EQUAL(second.events.size(), 2u);
-    BOOST_CHECK_EQUAL(second.events.back()->at("rules").at("custom").get<std::size_t>(), 1u);
-    BOOST_CHECK_EQUAL(second.events.back()->at("rules").at("total").get<std::size_t>(), 1u);
+    const auto& fallback = second.events.back()->at("rules");
+    for (auto key : {"builtin", "ner"})
+        BOOST_CHECK_EQUAL(fallback.at(key).get<std::size_t>(), 0u);
+    BOOST_CHECK_EQUAL(fallback.at("custom").get<std::size_t>(), 1u);
+    BOOST_CHECK_EQUAL(fallback.at("total").get<std::size_t>(), 1u);
+    provider.rule_counts = {{"builtin", -2}, {"custom", 1}, {"ner", "unexpected"}, {"total", 4}};
+    event.app_rules = 2;
+    management.record(event);
+    auto third = management.read(camo::EventQuery("/audit"));
+    BOOST_REQUIRE_EQUAL(third.events.size(), 3u);
+    const auto& normalized = third.events.back()->at("rules");
+    BOOST_CHECK_EQUAL(normalized.at("builtin").get<std::size_t>(), 0u);
+    BOOST_CHECK_EQUAL(normalized.at("custom").get<std::size_t>(), 3u);
+    BOOST_CHECK_EQUAL(normalized.at("ner").get<std::size_t>(), 0u);
+    BOOST_CHECK_EQUAL(normalized.at("total").get<std::size_t>(), 6u);
 }
 
 BOOST_AUTO_TEST_CASE(management_destructor_stops_streams) {
