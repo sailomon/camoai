@@ -568,6 +568,12 @@ BOOST_AUTO_TEST_CASE(ner_extend_span_respects_digit_boundaries) {
     BertDetector::extend_span(word, partial_word);
     BOOST_CHECK_EQUAL(partial_word.start, 0u);
     BOOST_CHECK_EQUAL(partial_word.end, 8u);
+
+    const std::string decomposed = "e\xCC\x81\xCC\x82";
+    camo::Detection inner_mark{3, 5};
+    BertDetector::extend_span(decomposed, inner_mark);
+    BOOST_CHECK_EQUAL(inner_mark.start, 0u);
+    BOOST_CHECK_EQUAL(inner_mark.end, 5u);
 }
 
 BOOST_AUTO_TEST_CASE(window_cache_accounts_container_overhead) {

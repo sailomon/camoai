@@ -75,13 +75,16 @@ void BertDetector::extend_span(std::string_view text, Detection& span) {
         const auto previous_class = word_class(previous_cp);
         const auto first_class = word_class(first_cp);
         if (same_word_class(previous_class, first_class)) {
-            const auto target_class = extension_class(previous_class, first_class);
+            auto target_class = extension_class(previous_class, first_class);
             auto candidate = span.start;
             while (candidate > 0) {
                 const auto start = previous_char_start(text, candidate);
                 const auto cls = word_class(decode_utf8(text, start).first);
-                if (cls == WordClass::other ||
-                    (cls != WordClass::mark && cls != target_class)) break;
+                if (cls == WordClass::other) break;
+                if (cls != WordClass::mark) {
+                    if (target_class == WordClass::mark) target_class = cls;
+                    else if (cls != target_class) break;
+                }
                 candidate = start;
             }
             if (count_chars(text, candidate, span.start) <= 64) span.start = candidate;
