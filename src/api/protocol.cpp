@@ -255,24 +255,30 @@ void SseResponse::process_event(std::string_view event_line, std::string_view da
             restore_delta(delta, "content", pending.content, final, masking_);
             restore_delta(delta, "refusal", pending.refusal, final, masking_);
         }
-        if (delta.contains("tool_calls")) {
+        if (delta.contains("tool_calls") && delta.at("tool_calls").is_array()) {
             for (auto& tool : delta.at("tool_calls")) {
-                auto i = tool.at("index").get<unsigned>();
-                require(i < limits::max_pending_deltas);
-                std::string tool_name;
-                if (tool.contains("function") && tool.at("function").contains("name")) tool_name = tool.at("function").at("name").get<std::string>();
-                if (masking_.scoped() && !tool_name.empty()) {
-                    pending.name_leases[i].grow(budget_, tool_name.size(), "Tool name too large");
-                    pending.names[i] += tool_name;
-                }
-                if (tool.contains("function") && tool.at("function").contains("arguments")) {
-                    auto& args = tool.at("function").at("arguments").get_ref<std::string&>();
-                    if (!masking_.restore_rules.arguments) continue;
-                    if (masking_.scoped()) {
-                        pending.argument_leases[i].grow(budget_, args.size(), "Tool arguments too large");
-                        pending.arguments[i] += args;
-                        args.clear();
-                    } else args = masking_.restore_fragment(args, pending.arguments[i], final, true);
+                if (!tool.is_object() || !tool.contains("index") || !tool.at("index").is_number_integer()) continue;
+                const auto raw = tool.at("index").get<long long>();
+                if (raw < 0 || raw >= static_cast<long long>(limits::max_pending_deltas)) continue;
+                const auto i = static_cast<std::size_t>(raw);
+                if (tool.contains("function") && tool.at("function").is_object()) {
+                    auto& fn = tool.at("function");
+                    if (fn.contains("name") && fn.at("name").is_string()) {
+                        const auto& name = fn.at("name").get_ref<const std::string&>();
+                        if (masking_.scoped() && !name.empty()) {
+                            pending.name_leases[i].grow(budget_, name.size(), "Tool name too large");
+                            pending.names[i] += name;
+                        }
+                    }
+                    if (fn.contains("arguments") && fn.at("arguments").is_string()) {
+                        auto& args = fn.at("arguments").get_ref<std::string&>();
+                        if (!masking_.restore_rules.arguments) continue;
+                        if (masking_.scoped()) {
+                            pending.argument_leases[i].grow(budget_, args.size(), "Tool arguments too large");
+                            pending.arguments[i] += args;
+                            args.clear();
+                        } else args = masking_.restore_fragment(args, pending.arguments[i], final, true);
+                    }
                 }
             }
         }

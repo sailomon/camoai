@@ -138,6 +138,20 @@ BOOST_AUTO_TEST_CASE(malformed_final_frame_is_not_completion) {
     BOOST_CHECK(stream.events.front().at("choices")[0].at("delta").at("content") == "ok");
 }
 
+BOOST_AUTO_TEST_CASE(chat_stream_tolerates_malformed_tool_calls) {
+    Stream stream(Api::chat);
+    for (const auto& bad : Json::parse(R"([
+        {"choices":[{"index":0,"delta":{"tool_calls":{}}}]},
+        {"choices":[{"index":0,"delta":{"tool_calls":[null,{"index":"0"},{"index":-1},
+            {"index":999999},{"index":0,"function":"read"},{"index":0,"function":{"name":42}},
+            {"index":0,"function":{"arguments":{}}}]}}]}
+    ])")) {
+        BOOST_CHECK_NO_THROW(stream.send(bad));
+    }
+    BOOST_CHECK_EQUAL(stream.events.size(), 2u);
+    BOOST_CHECK(!stream.decoder.done());
+}
+
 BOOST_AUTO_TEST_CASE(stream_finalization_preserves_metadata_and_partial_text) {
     Stream stream(Api::chat);
     stream.masking.mask("a@example.org");
