@@ -192,6 +192,14 @@ public:
         }
 #endif
         if (deferred_stream) {
+            if (pending_offset == pending_stream.size()) {
+                pending_stream.clear();
+                pending_offset = 0;
+            } else if (pending_offset > 0 &&
+                       (pending_offset >= 64 * 1024 || pending_offset * 2 >= pending_stream.size())) {
+                pending_stream.erase(0, pending_offset);
+                pending_offset = 0;
+            }
             pending_stream.append(bytes);
             const auto limit = std::max<std::size_t>(server.max_sse_event_bytes * 2 + 4096, 1024 * 1024);
             if (pending_stream.size() - pending_offset > limit || !drain_stream()) {
