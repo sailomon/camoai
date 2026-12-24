@@ -59,7 +59,8 @@ public:
 
 
     static int progress(void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-        return static_cast<AsyncStreamState*>(data)->stop_.stop_requested() ? 1 : 0;
+        auto& state = *static_cast<AsyncStreamState*>(data);
+        return (state.stop_.stop_requested() || state.client_.peer_disconnected()) ? 1 : 0;
     }
 
     void consume(std::string_view bytes) {
@@ -82,6 +83,10 @@ public:
     bool completed() const { return sse_.done(); }
 
     void finish(CURLcode result) {
+        if (result == CURLE_ABORTED_BY_CALLBACK && client_.peer_disconnected()) {
+            if (client_.event.error_code.empty()) client_.event.error_code = errors::client_write_failed;
+            return;
+        }
         if (started_) {
             if (sse_.done()) return;
             if (api_ == Api::gemini && result == CURLE_OK) return client_.end_sse();
