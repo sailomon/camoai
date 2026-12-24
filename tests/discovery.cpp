@@ -598,3 +598,22 @@ BOOST_AUTO_TEST_CASE(secret_source_env_refresh_and_immediate_mode) {
     }
     unsetenv("CAMO_SOURCE_CACHE_ENV");
 }
+
+BOOST_AUTO_TEST_CASE(source_macro_at_end_of_file) {
+    using Json = nlohmann::json;
+    char root[] = "/tmp/camo-source-eof-XXXXXX";
+    BOOST_REQUIRE(mkdtemp(root));
+    auto header = std::string(root) + "/macro.hpp";
+    std::ofstream(header) << "#define TRAILING_MACRO";
+    Json source{{"files", Json::array({header})}};
+    auto rules = camo::extra_patterns({{"internal", {{"source", source}}}});
+    camo::Masking m(rules);
+    BOOST_CHECK(!m.mask("TRAILING_MACRO").contains("TRAILING_MACRO"));
+    auto namespaced = std::string(root) + "/namespace.hpp";
+    std::ofstream(namespaced) << "namespace Outer::TrailingScope";
+    Json namespace_source{{"files", Json::array({namespaced})}};
+    auto namespace_rules = camo::extra_patterns({{"internal", {{"source", namespace_source}}}});
+    camo::Masking namespace_masking(namespace_rules);
+    BOOST_CHECK(!namespace_masking.mask("Outer::TrailingScope").contains("TrailingScope"));
+    std::filesystem::remove_all(root);
+}

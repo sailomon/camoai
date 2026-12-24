@@ -56,7 +56,7 @@ inline std::string source_expression(const nlohmann::json& options) {
             previous = current;
             current = next;
         }
-        if ((previous == "namespace" || macro_name) && !reserved.contains(current)) add(current);
+        if ((previous == "namespace" || qualified_namespace || macro_name) && !reserved.contains(current)) add(current);
     }
     if (symbols.empty()) throw std::invalid_argument("No source symbols found");
     std::string result = R"(\b(?:)";
