@@ -147,8 +147,8 @@ private:
 
 } // namespace
 
-std::string interrupted_stream_frame(Api api) {
-    Json error{{"message", errors::stream_interrupted_message}, {"type", "camoai_error"}};
+std::string interrupted_stream_frame(Api api, std::string_view message) {
+    Json error{{"message", message}, {"type", "camoai_error"}};
     Json frame{{"error", error}};
     if (api == Api::messages) frame["type"] = "error";
     if (api == Api::responses)

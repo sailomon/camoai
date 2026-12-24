@@ -65,8 +65,8 @@ public:
     bool has_pending() const { return client_.stream_pending(); }
 
     static std::size_t receive(char* data, std::size_t size, std::size_t count, void* context) noexcept {
+        auto& state = *static_cast<AsyncStreamState*>(context);
         try {
-            auto& state = *static_cast<AsyncStreamState*>(context);
             if (size * count != 0) {
                 state.consume({data, size * count});
                 // Once [DONE] is forwarded, abort the upstream transfer so the
@@ -74,7 +74,16 @@ public:
                 if (state.completed()) return 0;
             }
             return size * count;
+        } catch (const std::length_error&) {
+            state.callback_failed_ = true;
+            state.frame_limit_ = true;
+            if (state.client_.event.error_code.empty())
+                state.client_.event.error_code = errors::invalid_upstream_response.code;
+            return 0;
         } catch (...) {
+            state.callback_failed_ = true;
+            if (state.client_.event.error_code.empty())
+                state.client_.event.error_code = errors::stream_interrupted;
             return 0;
         }
     }
@@ -111,11 +120,18 @@ public:
             return;
         }
         if (started_) {
-            if (sse_.done()) return;
+            if (sse_.done()) {
+                if (callback_failed_ && client_.event.error_code.empty())
+                    client_.event.error_code = errors::stream_interrupted;
+                return;
+            }
             if (api_ == Api::gemini && result == CURLE_OK) return client_.end_sse();
             if (client_.event.error_code.empty()) client_.event.error_code = errors::stream_interrupted;
             try {
-                client_.chunk(interrupted_stream_frame(api_));
+                if (frame_limit_)
+                    client_.chunk(interrupted_stream_frame(api_, "Upstream SSE event exceeds configured limit"));
+                else
+                    client_.chunk(interrupted_stream_frame(api_));
             } catch (...) {
                 return;
             }
@@ -150,6 +166,8 @@ private:
     Api api_;
     std::stop_token stop_;
     bool started_ = false;
+    bool callback_failed_ = false;
+    bool frame_limit_ = false;
     std::chrono::steady_clock::time_point pending_deadline_{};
     SseResponse sse_;
 };

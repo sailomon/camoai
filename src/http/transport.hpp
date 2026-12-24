@@ -30,7 +30,7 @@ struct ForwardHeaders {
 };
 
 std::expected<ForwardHeaders, RequestError> forward_headers(const boost::beast::http::fields& fields, const Provider& provider);
-std::string interrupted_stream_frame(Api api);
+std::string interrupted_stream_frame(Api api, std::string_view message = errors::stream_interrupted_message);
 curl_slist* build_forward_headers(const Provider& config, const ForwardHeaders& headers, bool streaming);
 void configure_upstream(CURL* curl, const Provider& config, const ServerSettings& settings, curl_slist* headers);
 void observe_upstream_upload(Client& client, CURL* curl, const Provider& config, std::string_view payload);
