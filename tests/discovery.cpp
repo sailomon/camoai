@@ -433,6 +433,7 @@ BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
     settle(deep);
     BOOST_CHECK_EQUAL(deep.summary().at("failures_total"), 0);
     BOOST_CHECK_EQUAL(deep.summary().at("scanned_requests_total"), 1);
+    BOOST_CHECK_EQUAL(deep.summary().at("truncated_requests_total"), 1);
 
     camo::Observation many({{"detectors", {"internal_ips"}}});
     std::string payload = R"({"input":")";
@@ -444,6 +445,7 @@ BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
     BOOST_CHECK_EQUAL(many.summary().at("failures_total"), 0);
     BOOST_CHECK_EQUAL(many.summary().at("scanned_requests_total"), 1);
     BOOST_CHECK_EQUAL(many.summary().at("unique_findings"), 2048);
+    BOOST_CHECK_EQUAL(many.summary().at("truncated_requests_total"), 1);
 }
 
 BOOST_AUTO_TEST_CASE(observation_stops_scanning_after_hit_limit) {
@@ -477,6 +479,7 @@ BOOST_AUTO_TEST_CASE(observation_preserves_secrets_resembling_mapping_tokens) {
              "test", "ide", "tokens", "forwarded");
     await_scans(o, 1);
     BOOST_CHECK_EQUAL(o.summary().at("failures_total"), 0);
+    BOOST_CHECK_EQUAL(o.summary().at("truncated_requests_total"), 0);
     BOOST_CHECK_EQUAL(o.summary().at("unique_findings"), 1);
 }
 

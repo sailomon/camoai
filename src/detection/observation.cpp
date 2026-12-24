@@ -58,7 +58,7 @@ struct Observation::State {
     std::mutex mutex;
     std::condition_variable cv;
     std::deque<Job> jobs;
-    struct Completed { Json context; std::vector<Hit> findings; bool failed = false; std::size_t bytes = 0; };
+    struct Completed { Json context; std::vector<Hit> findings; bool failed = false; bool truncated = false; std::size_t bytes = 0; };
     std::map<uint64_t, Completed> completed;
     std::uint64_t next_sequence = 0, next_commit = 0;
     std::size_t worker_count = 1;
@@ -71,7 +71,7 @@ struct Observation::State {
     size_t capacity, max_jobs, bytes = 0;
     long long retention;
     double rate;
-    uint64_t generation = 0, sequence = 0, scanned = 0, positive = 0, hits = 0, failures = 0;
+    uint64_t generation = 0, sequence = 0, scanned = 0, positive = 0, hits = 0, failures = 0, truncated = 0;
     std::atomic_uint64_t eligible{0}, dropped{0};
     std::vector<std::jthread> workers;
 
@@ -136,12 +136,14 @@ struct Observation::State {
             oldest.erase(oldest.begin());
         }
     }
-    std::vector<Hit> scan(const Job& job) {
+    std::vector<Hit> scan(const Job& job, bool& truncated) {
         auto body = Json::parse(job.payload);
         std::vector<Hit> found;
+        truncated = false;
         static const RE2 token("CAMO_(?:[a-f0-9]{32}_[0-9a-f]{4}|[a-f0-9]{64})_");
         auto visit = [&](auto&& self, const Json& node, std::string source, std::string tool, unsigned depth) -> void {
-            if (depth > 64 || found.size() >= max_hits) return;
+            if (depth > 64) { truncated = true; return; }
+            if (found.size() >= max_hits) return;
             if (node.is_object()) {
                 if (node.value("role",Json()) == "tool" || node.value("type",Json()) == "tool_result" || node.value("type",Json()) == "function_call_output") source = "tool_result";
                 if (node.value("method",Json()) == "tools/call" || node.value("type",Json()) == "tool_use") source = "tool_call";
@@ -181,6 +183,7 @@ struct Observation::State {
         };
         std::lock_guard regex_lock(regex_mutex);
         visit(visit,body,"prompt","",0);
+        if (found.size() >= max_hits) truncated = true;
         return found;
     }
     void commit(std::unique_lock<std::mutex>& lock) {
@@ -198,6 +201,7 @@ struct Observation::State {
                 continue;
             }
             ++scanned;
+            if (result.truncated) ++truncated;
             if (!result.findings.empty()) ++positive;
             for (auto& hit : result.findings) {
                 ++hits; ++totals[hit.category.starts_with("candidate_") ? "candidate" : hit.category];
@@ -233,9 +237,9 @@ struct Observation::State {
             const auto sequence = job.sequence;
             lock.unlock();
             std::vector<Hit> findings;
-            bool failed = false;
+            bool failed = false, truncated = false;
             try {
-                findings = scan(job);
+                findings = scan(job, truncated);
             } catch (...) {
                 failed = true;
             }
@@ -243,7 +247,7 @@ struct Observation::State {
             job.payload.shrink_to_fit();
             lock.lock();
             if (generation != job_generation) continue;
-            completed.emplace(sequence, Completed{std::move(job.context), std::move(findings), failed, payload_bytes});
+            completed.emplace(sequence, Completed{std::move(job.context), std::move(findings), failed, truncated, payload_bytes});
             commit(lock);
         }
     }
@@ -285,7 +289,7 @@ Json Observation::summary() {
     s.expire();
     return {{"eligible_total",s.eligible.load()},{"scanned_requests_total",s.scanned},{"requests_with_findings_total",s.positive},
         {"occurrences_total",s.hits},{"unique_findings",s.records.size()},{"queue_size",s.outstanding},{"sampling_rate",s.rate},
-        {"dropped_jobs_total",s.dropped.load()},{"failures_total",s.failures},{"categories",s.totals}};
+        {"dropped_jobs_total",s.dropped.load()},{"failures_total",s.failures},{"truncated_requests_total",s.truncated},{"categories",s.totals}};
 }
 std::string Observation::metrics() {
     std::string out;
