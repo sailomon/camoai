@@ -365,7 +365,7 @@ BOOST_AUTO_TEST_CASE(native_stream_tolerates_malformed_event_shapes) {
     ])")) {
         BOOST_CHECK_NO_THROW(stream.send(bad));
     }
-    BOOST_CHECK_EQUAL(stream.events.size(), 5u);
+    BOOST_CHECK(stream.events.empty());
     BOOST_CHECK(!stream.decoder.done());
 }
 

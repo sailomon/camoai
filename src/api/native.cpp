@@ -296,10 +296,7 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
     const auto send = [&](const Json& value, std::string_view event_name) {
         emit_((event_name.empty() ? "" : std::string(event_name) + "\n") + "data: " + value.dump() + "\n\n");
     };
-    if (!chunk.is_object() || !chunk.contains("type") || !chunk.at("type").is_string()) {
-        send(chunk, event);
-        return;
-    }
+    if (!chunk.is_object() || !chunk.contains("type") || !chunk.at("type").is_string()) return;
     const auto type = chunk.at("type").get<std::string>();
     const bool messages = api_ == Api::messages;
     const bool terminal = messages ? type == "message_stop" :
