@@ -72,10 +72,11 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     if (const char* override_port = std::getenv("CAMOAI_PORT")) {
         const std::string_view port_text(override_port);
         const auto last = port_text.data() + port_text.size();
-        const auto [end, error] = std::from_chars(port_text.data(), last, config.server.port);
-        if (error != std::errc{} || end != last) {
+        unsigned port = 0;
+        const auto [end, error] = std::from_chars(port_text.data(), last, port);
+        if (error != std::errc{} || end != last || port > 65535)
             throw std::runtime_error("CAMOAI_PORT must be between 0 and 65535");
-        }
+        config.server.port = static_cast<unsigned short>(port);
     }
     if (settings.contains("sensitive_mode")) {
         const auto& mode = settings.at("sensitive_mode");

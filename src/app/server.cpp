@@ -62,12 +62,17 @@ class KeepAliveHub {
     static void wake(int fd) {
         if (fd < 0) return;
         const char byte = 1;
-        (void)!::write(fd, &byte, 1);
+        while (::write(fd, &byte, 1) < 0 && errno == EINTR) {}
     }
     static void drain(int fd) {
         if (fd < 0) return;
         char buffer[128];
-        while (::read(fd, buffer, sizeof buffer) > 0) {}
+        for (;;) {
+            const auto got = ::read(fd, buffer, sizeof buffer);
+            if (got > 0) continue;
+            if (got < 0 && errno == EINTR) continue;
+            return;
+        }
     }
     void run() {
         while (!stopping_.load(std::memory_order_relaxed)) {
@@ -287,6 +292,17 @@ void serve(Config& config) {
     };
     arm();
     KeepAliveHub hub;
+    auto reserve_connection = [&]() -> bool {
+        for (;;) {
+            auto current = connections.load();
+            if (current >= settings.max_connections) {
+                hub.evict_idle();
+                if (connections.load() >= settings.max_connections) return false;
+                continue;
+            }
+            if (connections.compare_exchange_weak(current, current + 1)) return true;
+        }
+    };
     std::mutex startup;
     bool ready = false;
     std::vector<std::jthread> workers;
@@ -322,7 +338,7 @@ void serve(Config& config) {
                     handle_request(client, current, curl.get(), active, management, streams);
                 } catch (const std::exception&) {
                     // Never record exception text, which can carry request data.
-                    if (!client->handed_off && client->event.provider && client->event.error_code.empty())
+                    if (!client->handed_off && client->event.error_code.empty())
                         client->event.error_code = errors::internal_error;
                 }
                 if (!client->handed_off) management.record(client->event);
@@ -348,7 +364,10 @@ void serve(Config& config) {
                 if (!reusable) reusable = std::make_shared<Client>(settings);
                 auto client = reusable;
                 beast::error_code error;
-                if (!scheduler->acquire_accept()) return;
+                if (!scheduler->acquire_accept()) {
+                    reusable.reset();
+                    return;
+                }
                 if (auto resumed = hub.try_pop()) {
                     scheduler->release_accept();
                     resume(std::move(resumed));
@@ -366,7 +385,11 @@ void serve(Config& config) {
                     }
                     if (pending[0].revents != 0) accept_ready = true;
                 }
-                if (shutdown.stop_requested()) { scheduler->release_accept(); return; }
+                if (shutdown.stop_requested()) {
+                    reusable.reset();
+                    scheduler->release_accept();
+                    return;
+                }
                 if (hub_ready) {
                     if (auto resumed = hub.try_pop()) {
                         scheduler->release_accept();
@@ -382,24 +405,24 @@ void serve(Config& config) {
                 scheduler->release_accept();
                 if (error == net::error::would_block || error == net::error::try_again ||
                     error == net::error::interrupted || error == net::error::connection_aborted) continue;
-                if (error) return;
+                if (error) {
+                    reusable.reset();
+                    return;
+                }
                 client->event.start = Clock::now();
-                if (connections.fetch_add(1) >= settings.max_connections) {
-                    hub.evict_idle();
-                    if (connections.load() > settings.max_connections) {
-                        client->event.ingress = true;
-                        client->error(errors::overloaded);
-                        management.record(client->event);
-                        --connections;
-                        client->reset_for_reuse();
-                        continue;
-                    }
+                if (!reserve_connection()) {
+                    client->event.ingress = true;
+                    client->error(errors::overloaded);
+                    management.record(client->event);
+                    client->reset_for_reuse();
+                    continue;
                 }
                 client->hold_connection(&connections);
                 client->reset_request();
                 client->event.start = Clock::now();
                 if (!run_client(client, true)) reusable.reset();
             }
+            reusable.reset();
         });
     }
     ready = true;

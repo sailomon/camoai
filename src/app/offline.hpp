@@ -4,11 +4,33 @@
 #pragma once
 #include "api/adapters.hpp"
 #include "app/config.hpp"
+#include <algorithm>
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <optional>
 
 namespace camo {
+namespace detail {
+inline std::optional<std::string> read_limited(std::istream& stream, std::size_t limit) {
+    constexpr std::size_t chunk_size = 64 * 1024;
+    std::array<char, chunk_size> buffer{};
+    std::string data;
+    while (true) {
+        const std::size_t remaining = limit - data.size();
+        const std::size_t want = remaining == 0 ? 1 : std::min(chunk_size, remaining);
+        stream.read(buffer.data(), static_cast<std::streamsize>(want));
+        const auto got = static_cast<std::size_t>(stream.gcount());
+        if (got > remaining) return std::nullopt;
+        data.append(buffer.data(), got);
+        if (stream.bad()) return std::nullopt;
+        if (stream.eof()) return data;
+        if (got < want) return std::nullopt;
+    }
+}
+} // namespace detail
+
 inline int offline(int argc, char** argv) {
     using Json = nlohmann::json;
     if (std::string_view(argv[1]) == "cursor-hook") {
@@ -16,11 +38,9 @@ inline int offline(int argc, char** argv) {
         try {
             if (argc != 2) throw std::invalid_argument("Unexpected hook argument");
             auto cfg = config_from_env();
-            std::string bytes(4 * 1024 * 1024 + 1,'\0');
-            std::cin.read(bytes.data(),bytes.size());
-            if (!std::cin.eof() || std::cin.bad()) throw std::invalid_argument("Invalid hook input");
-            bytes.resize(std::cin.gcount());
-            auto event = Json::parse(bytes);
+            const auto bytes = detail::read_limited(std::cin, 4 * 1024 * 1024);
+            if (!bytes) throw std::invalid_argument("Invalid hook input");
+            auto event = Json::parse(*bytes);
             auto& text = event.at("prompt").get_ref<const std::string&>();
             Masking m(cfg.detection);
             const auto scanned = adapters::scan_text(m, text);
@@ -72,13 +92,11 @@ inline int offline(int argc, char** argv) {
         std::ifstream input;
         if (file) input.open(file, std::ios::binary);
         std::istream& stream = file ? input : std::cin;
-        constexpr size_t max_scan_bytes = 16 * 1024 * 1024;
-        std::string data(max_scan_bytes + 1, '\0');
-        stream.read(data.data(), data.size());
-        if (!stream.eof() || stream.bad() || stream.gcount() > max_scan_bytes) usage();
-        data.resize(stream.gcount());
+        constexpr std::size_t max_scan_bytes = 16 * 1024 * 1024;
+        const auto data = detail::read_limited(stream, max_scan_bytes);
+        if (!data) usage();
         Masking masking(cfg.detection);
-        auto scanned = adapters::scan_text(masking, data);
+        auto scanned = adapters::scan_text(masking, *data);
         const bool blocked = scanned.blocked;
         std::string preview = std::move(scanned.preview);
         const auto& c = masking.counts;
