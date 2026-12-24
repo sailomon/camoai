@@ -37,6 +37,10 @@ inline bool emit_diagnostics(std::ostream& output, std::string_view line) {
     return static_cast<bool>(output);
 }
 inline int diagnostics(int argc,char** argv) {
+    if (argc < 2 || !argv || !argv[1]) {
+        emit_diagnostics(std::cerr, "Check arguments, configuration, local model files and key references.");
+        return 2;
+    }
     const bool benchmark = std::string_view(argv[1]) == "benchmark";
     bool json = false;
     unsigned iterations = 1000;
