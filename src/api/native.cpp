@@ -75,8 +75,29 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
             // Editing signed history invalidates the provider's signature.
             for (const auto& [key, field] : value.items()) {
                 if (!field.is_string()) throw std::invalid_argument("Invalid signed history");
+                const auto& text = field.get_ref<const std::string&>();
+                path.push_back(key);
+                PathPop path_guard{path};
+                if (tool_result) {
+                    masking.check_tool(key);
+                    masking.check_tool(text);
+                }
+                if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
+                    !json_policy::known_field(key))
+                    throw std::invalid_argument("Unsupported request field");
                 masking.protect_field(key,ProtectedField::Kind::key);
-                masking.protect_field(field.get_ref<const std::string&>(),ProtectedField::Kind::signed_history);
+                masking.protect_field(text,ProtectedField::Kind::signed_history);
+                const bool nested_credential = credential_context || masking.is_credential_field(key);
+                if (nested_credential) {
+                    const auto protected_value = masking.mask_credential(text);
+                    if (protected_value != text) throw ProtectedField(ProtectedField::Kind::signed_history);
+                }
+                if ((data_object || tool_result)) {
+                    if (const auto* context = masking.json_context_field(key, path)) {
+                        const auto protected_value = masking.mask_context(text, context->action, context->name);
+                        if (protected_value != text) throw ProtectedField(ProtectedField::Kind::signed_history);
+                    }
+                }
             }
             return;
         }
