@@ -18,6 +18,7 @@ constexpr unsigned max_histories = 32;
 struct History { Json items; std::string id; size_t bytes; };
 struct Turn {
     Json input;
+    std::string continuation;
     std::mutex mutex;
     std::deque<Json> events;
     size_t queued = 0;
@@ -148,7 +149,8 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             for (auto& event : batch) {
                 if (turn.cancelled) break;
                 if (event.at("type") == "camo.warmup") {
-                    Json response{{"id","resp_camoai_" + std::to_string(++s.sequence)},{"object","response"},{"output",Json::array()},{"status","completed"}};
+                    const auto id = turn.continuation.empty() ? "resp_camoai_" + std::to_string(++s.sequence) : turn.continuation;
+                    Json response{{"id",id},{"object","response"},{"output",Json::array()},{"status","completed"}};
                     event = {{"type","response.completed"},{"response",response},{"sequence_number",0}};
                 }
                 if (event.at("type") == "response.completed" && event.contains("response")) s.remember(std::move(turn.input),event.at("response"));
@@ -193,12 +195,14 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             auto& input = body.at("input");
             if (input.is_string()) input = Json::array({{{"role","user"},{"content",input}}});
             if (!input.is_array()) throw std::invalid_argument("Invalid input");
+            std::string continuation;
             if (body.contains("previous_response_id") && !body.at("previous_response_id").is_null()) {
                 auto found = s.histories.find(s.stream_id);
                 if (found == s.histories.end() || found->second.id.empty() ||
                     body.at("previous_response_id") != found->second.id)
                     throw std::invalid_argument("Unknown continuation");
                 const auto& history = found->second;
+                continuation = history.id;
                 input.insert(input.begin(),history.items.begin(),history.items.end());
             }
             body.erase("previous_response_id");
@@ -206,6 +210,7 @@ void ResponsesSocket::serve(const Process& process, std::atomic_uint& active) {
             if (payload.size() > s.settings.max_request_bytes) throw std::length_error("Context limit");
             auto turn = std::make_unique<Turn>();
             turn->input = std::move(input);
+            turn->continuation = std::move(continuation);
             auto previous = live.fetch_add(1);
             const bool extra = previous > 0;
             if (extra && active.fetch_add(1) >= s.settings.max_concurrent_requests) {

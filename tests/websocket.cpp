@@ -383,5 +383,15 @@ BOOST_AUTO_TEST_CASE(websocket_invalid_completion_preserves_history) {
     BOOST_CHECK(next_body.at("input")[2].at("content").get<std::string>().starts_with("CAMO_"));
     reply(next, Json{{"id", "resp_2"}, {"output", Json::array()}});
     BOOST_CHECK(socket_read().at("response").at("id") == "resp_2");
+    send({{"type", "response.create"}, {"model", "mock"}, {"input", "warmup@example.org"},
+          {"generate", false}, {"previous_response_id", "resp_2"}});
+    const auto warmed = socket_read();
+    BOOST_CHECK(warmed.at("response").at("id") == "resp_2");
+    send({{"type", "response.create"}, {"model", "mock"}, {"input", "fourth@example.org"},
+          {"previous_response_id", "resp_2"}});
+    auto [fourth, fourth_body] = read_post();
+    BOOST_REQUIRE_EQUAL(fourth_body.at("input").size(), 5u);
+    reply(fourth, Json{{"id", "resp_3"}, {"output", Json::array()}});
+    BOOST_CHECK(socket_read().at("response").at("id") == "resp_3");
 }
 } // namespace
