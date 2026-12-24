@@ -191,10 +191,9 @@ std::vector<Piece> UnigramTokenizer::tokenize(std::string_view text) const {
                 end = units[u].orig_end;
                 found = true;
             }
-            if (!found && units.size() > 1) {
-                start = units[1].orig_start;
-                end = units[1].orig_end;
-                found = true;
+            if (!found) {
+                start = word_start;
+                end = word_start;
             }
             const auto word = found ? text.substr(start, end - start) : std::string_view{};
             pieces.push_back({segment.id, start, end, word});

@@ -188,6 +188,45 @@ BOOST_AUTO_TEST_CASE(ner_unigram_tokenizer_unicode_offsets) {
     BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
 }
 
+BOOST_AUTO_TEST_CASE(ner_unigram_standalone_metaspace_offsets) {
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("camo-ner-metaspace-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(directory);
+    struct Cleanup { std::filesystem::path path; ~Cleanup() { std::error_code ec; std::filesystem::remove_all(path, ec); } } cleanup{directory};
+    Json tokenizer = {
+        {"version", "1.0"},
+        {"added_tokens", Json::array({
+            {{"id", 0}, {"content", "<s>"}, {"special", true}},
+            {{"id", 1}, {"content", "<pad>"}, {"special", true}},
+            {{"id", 2}, {"content", "</s>"}, {"special", true}},
+            {{"id", 3}, {"content", "<unk>"}, {"special", true}}
+        })},
+        {"normalizer", Json::object()},
+        {"pre_tokenizer", {{"type", "Metaspace"}, {"replacement", "▁"}, {"prepend_scheme", "always"}}},
+        {"model", {{"type", "Unigram"}, {"unk_id", 3}, {"byte_fallback", true}, {"vocab", Json::array({
+            Json::array({"<s>", 0.0}), Json::array({"<pad>", 0.0}), Json::array({"</s>", 0.0}), Json::array({"<unk>", 0.0}),
+            Json::array({"▁", 0.0}), Json::array({"H", 0.0}), Json::array({"e", 0.0}), Json::array({"l", 0.0}), Json::array({"o", 0.0})
+        })}}}
+    };
+    const auto path = directory / "tokenizer.json";
+    {
+        std::ofstream output(path);
+        output << tokenizer.dump();
+    }
+    const auto pieces = camo::tokenize_ner_file(path, "Hello");
+    BOOST_REQUIRE_EQUAL(pieces.size(), 6u);
+    BOOST_CHECK_EQUAL(pieces.front().id, 4);
+    BOOST_CHECK_EQUAL(pieces.front().start, 0u);
+    BOOST_CHECK_EQUAL(pieces.front().end, 0u);
+    std::size_t covered = 0;
+    for (const auto& piece : pieces) {
+        BOOST_CHECK_EQUAL(piece.start, covered);
+        BOOST_CHECK_LE(piece.start, piece.end);
+        covered = piece.end;
+    }
+    BOOST_CHECK_EQUAL(covered, 5u);
+}
+
 BOOST_AUTO_TEST_CASE(ner_window_cache_reuses_prefix_windows) {
     const std::string folder = CAMOAI_TEST_NER_DIR;
     Json options = {
