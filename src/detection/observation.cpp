@@ -269,6 +269,11 @@ void Observation::submit(std::string_view payload, const std::string& provider, 
     try {
         thread_local std::mt19937 rng(std::random_device{}());
         if (!std::bernoulli_distribution(s.rate)(rng)) return;
+        if (payload.size() > queue_bytes) { ++s.dropped; return; }
+        {
+            std::lock_guard lock(s.mutex);
+            if (s.outstanding >= s.max_jobs || payload.size() > queue_bytes - s.bytes) { ++s.dropped; return; }
+        }
         std::string copy(payload);
         Json context{{"provider",provider},{"application",app},{"project",project},{"outcome",outcome}};
         std::lock_guard lock(s.mutex);

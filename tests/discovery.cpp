@@ -16,6 +16,9 @@
 #include <fstream>
 
 #include <barrier>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 BOOST_AUTO_TEST_CASE(notification_contention) {
     using Kind = camo::Notifications::Kind;
@@ -481,6 +484,31 @@ BOOST_AUTO_TEST_CASE(observation_preserves_secrets_resembling_mapping_tokens) {
     BOOST_CHECK_EQUAL(o.summary().at("failures_total"), 0);
     BOOST_CHECK_EQUAL(o.summary().at("truncated_requests_total"), 0);
     BOOST_CHECK_EQUAL(o.summary().at("unique_findings"), 1);
+}
+
+BOOST_AUTO_TEST_CASE(observation_oversized_submit_does_not_copy_payload) {
+    const pid_t child = fork();
+    BOOST_REQUIRE(child >= 0);
+    if (child == 0) {
+        constexpr std::size_t size = 64 * 1024 * 1024;
+        std::string payload(size, 'x');
+        camo::Observation o({{"detectors", {"internal_ips"}}});
+        rusage before{}, after{};
+        getrusage(RUSAGE_SELF, &before);
+        o.submit(payload, "test", "ide", "oversized", "forwarded");
+        getrusage(RUSAGE_SELF, &after);
+        auto summary = o.summary();
+        long diff = after.ru_maxrss > before.ru_maxrss ? after.ru_maxrss - before.ru_maxrss : 0;
+#if !defined(__APPLE__)
+        diff *= 1024;
+#endif
+        const bool rejected = summary.at("dropped_jobs_total") == 1 && summary.at("queue_size") == 0;
+        _exit(rejected && diff < static_cast<long>(size / 2) ? 0 : 1);
+    }
+    int status = 0;
+    BOOST_REQUIRE_EQUAL(waitpid(child, &status, 0), child);
+    BOOST_CHECK(WIFEXITED(status));
+    BOOST_CHECK_EQUAL(WEXITSTATUS(status), 0);
 }
 
 BOOST_AUTO_TEST_CASE(observation_submit_does_not_hold_lock_while_building_job) {
