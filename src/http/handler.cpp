@@ -155,6 +155,21 @@ void handle_request(const std::shared_ptr<Client>& connection,
         query = target.substr(target.find('?'));
         target.resize(target.find('?'));
     }
+    if (request.method() == http::verb::get && target == "/v1/models" &&
+        query.starts_with("?client_version=") && config.routes.contains("/v1/responses")) {
+        // Codex uses a different model catalog schema from Anthropic and OpenAI.
+        const auto models_route = config.routes.find("/v1/models");
+        const auto selected = models_route != config.routes.end()
+            ? models_route : config.routes.find("/v1/responses");
+        client.event.ingress = false;
+        client.event.provider = &selected->second;
+        client.event.application = application;
+        client.event.project = client.project;
+        client.event.app_rules = (app_rules ? app_rules->size() : 0) + (project_rules ? project_rules->size() : 0);
+        client.keep_alive = allow_keep_alive && parser.is_done();
+        client.reply(http::status::ok, {{"models", config.codex_models}});
+        return;
+    }
     std::string gemini_suffix;
     bool gemini_stream = false;
     if (target.starts_with("/v1beta/models/")) {
@@ -189,13 +204,6 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.event.app_rules = (app_rules ? app_rules->size() : 0) + (project_rules ? project_rules->size() : 0);
     };
     attach_route();
-    if (request.method() == http::verb::get && target == "/v1/models" &&
-        query.starts_with("?client_version=") && config.routes.contains("/v1/responses")) {
-        // Codex uses a different model catalog schema from Anthropic and OpenAI.
-        client.keep_alive = allow_keep_alive && parser.is_done();
-        client.reply(http::status::ok, {{"models", config.codex_models}});
-        return;
-    }
     const auto route_for = [&](bool sensitive) -> const Provider* {
         if (!sensitive) return nullptr;
         auto match = config.sensitive_routes.find(target);
