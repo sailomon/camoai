@@ -726,6 +726,20 @@ BOOST_AUTO_TEST_CASE(secret_source_env_refresh_and_immediate_mode) {
     unsetenv("CAMO_SOURCE_CACHE_ENV");
 }
 
+BOOST_AUTO_TEST_CASE(source_file_read_reaches_eof_without_reported_size) {
+    int descriptors[2];
+    BOOST_REQUIRE(pipe(descriptors) == 0);
+    const std::string content = "namespace PipeScope { struct VisibleSymbol {}; }";
+    BOOST_REQUIRE_EQUAL(write(descriptors[1], content.data(), content.size()),
+                        static_cast<ssize_t>(content.size()));
+    close(descriptors[1]);
+    const auto path = "/dev/fd/" + std::to_string(descriptors[0]);
+    auto rules = camo::extra_patterns({{"internal", {{"source", {{"files", nlohmann::json::array({path})}}}}}});
+    close(descriptors[0]);
+    camo::Masking masking(rules);
+    BOOST_CHECK(!masking.mask("VisibleSymbol").contains("VisibleSymbol"));
+}
+
 BOOST_AUTO_TEST_CASE(source_macro_at_end_of_file) {
     using Json = nlohmann::json;
     char root[] = "/tmp/camo-source-eof-XXXXXX";

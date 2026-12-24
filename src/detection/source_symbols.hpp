@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
+#include <array>
 #include <fstream>
 #include <set>
 #include <nlohmann/json.hpp>
@@ -29,12 +30,22 @@ inline std::string source_expression(const nlohmann::json& options) {
     for (const auto& name : names) add(name.get<std::string>());
     std::size_t remaining = max_source_bytes;
     for (const auto& file : files) {
-        std::ifstream input(file.get<std::string>(), std::ios::binary | std::ios::ate);
-        auto size = input.tellg();
-        if (size < 0 || static_cast<std::size_t>(size) > remaining) throw std::invalid_argument("Unreadable or oversized source");
-        remaining -= size;
-        std::string source(size, '\0');
-        if (!input.seekg(0).read(source.data(), size)) throw std::invalid_argument("Source read failed");
+        std::ifstream input(file.get<std::string>(), std::ios::binary);
+        if (!input) throw std::invalid_argument("Unreadable or oversized source");
+        std::string source;
+        std::array<char, 65536> buffer{};
+        for (;;) {
+            input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            const auto got = input.gcount();
+            if (got > 0) {
+                if (static_cast<std::size_t>(got) > remaining - source.size())
+                    throw std::invalid_argument("Unreadable or oversized source");
+                source.append(buffer.data(), static_cast<std::size_t>(got));
+            }
+            if (input.eof()) break;
+            if (!input || got <= 0) throw std::invalid_argument("Source read failed");
+        }
+        remaining -= source.size();
         std::string_view rest(source), previous, current, next;
         bool qualified_namespace = false, macro_name = false;
         unsigned template_depth = 0;
