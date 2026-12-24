@@ -179,6 +179,18 @@ BOOST_AUTO_TEST_CASE(management_stream_batch_respects_limit) {
     BOOST_CHECK_EQUAL(next.events.front()->at("request_id"), "4");
 }
 
+BOOST_AUTO_TEST_CASE(management_copies_settings) {
+    camo::Management management(audit_settings());
+    BOOST_CHECK(management.authorized("admin"));
+    auto provider = provider_with_rules();
+    camo::RequestEvent event;
+    event.provider = &provider;
+    event.status = 200;
+    management.record(event);
+    auto page = management.read(camo::EventQuery("/audit"));
+    BOOST_CHECK_EQUAL(page.events.size(), 1u);
+}
+
 BOOST_AUTO_TEST_CASE(management_destructor_stops_streams) {
     auto settings = audit_settings();
     std::promise<void> started;

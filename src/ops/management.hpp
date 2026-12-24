@@ -87,7 +87,7 @@ private:
         std::uint64_t dropped = 0;
     };
     void expire(Clock::time_point now);
-    const ManagementSettings& settings_;
+    ManagementSettings settings_;
     std::mutex mutex_;
     std::condition_variable changed_;
     History logs_, audit_;
