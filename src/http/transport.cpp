@@ -165,6 +165,17 @@ bool safe_header_value(std::string_view value) {
     });
 }
 
+bool valid_mcp_version(std::string_view version) {
+    if (version.size() != 10 || version[4] != '-' || version[7] != '-') return false;
+    for (std::size_t i = 0; i < version.size(); ++i) {
+        if (i == 4 || i == 7) continue;
+        if (version[i] < '0' || version[i] > '9') return false;
+    }
+    const int month = (version[5] - '0') * 10 + (version[6] - '0');
+    const int day = (version[8] - '0') * 10 + (version[9] - '0');
+    return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
+
 } // namespace
 
 std::expected<ForwardHeaders, RequestError> forward_headers(const http::fields& fields, const Provider& provider) {
@@ -185,8 +196,7 @@ std::expected<ForwardHeaders, RequestError> forward_headers(const http::fields& 
     } else if (provider.api == Api::mcp && fields.count("MCP-Protocol-Version")) {
         if (fields.count("MCP-Protocol-Version") != 1) return std::unexpected(errors::invalid);
         const auto version = std::string_view(fields["MCP-Protocol-Version"]);
-        if (version.size() != 10 || version.find_first_not_of("0123456789-") != version.npos)
-            return std::unexpected(errors::invalid);
+        if (!valid_mcp_version(version)) return std::unexpected(errors::invalid);
         result.mcp_protocol_version = std::string(version);
     }
     return result;
