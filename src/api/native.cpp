@@ -339,6 +339,7 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
     const bool delta = messages ? type == "content_block_delta" : type.ends_with(".delta");
     if (delta && chunk.contains("delta")) {
         auto& payload = chunk.at("delta");
+        if (messages ? !payload.is_object() : (!payload.is_string() && !payload.is_structured())) return;
         std::string field;
         if (messages) {
             for (auto name : {"text", "partial_json"}) {
