@@ -260,9 +260,16 @@ void SseResponse::process_event(std::string_view event_line, std::string_view da
         if (delta.contains("tool_calls") && delta.at("tool_calls").is_array()) {
             for (auto& tool : delta.at("tool_calls")) {
                 if (!tool.is_object() || !tool.contains("index") || !tool.at("index").is_number_integer()) continue;
-                const auto raw = tool.at("index").get<long long>();
-                if (raw < 0 || raw >= static_cast<long long>(limits::max_pending_deltas)) continue;
-                const auto i = static_cast<std::size_t>(raw);
+                std::size_t i;
+                if (tool.at("index").is_number_unsigned()) {
+                    const auto raw = tool.at("index").get<Json::number_unsigned_t>();
+                    if (raw >= limits::max_pending_deltas) continue;
+                    i = static_cast<std::size_t>(raw);
+                } else {
+                    const auto raw = tool.at("index").get<Json::number_integer_t>();
+                    if (raw < 0 || static_cast<Json::number_unsigned_t>(raw) >= limits::max_pending_deltas) continue;
+                    i = static_cast<std::size_t>(raw);
+                }
                 if (tool.contains("function") && tool.at("function").is_object()) {
                     auto& fn = tool.at("function");
                     if (fn.contains("name") && fn.at("name").is_string()) {

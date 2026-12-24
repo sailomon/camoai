@@ -152,6 +152,7 @@ BOOST_AUTO_TEST_CASE(chat_stream_tolerates_malformed_tool_calls) {
         {"choices":[{"index":0,"delta":{"tool_calls":{}}}]},
         {"choices":[{"index":0,"delta":{"tool_calls":[null,{"index":"0"},{"index":-1},
             {"index":999999},{"index":0,"function":"read"},{"index":0,"function":{"name":42}},
+            {"index":9223372036854775808},
             {"index":0,"function":{"arguments":{}}}]}}]}
     ])")) {
         BOOST_CHECK_NO_THROW(stream.send(bad));
