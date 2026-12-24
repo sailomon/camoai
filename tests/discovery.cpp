@@ -624,6 +624,44 @@ BOOST_AUTO_TEST_CASE(secret_source_cache_rotation_failure_and_deletion) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(secret_source_refresh_does_not_block_existing_snapshot) {
+    namespace fs = std::filesystem;
+    auto dir = fs::temp_directory_path() / ("camo-source-refresh-" + std::to_string(getpid()));
+    BOOST_REQUIRE(fs::create_directory(dir));
+    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
+    nlohmann::json files = nlohmann::json::array({"a.yaml", "b.yaml", "c.yaml", "d.yaml"});
+    for (const auto& name : files) std::ofstream(dir / name.get<std::string>()) << "password: old_value\n";
+    auto options = nlohmann::json{{"secrets", {{"files", files}, {"refresh_seconds", 60}}}};
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    camo::configure_discovery(options, dir, policy);
+    {
+        camo::Masking initial(policy);
+        BOOST_TEST(initial.contains_secret("old_value"));
+    }
+    for (const auto& name : files) {
+        std::string big;
+        for (int i = 0; i < 700; ++i) {
+            big += "k" + std::to_string(i) + ": v" + name.get<std::string>() + "_" + std::to_string(i) +
+                   std::string(1000, 'x') + "\n";
+        }
+        fs::resize_file(dir / name.get<std::string>(), 0);
+        std::ofstream(dir / name.get<std::string>()) << big;
+    }
+    std::atomic_bool started{false};
+    std::jthread refreshing([&] {
+        started = true;
+        camo::Masking refreshed(policy);
+    });
+    while (!started) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    auto begin = std::chrono::steady_clock::now();
+    camo::Masking existing(policy);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+    refreshing.join();
+    BOOST_CHECK_LT(elapsed, 50);
+    BOOST_TEST(existing.contains_secret("old_value"));
+}
+
 BOOST_AUTO_TEST_CASE(secret_source_env_refresh_and_immediate_mode) {
     using namespace std::chrono_literals;
     setenv("CAMO_SOURCE_CACHE_ENV", "first_env_value", 1);

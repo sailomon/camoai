@@ -89,6 +89,7 @@ std::string file_fingerprint(const std::filesystem::path& path) {
 
 struct SourceCache {
     std::mutex mutex;
+    std::mutex refresh_mutex;
     std::shared_ptr<const SourceSnapshot> snapshot;
 };
 
@@ -161,21 +162,31 @@ struct Sources {
             }
             return false;
         };
-        auto current = [&] {
+        auto snapshot = [&] {
             std::lock_guard lock(cache->mutex);
             return cache->snapshot;
-        }();
+        };
+        auto current = snapshot();
         if (current && !due(current)) return current->values;
-        std::lock_guard lock(cache->mutex);
-        current = cache->snapshot;
+        std::unique_lock refresh_lock(cache->refresh_mutex, std::try_to_lock);
+        if (!refresh_lock.owns_lock()) {
+            if (current && current->valid) return current->values;
+            refresh_lock.lock();
+        }
+        current = snapshot();
         if (current && !due(current)) return current->values;
         try {
             auto next = std::make_shared<SourceSnapshot>(read());
             next->valid = true;
             next->loaded = std::chrono::steady_clock::now();
-            cache->snapshot = next;
+            {
+                std::lock_guard lock(cache->mutex);
+                cache->snapshot = next;
+            }
             return next->values;
         } catch (const std::exception&) {
+            std::lock_guard lock(cache->mutex);
+            current = cache->snapshot;
             if (!current || !current->valid) throw;
             // Keep serving the last good snapshot after a failed refresh.
             auto refreshed = std::make_shared<SourceSnapshot>(*current);
