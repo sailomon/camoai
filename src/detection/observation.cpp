@@ -231,7 +231,14 @@ struct Observation::State {
                         add(match);
                         i = match.data()-text.data()+match.size();
                         if (found.size() >= max_hits) {
-                            if (has_match_from(std::string_view(text).substr(i), name)) truncated = true;
+                            const auto suffix = std::string_view(text).substr(i);
+                            std::string_view leftover;
+                            bool more = re->Match(suffix, 0, suffix.size(), RE2::UNANCHORED, &leftover, 1);
+                            if (!more) {
+                                const auto next = detectors.upper_bound(name);
+                                if (next != detectors.end()) more = has_match_from(text, next->first);
+                            }
+                            if (more) truncated = true;
                             return;
                         }
                     }
