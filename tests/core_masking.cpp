@@ -198,6 +198,20 @@ BOOST_AUTO_TEST_CASE(structured_person_candidates) {
     BOOST_CHECK(!camo::detail::looks_like_person_value("info@example.com"));
 }
 
+BOOST_AUTO_TEST_CASE(structured_delimited_skips_non_header_delimiters) {
+    std::string noisy = "full_name,company\n";
+    for (int row = 0; row < 500; ++row) {
+        noisy += "Ada Lovelace,";
+        for (int i = 0; i < 2000; ++i) noisy += ";|\t";
+        noisy += '\n';
+    }
+    camo::detail::structured_detail::structured_scan_chars = 0;
+    const auto candidates = camo::detail::plan_structured_candidates(noisy);
+    BOOST_REQUIRE(!candidates.empty());
+    BOOST_CHECK_EQUAL(candidates.front().context, "full name: Ada Lovelace");
+    BOOST_CHECK_LT(camo::detail::structured_detail::structured_scan_chars, noisy.size() * 2);
+}
+
 BOOST_AUTO_TEST_CASE(record_id_recovery) {
     std::set<std::string, std::less<>> exceptions{"POL-00000-A1"};
     camo::detail::RecordIdRecoveryOptions options;

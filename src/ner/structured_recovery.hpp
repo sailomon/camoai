@@ -27,6 +27,10 @@ struct StructuredCandidate {
 
 namespace structured_detail {
 
+#ifdef CAMOAI_TEST_INTERNALS
+inline thread_local std::size_t structured_scan_chars = 0;
+#endif
+
 inline std::string_view trim_spaces(std::string_view value) {
     while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
         value.remove_prefix(1);
@@ -256,16 +260,22 @@ inline std::vector<StructuredCandidate> plan_structured_candidates(
         while (end > start && std::isspace(static_cast<unsigned char>(text[end - 1]))) --end;
         return {start, end};
     };
-    auto parse_delimited = [&](char delimiter) {
+    auto parse_delimited = [&](char delimiter, std::size_t max_records = 512) {
         std::vector<ParsedRecord> records;
         std::size_t pos = 0;
-        while (pos < text.size() && records.size() < 512) {
+#ifdef CAMOAI_TEST_INTERNALS
+        auto count_scan = [&](std::size_t n) { structured_scan_chars += n; };
+#else
+        auto count_scan = [](std::size_t) {};
+#endif
+        while (pos < text.size() && records.size() < max_records) {
             ParsedRecord record;
             bool nonempty = false;
             while (true) {
                 std::size_t q = pos;
                 while (q < text.size() && text[q] != delimiter && text[q] != '\n' &&
                        text[q] != '\r' && (text[q] == ' ' || text[q] == '\t')) ++q;
+                count_scan(q - pos);
                 Range content{pos, pos};
                 if (q < text.size() && text[q] == '"') {
                     const auto begin = q + 1;
@@ -282,14 +292,18 @@ inline std::vector<StructuredCandidate> plan_structured_candidates(
                         }
                         ++j;
                     }
+                    count_scan(j - begin);
                     content = {begin, j};
                     pos = closed ? j + 1 : text.size();
+                    const auto skip_start = pos;
                     while (pos < text.size() && text[pos] != delimiter && text[pos] != '\n' &&
                            text[pos] != '\r') ++pos;
+                    count_scan(pos - skip_start);
                 } else {
                     std::size_t j = pos;
                     while (j < text.size() && text[j] != delimiter && text[j] != '\n' &&
                            text[j] != '\r') ++j;
+                    count_scan(j - pos);
                     content = {pos, j};
                     pos = j;
                 }
@@ -328,6 +342,8 @@ inline std::vector<StructuredCandidate> plan_structured_candidates(
     std::vector<ParsedRecord> best_records;
     for (char delimiter : {',', ';', '\t', '|'}) {
         if (text.find(delimiter) == std::string_view::npos) continue;
+        const auto header = parse_delimited(delimiter, 1);
+        if (header.empty() || header.front().size() < 2) continue;
         auto records = parse_delimited(delimiter);
         if (records.size() < 2) continue;
         const auto width = records.front().size();
