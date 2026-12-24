@@ -184,6 +184,15 @@ public:
         }
     }
 
+    bool peer_disconnected() {
+        if (!stream.socket().is_open()) return false;
+        char byte{};
+        const auto peek = ::recv(stream.socket().native_handle(), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+        if (peek > 0) return false;
+        if (peek == 0) return true;
+        return errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
+    }
+
     void begin_sse() {
         event.status = 200;
         keep_alive = false;

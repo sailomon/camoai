@@ -68,6 +68,10 @@ public:
             client_.error(errors::cancelled_request);
             return;
         }
+        if (result == CURLE_ABORTED_BY_CALLBACK && client_.peer_disconnected()) {
+            if (client_.event.error_code.empty()) client_.event.error_code = errors::client_write_failed;
+            return;
+        }
         if (result != CURLE_OK && result != CURLE_WRITE_ERROR) {
             client_.error(errors::upstream_transport);
             return;
@@ -270,13 +274,13 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
     }
     option(CURLOPT_WRITEFUNCTION, &Transfer::receive);
     option(CURLOPT_WRITEDATA, &transfer);
-    if (client.stop.stop_possible()) {
-        option(CURLOPT_NOPROGRESS,0L);
-        option(CURLOPT_XFERINFODATA,&client.stop);
-        option(CURLOPT_XFERINFOFUNCTION,+[](void* data,curl_off_t,curl_off_t,curl_off_t,curl_off_t) -> int {
-            return static_cast<std::stop_token*>(data)->stop_requested();
-        });
-    }
+    option(CURLOPT_NOPROGRESS, 0L);
+    option(CURLOPT_XFERINFODATA, &client);
+    option(CURLOPT_XFERINFOFUNCTION, +[](void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
+        auto& client = *static_cast<Client*>(data);
+        if (client.stop.stop_possible() && client.stop.stop_requested()) return 1;
+        return client.peer_disconnected() ? 1 : 0;
+    });
     const auto start = Clock::now();
     auto result = curl_easy_perform(curl);
     client.event.upstream_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
