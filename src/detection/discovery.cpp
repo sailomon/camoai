@@ -53,7 +53,7 @@ void yaml_values(const std::string& data, const auto& add) {
         if (!stack.empty() && stack.back() == value) stack.back() = key;
         if (type == YAML_SCALAR_EVENT) {
             auto& scalar = event.data.scalar;
-            add(std::string(reinterpret_cast<const char*>(scalar.value), scalar.length));
+            add(std::string_view(reinterpret_cast<const char*>(scalar.value), scalar.length));
         } else stack.push_back(type == YAML_MAPPING_START_EVENT ? key : sequence);
     }
 }
@@ -103,11 +103,13 @@ struct Sources {
     SourceSnapshot read() const {
         Values values;
         SourceSnapshot snapshot;
-        auto add = [&](std::string s) {
-            if (s.size() >= minimum) values.insert(std::move(s));
+        auto add = [&](std::string_view s) {
+            if (s.size() < minimum) return;
+            if (s.size() > max_source_bytes) invalid();
+            values.emplace(s);
             if (values.size() > limits::max_distinct_secrets) invalid();
         };
-        for (auto& name : env) if (auto* s = std::getenv(name.c_str())) add(s);
+        for (auto& name : env) if (auto* s = std::getenv(name.c_str())) add(std::string_view(s));
         for (auto& path : files) {
             if (!std::filesystem::exists(path)) {
                 snapshot.fingerprints[path.string()] = file_fingerprint(path);
@@ -138,14 +140,14 @@ struct Sources {
                         if (!suffix.empty() && !suffix.starts_with('#')) invalid();
                         s = s.substr(1, end - 1);
                     } else if (auto comment = s.find(" #"); comment != std::string::npos) s.resize(comment);
-                    add(trim(s));
+                    add(std::string_view(trim(s)));
                 }
             }
             snapshot.fingerprints[path.string()] = file_fingerprint(path);
         }
         auto secret_set = std::make_shared<SecretSet>();
         secret_set->values.assign(values.begin(), values.end());
-        if (secret_set->values.size() >= 16)
+        if (!secret_set->values.empty())
             secret_set->matcher = std::make_shared<LiteralMatcher>(secret_set->values);
         snapshot.values = std::move(secret_set);
         return snapshot;
@@ -266,7 +268,7 @@ Detections discover(const Masking& m, std::string_view text, DetectionCounts* co
         m.literal_snapshot->matcher->scan(text, add);
     else if (m.literal_snapshot)
         linear(m.literal_snapshot->values);
-    linear(m.literals);
+    if (!m.literals.empty()) LiteralMatcher(m.literals).scan(text, add);
     if (!m.entropy_threshold) return hits;
     constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-/";
     for (size_t i = 0; (i = text.find_first_of(alphabet, i)) != text.npos;) {

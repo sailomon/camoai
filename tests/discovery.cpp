@@ -662,6 +662,15 @@ BOOST_AUTO_TEST_CASE(secret_source_refresh_does_not_block_existing_snapshot) {
     BOOST_TEST(existing.contains_secret("old_value"));
 }
 
+BOOST_AUTO_TEST_CASE(secret_source_rejects_oversized_env_value) {
+    std::string huge(1024 * 1024 + 1, 'x');
+    setenv("CAMO_DISCOVERY_HUGE", huge.c_str(), 1);
+    auto options = nlohmann::json::parse(R"({"secrets":{"env":["CAMO_DISCOVERY_HUGE"]}})");
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    BOOST_CHECK_THROW(camo::configure_discovery(options, {}, policy), std::invalid_argument);
+    unsetenv("CAMO_DISCOVERY_HUGE");
+}
+
 BOOST_AUTO_TEST_CASE(secret_source_env_refresh_and_immediate_mode) {
     using namespace std::chrono_literals;
     setenv("CAMO_SOURCE_CACHE_ENV", "first_env_value", 1);
