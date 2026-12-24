@@ -29,6 +29,26 @@ camo::Provider provider_with_rules() {
 
 } // namespace
 
+BOOST_AUTO_TEST_CASE(management_query_decodes_percent_encoding) {
+    auto query = camo::EventQuery("/logs?application=foo%2Dbar&%70rovider=a%20b");
+    BOOST_CHECK_EQUAL(query.filters.at("application"), "foo-bar");
+    BOOST_CHECK_EQUAL(query.filters.at("provider"), "a b");
+    BOOST_CHECK_THROW(camo::EventQuery("/logs?application=%2"), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::EventQuery("/logs?application=%zz"), std::invalid_argument);
+    auto settings = audit_settings();
+    settings.logs = true;
+    camo::Management management(settings);
+    auto provider = provider_with_rules();
+    camo::RequestEvent event;
+    event.provider = &provider;
+    event.status = 200;
+    event.application = "foo-bar";
+    management.record(event);
+    auto page = management.read(camo::EventQuery("/logs?application=foo%2Dbar"));
+    BOOST_REQUIRE_EQUAL(page.events.size(), 1u);
+    BOOST_CHECK_EQUAL(page.events.front()->at("application"), "foo-bar");
+}
+
 BOOST_AUTO_TEST_CASE(management_audit_detection_counts) {
     auto settings = audit_settings();
     camo::Management management(settings);

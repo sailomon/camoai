@@ -10,6 +10,35 @@
 
 namespace camo {
 
+namespace {
+
+int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+std::string decode_query(std::string_view value) {
+    std::string decoded;
+    decoded.reserve(value.size());
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (value[i] != '%') {
+            decoded.push_back(value[i]);
+            continue;
+        }
+        if (i + 2 >= value.size()) throw std::invalid_argument("Invalid filter");
+        const int high = hex_digit(value[i + 1]);
+        const int low = hex_digit(value[i + 2]);
+        if (high < 0 || low < 0) throw std::invalid_argument("Invalid filter");
+        decoded.push_back(static_cast<char>((high << 4) | low));
+        i += 2;
+    }
+    return decoded;
+}
+
+} // namespace
+
 EventQuery::EventQuery(std::string_view target) {
     audit = target.starts_with("/audit");
     const auto pos = target.find('?');
@@ -20,9 +49,12 @@ EventQuery::EventQuery(std::string_view target) {
         auto sep = target.find('&');
         auto pair = target.substr(0, sep);
         auto eq = pair.find('=');
-        auto key = pair.substr(0, eq);
-        auto value = pair.substr(eq + 1);
-        if (eq == pair.npos || value.empty() || !filters.emplace(key, value).second)
+        auto encoded_key = pair.substr(0, eq);
+        auto encoded_value = pair.substr(eq + 1);
+        if (eq == pair.npos) throw std::invalid_argument("Invalid filter");
+        auto key = decode_query(encoded_key);
+        auto value = decode_query(encoded_value);
+        if (value.empty() || !filters.emplace(key, value).second)
             throw std::invalid_argument("Invalid filter");
         if (key == "limit" || key == "since") {
             std::uint64_t n{};
