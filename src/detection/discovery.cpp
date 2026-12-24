@@ -106,8 +106,7 @@ struct Sources {
         auto add = [&](std::string_view s) {
             if (s.size() < minimum) return;
             if (s.size() > max_source_bytes) invalid();
-            values.emplace(s);
-            if (values.size() > limits::max_distinct_secrets) invalid();
+            if (values.size() < limits::max_distinct_secrets) values.emplace(s);
         };
         for (auto& name : env) if (auto* s = std::getenv(name.c_str())) add(std::string_view(s));
         for (auto& path : files) {

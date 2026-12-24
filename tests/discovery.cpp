@@ -671,6 +671,30 @@ BOOST_AUTO_TEST_CASE(secret_source_rejects_oversized_env_value) {
     unsetenv("CAMO_DISCOVERY_HUGE");
 }
 
+BOOST_AUTO_TEST_CASE(secret_source_truncates_at_distinct_secret_limit) {
+    namespace fs = std::filesystem;
+    auto dir = fs::temp_directory_path() / ("camo-source-limit-" + std::to_string(getpid()));
+    BOOST_REQUIRE(fs::create_directory(dir));
+    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
+    const auto file = dir / "secrets.env";
+    auto write = [&](int count) {
+        std::ofstream output(file);
+        for (int i = 0; i < count; ++i)
+            output << "K" << i << "=SEC" << std::to_string(100000 + i).substr(1) << "\n";
+    };
+    write(camo::limits::max_distinct_secrets);
+    auto options = nlohmann::json{{"secrets", {{"files", {"secrets.env"}}, {"refresh_seconds", 0}}}};
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    camo::configure_discovery(options, dir, policy);
+    {
+        camo::Masking initial(policy);
+        BOOST_TEST(initial.contains_secret("SEC00000"));
+    }
+    write(camo::limits::max_distinct_secrets + 1);
+    camo::Masking grown(policy);
+    BOOST_TEST(grown.contains_secret("SEC00000"));
+}
+
 BOOST_AUTO_TEST_CASE(secret_source_env_refresh_and_immediate_mode) {
     using namespace std::chrono_literals;
     setenv("CAMO_SOURCE_CACHE_ENV", "first_env_value", 1);
