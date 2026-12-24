@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
+name: Homebrew formula
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package (for example v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: homebrew-formula
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: update formula
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve release tag
+        id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="$INPUT_TAG"
+          if [ "$EVENT_NAME" = "release" ]; then
+            tag="$RELEASE_TAG"
+          fi
+          if [ -z "$tag" ]; then
+            echo "::error::Release tag is empty"
+            exit 1
+          fi
+          if [[ ! "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+            echo "::error::Unsupported release tag: $tag"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Download release archive
+        id: archive
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          archive_url="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
+          archive_path="$RUNNER_TEMP/camoai-release.tar.gz"
+          curl --fail --location --silent --show-error "$archive_url" --output "$archive_path"
+          sha256="$(shasum -a 256 "$archive_path" | awk '{print $1}')"
+          echo "url=$archive_url" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+      - name: Update formula
+        env:
+          ARCHIVE_URL: ${{ steps.archive.outputs.url }}
+          ARCHIVE_SHA256: ${{ steps.archive.outputs.sha256 }}
+        run: |
+          ruby - "$ARCHIVE_URL" "$ARCHIVE_SHA256" <<'RUBY'
+          path = "Formula/camoai.rb"
+          url, sha256 = ARGV
+          abort "expected archive URL and SHA-256" unless url && sha256
+
+          text = File.read(path)
+          url_pattern = /^  url ".*"$/
+          sha_pattern = /^  sha256 ".*"$/
+          abort "formula URL stanza not found" unless text.match?(url_pattern)
+          abort "formula sha256 stanza not found" unless text.match?(sha_pattern)
+
+          text = text.sub(url_pattern, %(  url "#{url}"))
+          text = text.sub(sha_pattern, %(  sha256 "#{sha256}"))
+          text = text.sub(/^  version ".*"\n/, "")
+          File.write(path, text)
+          RUBY
+          ruby -c Formula/camoai.rb
+      - name: Set up local tap
+        run: |
+          tap_path="$(brew --repository)/Library/Taps/sailomon/homebrew-camoai"
+          rm -rf "$tap_path"
+          mkdir -p "$(dirname "$tap_path")"
+          ln -s "$GITHUB_WORKSPACE" "$tap_path"
+          if brew trust --help >/dev/null 2>&1; then
+            brew trust --tap sailomon/camoai
+          fi
+      - name: Lint formula
+        run: |
+          brew style Formula/camoai.rb
+      - name: Audit formula
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+        run: brew audit --strict --online sailomon/camoai/camoai
+      - name: Install and test formula
+        run: |
+          brew install --build-from-source sailomon/camoai/camoai
+          brew test sailomon/camoai/camoai
+      - name: Commit and push formula update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if git diff --quiet -- Formula/camoai.rb; then
+            echo "Formula is already up to date for $TAG"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/camoai.rb
+          git commit -m "chore: update Homebrew formula for $TAG"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push origin HEAD:main

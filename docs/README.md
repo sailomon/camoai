@@ -6,7 +6,8 @@
 
 [Privacy Discovery Mode, MCP, project rules and encoded data](discovery.md) · [Offline checks](offline.md)
 
-Start with the [build instructions](../README.md#build) and [first request](../README.md#quick-start).
+Start with the [Homebrew installation](../README.md#homebrew-macos),
+[build instructions](../README.md#build) and [first request](../README.md#quick-start).
 CamoAI accepts local HTTP requests, scans supported text fields, forwards masked
 JSON to the selected provider and restores matching tokens in JSON or SSE replies.
 Review [compatibility](../README.md#compatibility) and [privacy limits](../README.md#privacy-limits)

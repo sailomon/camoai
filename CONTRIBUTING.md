@@ -65,6 +65,9 @@ sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl
 `tesseract` is optional at runtime (only needed when `privacy.ocr` is
 configured) and enables the real OCR media test during `ctest`.
 
+To install a release build from the in-repo Homebrew tap instead of building
+this checkout, see the [Homebrew installation instructions](README.md#homebrew-macos).
+
 Build and run the suite from the repository root:
 
 ```sh

@@ -136,6 +136,23 @@ cpack --config build/CPackConfig.cmake -G DEB -B dist
 cpack --config build/CPackConfig.cmake -G RPM -B dist
 ```
 
+## Homebrew (macOS)
+
+CamoAI includes a Homebrew formula in this repository. Tap it with the custom
+repository URL, then install and verify the binary:
+
+```sh
+brew tap sailomon/camoai https://github.com/sailomon/camoai
+brew install sailomon/camoai/camoai
+camoai doctor --json
+```
+
+The formula builds CamoAI from source with CMake and installs its runtime
+dependencies with Homebrew. Xcode Command Line Tools are required, and there
+are no prebuilt bottles yet. Update an existing installation with
+`brew update && brew upgrade sailomon/camoai/camoai`. New GitHub releases update
+the formula automatically through [homebrew.yml](.github/workflows/homebrew.yml).
+
 ## Build
 
 You need CMake 3.24+, GCC 14+ or Clang 19+ with a C++23 standard library
