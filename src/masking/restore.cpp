@@ -17,6 +17,21 @@ namespace camo {
 
 using namespace detail;
 
+namespace {
+std::size_t json_escaped_size(std::string_view value) {
+    std::size_t size = 0;
+    for (unsigned char c : value) {
+        if (c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t')
+            size += 2;
+        else if (c < 0x20)
+            size += 6;
+        else
+            ++size;
+    }
+    return size;
+}
+}
+
 std::string Masking::restore_fragment(std::string_view text, std::string& pending, bool final, bool json_string) {
     if (!restore_enabled_) {
         pending.clear();
@@ -58,14 +73,22 @@ std::string Masking::restore_fragment(std::string_view text, std::string& pendin
         }
         if (token.size() == token_length) {
             if (const auto secret = lookup(token)) {
-                if (secret->size() > remaining_restored_bytes_) {
-                    throw std::length_error("Restored response exceeds limit");
-                }
-                remaining_restored_bytes_ -= secret->size();
                 if (json_string) {
+                    if (json_escaped_size(*secret) > remaining_restored_bytes_) {
+                        throw std::length_error("Restored response exceeds limit");
+                    }
                     const auto quoted = Json(std::string(*secret)).dump();
-                    output.append(quoted, 1, quoted.size() - 2);
+                    const auto escaped = quoted.size() - 2;
+                    if (escaped > remaining_restored_bytes_) {
+                        throw std::length_error("Restored response exceeds limit");
+                    }
+                    remaining_restored_bytes_ -= escaped;
+                    output.append(quoted, 1, escaped);
                 } else {
+                    if (secret->size() > remaining_restored_bytes_) {
+                        throw std::length_error("Restored response exceeds limit");
+                    }
+                    remaining_restored_bytes_ -= secret->size();
                     output.append(*secret);
                 }
                 offset = start + token_length;

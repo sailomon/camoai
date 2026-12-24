@@ -68,6 +68,15 @@ BOOST_AUTO_TEST_CASE(unicode_detection_views) {
     BOOST_CHECK_THROW(m.mask(large_prefix + "ＤＥＮＹ"), camo::PolicyBlocked);
 }
 
+BOOST_AUTO_TEST_CASE(restore_budget_accounts_for_json_escaping) {
+    camo::Masking m(camo::load_patterns(Json::parse(R"({"patterns":{"escapes":"\\x01+"}})")));
+    const std::string secret(5'600'000, '\x01');
+    const auto token = m.mask(secret);
+    BOOST_REQUIRE(token.starts_with("CAMO_"));
+    std::string pending;
+    BOOST_CHECK_THROW(m.restore_fragment(token, pending, true, true), std::length_error);
+}
+
 BOOST_AUTO_TEST_CASE(document_person_evidence) {
     struct Piece { std::size_t start, end; bool active; float person_score; };
     const std::string_view text = "Kowalski, Jan Kowalski. Kowalski";
