@@ -1,4 +1,5 @@
 /build*/
+/dist/
 /CMakeUserPresets.json
 /.env
 /camoai.local.json

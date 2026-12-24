@@ -103,6 +103,39 @@ the provider key from its own environment.
 Prefer to install dependencies yourself? Follow [Build](#build) below, then run
 `./build/camoai`.
 
+## Install from packages
+
+[GitHub Releases](https://github.com/sailomon/camoai/releases) publish `.deb`
+packages for Debian/Ubuntu (`amd64`, `arm64`) and `.rpm` packages for
+RPM-based distributions (`x86_64`, `aarch64`). Download the package matching
+your architecture and install it locally:
+
+```sh
+sudo apt install ./camoai_0.1.0-1_amd64.deb
+```
+
+```sh
+sudo dnf install ./camoai-0.1.0-1.x86_64.rpm
+```
+
+On systems without `dnf`, install the RPM with
+`sudo rpm -Uvh ./camoai-0.1.0-1.x86_64.rpm`. Both packages install
+`/usr/bin/camoai` and documentation under `/usr/share/doc/camoai/`. Runtime
+shared-library dependencies are detected automatically when the packages are
+built. Debian/Ubuntu packages suggest `tesseract-ocr`; on RPM-based
+distributions install `tesseract` separately when `privacy.ocr` is enabled,
+because it is otherwise optional.
+
+To build both packages locally on Debian or Ubuntu, install `dpkg-dev` and
+`rpm` in addition to the [build dependencies](#build), then run:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build build --parallel
+cpack --config build/CPackConfig.cmake -G DEB -B dist
+cpack --config build/CPackConfig.cmake -G RPM -B dist
+```
+
 ## Build
 
 You need CMake 3.24+, GCC 14+ or Clang 19+ with a C++23 standard library
@@ -179,6 +212,9 @@ badge is green only when line coverage is above 90%, and red otherwise.
 `tsan` CMake presets as separate Linux jobs.
 [container.yml](.github/workflows/container.yml) builds and publishes the
 multi-platform image to GHCR for version tags and published releases.
+[packages.yml](.github/workflows/packages.yml) builds `.deb` and `.rpm` packages
+for x86_64 and arm64, uploads them as workflow artifacts and attaches them to
+GitHub Releases for `v*` tags.
 
 ## Docker
 

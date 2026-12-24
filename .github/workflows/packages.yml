@@ -1,0 +1,176 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
+name: Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - CMakeLists.txt
+      - packaging/**
+      - .github/workflows/packages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    name: package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            arch: x86_64
+            deb_arch: amd64
+            rpm_arch: x86_64
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            arch: aarch64
+            deb_arch: arm64
+            rpm_arch: aarch64
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$(uname -m)" = "$EXPECTED_ARCH"
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake g++-14 ccache libboost-dev libcurl4-openssl-dev libssl-dev \
+            libyaml-dev libicu-dev libzstd-dev nlohmann-json3-dev zlib1g-dev \
+            dpkg-dev rpm
+      - name: Cache ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: ${{ runner.os }}-${{ matrix.arch }}-packages-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.arch }}-packages-ccache-
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-${{ matrix.arch }}-packages-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.arch }}-packages-deps-
+      - name: Configure
+        env:
+          CXX: g++-14
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Build packages
+        run: |
+          rm -rf dist
+          cpack --config build/CPackConfig.cmake -G DEB -B dist
+          cpack --config build/CPackConfig.cmake -G RPM -B dist
+      - name: Verify packages
+        env:
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          RPM_ARCH: ${{ matrix.rpm_arch }}
+        run: |
+          shopt -s nullglob
+          debs=(dist/*.deb)
+          rpms=(dist/*.rpm)
+          test "${#debs[@]}" -eq 1
+          test "${#rpms[@]}" -eq 1
+          deb="${debs[0]}"
+          rpm="${rpms[0]}"
+          version="$(sed -n 's/^project(CamoAI VERSION \([^ ]*\).*/\1/p' CMakeLists.txt)"
+          release="$(sed -n 's/^set(CAMOAI_PACKAGE_RELEASE "\([^"]*\)".*/\1/p' packaging/CPackConfig.cmake)"
+          test -n "$version"
+          test -n "$release"
+          echo "Expected version: $version-$release"
+
+          test "$(dpkg-deb -f "$deb" Package)" = "camoai"
+          test "$(dpkg-deb -f "$deb" Version)" = "$version-$release"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$DEB_ARCH"
+          test "$(dpkg-deb -f "$deb" Section)" = "net"
+          test "$(dpkg-deb -f "$deb" Priority)" = "optional"
+          test "$(dpkg-deb -f "$deb" Maintainer)" = "sailomon <sailomon41@gmail.com>"
+          test -n "$(dpkg-deb -f "$deb" Depends)"
+          deb_depends="$(dpkg-deb -f "$deb" Depends)"
+          grep -q 'libc6' <<<"$deb_depends"
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+
+          test "$(rpm -qp --qf '%{NAME}' "$rpm")" = "camoai"
+          test "$(rpm -qp --qf '%{VERSION}' "$rpm")" = "$version"
+          test "$(rpm -qp --qf '%{RELEASE}' "$rpm")" = "$release"
+          test "$(rpm -qp --qf '%{ARCH}' "$rpm")" = "$RPM_ARCH"
+          test "$(rpm -qp --qf '%{LICENSE}' "$rpm")" = "Apache-2.0"
+          rpm_requires="$(rpm -qp --requires "$rpm")"
+          test -n "$rpm_requires"
+          grep -q 'libc.so.6' <<<"$rpm_requires"
+          rpm -qip "$rpm"
+          rpm -qlp "$rpm"
+
+          root="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$root"
+          "$root/usr/bin/camoai" --help >/dev/null
+          test -f "$root/usr/share/doc/camoai/README.md"
+          test -f "$root/usr/share/doc/camoai/LICENSE"
+          test -f "$root/usr/share/doc/camoai/NOTICE"
+          test -f "$root/usr/share/doc/camoai/copyright"
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download package artifacts
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf downloaded release-assets
+          mkdir -p downloaded release-assets
+          gh run download "${{ github.run_id }}" --pattern 'packages-*' --dir downloaded
+          find downloaded -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.sha256' \) \
+            -exec cp -v {} release-assets/ \;
+          ls -l release-assets
+      - name: Publish GitHub Release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          mapfile -t assets < <(find release-assets -maxdepth 1 -type f | sort)
+          test "${#assets[@]}" -gt 0
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --title "CamoAI ${tag#v}" --generate-notes
+          fi

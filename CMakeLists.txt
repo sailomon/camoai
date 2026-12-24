@@ -282,6 +282,8 @@ add_executable(camoai src/app/main.cpp src/app/config.cpp src/app/config_parse.c
 target_compile_definitions(camoai PRIVATE CAMOAI_VERSION="${PROJECT_VERSION}")
 target_link_libraries(camoai PRIVATE camo_core Boost::headers CURL::libcurl Threads::Threads)
 install(TARGETS camoai RUNTIME DESTINATION bin)
+install(FILES LICENSE NOTICE README.md packaging/debian/copyright
+    DESTINATION share/doc/camoai)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -762,3 +764,6 @@ if(BUILD_TESTING AND CAMOAI_AGENT_TESTS)
     # Extra CLI checks include provider retry delays for deliberate policy blocks.
     set_tests_properties(agents PROPERTIES TIMEOUT 600)
 endif()
+
+include(packaging/CPackConfig.cmake)
+include(CPack)
