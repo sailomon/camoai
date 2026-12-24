@@ -7,6 +7,7 @@
 
 #include <unicode/normalizer2.h>
 #include <unicode/utf8.h>
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -46,7 +47,10 @@ struct UnicodeView {
 };
 
 inline UnicodeView unicode_view(std::string_view input) {
-    const std::size_t expansion_limit = input.size() * 24 + 1024;
+    constexpr std::size_t max_view_bytes = 4 * 1024 * 1024;
+    const std::size_t expansion_limit =
+        input.size() > (max_view_bytes - 1024) / 24 ? max_view_bytes
+                                                    : std::min(max_view_bytes, input.size() * 24 + 1024);
     bool ascii = true, split = false;
     for (std::size_t i = 0; i < input.size(); ++i) {
         if (static_cast<unsigned char>(input[i]) >= 128) { ascii = false; break; }
@@ -54,9 +58,11 @@ inline UnicodeView unicode_view(std::string_view input) {
             input[i-1] >= '0' && input[i-1] <= '9' && input[i+1] >= '0' && input[i+1] <= '9') split = true;
     }
     if (ascii && !split) return {};
+    if (ascii && input.size() > max_view_bytes) return {};
     UnicodeView view;
-    view.bytes.reserve(input.size());
-    view.text.reserve(input.size());
+    const auto reserve = std::min(input.size(), max_view_bytes);
+    view.bytes.reserve(reserve);
+    view.text.reserve(reserve);
     if (ascii) {
         view.text = input;
         for (uint32_t i = 0; i < input.size(); ++i) view.bytes.push_back({i, i + 1});
@@ -80,8 +86,8 @@ inline UnicodeView unicode_view(std::string_view input) {
             char buffer[4];
             int n = 0;
             U8_APPEND_UNSAFE(buffer, n, c);
+            if (view.text.size() + n > expansion_limit) throw PolicyBlocked{};
             view.text.append(buffer, n);
-            if (view.text.size() > expansion_limit) throw PolicyBlocked{};
             view.bytes.insert(view.bytes.end(), n, range);
         }
         cluster.remove();

@@ -71,6 +71,9 @@ BOOST_AUTO_TEST_CASE(unicode_detection_views) {
     BOOST_CHECK(m.contains_secret(invalid_utf8));
     BOOST_CHECK_EQUAL(m.restore(m.mask(invalid_utf8)), invalid_utf8);
     BOOST_CHECK_THROW(m.mask("ＤＥ\xFFＮＹ"), camo::PolicyBlocked);
+    std::string expanding;
+    for (int i = 0; i < 140000; ++i) expanding += "\uFDFA";
+    BOOST_CHECK_THROW(m.mask(expanding), camo::PolicyBlocked);
 }
 
 BOOST_AUTO_TEST_CASE(restore_budget_accounts_for_json_escaping) {
