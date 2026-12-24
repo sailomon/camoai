@@ -140,10 +140,11 @@ struct Observation::State {
         auto body = Json::parse(job.payload);
         std::vector<Hit> found;
         truncated = false;
+        constexpr size_t max_probe_bytes = 4096;
         static const RE2 token("CAMO_(?:[a-f0-9]{32}_[0-9a-f]{4}|[a-f0-9]{64})_");
         auto visit = [&](auto&& self, const Json& node, std::string source, std::string tool, unsigned depth) -> void {
             if (depth > 64) { truncated = true; return; }
-            if (found.size() >= max_hits) return;
+            if (truncated) return;
             if (node.is_object()) {
                 if (node.value("role",Json()) == "tool" || node.value("type",Json()) == "tool_result" || node.value("type",Json()) == "function_call_output") source = "tool_result";
                 if (node.value("method",Json()) == "tools/call" || node.value("type",Json()) == "tool_use") source = "tool_call";
@@ -151,7 +152,7 @@ struct Observation::State {
             }
             if (node.is_structured()) {
                 for (auto& [k,v] : node.items()) {
-                    if (found.size() >= max_hits) { truncated = true; return; }
+                    if (truncated) return;
                     self(self,v,k == "tool_calls" ? "tool_call" : source,tool,depth+1);
                 }
                 return;
@@ -160,27 +161,29 @@ struct Observation::State {
             auto text = node.get<std::string>();
             RE2::GlobalReplace(&text,token," ");
             for (auto& [name,re] : detectors) {
-                if (found.size() >= max_hits) { truncated = true; break; }
+                if (truncated) break;
                 auto add = [&](std::string_view value) {
                     if (value.empty()) invalid();
-                    if (found.size() >= max_hits) return;
+                    if (found.size() >= max_hits) { truncated = true; return; }
                     auto scope = Json::array({job.context,name,source,tool}).dump();
                     found.push_back({stable_token(key,scope,value).substr(5),name,source,tool});
                 };
                 if (name == "entropy") {
-                    const auto remaining = max_hits - found.size();
-                    for (auto& hit : discover(entropy,text,nullptr,remaining + 1)) {
-                        if (found.size() >= max_hits) { truncated = true; break; }
+                    const auto allowance = max_hits > found.size() ? max_hits - found.size() + 1 : 1;
+                    for (auto& hit : discover(entropy,text,nullptr,allowance)) {
                         add(std::string_view(text).substr(hit.start, hit.end-hit.start));
+                        if (truncated) break;
                     }
                 } else {
                     std::string_view match;
-                    for (size_t i = 0; re->Match(text,i,text.size(),RE2::UNANCHORED,&match,1);) {
+                    for (size_t i = 0; !truncated &&
+                        re->Match(text,i,text.size(),RE2::UNANCHORED,&match,1);) {
                         add(match);
                         i = match.data()-text.data()+match.size();
-                        if (found.size() >= max_hits) {
-                            if (i < text.size()) truncated = true;
-                            break;
+                        if (found.size() >= max_hits && !truncated) {
+                            const auto next = text.find_first_not_of(" \t\r\n", i);
+                            if (next == std::string_view::npos) break;
+                            if (text.size() - next > max_probe_bytes) { truncated = true; break; }
                         }
                     }
                 }

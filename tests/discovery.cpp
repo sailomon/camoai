@@ -510,6 +510,19 @@ BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
     BOOST_CHECK_EQUAL(exact.summary().at("failures_total"), 0);
     BOOST_CHECK_EQUAL(exact.summary().at("scanned_requests_total"), 1);
     BOOST_CHECK_EQUAL(exact.summary().at("truncated_requests_total"), 0);
+
+    camo::Observation exact_multi({{"detectors", {"bank_accounts", "unknown_credentials"}}});
+    std::string multi_payload = R"({"input":")";
+    for (int i = 0; i < 2048; ++i) {
+        if (i) multi_payload += ' ';
+        multi_payload += "AB12AAAAAAAAAAA";
+    }
+    multi_payload += R"(.\n"})";
+    exact_multi.submit(multi_payload, "test", "ide", "exact-multi", "forwarded");
+    settle(exact_multi);
+    BOOST_CHECK_EQUAL(exact_multi.summary().at("failures_total"), 0);
+    BOOST_CHECK_EQUAL(exact_multi.summary().at("scanned_requests_total"), 1);
+    BOOST_CHECK_EQUAL(exact_multi.summary().at("truncated_requests_total"), 0);
 }
 
 BOOST_AUTO_TEST_CASE(public_literals_matcher_is_cached) {
