@@ -74,6 +74,7 @@ public:
         emit = {};
         stop = {};
         socket.reset();
+        no_sigpipe_ = false;
     }
 
     void reset_for_reuse() {
@@ -93,6 +94,7 @@ public:
     ResponsesSocket::Emit emit;
     std::stop_token stop;
     std::unique_ptr<ResponsesSocket> socket;
+    bool no_sigpipe_ = false;
     void upgrade(const boost::beast::http::request<boost::beast::http::string_body>& request) {
         socket = std::make_unique<ResponsesSocket>(stream, io_, server, request);
     }
@@ -143,8 +145,20 @@ public:
 
     void write_stream(std::string_view bytes) {
         const auto fd = stream.socket().native_handle();
+#ifdef MSG_NOSIGNAL
+        constexpr int send_flags = MSG_DONTWAIT | MSG_NOSIGNAL;
+#else
+        constexpr int send_flags = MSG_DONTWAIT;
+#endif
+#ifdef SO_NOSIGPIPE
+        if (!no_sigpipe_) {
+            const int one = 1;
+            (void)::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+            no_sigpipe_ = true;
+        }
+#endif
         while (!bytes.empty()) {
-            const auto written = ::send(fd, bytes.data(), bytes.size(), MSG_DONTWAIT);
+            const auto written = ::send(fd, bytes.data(), bytes.size(), send_flags);
             if (written > 0) {
                 bytes.remove_prefix(static_cast<std::size_t>(written));
                 continue;
