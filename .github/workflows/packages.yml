@@ -85,6 +85,7 @@ jobs:
           rm -rf dist
           cpack --config build/CPackConfig.cmake -G DEB -B dist
           cpack --config build/CPackConfig.cmake -G RPM -B dist
+          rm -rf dist/_CPack_Packages
       - name: Verify packages
         env:
           DEB_ARCH: ${{ matrix.deb_arch }}
@@ -137,7 +138,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.name }}
-          path: dist/*
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.sha256
           if-no-files-found: error
 
   release:
