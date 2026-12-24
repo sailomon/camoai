@@ -580,8 +580,8 @@ BOOST_AUTO_TEST_CASE(observation_oversized_submit_does_not_copy_payload) {
 
 BOOST_AUTO_TEST_CASE(observation_submit_does_not_hold_lock_while_building_job) {
     camo::Observation o({{"detectors", {"internal_ips"}}});
-    std::string provider(128 * 1024 * 1024, 'p');
-    test_alloc_hook::arm(64 * 1024 * 1024, 256 * 1024 * 1024);
+    std::string provider(8 * 1024 * 1024, 'p');
+    test_alloc_hook::arm(4 * 1024 * 1024, 16 * 1024 * 1024);
     struct Disarm { ~Disarm() { test_alloc_hook::disarm(); } } disarm;
     std::jthread submitter([&] {
         o.submit(R"({"input":"10.2.3.4"})", provider, "ide", "slow-context", "forwarded");

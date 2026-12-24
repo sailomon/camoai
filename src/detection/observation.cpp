@@ -38,7 +38,7 @@ const std::map<std::string,std::string> expressions{
 };
 [[noreturn]] void invalid() { throw std::invalid_argument("Invalid discovery option"); }
 long long now() { return duration_cast<seconds>(system_clock::now().time_since_epoch()).count(); }
-struct Job { std::string payload; Json context; uint64_t generation; uint64_t sequence; };
+struct Job { std::string payload; Json context; uint64_t generation; uint64_t sequence; std::size_t bytes = 0; };
 struct Hit { std::string id, category, source, tool; };
 void background_priority() {
 #if defined(__APPLE__)
@@ -232,7 +232,7 @@ struct Observation::State {
             expire();
             if (jobs.empty()) continue;
             Job job = std::move(jobs.front()); jobs.pop_front();
-            const auto payload_bytes = job.payload.size();
+            const auto payload_bytes = job.bytes;
             const auto job_generation = job.generation;
             const auto sequence = job.sequence;
             lock.unlock();
@@ -269,22 +269,28 @@ void Observation::submit(std::string_view payload, const std::string& provider, 
     try {
         thread_local std::mt19937 rng(std::random_device{}());
         if (!std::bernoulli_distribution(s.rate)(rng)) return;
-        if (payload.size() > queue_bytes) { ++s.dropped; return; }
+        if (payload.size() > queue_bytes || provider.size() > queue_bytes ||
+            app.size() > queue_bytes || project.size() > queue_bytes || outcome.size() > queue_bytes)
+            { ++s.dropped; return; }
+        const auto context_bytes = provider.size() + app.size() + project.size() + outcome.size() + 256;
+        if (context_bytes > queue_bytes || payload.size() > queue_bytes - context_bytes)
+            { ++s.dropped; return; }
+        const auto accounted = payload.size() + context_bytes;
         {
             std::lock_guard lock(s.mutex);
-            if (s.outstanding >= s.max_jobs || payload.size() > queue_bytes - s.bytes) { ++s.dropped; return; }
+            if (s.outstanding >= s.max_jobs || accounted > queue_bytes - s.bytes) { ++s.dropped; return; }
         }
         std::string copy(payload);
         Json context{{"provider",provider},{"application",app},{"project",project},{"outcome",outcome}};
         std::lock_guard lock(s.mutex);
-        if (s.outstanding >= s.max_jobs || payload.size() > queue_bytes - s.bytes) { ++s.dropped; return; }
+        if (s.outstanding >= s.max_jobs || accounted > queue_bytes - s.bytes) { ++s.dropped; return; }
         if (s.workers.empty()) {
             for (std::size_t i = 0; i < s.worker_count; ++i)
                 s.workers.emplace_back([&s](std::stop_token stop) { background_priority(); s.run(stop); });
         }
-        s.jobs.push_back({std::move(copy), std::move(context), s.generation, s.next_sequence++});
+        s.jobs.push_back({std::move(copy), std::move(context), s.generation, s.next_sequence++, accounted});
         ++s.outstanding;
-        s.bytes += payload.size();
+        s.bytes += accounted;
         s.cv.notify_one();
     } catch (...) { ++s.dropped; }
 }
