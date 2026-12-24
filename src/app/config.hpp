@@ -4,6 +4,7 @@
 #pragma once
 
 #include "api/protocol.hpp"
+#include "core/constants.hpp"
 #include "core/notifications.hpp"
 
 #include <chrono>
@@ -44,6 +45,7 @@ struct ServerSettings {
     unsigned max_request_bytes;
     unsigned max_response_bytes;
     unsigned max_sse_event_bytes;
+    std::string listen_address = defaults::loopback_address;
 };
 
 struct ManagementSettings {

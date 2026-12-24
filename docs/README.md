@@ -15,6 +15,7 @@ before connecting an application.
 | Task | Guide | Example |
 |---|---|---|
 | Set the port, size limits, timeouts, worker pool and detection cache | [Server and performance](server.md) | [Server JSON](../examples/camoai.example.json) |
+| Build and run the minimal Docker image, compose example and GHCR publishing | [Docker image](docker.md) | [Dockerfile](../Dockerfile) or [compose](../compose.yaml) |
 | Configure coding agents and tool calls | [Agent setup](coding-agents.md) | [Agent policies](../examples/camoai.agents.example.json) |
 | Route Codex and Claude through one port | [Providers and clients](providers.md) | [Providers](../examples/camoai.providers.example.json) or [gateway](../examples/camoai.gateway.example.json) |
 | Mask custom identifiers, enable stable pseudonyms or use local NER | [Privacy policy](privacy.md) | [Rule actions](../examples/camoai.rules.example.json) or [NER JSON](../examples/camoai.ner.example.json) |

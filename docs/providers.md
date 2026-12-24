@@ -135,7 +135,9 @@ provider and set `inferenceGatewayBaseUrl` to `http://127.0.0.1:8080` where loca
 HTTP is permitted. The app appends `/v1/messages`. CamoAI forwards
 `GET /v1/models` to the Messages provider, including cursor pagination.
 Alternatively, set `inferenceModels` to full Claude model IDs. The listener is
-HTTP on IPv4 loopback only. Deployments requiring HTTPS need a TLS terminator.
+plain HTTP on IPv4 loopback by default (`CAMOAI_HOST` can change the bind
+address for a trusted reverse proxy or container). Deployments requiring HTTPS
+need a TLS terminator.
 
 The native routes handle JSON and HTTP SSE for text and tool workflows.
 See [coding agents](coding-agents.md) for the Responses WebSocket bridge and

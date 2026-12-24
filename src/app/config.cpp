@@ -11,6 +11,7 @@
 #include "api/gateway.hpp"
 #include "core/constants.hpp"
 
+#include <arpa/inet.h>
 #include <curl/curl.h>
 
 #include <algorithm>
@@ -77,6 +78,13 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         if (error != std::errc{} || end != last || port > 65535)
             throw std::runtime_error("CAMOAI_PORT must be between 0 and 65535");
         config.server.port = static_cast<unsigned short>(port);
+    }
+    if (const char* override_host = std::getenv("CAMOAI_HOST")) {
+        in_addr parsed{};
+        if (::inet_pton(AF_INET, override_host, &parsed) != 1) {
+            throw std::runtime_error("CAMOAI_HOST must be an IPv4 address");
+        }
+        config.server.listen_address = override_host;
     }
     if (settings.contains("sensitive_mode")) {
         const auto& mode = settings.at("sensitive_mode");

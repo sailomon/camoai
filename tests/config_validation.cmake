@@ -62,6 +62,17 @@ endif()
 validate("${full}" 2 --strict)
 validate([[{"server":{"workers":2,"max_concurrent_requests":1}}]] 0 --strict)
 validate([[{"server":{"workers":3,"work\u0065rs":4}}]] 2)
+function(validate_host host_value host_code)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "CAMOAI_HOST=${host_value}"
+        "${PROXY}" config validate --json
+        RESULT_VARIABLE actual_code OUTPUT_QUIET TIMEOUT 120)
+    if(NOT actual_code EQUAL host_code)
+        message(FATAL_ERROR "Expected exit ${host_code} for CAMOAI_HOST=${host_value}, got ${actual_code}")
+    endif()
+endfunction()
+validate_host("0.0.0.0" 0)
+validate_host("127.0.0.1" 0)
+validate_host("not-an-ip" 2)
 endif()
 
 group_enabled(server_logging_config)

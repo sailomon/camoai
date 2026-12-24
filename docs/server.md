@@ -10,7 +10,7 @@ CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
 
 | Integer field | Default | Scope |
 |---|---:|---|
-| `port` | 8080 | 0–65535 on IPv4 loopback. `CAMOAI_PORT` takes precedence. |
+| `port` | 8080 | 0–65535 on the IPv4 listen address. `CAMOAI_PORT` takes precedence. |
 | `workers` | 8 | 1–256 worker threads. Each handles one connection at a time. |
 | `max_connections` | `workers` | 1–1024 accepted local connection cap. Connections above the cap receive HTTP 503 before request routing. |
 | `stream_workers` | `min(workers, 4)` | 1–64 dedicated coroutine I/O threads for long-lived SSE upstream streams; separate from HTTP workers and bounded by the request limit. |
@@ -25,6 +25,12 @@ CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
 
 Timeouts accept 1–86400 seconds. Byte limits start at 1 and go up to 256 MiB
 except for headers. The SSE limit applies per event across a stream of any length.
+
+The listener binds `127.0.0.1` by default. Set `CAMOAI_HOST` to another IPv4
+address, such as `0.0.0.0` in a container, to change the bind address. `Host`
+header validation still only accepts `localhost` and `127.0.0.1` (with or
+without the configured port), so publish container ports on `127.0.0.1` and
+connect using those names.
 
 With the defaults, six concurrent provider requests leave two of the eight
 workers available for other HTTP work. Slow clients can still occupy workers

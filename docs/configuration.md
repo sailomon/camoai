@@ -6,7 +6,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | Path | Constraints | Description |
 |---|---|---|
 | `server` | object, no extra keys | Listener, worker, timeout and payload limits. Restart required. |
-| `server.port` | integer, minimum: 0, maximum: 65535 | Loopback TCP port; 0 selects an ephemeral port. |
+| `server.port` | integer, minimum: 0, maximum: 65535 | TCP port on the IPv4 listen address; 0 selects an ephemeral port. |
 | `server.workers` | integer, minimum: 1, maximum: 256 | HTTP worker and connection count. |
 | `server.max_connections` | integer, minimum: 1, maximum: 1024 | Maximum accepted local connections before overload rejection. |
 | `server.stream_workers` | integer, minimum: 1, maximum: 64 | Dedicated coroutine I/O workers for long-lived SSE streams. |

@@ -1,0 +1,121 @@
+# Docker image
+
+[Documentation](README.md) · [Server](server.md) · [Providers](providers.md) · [Operations](operations.md) · [Privacy](privacy.md)
+
+The repository includes a multi-stage [Dockerfile](../Dockerfile) that builds
+CamoAI on Ubuntu 24.04 and copies only the stripped `camoai` executable into a
+minimal Ubuntu 24.04 runtime. The runtime contains the shared libraries reported
+by `ldd`, CA certificates for HTTPS upstreams and `curl` for the container
+health check. Built-in detectors, masking rules and defaults are compiled into
+the binary; no external model, schema or configuration file is required for the
+default policy. Optional OCR (`tesseract`) and local ONNX NER runtime/models are
+not installed; see [privacy policy](privacy.md#local-named-entity-recognition)
+if you need them and extend the runtime stage or mount them read-only.
+
+The image runs as the unprivileged `camoai` user (UID/GID `10001`) and provides
+writable configuration and log directories at `/etc/camoai` and
+`/var/log/camoai` (mode `0750`, owned by `camoai`).
+
+## Build locally
+
+```sh
+docker build -t camoai:local .
+```
+
+The builder installs the compiler, CMake and development headers, then fetches
+the pinned RE2 and Abseil sources if system packages are unavailable.
+`.dockerignore` keeps local build directories, VCS metadata, tests, docs and
+local secrets out of the build context.
+
+## Run
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e OPENAI_API_KEY=sk-... \
+  camoai:local
+```
+
+The image sets `CAMOAI_HOST=0.0.0.0` so Docker port publishing can reach the
+process. Publish the port on `127.0.0.1` as above and connect clients to
+`http://127.0.0.1:8080/v1` (or `http://localhost:8080/v1`). CamoAI validates
+the `Host` and `Origin` headers against `localhost` and `127.0.0.1` only; do
+not expose the plain-HTTP listener to untrusted networks.
+
+Check startup and the health endpoint:
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+docker inspect --format '{{.State.Health.Status}}' <container>
+```
+
+The `HEALTHCHECK` calls `curl` against
+`http://127.0.0.1:${CAMOAI_PORT:-8080}/healthz` every 30 seconds. `EXPOSE 8080`
+documents the default port; map another container port if you change
+`CAMOAI_PORT`.
+
+The entrypoint is the `camoai` binary, so subcommands can be run directly:
+
+```sh
+docker run --rm camoai:local --help
+docker run --rm camoai:local doctor --json
+docker run --rm -v "$PWD/my-camoai.json:/etc/camoai/config.json:ro" \
+  camoai:local config validate --config /etc/camoai/config.json --strict
+```
+
+## Configuration
+
+| Environment variable | Image default | Purpose |
+|---|---|---|
+| `CAMOAI_HOST` | `0.0.0.0` | IPv4 listen address. Set by the image for container port publishing. |
+| `CAMOAI_PORT` | `8080` | HTTP listen port inside the container. |
+| `CAMOAI_CONFIG` | Unset | Path to a mounted JSON policy or provider configuration. |
+| `CAMOAI_UPSTREAM` | `https://api.openai.com/v1` | Default provider base URL. |
+| `CAMOAI_API_KEY` | Unset | Provider API key; falls back to `OPENAI_API_KEY` for the default OpenAI URL. |
+
+Mount a configuration file read-only and point `CAMOAI_CONFIG` at it:
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e CAMOAI_CONFIG=/etc/camoai/config.json \
+  -e CAMOAI_API_KEY=sk-... \
+  -v "$PWD/my-camoai.json:/etc/camoai/config.json:ro" \
+  camoai:local
+```
+
+The mounted file must be readable by UID `10001`. If you configure
+`management.log_file`, point it inside a writable directory such as
+`/var/log/camoai/access.jsonl`. For a host bind mount, make the directory
+writable by the container user (for example, `chown 10001:10001 ./logs`).
+See [operations](operations.md#local-dashboard-and-json-logs) for log limits and
+permissions.
+
+Pass provider keys through environment variables or a secret manager, not
+through the image or a committed configuration file. Restart the container
+after changing environment variables.
+
+## Docker Compose
+
+[`compose.yaml`](../compose.yaml) is an optional local example. It builds the
+image, publishes the port on loopback, runs with a read-only root filesystem
+and drops all Linux capabilities.
+
+```sh
+OPENAI_API_KEY=sk-... docker compose up --build
+```
+
+For a mounted policy file and writable logs, uncomment the corresponding
+`volumes` and `CAMOAI_CONFIG` entries in `compose.yaml`. Use
+`docker compose config` to check the rendered configuration.
+
+## Published image
+
+The [container workflow](../.github/workflows/container.yml) builds native
+`linux/amd64` and `linux/arm64` images for tags matching `v*` and published
+GitHub releases, then pushes a multi-platform manifest to
+`ghcr.io/sailomon/camoai`. Version tags (for example `v0.1.0` produce
+`0.1.0`, `0.1` and `0`) and `latest` are published; every run also pushes a
+short `sha-<commit>` tag. Pull the released image with:
+
+```sh
+docker pull ghcr.io/sailomon/camoai:latest
+```

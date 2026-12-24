@@ -177,6 +177,23 @@ publishes a Linux Clang line-coverage artifact and summary; the `Coverage > 90%`
 badge is green only when line coverage is above 90%, and red otherwise.
 [sanitizers.yml](.github/workflows/sanitizers.yml) runs the `asan`, `ubsan` and
 `tsan` CMake presets as separate Linux jobs.
+[container.yml](.github/workflows/container.yml) builds and publishes the
+multi-platform image to GHCR for version tags and published releases.
+
+## Docker
+
+Build a minimal runtime image without installing a compiler on the host:
+
+```sh
+docker build -t camoai:local .
+docker run --rm -p 127.0.0.1:8080:8080 -e OPENAI_API_KEY=sk-... camoai:local
+```
+
+The container binds `CAMOAI_HOST=0.0.0.0` internally for port publishing but
+still accepts only `localhost` and `127.0.0.1` in `Host` and `Origin` headers,
+so keep the published port on loopback. Mount a configuration file, pass
+provider keys, run CLI checks and use the optional [compose.yaml](compose.yaml)
+example as described in [Docker image](docs/docker.md).
 
 ## Configuration
 
@@ -185,7 +202,8 @@ Restart CamoAI after changing environment variables.
 | Variable | Default | Purpose |
 |---|---|---|
 | `CAMOAI_CONFIG` | Unset | Path to a JSON file with proxy settings. Defaults to all built-in detectors. |
-| `CAMOAI_PORT` | `8080` | Listen on this port at `127.0.0.1`. Set to `0` to select an available port. |
+| `CAMOAI_HOST` | `127.0.0.1` | IPv4 listen address. Set to `0.0.0.0` inside a container or when a reverse proxy connects from another network. Host header validation still accepts only `localhost` and `127.0.0.1`. |
+| `CAMOAI_PORT` | `8080` | Listen on this port. Set to `0` to select an available port. |
 | `CAMOAI_UPSTREAM` | `https://api.openai.com/v1` | Provider base URL. CamoAI appends `/chat/completions`. Use HTTPS or local HTTP on `127.0.0.1`. |
 | `CAMOAI_API_KEY` | `OPENAI_API_KEY` for the default OpenAI URL, otherwise empty | Provider bearer token. An empty value disables the authorization header. |
 
@@ -249,9 +267,11 @@ old snapshot. An absent or empty `gateway.credentials` leaves inference
 unauthenticated. Startup also rejects credentials that match the management
 key.
 
-The listener is plain HTTP on IPv4 loopback only. A remote corporate instance
-needs a TLS-terminating reverse proxy in front of it, and the developer
-instance points its provider `base_url` at that HTTPS gateway. See
+The listener is plain HTTP on IPv4 loopback by default. Set `CAMOAI_HOST` to
+another IPv4 address only when a trusted local reverse proxy or container port
+mapping fronts it; a remote corporate instance still needs a TLS-terminating
+reverse proxy in front of it, and the developer instance points its provider
+`base_url` at that HTTPS gateway. See
 [gateway credentials](docs/providers.md#gateway-credentials) and
 [`camoai.gateway.example.json`](examples/camoai.gateway.example.json).
 

@@ -240,7 +240,7 @@ private:
 
 void serve(Config& config) {
     net::io_context listener;
-    tcp::acceptor acceptor(listener, {net::ip::make_address_v4(defaults::loopback_address), config.server.port});
+    tcp::acceptor acceptor(listener, {net::ip::make_address_v4(config.server.listen_address), config.server.port});
     const auto requested = config.server;
     config.server.port = acceptor.local_endpoint().port();
     const auto settings = config.server;
@@ -427,7 +427,7 @@ void serve(Config& config) {
     }
     ready = true;
     starting.unlock();
-    std::cout << "CamoAI listening on http://" << defaults::loopback_address << ":" << settings.port << std::endl;
+    std::cout << "CamoAI listening on http://" << settings.listen_address << ":" << settings.port << std::endl;
     listener.run();
     hub.stop();
     for (auto& worker : workers) worker.join();

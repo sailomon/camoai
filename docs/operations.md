@@ -82,7 +82,8 @@ An optional `language` label (letters, digits, `_` or `-`, up to 32 bytes, for e
 
 ## Enable management
 
-All endpoints share the [server port](server.md#server-limits) on IPv4 loopback.
+All endpoints share the [server port](server.md#server-limits) on the IPv4
+listen address, loopback by default (`CAMOAI_HOST` changes it).
 The default configuration exposes only `/healthz` and `/metrics` for monitoring.
 To enable the six additional routes, copy the `management` object from
 [the example](../examples/camoai.management.example.json) into your JSON file. Supply
