@@ -29,6 +29,13 @@ for (const [tab,data,label] of [
   assert.equal(cells[2].textContent,'internal');
   if (tab === 3) assert.equal(cells[4].children[0].textContent,'Dismiss false positive');
 }
+const buttons = () => panel.children.filter(child => child.tag === 'button').map(button => button.textContent);
+render(3,{findings:[],cursor:0});
+assert.deepEqual(buttons(),[]);
+render(3,{findings:[{first_seen:1700000000,provider:'internal',category:'email'}],cursor:1});
+assert.deepEqual(buttons(),[]);
+render(3,{findings:Array.from({length:100},(_,id)=>({id,first_seen:1700000000,provider:'internal',category:'email'})),cursor:100});
+assert.deepEqual(buttons(),['Next page']);
 assert.equal(eventDate({first_seen: 1700000000}).getTime(), 1700000000000);
 assert.equal(eventDate({timestamp: 1700000000123}).getTime(), 1700000000123);
 assert.equal(eventDate({timestamp: 0}).getTime(), 0);
