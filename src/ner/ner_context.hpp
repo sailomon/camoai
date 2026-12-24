@@ -17,7 +17,7 @@ struct ContinuationContext {
         double cutoff = threshold;
         if (!anchor.empty() && (tag.starts_with("I-") || tag.starts_with("E-")) &&
             anchor == tag.substr(2))
-            cutoff = std::max(0.0, threshold - margin);
+            cutoff = std::max(threshold * 0.5, threshold - margin);
         anchor = {};
         if (eligible && nonempty && probability >= threshold &&
             (tag.starts_with("B-") || tag.starts_with("I-")))

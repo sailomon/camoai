@@ -365,7 +365,8 @@ if(BUILD_TESTING)
         secret_source_env_refresh_and_immediate_mode)
     add_core_group(masking_detectors
         contextual_financial_government_ids unicode_detection_views document_person_evidence
-        structured_person_candidates record_id_recovery trusted_entity_boundaries)
+        structured_person_candidates record_id_recovery trusted_entity_boundaries
+        continuation_context_rejects_near_zero_probability)
     if(CAMOAI_ONNXRUNTIME_ROOT)
         add_core_group(ner_internals ner_extend_span_respects_digit_boundaries)
     endif()

@@ -108,9 +108,10 @@ so recalibrate on a private valid set before production rollout.
 ## Context-sensitive thresholds
 
 `ner.continuation_margin` (and `ner.models.<name>.continuation_margin`) lowers
-the confidence cutoff (clamped at `0`) by a fixed margin in `[0, 1]` for an
+the confidence cutoff by a fixed margin in `[0, 1]` for an
 `I-` or `E-` token that continues the same category as the immediately
-preceding token. Only a token independently passing its own category threshold
+preceding token. The relaxed cutoff never falls below half of the category
+threshold, so a continuation token near zero confidence is still rejected. Only a token independently passing its own category threshold
 with a `B-` or `I-` tag can anchor the following token; `allow` actions,
 exceptions and empty tokens never anchor, and a rejected or intervening token
 clears the anchor. Anchors are per token, do not chain across relaxed

@@ -6,6 +6,7 @@
 #include "ner/person_evidence.hpp"
 #include "ner/record_id_recovery.hpp"
 #include "ner/structured_recovery.hpp"
+#include "ner/ner_context.hpp"
 #ifdef CAMOAI_WITH_ONNX
 #include "ner/bert_detector.hpp"
 #include "ner/detail.hpp"
@@ -515,6 +516,16 @@ BOOST_AUTO_TEST_CASE(detection_overlap_resolution_is_deterministic) {
     };
     camo::resolve_detections(adjacent);
     BOOST_CHECK_EQUAL(adjacent.size(), 2u);
+}
+
+BOOST_AUTO_TEST_CASE(continuation_context_rejects_near_zero_probability) {
+    ::camoai::detail::ContinuationContext context;
+    BOOST_CHECK(context.accept("B-LOC", .95, .9, .15, true, true));
+    BOOST_CHECK(!context.accept("I-LOC", .01, .9, 1.0, true, true));
+    BOOST_CHECK(context.accept("B-LOC", .95, .9, 1.0, true, true));
+    BOOST_CHECK(!context.accept("I-LOC", .44, .9, 1.0, true, true));
+    BOOST_CHECK(context.accept("B-LOC", .95, .9, 1.0, true, true));
+    BOOST_CHECK(context.accept("I-LOC", .45, .9, 1.0, true, true));
 }
 
 #ifdef CAMOAI_WITH_ONNX
