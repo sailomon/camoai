@@ -121,11 +121,15 @@ void Management::record(const RequestEvent& e) {
                                c.redacted ? "redacted" : c.masked ? "masked" : "allowed"},
                   {"cache_hits", c.hits}, {"cache_misses", c.misses}, {"cache_waits", c.waits}};
         if (settings_.counts) {
-            auto remaining = c.regex;
-            for (auto& [name, count] : c.types) remaining -= count;
-            data["detections"] = c.types;
-            data["detections"]["custom"] = remaining;
-            data["detections"]["ner"] = c.ner;
+            std::size_t classified = 0;
+            for (const auto& [name, count] : c.types) {
+                if (name != "project_secret" && name != "entropy") classified += count;
+            }
+            const auto remaining = c.regex > classified ? c.regex - classified : std::size_t{};
+            Json detections = c.types;
+            detections["custom"] = detections.value("custom", std::size_t{}) + remaining;
+            detections["ner"] = detections.value("ner", std::size_t{}) + c.ner;
+            data["detections"] = std::move(detections);
             data["actions"] = {{"masked", c.masked}, {"redacted", c.redacted}};
         }
         if (settings_.timings) {
