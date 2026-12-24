@@ -71,6 +71,19 @@ struct Inspector {
             auto raw = base64(part);
             if (!raw.empty() && std::ranges::all_of(raw,[](unsigned char c){ return c >= 32 || c == '\n' || c == '\r' || c == '\t'; })) decoded(raw,depth);
         }
+        static const RE2 folded("(?:[A-Za-z0-9+/_-]{8,}[ \\t]*\\r?\\n[ \\t]*)+[A-Za-z0-9+/_-]{8,}={0,2}");
+        std::string_view block;
+        for (size_t i = 0; folded.Match(s,i,s.size(),RE2::UNANCHORED,&block,1); i = block.data()-s.data()+block.size()) {
+            std::string joined;
+            joined.reserve(block.size());
+            for (char c : block) {
+                if (c == '\r' || c == '\n' || c == ' ' || c == '\t' || c == '=') continue;
+                joined += c;
+            }
+            if (joined.starts_with("CAMO_")) continue;
+            auto raw = base64(joined);
+            if (!raw.empty() && std::ranges::all_of(raw,[](unsigned char c){ return c >= 32 || c == '\n' || c == '\r' || c == '\t'; })) decoded(raw,depth);
+        }
         auto start = s.find_first_not_of(" \t\r\n");
         if (start == s.npos || (s[start] != '{' && s[start] != '[' && s[start] != '"')) return;
         charge(s.size());

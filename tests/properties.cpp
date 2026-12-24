@@ -161,7 +161,8 @@ BOOST_AUTO_TEST_CASE(encoded_and_protected_keys) {
     const std::string email = "contract@example.org";
     const std::string percent = "contract%40example.org";
     const std::string base64 = "Y29udHJhY3RAZXhhbXBsZS5vcmc=";
-    for (auto key : {email, percent, base64.substr(0, base64.size() - 1)}) {
+    const std::string wrapped = base64.substr(0, base64.size() / 2) + "\r\n " + base64.substr(base64.size() / 2);
+    for (auto key : {email, percent, base64.substr(0, base64.size() - 1), wrapped}) {
         Json nested = "x";
         for (int depth = 0; depth < 4; ++depth) nested = Json{{"container", std::move(nested)}};
         Json body{{"model", "mock"}, {"input", Json::array({{{"type", "message"}, {"role", "user"},
