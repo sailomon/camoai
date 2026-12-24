@@ -354,16 +354,25 @@ if(BUILD_TESTING)
         log_permissions_change_while_running log_destination_disappears
         full_log_queue_drops_new_events notification_limits submit_after_close_is_dropped
         oversized_log_record_is_rejected_before_queueing upstream_http_rejects_non_error_status
-        stable_token_domain_separation notification_limit_is_process_wide)
+        stable_token_domain_separation notification_limit_is_process_wide
+        observation_truncates_deep_and_excess_matches observation_stops_scanning_after_hit_limit
+        observation_preserves_secrets_resembling_mapping_tokens
+        observation_oversized_submit_does_not_copy_payload
+        observation_submit_does_not_hold_lock_while_building_job)
     add_core_group(discovery_encoding encoded_object_keys encoded_and_split_input job_expiry_boundary)
     add_core_group(discovery_processing
         discovery_clear_during_processing discovery_expiration_between_pages
         discovery_worker_options_and_order discovery_lifecycle
-        candidate_preview_and_instance_isolation)
+        candidate_preview_and_instance_isolation public_literals_matcher_is_cached
+        source_file_read_reaches_eof_without_reported_size source_macro_at_end_of_file
+        source_trailing_qualified_namespace_terminator)
     add_core_group(discovery_secrets
         project_secret_rotation literal_matcher_matches_many_overlapping_secrets
         secret_source_cache_rotation_failure_and_deletion
-        secret_source_env_refresh_and_immediate_mode)
+        secret_source_env_refresh_and_immediate_mode
+        secret_source_refresh_does_not_block_existing_snapshot
+        secret_source_rejects_oversized_env_value
+        secret_source_truncates_at_distinct_secret_limit)
     add_core_group(masking_detectors
         contextual_financial_government_ids unicode_detection_views document_person_evidence
         structured_person_candidates structured_delimited_skips_non_header_delimiters
