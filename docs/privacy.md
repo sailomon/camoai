@@ -248,7 +248,7 @@ Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,
 `prose_secret`, `payment_code`, `postal_address`, `date_of_birth`, `record_id`,
-`filesystem_path`, `mac_address` and `credential`. These match selected formats such
+`filesystem_path`, `mac_address`, `bic_swift` and `credential`. These match selected formats such
 as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
 keys, Stripe secret and webhook keys, credential-bearing database URLs and
 password assignments. `filesystem_path` masks username-bearing macOS/Linux
@@ -263,7 +263,11 @@ consistent separator: six two-digit hex octets separated by colons or hyphens
 16-bit hex groups separated by dots (`aabb.ccdd.eeff`), case-insensitive.
 Matches adjacent to `:`, `-` or `.` that continue a separated hex run are
 rejected, including IPv6-style `::` prefixes or suffixes and adjacent groups of
-any hex width.
+any hex width. `bic_swift` masks ISO 9362 BIC/SWIFT codes: an 8- or
+11-character token with a four-letter institution code, an ISO 3166-1 alpha-2
+country code, a two-character alphanumeric location code and an optional
+three-character alphanumeric branch code (for example `DEUTDEFF`,
+`DEUTDEFF500` or `BPKOPLPW`), case-insensitive, with token boundaries.
 Custom names are independent of built-in names. Keep at least one detector enabled.
 
 Patterns compile once at startup. An unreadable file, invalid regex, unknown
@@ -326,12 +330,13 @@ unspecified skipped, version-like context rejected), IPv6 addresses validated by
 `inet_pton` (loopback/unspecified/multicast skipped), 48-bit MAC addresses in
 colon, hyphen and dotted notation (case-insensitive hex octets; unseparated hex
 strings and MAC-shaped slices of longer hex runs rejected), payment cards (13–19
-digits with Luhn), IBANs (country-specific length and mod-97), Polish PESEL,
+digits with Luhn), IBANs (country-specific length and mod-97), BIC/SWIFT
+codes (ISO 9362 structure and ISO 3166-1 alpha-2 country code), Polish PESEL,
 NIP and 9/14-digit REGON checksums, and US SSN syntax/range checks. Invalid
 checksums, version strings and unrelated numeric values stay untouched.
 
-Built-in names are `phone`, `ipv4`, `ipv6`, `mac_address`, `payment_card`,
-`iban`, `pesel`, `nip`, `regon` and `ssn`; they support `disabled`, `builtin_actions` and
+Built-in names are `phone`, `ipv4`, `ipv6`, `mac_address`, `bic_swift`,
+`payment_card`, `iban`, `pesel`, `nip`, `regon` and `ssn`; they support `disabled`, `builtin_actions` and
 `allowlist.builtin`. The country-specific checks live in the shared validator
 layer alongside PESEL, NIP, REGON and IBAN rules, so the same country
 rules can be reused by future detectors.
@@ -416,7 +421,7 @@ Detected credentials are redacted irreversibly by default. This covers
 tool results. Their values are replaced with `[REDACTED]` and never enter the
 request/local reversal map, so a provider response or streamed delta cannot
 restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
-`ipv6`, `mac_address`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`,
+`ipv6`, `mac_address`, `bic_swift`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`,
 `postal_address`, `date_of_birth`, `record_id` and `filesystem_path` remain
 reversible masks by default.
 

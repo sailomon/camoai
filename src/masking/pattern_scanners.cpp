@@ -150,9 +150,24 @@ bool path_component_char(uint32_t cp) {
         if (path_component_word(cp)) return true;
         return c == '~' || c == '@' || c == '%' || c == '+' || c == '$' || c == '=' || c == '-' ||
                c == ' ' || c == '.' || c == '\'' || c == '(' || c == ')' || c == '[' ||
-               c == ']' || c == ',' || c == '&' || c == '#';
+               c == ']' || c == ',' || c == '&' || c == '#' || c == '!' || c == ';' ||
+               c == '?' || c == ':';
     }
     return cp == 0x2019 || unicode_word_codepoint(cp);
+}
+
+bool path_list_separator(std::string_view text, std::size_t pos, uint32_t cp) {
+    const std::size_t next = pos + 1;
+    if (next >= text.size()) return false;
+    const auto next_char = text[next];
+    if (cp == ':') return next_char == '/' || next_char == '\\';
+    if (cp == ';') {
+        if (next_char == '/' || next_char == '\\') return true;
+        return next + 2 < text.size() &&
+               std::isalpha(static_cast<unsigned char>(next_char)) != 0 &&
+               text[next + 1] == ':' && (text[next + 2] == '\\' || text[next + 2] == '/');
+    }
+    return false;
 }
 
 struct PathComponent {
@@ -173,6 +188,7 @@ PathComponent parse_path_component(std::string_view text, std::size_t start, cha
         if (text[pos] == separator) break;
         const auto [cp, size] = decode_codepoint(text, pos);
         if (!path_component_char(cp)) break;
+        if ((cp == ':' || cp == ';') && path_list_separator(text, pos, cp)) break;
         pos += size;
     }
     const std::size_t raw_end = pos;
@@ -182,52 +198,56 @@ PathComponent parse_path_component(std::string_view text, std::size_t start, cha
     result.separated = separated;
     std::size_t end = raw_end;
     if (!separated) {
-        auto has_extension_after_space = [&](std::size_t limit) {
-            for (std::size_t i = start; i < limit; ++i) {
-                if (text[i] != ' ') continue;
-                for (std::size_t j = i + 1; j + 1 < limit; ++j) {
-                    if (text[j] != '.') continue;
-                    const auto [cp, size] = decode_codepoint(text, j + 1);
-                    (void)size;
-                    if (j + 1 < limit && path_component_word(cp)) return true;
-                }
+        for (std::size_t i = start; i < end;) {
+            const auto [cp, size] = decode_codepoint(text, i);
+            if ((cp == '.' || cp == ',' || cp == ';' || cp == ':' || cp == '!' || cp == '?') &&
+                i + size < end && text[i + size] == ' ') {
+                end = i;
+                break;
             }
-            return false;
-        };
-        const bool filename_like = has_extension_after_space(end);
-        if (!filename_like) {
-            for (std::size_t i = start; i < end;) {
-                const auto [cp, size] = decode_codepoint(text, i);
-                if ((cp == '.' || cp == ',' || cp == ';' || cp == ':') && i + size < end &&
-                    text[i + size] == ' ') {
-                    end = i;
-                    break;
-                }
-                i += size;
-            }
+            i += size;
         }
         const auto first_space = text.find(' ', start);
-        if (first_space != std::string_view::npos && first_space < end && !filename_like) {
-            bool capitalized = true;
-            for (std::size_t i = first_space; i < end;) {
-                if (text[i] != ' ') {
-                    const auto [cp, size] = decode_codepoint(text, i);
-                    const bool starts_ok = cp == '(' ||
-                        (cp < 0x80 && (std::isupper(static_cast<unsigned char>(cp)) ||
-                                      std::isdigit(static_cast<unsigned char>(cp)))) ||
-                        cp >= 0x80;
-                    if (!starts_ok) {
-                        capitalized = false;
-                        break;
-                    }
-                    i += size;
-                } else {
-                    ++i;
-                }
+        if (first_space != std::string_view::npos && first_space < end) {
+            bool keep_spaces = true;
+            std::size_t i = first_space + 1;
+            while (i < end) {
+                while (i < end && text[i] == ' ') ++i;
+                if (i >= end) break;
+                const std::size_t word_start = i;
                 while (i < end && text[i] != ' ') ++i;
+                const auto [cp, size] = decode_codepoint(text, word_start);
+                (void)size;
+                bool continues = cp == '(' || cp == '.' ||
+                    (cp < 0x80 && (std::isupper(static_cast<unsigned char>(cp)) ||
+                                   std::isdigit(static_cast<unsigned char>(cp)))) ||
+                    cp >= 0x80;
+                if (!continues) {
+                    for (std::size_t j = word_start; j + 1 < i; ++j) {
+                        if (text[j] != '.') continue;
+                        const auto [next_cp, next_size] = decode_codepoint(text, j + 1);
+                        (void)next_size;
+                        if (path_component_word(next_cp)) {
+                            continues = true;
+                            break;
+                        }
+                    }
+                }
+                if (!continues) {
+                    keep_spaces = false;
+                    break;
+                }
             }
-            if (!capitalized) end = first_space;
+            if (!keep_spaces) end = first_space;
         }
+    }
+    int round_balance = 0;
+    int square_balance = 0;
+    for (std::size_t i = start; i < end; ++i) {
+        if (text[i] == '(') ++round_balance;
+        else if (text[i] == ')') --round_balance;
+        else if (text[i] == '[') ++square_balance;
+        else if (text[i] == ']') --square_balance;
     }
     for (;;) {
         if (end <= start) break;
@@ -237,20 +257,22 @@ PathComponent parse_path_component(std::string_view text, std::size_t start, cha
         }
         const auto last = text[end - 1];
         if (last == ')' || last == ']') {
-            const char open = last == ')' ? '(' : '[';
-            int balance = 0;
-            for (std::size_t i = start; i < end; ++i) {
-                if (text[i] == open) ++balance;
-                else if (text[i] == last) --balance;
-            }
+            int& balance = last == ')' ? round_balance : square_balance;
             if (balance < 0) {
+                ++balance;
                 --end;
                 continue;
             }
             break;
         }
-        if (last == '.' || last == ',' || last == '\'' || last == '(' || last == '[' ||
-            last == '&' || last == '#') {
+        if (last == '(' || last == '[') {
+            int& balance = last == '(' ? round_balance : square_balance;
+            --balance;
+            --end;
+            continue;
+        }
+        if (last == '.' || last == ',' || last == '\'' || last == '&' || last == '#' ||
+            last == '!' || last == ';' || last == '?' || last == ':') {
             --end;
             continue;
         }
@@ -320,15 +342,30 @@ bool filesystem_url_context(std::string_view text, std::size_t start) {
     std::size_t pos = start;
     while (pos > 0) {
         const auto c = static_cast<unsigned char>(text[pos - 1]);
-        if (std::isspace(c)) break;
+        if (std::isspace(c) || c == '"' || c == '\'' || c == '{' || c == '}' || c == '<' ||
+            c == '>')
+            break;
+        if (text[pos - 1] == ':' && text[pos] == '/' &&
+            (pos + 1 >= text.size() || text[pos + 1] != '/'))
+            break;
         --pos;
     }
-    return text.substr(pos, start - pos).find("://") != std::string_view::npos;
+    const auto window = text.substr(pos, start - pos);
+    const auto scheme = window.find("://");
+    if (scheme == std::string_view::npos) return false;
+    for (std::size_t i = scheme + 3; i < window.size(); ++i) {
+        if (window[i] != ',') continue;
+        const auto tail = window.substr(i + 1);
+        if (tail.find('=') != std::string_view::npos &&
+            tail.find('/') == std::string_view::npos &&
+            window.substr(0, i).find('?') == std::string_view::npos)
+            return false;
+    }
+    return true;
 }
 
 bool filesystem_start_boundary(std::string_view text, std::size_t start) {
     if (start == 0) return true;
-    if (filesystem_url_context(text, start)) return false;
     const auto previous_start = previous_codepoint_start(text, start);
     const auto [cp, size] = decode_codepoint(text, previous_start);
     (void)size;
@@ -442,7 +479,8 @@ void scan_filesystem_paths(std::string_view text, std::string_view, std::vector<
                 }
             }
         }
-        if (matched && end > i && filesystem_end_boundary(text, end)) {
+        if (matched && end > i && filesystem_end_boundary(text, end) &&
+            !filesystem_url_context(text, i)) {
             out.emplace_back(i, end);
             i = end;
         } else {
@@ -526,6 +564,18 @@ GuardPtr builtin_prefilter(std::string_view name) {
         for (std::size_t i = 0; i < text.size(); ++i) {
             if (!hex(text[i])) continue;
             if (shape(i, ':', 2, 6) || shape(i, '-', 2, 6) || shape(i, '.', 4, 3)) return true;
+        }
+        return false;
+    });
+    if (name == "bic_swift") return guard([](std::string_view text, std::string_view) {
+        if (text.size() < 8) return false;
+        std::size_t run = 0;
+        for (unsigned char c : text) {
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                if (++run >= 6) return true;
+            } else {
+                run = 0;
+            }
         }
         return false;
     });

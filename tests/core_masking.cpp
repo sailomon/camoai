@@ -362,8 +362,12 @@ BOOST_AUTO_TEST_CASE(filesystem_path_masking) {
         "C:\\Users\\John Doe\\Documents",
         "C:\\Users\\Żółw\\Documents",
         "\\\\?\\C:\\Users\\Bob\\Documents",
+        "\\\\?\\UNC\\server\\share\\alice\\file.txt",
         "\\\\server\\share\\alice\\file.txt",
         "\\\\server\\My Share\\Żółw\\file name.txt",
+        "/Users/alice/report!final.pdf",
+        "/Users/alice/notes;draft.txt",
+        "/Users/alice/what?.txt",
     };
     for (const auto& path : paths) {
         const auto text = "path=" + path + ".";
@@ -415,6 +419,35 @@ BOOST_AUTO_TEST_CASE(filesystem_path_masking) {
         BOOST_CHECK_EQUAL(masking.mask(text), text);
         BOOST_CHECK_EQUAL(masking.restore(text), text);
     }
+
+    for (const std::string& text : {
+             std::string("Please inspect /Users/alice/report and let me know"),
+             std::string("Path /Users/alice/report was created yesterday"),
+             std::string("C:\\Users\\Bob\\report and let me know")}) {
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(!masked.contains("/Users/alice/report"), masked);
+        BOOST_CHECK_MESSAGE(!masked.contains("C:\\Users\\Bob\\report"), masked);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    const auto report_token = masking.mask("/Users/alice/report");
+    BOOST_CHECK_EQUAL(masking.mask("Please inspect /Users/alice/report and let me know"),
+                      "Please inspect " + report_token + " and let me know");
+    BOOST_CHECK_EQUAL(masking.mask("Path /Users/alice/report was created yesterday"),
+                      "Path " + report_token + " was created yesterday");
+    BOOST_CHECK_EQUAL(masking.mask("C:\\Users\\Bob\\report and let me know"),
+                      masking.mask("C:\\Users\\Bob\\report") + " and let me know");
+
+    const std::string json_path =
+        R"({"url":"https://example.com","path":"/Users/alice/project"})";
+    const auto masked_json = masking.mask(json_path);
+    BOOST_CHECK(masked_json.contains("https://example.com"));
+    BOOST_CHECK(!masked_json.contains("/Users/alice/project"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_json), json_path);
+    const std::string assignment_path = "url=https://example.com,path=/Users/alice/project";
+    const auto masked_assignment = masking.mask(assignment_path);
+    BOOST_CHECK(masked_assignment.contains("https://example.com"));
+    BOOST_CHECK(!masked_assignment.contains("/Users/alice/project"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_assignment), assignment_path);
 
     camo::Masking disabled(camo::load_patterns(Json::parse(R"({"disabled":["filesystem_path"]})")));
     BOOST_CHECK_EQUAL(disabled.mask("/Users/alice/project"), "/Users/alice/project");
@@ -534,6 +567,89 @@ BOOST_AUTO_TEST_CASE(mac_address_masking) {
     const auto still_masked = allowed.mask("AA-bb-CC-dd-EE-ff");
     BOOST_CHECK(still_masked.starts_with("CAMO_"));
     BOOST_CHECK_EQUAL(allowed.restore(still_masked), "AA-bb-CC-dd-EE-ff");
+}
+
+BOOST_AUTO_TEST_CASE(bic_swift_masking) {
+    camo::Masking masking;
+    const std::vector<std::string> codes = {
+        "DEUTDEFF",
+        "DEUTDEFF500",
+        "BPKOPLPW",
+        "deutdeff",
+        "DeUtDeFf",
+        "deutdeff500",
+        "BPKOPLPWXXX",
+        "HSBCGB2L",
+    };
+    for (const auto& code : codes) {
+        const auto text = "bic=" + code + ".";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(masked.starts_with("bic=CAMO_"), masked);
+        BOOST_CHECK_MESSAGE(masked.ends_with("."), masked);
+        BOOST_CHECK(!masked.contains(code));
+        BOOST_REQUIRE_GT(masked.size(), std::string("bic=.").size());
+        const auto token = masked.substr(4, masked.size() - 5);
+        BOOST_CHECK_EQUAL(masking.restore(token), code);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    const auto list = "transfer via DEUTDEFF500 and BPKOPLPW";
+    const auto masked_list = masking.mask(list);
+    BOOST_CHECK(!masked_list.contains("DEUTDEFF500"));
+    BOOST_CHECK(!masked_list.contains("BPKOPLPW"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_list), list);
+
+    const auto classified = camo::load_patterns(Json::object(), true);
+    camo::Masking classify_masking(classified);
+    const auto classified_bic = classify_masking.mask("DEUTDEFF500");
+    BOOST_CHECK(classified_bic.starts_with("CAMO_"));
+    BOOST_CHECK(classify_masking.counts.types["bic_swift"] == 1u);
+    BOOST_CHECK_EQUAL(classify_masking.restore(classified_bic), "DEUTDEFF500");
+
+    for (const std::string text : {
+             "ordinary",
+             "Ordinary",
+             "ORDINARY",
+             "operator",
+             "OPERATOR",
+             "PASSWORD",
+             "SOFTWARE",
+             "INTERNAL",
+             "ABCDEFGH",
+             "DEUTZZFF",
+             "DEUTXXFF",
+             "DEUT00FF",
+             "DEUTDEF",
+             "BPKOPLP",
+             "DEUTDEFF5",
+             "DEUTDEFF5000",
+             "DEUTDEFF50000",
+             "XDEUTDEFF",
+             "DEUTDEFFY",
+             "deutdeff_500"}) {
+        BOOST_CHECK_EQUAL(masking.mask(text), text);
+    }
+
+    camo::Masking disabled(
+        camo::load_patterns(Json::parse(R"({"disabled":["bic_swift"]})")));
+    BOOST_CHECK_EQUAL(disabled.mask("DEUTDEFF500"), "DEUTDEFF500");
+
+    camo::Masking redact(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"bic_swift":"redact"}})")));
+    BOOST_CHECK_EQUAL(redact.mask("DEUTDEFF"), "[REDACTED]");
+    BOOST_CHECK_EQUAL(redact.restore("[REDACTED]"), "[REDACTED]");
+
+    camo::Masking blocked(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"bic_swift":"block"}})")));
+    BOOST_CHECK_THROW(blocked.mask("DEUTDEFF"), camo::PolicyBlocked);
+    BOOST_CHECK_EQUAL(blocked.mask("ordinary text"), "ordinary text");
+
+    camo::Masking allowed(camo::load_patterns(Json::parse(R"({
+        "allowlist": {"builtin": {"bic_swift": ["DEUTDEFF"]}}
+    })")));
+    BOOST_CHECK_EQUAL(allowed.mask("DEUTDEFF"), "DEUTDEFF");
+    const auto still_masked = allowed.mask("BPKOPLPW");
+    BOOST_CHECK(still_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(allowed.restore(still_masked), "BPKOPLPW");
 }
 
 BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -25,6 +26,46 @@ bool token_boundaries(std::string_view text, std::size_t start, std::size_t end)
     if (start && (std::isalnum(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '_')) return false;
     if (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '_')) return false;
     return true;
+}
+
+bool iso_country_code(std::string_view code) {
+    static constexpr std::string_view codes =
+        "ADAEAFAGAIALAMAOAQARASATAUAWAXAZBABBBDBEBFBGBHBIBJBLBMBNBOBQBRBSBTBVBWBYBZCA"
+        "CCCDCFCGCHCICKCLCMCNCOCRCUCVCWCXCYCZDEDJDKDMDODZECEEEGEHERESETFIFJFKFMFOFRGA"
+        "GBGDGEGFGGGHGIGLGMGNGPGQGRGSGTGUGWGYHKHMHNHRHTHUIDIEILIMINIOIQIRISITJEJMJOJP"
+        "KEKGKHKIKMKNKPKRKWKYKZLALBLCLILKLRLSLTLULVLYMAMCMDMEMFMGMHMKMLMMMNMOMPMQMRMS"
+        "MTMUMVMWMXMYMZNANCNENFNGNINLNONPNRNUNZOMPAPEPFPGPHPKPLPMPNPRPSPTPWPYQARERORS"
+        "RURWSASBSCSDSESGSHSISJSKSLSMSNSOSRSSSTSVSXSYSZTCTDTFTGTHTJTKTLTMTNTOTRTTTVTW"
+        "TZUAUGUMUSUYUZVAVCVEVGVIVNVUWFWSYEYTZAZMZW";
+    for (std::size_t i = 0; i + 2 <= codes.size(); i += 2)
+        if (codes.substr(i, 2) == code) return true;
+    return false;
+}
+
+bool common_bic_word(std::string_view word) {
+    // Common English words that can accidentally satisfy BIC syntax once the
+    // country and location characters line up (for example ORDI-NA-RY).
+    static const std::set<std::string_view> words{
+        "actually", "activity", "adequate", "apparent", "argument", "arranged", "arrivals", "associated",
+        "athletes", "attached", "bacteria", "barriers", "baseball", "bathroom", "benefits", "bulletin",
+        "business", "campaign", "capacity", "channels", "colonial", "combined", "commerce", "compared",
+        "concerns", "concrete", "conflict", "confused", "congress", "consider", "contains", "continue",
+        "convince", "customer", "database", "declared", "definite", "delivery", "designer", "detailed",
+        "diameter", "disagree", "disaster", "distinct", "division", "document", "dominant", "earliest",
+        "economic", "educated", "electric", "elevator", "emerging", "emphasis", "enormous", "entirely",
+        "equality", "estimate", "evaluate", "exercise", "facility", "families", "feedback", "finished",
+        "football", "forecast", "formerly", "fragment", "glossary", "gradient", "graduate", "handling",
+        "hospital", "hundreds", "illusion", "incident", "indicate", "indirect", "industry", "integral",
+        "intimate", "involved", "language", "learning", "managers", "medicine", "messages", "movement",
+        "notebook", "numerous", "occasion", "official", "operated", "operator", "opposite", "ordinary",
+        "organize", "original", "outlined", "overcome", "overview", "patterns", "persuade", "platform",
+        "prepared", "preserve", "proceeds", "progress", "projects", "properly", "property", "prospect",
+        "provided", "provides", "provider", "province", "recovery", "released", "relevant", "removing",
+        "required", "requires", "research", "revision", "softball", "somebody", "strength", "subjects",
+        "supplier", "template", "training", "transact", "triangle", "ultimate", "universe", "weakness",
+        "workshop", "yourself"
+    };
+    return words.contains(word);
 }
 
 bool luhn(std::string_view digits) {
@@ -283,6 +324,27 @@ bool validate_iban(std::string_view text, std::size_t start, std::size_t end) {
         else return false;
     }
     return remainder == 1;
+}
+
+bool validate_bic_swift(std::string_view text, std::size_t start, std::size_t end) {
+    if (!token_boundaries(text, start, end)) return false;
+    const auto raw = text.substr(start, end - start);
+    if (raw.size() != 8 && raw.size() != 11) return false;
+    for (std::size_t i = 0; i < 6; ++i)
+        if (!std::isalpha(static_cast<unsigned char>(raw[i]))) return false;
+    for (std::size_t i = 6; i < raw.size(); ++i)
+        if (!std::isalnum(static_cast<unsigned char>(raw[i]))) return false;
+    char country[2] = {
+        static_cast<char>(std::toupper(static_cast<unsigned char>(raw[4]))),
+        static_cast<char>(std::toupper(static_cast<unsigned char>(raw[5])))
+    };
+    // Location and branch codes are alphanumeric; keep them permissive so
+    // real-world codes with digits (for example HSBCGB2L) are accepted.
+    if (!iso_country_code(std::string_view(country, 2))) return false;
+    std::string lowered;
+    lowered.reserve(raw.size());
+    for (auto c : raw) lowered += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return !common_bic_word(lowered);
 }
 
 bool validate_pesel(std::string_view text, std::size_t start, std::size_t end) {
