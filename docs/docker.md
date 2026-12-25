@@ -113,11 +113,12 @@ the corresponding `volumes` and `CAMOAI_CONFIG` entries in `compose.yaml`. Use
 ## Published image
 
 The [container workflow](../.github/workflows/container.yml) builds native
-`linux/amd64` and `linux/arm64` images for tags matching `v*` and published
-GitHub releases, then pushes a multi-platform manifest to
-`ghcr.io/sailomon/camoai`. Version tags (for example `v0.1.0` produce
-`0.1.0`, `0.1` and `0`) and `latest` are published; every run also pushes a
-short `sha-<commit>` tag. Pull the released image with:
+`linux/amd64` and `linux/arm64` images for tags matching `v*` (and manual
+dispatches), then pushes a multi-platform manifest to
+`ghcr.io/sailomon/camoai`. Stable version tags (for example `v0.1.0`) produce
+`0.1.0`, `0.1`, `0` and `latest`; prerelease tags produce only the prerelease
+version tag. Every run also pushes a short `sha-<commit>` tag. Pull the
+released image with:
 
 ```sh
 docker pull ghcr.io/sailomon/camoai:latest
