@@ -1635,6 +1635,7 @@ BOOST_AUTO_TEST_CASE(crypto_wallet_masking) {
         "bc10qqqq3k7ll7",
         "bc1sqqqqkfw08p",
         "bc1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0jqgfzyvjz2f38wjxkpz",
+        "bc1zqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmdjnz5",
     };
     for (const auto& wallet : wallets) {
         const auto text = "wallet=" + wallet + ".";
@@ -1664,8 +1665,10 @@ BOOST_AUTO_TEST_CASE(crypto_wallet_masking) {
         "tc1qw508d6qejxtdg4y5r3zarvary0c5xw7kg3g4ty",
         // Exact length boundaries: overlong witness programs and Base58 lengths.
         "bc1zqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0jqgfzyvjz2f389qpaxg6c",
+        "bc1zqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpu2ref",
         // Base58Check checksum, version and exact length boundaries.
         "16UwLL9Risc3QfPqBUvKofHmBQ7qtUrfS",
+        "111111Gk2Yb7VgCTZ6sjfwWYwgqTprAfTgy",
         "3R2cuenjG5nFubqX9Wzuukdin2YfLYZyD1",
         "31nVrspaydBz8aMpxH9WkS2DuhgqS1fCuG1",
         "TA4gwPhsaSzZCaj2RT8dqxMRfy9S5M9V3",
