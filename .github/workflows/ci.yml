@@ -115,11 +115,6 @@ jobs:
             packages+=(clang-19)
           fi
           sudo apt-get install -y "${packages[@]}"
-      - name: Install macOS dependencies
-        if: runner.os == 'macOS'
-        run: |
-          brew install cmake ccache boost zstd libyaml icu4c nlohmann-json tesseract
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
       - name: Cache ccache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -132,8 +127,6 @@ jobs:
         with:
           path: build/_deps
           key: ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.build_type }}-${{ matrix.compiler }}-deps-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.arch }}-${{ matrix.build_type }}-${{ matrix.compiler }}-deps-
       - name: Configure
         env:
           CXX: ${{ matrix.cxx }}
@@ -151,6 +144,8 @@ jobs:
     name: ner
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,21 +159,34 @@ jobs:
             libcurl4-openssl-dev libssl-dev libyaml-dev libicu-dev libzstd-dev \
             nlohmann-json3-dev zlib1g-dev python3 python3-jsonschema \
             tesseract-ocr tesseract-ocr-eng
-      - name: Download ONNX Runtime and NER fixture
+      - name: Download and verify ONNX Runtime and NER fixture
         run: |
           runtime=onnxruntime-linux-x64-1.22.0
           mkdir -p build-assets/bert
-          curl -fL "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/$runtime.tgz" -o build-assets/ort.tgz
+          curl -fsSL --retry 3 "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/$runtime.tgz" -o build-assets/ort.tgz
+          printf '%s  %s\n' "8344d55f93d5bc5021ce342db50f62079daf39aaafb5d311a451846228be49b3" "build-assets/ort.tgz" | sha256sum -c -
           tar -xzf build-assets/ort.tgz -C build-assets
           model_url=https://huggingface.co/Xenova/bert-base-NER/resolve/8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa
-          for file in config.json vocab.txt onnx/model_quantized.onnx
+          for spec in \
+            "a73a2eccc921bbdea95a94b49a157d3694b5c2abbae7a6f3000e14404a9c31a8 config.json" \
+            "eeaa9875b23b04b4c54ef759d03db9d1ba1554838f8fb26c5d96fa551df93d02 vocab.txt" \
+            "caaee70a5518ec7f9e46e5308fcc9263a8c227703a9ce46cf61c69a552349648 onnx/model_quantized.onnx"
           do
-            curl -fL "$model_url/$file" -o "build-assets/bert/${file##*/}"
+            read -r expected file <<< "$spec"
+            curl -fsSL --retry 3 "$model_url/$file" -o "build-assets/bert/${file##*/}"
+            printf '%s  %s\n' "$expected" "build-assets/bert/${file##*/}" | sha256sum -c -
           done
       - name: Download and verify pinned PrivAiTe Core ML assets
         run: |
           python3 scripts/fetch_privaite_model.py --dest build-assets/privaite
           python3 scripts/fetch_privaite_model.py --dest build-assets/privaite --check
+      - name: Cache ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: ${{ runner.os }}-x86_64-Release-gcc-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-x86_64-Release-gcc-ccache-
       - name: Configure
         env:
           CXX: g++-14
