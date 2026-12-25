@@ -251,7 +251,7 @@ considered if there is interest.
 
 GitHub Actions runs [ci.yml](.github/workflows/ci.yml) on pushes to `main`,
 pull requests and manual `workflow_dispatch` runs. It builds and tests on Linux
-x86_64 (GCC 14, Release) and macOS arm64 (AppleClang, Release), runs the
+x86_64 and arm64 with GCC 14 and Clang 19 in Release and Debug, runs the
 `doctor` and benchmark smoke checks, and lints workflows, shell scripts,
 Markdown links and Python scripts. [coverage.yml](.github/workflows/coverage.yml)
 publishes a Linux Clang line-coverage artifact and summary; the `Coverage > 90%`
@@ -264,7 +264,7 @@ run and publishes them with checksums, sources and release notes on GitHub
 Releases. macOS release matrix entries are kept commented out until
 GitHub-hosted macOS runners are available again.
 [container.yml](.github/workflows/container.yml) builds and publishes the
-multi-platform image to GHCR for version tags and published releases.
+multi-platform image to GHCR for `v*` tags and manual dispatches.
 [packages.yml](.github/workflows/packages.yml) builds `.deb` and `.rpm` packages
 for x86_64 and arm64, uploads them as workflow artifacts and attaches them to
 GitHub Releases for `v*` tags.
