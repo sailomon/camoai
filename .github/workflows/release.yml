@@ -117,19 +117,16 @@ jobs:
             uname_arch: aarch64
             runner: ubuntu-24.04-arm
             cxx: g++-14
-          # macOS jobs disabled: GitHub-hosted macOS runners (macos-15,
-          # macos-15-intel, macos-26, macos-26-intel) are not acquired and jobs
-          # time out. Re-enable when the hosted macOS pool recovers:
-          # - platform: macos
-          #   arch: arm64
-          #   uname_arch: arm64
-          #   runner: macos-15
-          #   cxx: clang++
-          # - platform: macos
-          #   arch: x86_64
-          #   uname_arch: x86_64
-          #   runner: macos-15-intel
-          #   cxx: clang++
+          - platform: macos
+            arch: arm64
+            uname_arch: arm64
+            runner: macos-15
+            cxx: clang++
+          - platform: macos
+            arch: x86_64
+            uname_arch: x86_64
+            runner: macos-15-intel
+            cxx: clang++
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -238,7 +235,7 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          for target in linux-x86_64 linux-arm64; do
+          for target in linux-x86_64 linux-arm64 macos-arm64 macos-x86_64; do
             test -f "dist/camoai-${VERSION}-${target}.tar.gz"
           done
           (
@@ -253,7 +250,7 @@ jobs:
           {
             echo "# CamoAI ${TAG}"
             echo
-            echo "Prebuilt CamoAI ${VERSION} archives for Linux x86_64 and arm64."
+            echo "Prebuilt CamoAI ${VERSION} archives for Linux and macOS on x86_64 and arm64."
             echo
             echo "## Downloads"
             echo
@@ -261,6 +258,8 @@ jobs:
             echo "|---|---|"
             echo "| Linux x86_64 | \`camoai-${VERSION}-linux-x86_64.tar.gz\` |"
             echo "| Linux arm64 | \`camoai-${VERSION}-linux-arm64.tar.gz\` |"
+            echo "| macOS x86_64 | \`camoai-${VERSION}-macos-x86_64.tar.gz\` |"
+            echo "| macOS arm64 | \`camoai-${VERSION}-macos-arm64.tar.gz\` |"
             echo "| Source | \`camoai-${VERSION}-source.tar.gz\` |"
             echo "| Checksums | \`SHA256SUMS\` |"
             echo
@@ -279,8 +278,7 @@ jobs:
             echo "\`\`\`"
             echo
             echo "Linux archives require glibc 2.39 or newer (built on Ubuntu 24.04)."
-            echo "macOS builds are currently compiled from source; GitHub-hosted"
-            echo "macOS runners are unavailable, so macOS release jobs are disabled."
+            echo "macOS archives are ad-hoc signed and built on macOS 15."
             echo
             echo "## Changes"
             echo
