@@ -248,16 +248,54 @@ Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,
 `prose_secret`, `payment_code`, `postal_address`, `date_of_birth`, `record_id`,
-`filesystem_path`, `mac_address`, `bic_swift`, `vin`, `imei`, `iccid` and `credential`. These match selected formats such
+`filesystem_path`, `crypto_wallet`, `mac_address`, `bic_swift`, `vin`, `imei`, `iccid` and `credential`. These match selected formats such
 as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
 keys, Stripe secret and webhook keys, credential-bearing database URLs and
 password assignments. `filesystem_path` masks username-bearing macOS/Linux
-paths (`/Users/<user>/...`, `/home/<user>/...`, `/root/...`), case-insensitive
-Windows user paths (`C:\Users\<user>\...`, including `\\?\C:\...`), and UNC
-paths (`\\server\share\...`, including `\\?\UNC\...`). Path segments may contain
-spaces, common punctuation, and Unicode characters. Matches embedded in words
-or in URLs (including query strings and fragments) are skipped. Detection
-depends on the text format. `mac_address` masks 48-bit MAC addresses with one
+paths (`/Users/<user>/...`, `/home/<user>/...`, `/root/...`), home-relative tilde
+paths (`~/...` where `~/` is followed by at least one non-space path component;
+bare `~`, `~user` and `~user/...` are not matched), case-insensitive Windows
+user paths (`C:\Users\<user>\...`, including `\\?\C:\...`), and UNC paths
+(`\\server\share\...`, including `\\?\UNC\...`). `.` and `..` path segments are
+accepted and included in the same span (for example `~/./secret.txt` and
+`~/project/../secret.txt`); a final `.` or `..` segment is kept rather than
+stripped as sentence punctuation, including when immediately followed by closing
+punctuation or a list separator such as `)`, `]`, or `,`. Path components are
+Unicode-aware and may contain spaces and common punctuation. Trailing path
+separators are included in the matched span for every path form (including
+multiple consecutive separators), so an allowlist entry for a path ending in a
+separator must include that separator. In a non-final component (followed by a
+path separator), spaces are kept. In a final component, a following word
+continues the match only when it starts with `(`, `.`, an uppercase ASCII
+letter, a digit, or a non-ASCII character, or contains a `.` followed by a word
+character; otherwise the span ends at the first space, so trailing lowercase
+prose is not consumed. A `.`, `,`, `;`, `:`, `!` or `?` immediately followed by
+a space also ends the match before that punctuation, while trailing sentence
+punctuation is excluded unless it belongs to a final `.`/`..` segment. Adjacent
+paths separated by `,`, `;`, or `:` (when followed by another recognized path
+token such as an absolute, home, UNC, `~/`, `file://`, or drive path) are
+detected as separate spans, without consuming the punctuation or the start of
+the next path. In a comma- or semicolon-separated list after a `file://` URL,
+any of these path forms are matched as separate spans. It also masks local
+`file://` URLs with a non-empty path, including `file:///Users/alice/Documents/report.pdf`,
+`file://localhost/Users/alice/Documents/report.pdf`, `file:///home/alice/...`
+and `file:///C:/Users/Bob/Documents/...`, as one span from the scheme through
+the path so the scheme is masked too. The `file://` scheme and `localhost` host
+are case-insensitive. `file:///C:/` (a drive root with slash) is matched, while
+malformed drive forms without a slash such as `file:///C:` (including with a
+query or fragment) are rejected. Bare `file://`, `file://localhost` and
+`file:///` without a path component are not matched, nor are `file://` URLs with
+a remote host such as `file://example.com/...`. A URL whose path has no
+component before a query or fragment (`file:///?q=1`, `file:///#section`) is not
+matched; query and fragment text ends the matched path and is not part of the
+span. Matches embedded in words or in non-file URLs (including query strings
+and fragments) are skipped; commas and semicolons inside a query string or
+fragment do not start a standalone path token, and a colon followed by a slash
+or a Windows drive colon inside a non-file URL does not end URL context (so
+`https://example.com/path:/Users/alice` and
+`https://example.com/?q=C:/Users/alice` remain suppressed). A standalone
+comma- or semicolon-separated `file://` or `~/...` token after another URL is
+still matched, while a nested `file://` inside another scheme is not. Detection depends on the text format. `mac_address` masks 48-bit MAC addresses with one
 consistent separator: six two-digit hex octets separated by colons or hyphens
 (for example `00:1a:2b:3c:4d:5e` or `00-1a-2b-3c-4d-5e`), or three four-digit
 16-bit hex groups separated by dots (`aabb.ccdd.eeff`), case-insensitive.
@@ -309,6 +347,10 @@ code (for example `DEUTDEFF`, `DEUTDEFF500`, `BPKOPLPW`, `BARCGB22`,
   the match, so prose such as `SWIFT messages`, `SWIFT branches`,
   `SWIFT deutdeff`, `BIC deutdeff`, `non-SWIFT: DEUTDEFF` or
   `BIC\n: DEUTDEFF` stays untouched.
+
+`crypto_wallet` masks checksum-valid Bitcoin (Bech32/Bech32m and legacy
+Base58Check), TRON Base58Check and EIP-55 checksummed Ethereum wallet addresses;
+see [Deterministic PII detection](#deterministic-pii-detection).
 
 Custom names are independent of built-in names. Keep at least one detector enabled.
 
@@ -378,8 +420,9 @@ Luhn, rejecting all-identical digits), ICCIDs (18–22 digits starting with `89`
 and Luhn-valid), IBANs (country-specific length and mod-97), BIC/SWIFT codes
 (ISO 9362 structure, ISO 3166-1 alpha-2 country code including SWIFT's `XK` for
 Kosovo, and the ordinary-word/hex/label disambiguation above), Polish PESEL,
-NIP and 9/14-digit REGON checksums, and US SSN syntax/range checks. Invalid
-checksums, version strings and unrelated numeric values stay untouched.
+NIP and 9/14-digit REGON checksums, US SSN syntax/range checks, and
+checksum-valid cryptocurrency wallet addresses below. Invalid checksums,
+version strings and unrelated numeric values stay untouched.
 
 - **VIN.** A VIN is exactly 17 uppercase ASCII alphanumeric characters from the
   ISO 3779 set (`I`, `O` and `Q` excluded), on token boundaries. All-identical
@@ -406,10 +449,32 @@ checksums, version strings and unrelated numeric values stay untouched.
   starting with `89`, passing Luhn, on token boundaries. Longer digit runs,
   wrong prefixes, invalid checksums and non-leading `89` substrings are
   rejected.
+- **Crypto wallets.** `crypto_wallet` detects checksum-valid wallet addresses
+  on token boundaries:
+  - Bitcoin Bech32/Bech32m SegWit (`bc1...`): HRP `bc`, all-lowercase or
+    all-uppercase only (mixed case is rejected), Bech32 checksum for witness
+    version 0 and Bech32m checksum for versions 1–16, witness version 0 program
+    length 20 or 32 bytes, and versions 1–16 program length 2–40 bytes (including
+    taproot `bc1p`).
+  - Bitcoin legacy Base58Check (`1...` P2PKH with version `0x00`, `3...` P2SH
+    with version `0x05`): 25–34 characters from the Base58 alphabet, 21-byte
+    version plus payload, and 4-byte double-SHA-256 checksum.
+  - TRON Base58Check (`T...`): 34 characters, 21-byte version plus payload
+    starting with `0x41`, and 4-byte double-SHA-256 checksum.
+  - Ethereum (`0x` plus 40 hex characters): precision-first policy requires
+    exact EIP-55 mixed-case checksum casing (Keccak-256) with at least one
+    uppercase and one lowercase hex letter. All-lowercase, all-uppercase and
+    letterless inputs are rejected so unchecksummed hex-like identifiers are not
+    treated as wallets; checksum mismatches are rejected.
+  - Matches embedded in longer alphanumeric, hex or Base58 runs are rejected;
+    arbitrary long hex without a supported checksummed format is not masked.
+  - Solana wallet addresses are not detected: the 32-byte Base58 format has no
+    checksum, so structural-only matching would have high false-positive risk
+    without fragile denylists.
 
 Built-in names are `phone`, `ipv4`, `ipv6`, `mac_address`, `bic_swift`, `vin`,
-`imei`, `iccid`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn` and
-`finnish_id`; they support `disabled`, `builtin_actions` and
+`imei`, `iccid`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn`,
+`finnish_id` and `crypto_wallet`; they support `disabled`, `builtin_actions` and
 `allowlist.builtin`. The country-specific checks live in the shared validator
 layer alongside PESEL, NIP, REGON and IBAN rules, so the same country
 rules can be reused by future detectors.
@@ -495,7 +560,7 @@ tool results. Their values are replaced with `[REDACTED]` and never enter the
 request/local reversal map, so a provider response or streamed delta cannot
 restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
 `ipv6`, `mac_address`, `bic_swift`, `vin`, `imei`, `iccid`, `payment_card`,
-`iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`,
+`iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`, `crypto_wallet`,
 `postal_address`, `date_of_birth`, `record_id` and `filesystem_path` remain
 reversible masks by default.
 
