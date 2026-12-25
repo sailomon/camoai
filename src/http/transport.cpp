@@ -306,7 +306,7 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
         observe_upstream_upload(client, curl, config, payload);
         long status = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-        const bool retryable = status >= 500 && status <= 599;
+        const bool retryable = config.operation == Operation::models && status >= 500 && status <= 599;
         const bool cancelled = (client.stop.stop_possible() && client.stop.stop_requested()) ||
                                client.peer_disconnected();
         if (retryable && !streaming && attempt + 1 < max_attempts && !cancelled) {
