@@ -73,18 +73,21 @@ jobs:
             compiler: clang
             cxx: clang++-19
             build_type: Debug
-          - name: macos-15-arm64
-            os: macos-15
-            arch: arm64
-            compiler: clang
-            cxx: clang++
-            build_type: Release
-          - name: macos-26-arm64
-            os: macos-26
-            arch: arm64
-            compiler: clang
-            cxx: clang++
-            build_type: Release
+          # macOS jobs disabled: GitHub-hosted macOS runners (macos-15, macos-26,
+          # macos-15-intel, macos-26-intel) are not acquired and jobs are cancelled after
+          # 15 minutes. Re-enable when the hosted macOS pool recovers:
+          # - name: macos-15-arm64
+          #   os: macos-15
+          #   arch: arm64
+          #   compiler: clang
+          #   cxx: clang++
+          #   build_type: Release
+          # - name: macos-26-arm64
+          #   os: macos-26
+          #   arch: arm64
+          #   compiler: clang
+          #   cxx: clang++
+          #   build_type: Release
     env:
       CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
     steps:
@@ -112,11 +115,6 @@ jobs:
             packages+=(clang-19)
           fi
           sudo apt-get install -y "${packages[@]}"
-      - name: Install macOS dependencies
-        if: runner.os == 'macOS'
-        run: |
-          brew install cmake ccache boost zstd libyaml icu4c nlohmann-json tesseract
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
       - name: Cache ccache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

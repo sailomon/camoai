@@ -151,19 +151,23 @@ The formula builds CamoAI from source with CMake and installs its runtime
 dependencies with Homebrew. Xcode Command Line Tools are required, and there
 are no prebuilt bottles yet. Update an existing installation with
 `brew update && brew upgrade sailomon/camoai/camoai`. New stable GitHub releases
-update the formula automatically through [homebrew.yml](.github/workflows/homebrew.yml).
+update the formula automatically through [homebrew.yml](.github/workflows/homebrew.yml);
+that workflow is disabled while GitHub-hosted macOS runners are unavailable, so
+update the formula manually or re-run it once runners recover.
 
 ## Prebuilt binaries
 
-Tagged releases publish prebuilt Linux and macOS archives on
+Tagged releases publish prebuilt Linux archives on
 [GitHub Releases](https://github.com/sailomon/camoai/releases) for x86_64 and
 arm64. Each binary archive contains `bin/camoai`, the non-system runtime
 libraries it needs in `lib/`, `LICENSE`, `NOTICE` and `RUNNING.md`; keep `bin/`
 and `lib/` together. Releases also include `camoai-VERSION-source.tar.gz` and a
 `SHA256SUMS` file.
 
-Linux archives are built on Ubuntu 24.04 and require glibc 2.39 or newer. macOS
-archives are built on macOS 15 and ad-hoc signed. Windows is not supported.
+Linux archives are built on Ubuntu 24.04 and require glibc 2.39 or newer.
+GitHub-hosted macOS runners are currently unavailable, so macOS release jobs are
+disabled and macOS users should follow [Build](#build) below. Windows is not
+supported.
 
 Download and run a Linux x86_64 binary (replace `0.1.0` with the release you
 want; use `linux-arm64` on ARM64):
@@ -249,21 +253,21 @@ considered if there is interest.
 
 GitHub Actions runs [ci.yml](.github/workflows/ci.yml) on pushes to `main`,
 pull requests and manual `workflow_dispatch` runs. It builds and tests on Linux
-x86_64 and arm64 with GCC 14 and Clang 19 in Release and Debug, and on macOS
-arm64 with Clang on macOS 15 and 26, runs the `doctor` and benchmark smoke
-checks, and lints workflows, shell scripts, Markdown links and Python scripts.
-[coverage.yml](.github/workflows/coverage.yml) publishes a Linux Clang
-line-coverage artifact and summary; the `Coverage > 90%` badge is green only
-when line coverage is above 90%, and red otherwise.
+x86_64 and arm64 with GCC 14 and Clang 19 in Release and Debug, runs the
+`doctor` and benchmark smoke checks, and lints workflows, shell scripts,
+Markdown links and Python scripts. [coverage.yml](.github/workflows/coverage.yml)
+publishes a Linux Clang line-coverage artifact and summary; the `Coverage > 90%`
+badge is green only when line coverage is above 90%, and red otherwise.
 [sanitizers.yml](.github/workflows/sanitizers.yml) runs the `asan`, `ubsan` and
 `tsan` CMake presets as separate Linux jobs with GCC 14.
 [fuzz.yml](.github/workflows/fuzz.yml) runs short libFuzzer smoke sessions for
 the masking and stream harnesses on pushes to `main` and pull requests.
 [release.yml](.github/workflows/release.yml)
-builds the Linux and macOS release archives on `v*` tags or a manual
-`workflow_dispatch` run and publishes them with checksums, sources and release
-notes on GitHub Releases. Prerelease tags such as `v0.1.0-rc.1` are marked as
-prereleases and do not update Homebrew.
+builds the Linux release archives on `v*` tags or a manual `workflow_dispatch`
+run and publishes them with checksums, sources and release notes on GitHub
+Releases. Prerelease tags such as `v0.1.0-rc.1` are marked as prereleases and do
+not update Homebrew. macOS release matrix entries are kept commented out until
+GitHub-hosted macOS runners are available again.
 [container.yml](.github/workflows/container.yml) builds and publishes the
 multi-platform image to GHCR for `v*` tags and manual dispatches.
 [packages.yml](.github/workflows/packages.yml) builds `.deb` and `.rpm` packages
