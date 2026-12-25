@@ -196,7 +196,8 @@ prompts, secrets or reversal maps to logs, metrics, audit events or disk.
   request description.
 - Make sure the build and test suite pass, including affected Python tests,
   coverage and sanitizers where relevant. The CI workflow
-  (`.github/workflows/ci.yml`) can be dispatched manually to run native Linux
-  x86_64 and macOS arm64 verification.
+  (`.github/workflows/ci.yml`) can be dispatched manually and runs Linux x86_64
+  and arm64 builds with GCC 14 and Clang 19 in Release and Debug, plus NER and
+  lint jobs.
 - Do not commit local configuration, model weights, logs or generated build
   directories. Follow [SECURITY.md](SECURITY.md) for vulnerability reports.
