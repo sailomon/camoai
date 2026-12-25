@@ -150,8 +150,8 @@ camoai doctor --json
 The formula builds CamoAI from source with CMake and installs its runtime
 dependencies with Homebrew. Xcode Command Line Tools are required, and there
 are no prebuilt bottles yet. Update an existing installation with
-`brew update && brew upgrade sailomon/camoai/camoai`. New GitHub releases update
-the formula automatically through [homebrew.yml](.github/workflows/homebrew.yml).
+`brew update && brew upgrade sailomon/camoai/camoai`. New stable GitHub releases
+update the formula automatically through [homebrew.yml](.github/workflows/homebrew.yml).
 
 ## Prebuilt binaries
 
@@ -257,11 +257,14 @@ Markdown links and Python scripts. [coverage.yml](.github/workflows/coverage.yml
 publishes a Linux Clang line-coverage artifact and summary; the `Coverage > 90%`
 badge is green only when line coverage is above 90%, and red otherwise.
 [sanitizers.yml](.github/workflows/sanitizers.yml) runs the `asan`, `ubsan` and
-`tsan` CMake presets as separate Linux jobs.
+`tsan` CMake presets as separate Linux jobs with GCC 14.
+[fuzz.yml](.github/workflows/fuzz.yml) runs short libFuzzer smoke sessions for
+the masking and stream harnesses on pushes to `main` and pull requests.
 [release.yml](.github/workflows/release.yml)
 builds the Linux release archives on `v*` tags or a manual `workflow_dispatch`
 run and publishes them with checksums, sources and release notes on GitHub
-Releases. macOS release matrix entries are kept commented out until
+Releases. Prerelease tags such as `v0.1.0-rc.1` are marked as prereleases and do
+not update Homebrew. macOS release matrix entries are kept commented out until
 GitHub-hosted macOS runners are available again.
 [container.yml](.github/workflows/container.yml) builds and publishes the
 multi-platform image to GHCR for `v*` tags and manual dispatches.
