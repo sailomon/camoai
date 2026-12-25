@@ -147,14 +147,16 @@ kill -HUP "$proxy_pid"
 ```
 
 CamoAI validates the replacement and loads new provider routes, model settings,
-rules, pseudonym settings, [gateway credentials](providers.md#gateway-credentials)
-and an empty detection cache before publishing the configuration. New connections use the new snapshot. In-flight requests and
-existing WebSockets retain their previous policy until disconnect. Reconnect
-agents after urgent policy changes. A failed reload keeps the last working
-configuration. Check `reloads` and `reload_failures` in [GET /stats](operations.md).
+rules, [gateway credentials](providers.md#gateway-credentials) and an empty
+detection cache before publishing the configuration. New connections use the
+new snapshot. In-flight requests and existing WebSockets retain their previous
+policy until disconnect. Reconnect agents after urgent policy changes. A failed
+reload keeps the last working configuration. Check `reloads` and
+`reload_failures` in [GET /stats](operations.md).
 
-Changing `server`, `management` or `parallelism` requires a restart; reload
-diagnostics report these restart-only sections as `Restart required: ...`.
+Changing `server`, `management`, `pseudonyms` or `parallelism` requires a
+restart; reload diagnostics report these restart-only sections as
+`Restart required: ...`.
 Changing environment variable values in another shell also requires restarting
 the process. Reloading a local NER model temporarily requires memory for both
 model instances. Configuration loading separates file parsing, typed settings,

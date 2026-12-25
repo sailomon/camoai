@@ -342,6 +342,7 @@ BOOST_AUTO_TEST_CASE(gateway_credential_fingerprint_is_keyed) {
     const auto open = camo::gateway_credential_fingerprint("open", key);
     BOOST_REQUIRE_EQUAL(open.size(), 64u);
     BOOST_CHECK(open.find_first_not_of("0123456789abcdef") == std::string::npos);
+    BOOST_CHECK_EQUAL(open, "28ed04c44cdd8356b893a99f5009e743fbf218a8135615b92a3b5ab978677ced");
     BOOST_CHECK_EQUAL(open, camo::gateway_credential_fingerprint("open", key));
     BOOST_CHECK(open != camo::gateway_credential_fingerprint("scoped", key));
     BOOST_CHECK(open != camo::gateway_credential_fingerprint("open", rotated));
