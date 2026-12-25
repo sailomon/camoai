@@ -51,11 +51,13 @@ jobs:
             echo "::error::Release tag is empty"
             exit 1
           fi
-          if [[ ! "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
-            echo "::error::Unsupported release tag: $tag"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Only stable release tags like v0.1.0 are supported: $tag"
             exit 1
           fi
+          version="${tag#v}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Download release archive
         id: archive
         env:
@@ -68,27 +70,32 @@ jobs:
           echo "url=$archive_url" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
       - name: Update formula
+        id: formula
         env:
           ARCHIVE_URL: ${{ steps.archive.outputs.url }}
           ARCHIVE_SHA256: ${{ steps.archive.outputs.sha256 }}
+          VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          ruby - "$ARCHIVE_URL" "$ARCHIVE_SHA256" <<'RUBY'
+          ruby - "$ARCHIVE_URL" "$ARCHIVE_SHA256" "$VERSION" <<'RUBY'
           path = "Formula/camoai.rb"
-          url, sha256 = ARGV
-          abort "expected archive URL and SHA-256" unless url && sha256
+          url, sha256, version = ARGV
+          abort "expected archive URL, SHA-256 and version" unless url && sha256 && version
 
           text = File.read(path)
           url_pattern = /^  url ".*"$/
           sha_pattern = /^  sha256 ".*"$/
+          version_pattern = /^  version ".*"$/
           abort "formula URL stanza not found" unless text.match?(url_pattern)
           abort "formula sha256 stanza not found" unless text.match?(sha_pattern)
+          abort "formula version stanza not found" unless text.match?(version_pattern)
 
           text = text.sub(url_pattern, %(  url "#{url}"))
           text = text.sub(sha_pattern, %(  sha256 "#{sha256}"))
-          text = text.sub(/^  version ".*"\n/, "")
+          text = text.sub(version_pattern, %(  version "#{version}"))
           File.write(path, text)
           RUBY
           ruby -c Formula/camoai.rb
+          echo "sha256=$(shasum -a 256 Formula/camoai.rb | awk '{print $1}')" >> "$GITHUB_OUTPUT"
       - name: Set up local tap
         run: |
           tap_path="$(brew --repository)/Library/Taps/sailomon/homebrew-camoai"
@@ -113,7 +120,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
+          EXPECTED_FORMULA_SHA256: ${{ steps.formula.outputs.sha256 }}
         run: |
+          actual_sha256="$(shasum -a 256 Formula/camoai.rb | awk '{print $1}')"
+          if [ "$actual_sha256" != "$EXPECTED_FORMULA_SHA256" ]; then
+            echo "::error::Formula changed after validation; refusing to commit"
+            exit 1
+          fi
           if git diff --quiet -- Formula/camoai.rb; then
             echo "Formula is already up to date for $TAG"
             exit 0
@@ -123,4 +136,15 @@ jobs:
           git add Formula/camoai.rb
           git commit -m "chore: update Homebrew formula for $TAG"
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push origin HEAD:main
+          for attempt in 1 2 3; do
+            if git fetch origin "+refs/heads/main:refs/remotes/origin/main" \
+              && git rebase origin/main \
+              && git push origin HEAD:main; then
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            echo "Push attempt ${attempt} failed; retrying"
+            sleep $((attempt * 5))
+          done
+          echo "::error::Failed to push Homebrew formula update"
+          exit 1
