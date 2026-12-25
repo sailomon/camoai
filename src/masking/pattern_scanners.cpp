@@ -559,7 +559,9 @@ bool filesystem_file_url(std::string_view text, std::size_t start, std::size_t& 
 }
 
 bool filesystem_tilde_path(std::string_view text, std::size_t start, std::size_t& end) {
-    if (start + 1 >= text.size() || text[start] != '~' || text[start + 1] != '/') return false;
+    if (start + 2 >= text.size() || text[start] != '~' || text[start + 1] != '/' ||
+        text[start + 2] == '~')
+        return false;
     auto run = parse_path_segments(text, start + 2, '/', 1);
     if (!run.ok) return false;
     end = run.end;
