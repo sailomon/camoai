@@ -423,13 +423,31 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
         return matches;
     };
     auto spans = cache_ ? cache_->detect(text, false, regex, observed) : regex();
-    observed_counts.regex += spans.size();
-    if (!patterns_.empty() && patterns_.front().groups && !patterns_.front().groups->empty()) {
-        for (auto& span : spans) {
-            if (span.group) ++observed_counts.types[patterns_.front().groups->at(span.group - 1)];
+    std::vector<std::pair<std::size_t, std::size_t>> regex_spans;
+    regex_spans.reserve(spans.size());
+    for (const auto& span : spans) regex_spans.emplace_back(span.start, span.end);
+    std::ranges::sort(regex_spans);
+    auto count_resolved = [&](const Detections& resolved) {
+        const bool classified = !patterns_.empty() && patterns_.front().groups &&
+                                !patterns_.front().groups->empty();
+        std::size_t regex_index = 0;
+        for (const auto& span : resolved) {
+            while (regex_index < regex_spans.size() && regex_spans[regex_index].second <= span.start)
+                ++regex_index;
+            if (span.source != DetectionSource::regex && span.source != DetectionSource::validator &&
+                span.source != DetectionSource::context)
+                continue;
+            if (regex_index >= regex_spans.size() || regex_spans[regex_index].first >= span.end) continue;
+            ++observed_counts.regex;
+            if (classified && span.group)
+                ++observed_counts.types[patterns_.front().groups->at(span.group - 1)];
         }
+    };
+    if (std::ranges::any_of(spans, &Detection::block)) {
+        resolve_detections(spans);
+        count_resolved(spans);
+        throw PolicyBlocked();
     }
-    if (std::ranges::any_of(spans, &Detection::block)) throw PolicyBlocked();
     Detections ner_entities;
     if (detector_ && inspect_entities) {
         auto ner = [&] {
@@ -457,6 +475,7 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
         apply_repeated_mentions(text, spans);
         resolve_detections(spans);
     }
+    count_resolved(spans);
     if (std::ranges::any_of(spans, &Detection::block)) throw PolicyBlocked();
     return spans;
 }

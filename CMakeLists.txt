@@ -406,7 +406,8 @@ if(BUILD_TESTING)
         contextual_financial_government_ids unicode_detection_views document_person_evidence
         structured_person_candidates structured_delimited_skips_non_header_delimiters
         record_id_recovery trusted_entity_boundaries filesystem_path_masking
-        mac_address_masking bic_swift_masking continuation_context_rejects_near_zero_probability)
+        mac_address_masking bic_swift_masking vin_masking imei_masking iccid_masking
+        continuation_context_rejects_near_zero_probability)
     if(CAMOAI_ONNXRUNTIME_ROOT)
         add_core_group(ner_internals ner_extend_span_respects_digit_boundaries window_cache_accounts_container_overhead)
     endif()

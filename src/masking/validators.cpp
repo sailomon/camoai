@@ -4,6 +4,7 @@
 #include "internal.hpp"
 
 #include <arpa/inet.h>
+#include <zlib.h>
 
 #include <algorithm>
 #include <array>
@@ -12,7 +13,6 @@
 #include <cstring>
 #include <map>
 #include <optional>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -21,6 +21,10 @@
 namespace camo::detail {
 
 namespace {
+
+enum class BicLabelStatus { none, valid, invalid };
+
+#include "bic_wordlist.inc"
 
 bool token_boundaries(std::string_view text, std::size_t start, std::size_t end) {
     if (start && (std::isalnum(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '_')) return false;
@@ -36,36 +40,500 @@ bool iso_country_code(std::string_view code) {
         "KEKGKHKIKMKNKPKRKWKYKZLALBLCLILKLRLSLTLULVLYMAMCMDMEMFMGMHMKMLMMMNMOMPMQMRMS"
         "MTMUMVMWMXMYMZNANCNENFNGNINLNONPNRNUNZOMPAPEPFPGPHPKPLPMPNPRPSPTPWPYQARERORS"
         "RURWSASBSCSDSESGSHSISJSKSLSMSNSOSRSSSTSVSXSYSZTCTDTFTGTHTJTKTLTMTNTOTRTTTVTW"
-        "TZUAUGUMUSUYUZVAVCVEVGVIVNVUWFWSYEYTZAZMZW";
+        "TZUAUGUMUSUYUZVAVCVEVGVIVNVUWFWSXKYEYTZAZMZW";
     for (std::size_t i = 0; i + 2 <= codes.size(); i += 2)
         if (codes.substr(i, 2) == code) return true;
     return false;
 }
 
-bool common_bic_word(std::string_view word) {
-    // Common English words that can accidentally satisfy BIC syntax once the
-    // country and location characters line up (for example ORDI-NA-RY).
-    static const std::set<std::string_view> words{
-        "actually", "activity", "adequate", "apparent", "argument", "arranged", "arrivals", "associated",
-        "athletes", "attached", "bacteria", "barriers", "baseball", "bathroom", "benefits", "bulletin",
-        "business", "campaign", "capacity", "channels", "colonial", "combined", "commerce", "compared",
-        "concerns", "concrete", "conflict", "confused", "congress", "consider", "contains", "continue",
-        "convince", "customer", "database", "declared", "definite", "delivery", "designer", "detailed",
-        "diameter", "disagree", "disaster", "distinct", "division", "document", "dominant", "earliest",
-        "economic", "educated", "electric", "elevator", "emerging", "emphasis", "enormous", "entirely",
-        "equality", "estimate", "evaluate", "exercise", "facility", "families", "feedback", "finished",
-        "football", "forecast", "formerly", "fragment", "glossary", "gradient", "graduate", "handling",
-        "hospital", "hundreds", "illusion", "incident", "indicate", "indirect", "industry", "integral",
-        "intimate", "involved", "language", "learning", "managers", "medicine", "messages", "movement",
-        "notebook", "numerous", "occasion", "official", "operated", "operator", "opposite", "ordinary",
-        "organize", "original", "outlined", "overcome", "overview", "patterns", "persuade", "platform",
-        "prepared", "preserve", "proceeds", "progress", "projects", "properly", "property", "prospect",
-        "provided", "provides", "provider", "province", "recovery", "released", "relevant", "removing",
-        "required", "requires", "research", "revision", "softball", "somebody", "strength", "subjects",
-        "supplier", "template", "training", "transact", "triangle", "ultimate", "universe", "weakness",
-        "workshop", "yourself"
+bool bic_space(unsigned char c) {
+    return c == ' ' || c == '\t';
+}
+
+bool bic_label_separator(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '-' || c == '_' || c == '/';
+}
+
+bool valid_bic_label_phrase(const std::vector<std::string_view>& words) {
+    if (words.empty() || words.size() > 4) return false;
+    if (words.size() == 3 && ascii_lower(words[0]) == "bank" &&
+        ascii_lower(words[1]) == "identifier" && ascii_lower(words[2]) == "code") return true;
+    bool saw_marker = false;
+    for (const auto raw : words) {
+        const auto word = ascii_lower(raw);
+        if (word == "bic" || word == "swift") {
+            saw_marker = true;
+            continue;
+        }
+        if (word == "code" || word == "identifier" || word == "id" ||
+            word == "number" || word == "no") continue;
+        return false;
+    }
+    return saw_marker;
+}
+
+bool parse_bic_label_phrase(std::string_view contents) {
+    while (!contents.empty() && bic_space(static_cast<unsigned char>(contents.front()))) contents.remove_prefix(1);
+    while (!contents.empty() && bic_space(static_cast<unsigned char>(contents.back()))) contents.remove_suffix(1);
+    if (contents.empty() || contents.size() > 32) return false;
+    std::vector<std::string_view> words;
+    std::size_t pos = 0;
+    while (pos < contents.size()) {
+        const auto begin = pos;
+        while (pos < contents.size() && std::isalpha(static_cast<unsigned char>(contents[pos]))) ++pos;
+        if (begin == pos) return false;
+        words.push_back(contents.substr(begin, pos - begin));
+        if (words.size() > 4) return false;
+        if (pos == contents.size()) break;
+        if (!bic_label_separator(static_cast<unsigned char>(contents[pos]))) return false;
+        while (pos < contents.size() && bic_label_separator(static_cast<unsigned char>(contents[pos]))) ++pos;
+        if (pos == contents.size()) return false;
+    }
+    return valid_bic_label_phrase(words);
+}
+
+bool bic_label_boundary_before(std::string_view text, std::size_t pos) {
+    if (!pos) return true;
+    unsigned char c = static_cast<unsigned char>(text[pos - 1]);
+    if (c == '"' || c == '\'') {
+        if (pos == 1) return true;
+        c = static_cast<unsigned char>(text[pos - 2]);
+    }
+    return !(std::isalnum(c) || c == '_' || c == '-' || c == '/');
+}
+
+void skip_bic_space_and_quote(std::string_view text, std::size_t& pos) {
+    while (pos && bic_space(static_cast<unsigned char>(text[pos - 1]))) --pos;
+    if (pos && (text[pos - 1] == '"' || text[pos - 1] == '\'')) --pos;
+    while (pos && bic_space(static_cast<unsigned char>(text[pos - 1]))) --pos;
+}
+
+bool bic_label_like_before_with_newline(std::string_view text, std::size_t start) {
+    std::size_t pos = start;
+    bool crossed_newline = false;
+    while (pos) {
+        const unsigned char c = static_cast<unsigned char>(text[pos - 1]);
+        if (c == '\n' || c == '\r') crossed_newline = true;
+        else if (!bic_space(c) && c != '"' && c != '\'') break;
+        --pos;
+    }
+    if (!pos || !crossed_newline) return false;
+    const char c = text[pos - 1];
+    return c == ':' || c == '=' || c == ')' || c == ']';
+}
+
+bool bic_label_like_after_with_newline(std::string_view text, std::size_t end) {
+    std::size_t pos = end;
+    bool crossed_newline = false;
+    while (pos < text.size()) {
+        const unsigned char c = static_cast<unsigned char>(text[pos]);
+        if (c == '\n' || c == '\r') crossed_newline = true;
+        else if (!bic_space(c) && c != '"' && c != '\'') break;
+        ++pos;
+    }
+    if (pos >= text.size() || !crossed_newline) return false;
+    return text[pos] == '(' || text[pos] == '[';
+}
+
+BicLabelStatus bic_label_before_status(std::string_view text, std::size_t start) {
+    std::size_t pos = start;
+    while (pos && bic_space(static_cast<unsigned char>(text[pos - 1]))) --pos;
+    const std::size_t spaced = pos;
+    if (pos && (text[pos - 1] == '"' || text[pos - 1] == '\'')) --pos;
+    while (pos && bic_space(static_cast<unsigned char>(text[pos - 1]))) --pos;
+    if (pos && (text[pos - 1] == ':' || text[pos - 1] == '=')) {
+        --pos;
+        skip_bic_space_and_quote(text, pos);
+        const auto end = pos;
+        while (pos && (std::isalpha(static_cast<unsigned char>(text[pos - 1])) ||
+               bic_label_separator(static_cast<unsigned char>(text[pos - 1])))) --pos;
+        if (!bic_label_boundary_before(text, pos)) return BicLabelStatus::invalid;
+        return parse_bic_label_phrase(text.substr(pos, end - pos))
+                   ? BicLabelStatus::valid : BicLabelStatus::invalid;
+    }
+    if (spaced && (text[spaced - 1] == ')' || text[spaced - 1] == ']')) {
+        const char close = text[spaced - 1];
+        const char open = close == ')' ? '(' : '[';
+        const std::size_t close_pos = spaced - 1;
+        std::size_t nonspace = 0;
+        for (std::size_t scan = close_pos; scan > 0; ) {
+            --scan;
+            const unsigned char c = static_cast<unsigned char>(text[scan]);
+            if (c == static_cast<unsigned char>(open)) {
+                return bic_label_boundary_before(text, scan) &&
+                       parse_bic_label_phrase(text.substr(scan + 1, close_pos - scan - 1))
+                           ? BicLabelStatus::valid : BicLabelStatus::invalid;
+            }
+            if (c == ' ' || c == '\t') continue;
+            if ((!std::isalpha(c) && !bic_label_separator(c)) || ++nonspace > 32)
+                return BicLabelStatus::invalid;
+        }
+        return BicLabelStatus::invalid;
+    }
+    if (bic_label_like_before_with_newline(text, start)) return BicLabelStatus::invalid;
+    return BicLabelStatus::none;
+}
+
+BicLabelStatus bic_label_after_status(std::string_view text, std::size_t end) {
+    std::size_t pos = end;
+    while (pos < text.size() && bic_space(static_cast<unsigned char>(text[pos]))) ++pos;
+    if (pos < text.size() && (text[pos] == '(' || text[pos] == '[')) {
+        const char close = text[pos] == '(' ? ')' : ']';
+        std::size_t nonspace = 0;
+        for (std::size_t scan = pos + 1; scan < text.size(); ++scan) {
+            const unsigned char c = static_cast<unsigned char>(text[scan]);
+            if (c == static_cast<unsigned char>(close)) {
+                if (scan + 1 < text.size() &&
+                    (std::isalnum(static_cast<unsigned char>(text[scan + 1])) ||
+                     text[scan + 1] == '_' || text[scan + 1] == '-' || text[scan + 1] == '/'))
+                    return BicLabelStatus::invalid;
+                return parse_bic_label_phrase(text.substr(pos + 1, scan - pos - 1))
+                           ? BicLabelStatus::valid : BicLabelStatus::invalid;
+            }
+            if (c == ' ' || c == '\t') continue;
+            if ((!std::isalpha(c) && !bic_label_separator(c)) || ++nonspace > 32)
+                return BicLabelStatus::invalid;
+        }
+        return BicLabelStatus::invalid;
+    }
+    if (bic_label_like_after_with_newline(text, end)) return BicLabelStatus::invalid;
+    return BicLabelStatus::none;
+}
+
+BicLabelStatus bic_label_status(std::string_view text, std::size_t start, std::size_t end) {
+    const auto before = bic_label_before_status(text, start);
+    const auto after = bic_label_after_status(text, end);
+    if (before == BicLabelStatus::invalid || after == BicLabelStatus::invalid)
+        return BicLabelStatus::invalid;
+    if (before == BicLabelStatus::valid || after == BicLabelStatus::valid)
+        return BicLabelStatus::valid;
+    return BicLabelStatus::none;
+}
+
+bool all_bic_uppercase(std::string_view raw) {
+    for (char c : raw)
+        if (c >= 'a' && c <= 'z') return false;
+    return true;
+}
+
+bool hex_constant_token(std::string_view raw) {
+    return std::all_of(raw.begin(), raw.end(), [](unsigned char c) {
+        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+    });
+}
+
+bool all_ascii_alpha(std::string_view value) {
+    return std::all_of(value.begin(), value.end(), [](unsigned char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    });
+}
+
+int bic_base64_value(unsigned char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+std::string decode_bic_base64() {
+    std::string compressed;
+    unsigned value = 0;
+    int bits = 0;
+    for (const unsigned char c : kBicDictionaryBase64) {
+        if (c == '=') break;
+        const int digit = bic_base64_value(c);
+        if (digit < 0) continue;
+        value = (value << 6) | static_cast<unsigned>(digit);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            compressed.push_back(static_cast<char>((value >> bits) & 0xFFu));
+        }
+    }
+    return compressed;
+}
+
+const std::vector<std::string>& bic_dictionary() {
+    static const std::vector<std::string> words = [] {
+        const std::string compressed = decode_bic_base64();
+        std::string raw(kBicDictionaryRawSize, '\0');
+        uLongf raw_size = static_cast<uLongf>(raw.size());
+        const int status = uncompress(
+            reinterpret_cast<Bytef*>(raw.data()), &raw_size,
+            reinterpret_cast<const Bytef*>(compressed.data()),
+            static_cast<uLong>(compressed.size()));
+        if (status != Z_OK || raw_size != kBicDictionaryRawSize)
+            throw std::runtime_error("invalid embedded BIC dictionary");
+        std::vector<std::string> result;
+        result.reserve(kBicDictionaryStemCount);
+        std::size_t pos = 0;
+        std::string previous;
+        while (pos < raw.size()) {
+            const unsigned char header = static_cast<unsigned char>(raw[pos++]);
+            const std::size_t prefix = header >> 4;
+            const std::size_t suffix = header & 0x0Fu;
+            if (prefix > previous.size() || pos + suffix > raw.size())
+                throw std::runtime_error("invalid embedded BIC dictionary");
+            std::string word = previous.substr(0, prefix);
+            word.append(raw, pos, suffix);
+            pos += suffix;
+            result.push_back(word);
+            previous = std::move(word);
+        }
+        return result;
+    }();
+    return words;
+}
+
+bool bic_dictionary_contains(std::string_view candidate) {
+    const auto& words = bic_dictionary();
+    const std::string key(candidate);
+    return std::binary_search(words.begin(), words.end(), key);
+}
+
+bool ordinary_bic_alpha_form(std::string_view word) {
+    if (word.size() < 4 || word.size() > 11 || !all_ascii_alpha(word)) return false;
+    const auto has = [](std::string_view candidate) {
+        return candidate.size() >= 4 && candidate.size() <= 11 &&
+               all_ascii_alpha(candidate) && bic_dictionary_contains(candidate);
     };
-    return words.contains(word);
+    const auto has_stem_e = [&](std::string_view stem) {
+        std::string extended(stem);
+        extended.push_back('e');
+        return has(extended);
+    };
+    const auto has_undoubled = [&](std::string_view stem) {
+        if (stem.size() < 2 || stem[stem.size() - 1] != stem[stem.size() - 2]) return false;
+        return has(stem.substr(0, stem.size() - 1));
+    };
+    if (has(word)) return true;
+    if (word.ends_with("ies") || word.ends_with("ied") ||
+        word.ends_with("ier")) {
+        std::string candidate(word.substr(0, word.size() - 3));
+        candidate.push_back('y');
+        if (has(candidate)) return true;
+    }
+    if (word.ends_with("iest")) {
+        std::string candidate(word.substr(0, word.size() - 4));
+        candidate.push_back('y');
+        if (has(candidate)) return true;
+    }
+    if (word.ends_with("s") && has(word.substr(0, word.size() - 1))) return true;
+    if (word.ends_with("es") && has(word.substr(0, word.size() - 2))) return true;
+    if (word.ends_with("ed")) {
+        const auto stem = word.substr(0, word.size() - 2);
+        if (has(stem) || has_undoubled(stem)) return true;
+    }
+    if (word.ends_with("d") && has(word.substr(0, word.size() - 1))) return true;
+    if (word.ends_with("ing")) {
+        const auto stem = word.substr(0, word.size() - 3);
+        if (has(stem) || has_stem_e(stem) || has_undoubled(stem)) return true;
+    }
+    if (word.ends_with("est")) {
+        const auto stem = word.substr(0, word.size() - 3);
+        if (has(stem) || has_stem_e(stem) || has_undoubled(stem)) return true;
+    }
+    if (word.ends_with("er")) {
+        const auto stem = word.substr(0, word.size() - 2);
+        if (has(stem) || has_stem_e(stem) || has_undoubled(stem)) return true;
+    }
+    if (word.ends_with("ly")) {
+        const auto stem = word.substr(0, word.size() - 2);
+        if (has(stem)) return true;
+        if (stem.ends_with('i')) {
+            std::string candidate(stem.substr(0, stem.size() - 1));
+            candidate.push_back('y');
+            if (has(candidate)) return true;
+        }
+    }
+    return false;
+}
+
+bool ordinary_bic_token(std::string_view raw) {
+    std::string lowered(raw.size(), '\0');
+    for (std::size_t i = 0; i < raw.size(); ++i)
+        lowered[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(raw[i])));
+    if (ordinary_bic_alpha_form(lowered)) return true;
+    if (lowered.size() == 11) {
+        const std::string_view base(lowered.data(), 8);
+        if (ordinary_bic_alpha_form(base)) return true;
+    }
+    return false;
+}
+
+bool vin_space(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+void skip_vin_space_and_quote(std::string_view text, std::size_t& pos) {
+    while (pos && vin_space(static_cast<unsigned char>(text[pos - 1]))) --pos;
+    if (pos && (text[pos - 1] == '"' || text[pos - 1] == '\'')) --pos;
+    while (pos && vin_space(static_cast<unsigned char>(text[pos - 1]))) --pos;
+}
+
+bool vin_label_boundary_before(std::string_view text, std::size_t pos) {
+    if (!pos) return true;
+    unsigned char c = static_cast<unsigned char>(text[pos - 1]);
+    if (c == '"' || c == '\'') {
+        if (pos == 1) return true;
+        c = static_cast<unsigned char>(text[pos - 2]);
+    }
+    return !(std::isalnum(c) || c == '_' || c == '-' || c == '/');
+}
+
+bool valid_vin_label_phrase(std::string_view contents) {
+    while (!contents.empty() && bic_space(static_cast<unsigned char>(contents.front())))
+        contents.remove_prefix(1);
+    while (!contents.empty() && bic_space(static_cast<unsigned char>(contents.back())))
+        contents.remove_suffix(1);
+    if (!contents.empty() && contents.back() == '.') {
+        contents.remove_suffix(1);
+        while (!contents.empty() && bic_space(static_cast<unsigned char>(contents.back())))
+            contents.remove_suffix(1);
+    }
+    if (contents.empty() || contents.size() > 48) return false;
+    std::vector<std::string_view> words;
+    std::size_t pos = 0;
+    while (pos < contents.size()) {
+        const auto begin = pos;
+        while (pos < contents.size() && std::isalpha(static_cast<unsigned char>(contents[pos]))) ++pos;
+        if (begin == pos) return false;
+        words.push_back(contents.substr(begin, pos - begin));
+        if (words.size() > 5) return false;
+        if (pos == contents.size()) break;
+        if (!bic_label_separator(static_cast<unsigned char>(contents[pos]))) return false;
+        while (pos < contents.size() && bic_label_separator(static_cast<unsigned char>(contents[pos]))) ++pos;
+        if (pos == contents.size()) return false;
+    }
+    if (words.size() > 1 && ascii_lower(words.front()) == "the") words.erase(words.begin());
+    if (words.empty() || words.size() > 4) return false;
+    std::string phrase;
+    for (const auto word : words) {
+        if (!phrase.empty()) phrase += ' ';
+        phrase += ascii_lower(word);
+    }
+    static constexpr std::string_view labels[] = {
+        "vin", "vin number", "vin no", "vin id", "vin code", "vehicle vin",
+        "vehicle identification number", "vehicle identification no",
+        "vehicle identification id", "vehicle identification code",
+        "vehicle id", "vehicle id number", "vehicle id no",
+        "chassis number", "chassis no", "chassis id"
+    };
+    return std::ranges::any_of(labels, [&](std::string_view label) { return phrase == label; });
+}
+
+bool vin_label_before(std::string_view text, std::size_t start) {
+    std::size_t pos = start;
+    bool had_space = pos && vin_space(static_cast<unsigned char>(text[pos - 1]));
+    if (!had_space && pos > 1 && (text[pos - 1] == '"' || text[pos - 1] == '\'') &&
+        vin_space(static_cast<unsigned char>(text[pos - 2])))
+        had_space = true;
+    skip_vin_space_and_quote(text, pos);
+    bool had_punctuation = false;
+    while (pos && (text[pos - 1] == ':' || text[pos - 1] == '=' ||
+                   text[pos - 1] == '#' || text[pos - 1] == '.')) {
+        had_punctuation = true;
+        --pos;
+        skip_vin_space_and_quote(text, pos);
+    }
+    if (pos && (text[pos - 1] == ')' || text[pos - 1] == ']')) {
+        const char close = text[pos - 1];
+        const char open = close == ')' ? '(' : '[';
+        const std::size_t close_pos = pos - 1;
+        bool saw_label_char = false;
+        for (std::size_t scan = close_pos; scan > 0;) {
+            --scan;
+            const auto c = static_cast<unsigned char>(text[scan]);
+            if (c == static_cast<unsigned char>(open))
+                return vin_label_boundary_before(text, scan) &&
+                       valid_vin_label_phrase(text.substr(scan + 1, close_pos - scan - 1));
+            if (bic_space(c)) continue;
+            if (c == '.') {
+                if (saw_label_char) return false;
+                saw_label_char = true;
+                continue;
+            }
+            if ((!std::isalpha(c) && !bic_label_separator(c)) || close_pos - scan > 48) return false;
+            saw_label_char = true;
+        }
+        return false;
+    } else if (!had_punctuation && !had_space) {
+        return false;
+    }
+    const auto end = pos;
+    std::size_t scanned = 0;
+    while (pos && (std::isalpha(static_cast<unsigned char>(text[pos - 1])) ||
+                   bic_label_separator(static_cast<unsigned char>(text[pos - 1])))) {
+        if (++scanned > 48) return false;
+        --pos;
+    }
+    if (pos == end) return false;
+    if (!vin_label_boundary_before(text, pos)) return false;
+    return valid_vin_label_phrase(text.substr(pos, end - pos));
+}
+
+bool vin_label_after(std::string_view text, std::size_t end) {
+    std::size_t pos = end;
+    while (pos < text.size() && bic_space(static_cast<unsigned char>(text[pos]))) ++pos;
+    if (pos >= text.size() || (text[pos] != '(' && text[pos] != '[')) return false;
+    const char close = text[pos] == '(' ? ')' : ']';
+    bool saw_period = false;
+    for (std::size_t scan = pos + 1; scan < text.size(); ++scan) {
+        const auto c = static_cast<unsigned char>(text[scan]);
+        if (c == static_cast<unsigned char>(close)) {
+            if (scan + 1 < text.size() &&
+                (std::isalnum(static_cast<unsigned char>(text[scan + 1])) || text[scan + 1] == '_'))
+                return false;
+            return valid_vin_label_phrase(text.substr(pos + 1, scan - pos - 1));
+        }
+        if (bic_space(c)) continue;
+        if (saw_period) return false;
+        if (c == '.') {
+            saw_period = true;
+            continue;
+        }
+        if ((!std::isalpha(c) && !bic_label_separator(c)) || scan - pos > 48) return false;
+    }
+    return false;
+}
+
+bool has_vin_label(std::string_view text, std::size_t start, std::size_t end) {
+    return vin_label_before(text, start) || vin_label_after(text, end);
+}
+
+bool vin_check_digit_matches(std::string_view vin) {
+    static constexpr int weights[17] = {8,7,6,5,4,3,2,10,0,9,8,7,6,5,4,3,2};
+    int sum = 0;
+    for (std::size_t i = 0; i < 17; ++i) {
+        const char c = vin[i];
+        int value = 0;
+        if (c >= '0' && c <= '9') {
+            value = c - '0';
+        } else {
+            switch (c) {
+                case 'A': case 'J': value = 1; break;
+                case 'B': case 'K': case 'S': value = 2; break;
+                case 'C': case 'L': case 'T': value = 3; break;
+                case 'D': case 'M': case 'U': value = 4; break;
+                case 'E': case 'N': case 'V': value = 5; break;
+                case 'F': case 'W': value = 6; break;
+                case 'G': case 'P': case 'X': value = 7; break;
+                case 'H': case 'Y': value = 8; break;
+                case 'R': case 'Z': value = 9; break;
+                default: return false;
+            }
+        }
+        sum += value * weights[i];
+    }
+    const int remainder = sum % 11;
+    const char expected = remainder == 10 ? 'X' : static_cast<char>('0' + remainder);
+    return vin[8] == expected;
+}
+
+bool vin_check_digit_required(char wmi_first) {
+    return (wmi_first >= '1' && wmi_first <= '5') || wmi_first == 'L';
 }
 
 bool luhn(std::string_view digits) {
@@ -147,6 +615,35 @@ bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t
         return std::isdigit(c) || c == '.' || c == '_' || c == '~' || c == '+' ||
                c == '/' || c == '=' || c == '-';
     });
+}
+
+bool validate_vin(std::string_view text, std::size_t start, std::size_t end) {
+    if (!token_boundaries(text, start, end)) return false;
+    const auto vin = text.substr(start, end - start);
+    if (vin.size() != 17) return false;
+    for (unsigned char c : vin) {
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z'))) return false;
+        if (c == 'I' || c == 'O' || c == 'Q') return false;
+    }
+    if (std::all_of(vin.begin(), vin.end(), [&](char c) { return c == vin.front(); })) return false;
+    if (vin_check_digit_required(vin.front())) return vin_check_digit_matches(vin);
+    return has_vin_label(text, start, end);
+}
+
+bool validate_imei(std::string_view text, std::size_t start, std::size_t end) {
+    if (!token_boundaries(text, start, end)) return false;
+    const auto imei = text.substr(start, end - start);
+    if (imei.size() != 15 || !all_digits(imei)) return false;
+    if (std::all_of(imei.begin(), imei.end(), [&](char c) { return c == imei.front(); })) return false;
+    return luhn(imei);
+}
+
+bool validate_iccid(std::string_view text, std::size_t start, std::size_t end) {
+    if (!token_boundaries(text, start, end)) return false;
+    const auto iccid = text.substr(start, end - start);
+    if (iccid.size() < 18 || iccid.size() > 22 || !all_digits(iccid)) return false;
+    if (!iccid.starts_with("89")) return false;
+    return luhn(iccid);
 }
 
 bool validate_credit_card(std::string_view text, std::size_t start, std::size_t end) {
@@ -341,10 +838,16 @@ bool validate_bic_swift(std::string_view text, std::size_t start, std::size_t en
     // Location and branch codes are alphanumeric; keep them permissive so
     // real-world codes with digits (for example HSBCGB2L) are accepted.
     if (!iso_country_code(std::string_view(country, 2))) return false;
-    std::string lowered;
-    lowered.reserve(raw.size());
-    for (auto c : raw) lowered += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return !common_bic_word(lowered);
+    // Reject hexadecimal constants, including 11-character tokens whose
+    // eight-character base is all hexadecimal (for example FACEBEEFXXX).
+    if (hex_constant_token(raw.substr(0, 8))) return false;
+    if (ordinary_bic_token(raw)) return false;
+    const auto label = bic_label_status(text, start, end);
+    if (label == BicLabelStatus::invalid) return false;
+    // Lowercase and mixed-case codes require a valid explicit label; bare
+    // tokens must be uppercase. Ordinary-word filtering above keeps labeled
+    // prose such as "SWIFT: messages" and "BIC: business" untouched.
+    return all_bic_uppercase(raw) || label == BicLabelStatus::valid;
 }
 
 bool validate_pesel(std::string_view text, std::size_t start, std::size_t end) {

@@ -248,7 +248,7 @@ Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,
 `prose_secret`, `payment_code`, `postal_address`, `date_of_birth`, `record_id`,
-`filesystem_path`, `mac_address`, `bic_swift` and `credential`. These match selected formats such
+`filesystem_path`, `mac_address`, `bic_swift`, `vin`, `imei`, `iccid` and `credential`. These match selected formats such
 as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
 keys, Stripe secret and webhook keys, credential-bearing database URLs and
 password assignments. `filesystem_path` masks username-bearing macOS/Linux
@@ -265,9 +265,51 @@ Matches adjacent to `:`, `-` or `.` that continue a separated hex run are
 rejected, including IPv6-style `::` prefixes or suffixes and adjacent groups of
 any hex width. `bic_swift` masks ISO 9362 BIC/SWIFT codes: an 8- or
 11-character token with a four-letter institution code, an ISO 3166-1 alpha-2
-country code, a two-character alphanumeric location code and an optional
-three-character alphanumeric branch code (for example `DEUTDEFF`,
-`DEUTDEFF500` or `BPKOPLPW`), case-insensitive, with token boundaries.
+country code plus the SWIFT-assigned `XK` code for Kosovo, a two-character
+alphanumeric location code and an optional three-character alphanumeric branch
+code (for example `DEUTDEFF`, `DEUTDEFF500`, `BPKOPLPW`, `BARCGB22`,
+`CHASUS33`, `NLBXXKPR` or `DEUTXKFF500`), with token boundaries.
+
+- Any token whose first eight characters are all hexadecimal digits or `A`-`F`
+  (case-insensitively) is rejected, with or without a label. This also catches
+  branched forms such as `FACEBEEFXXX` and `DEADBEEF500`.
+- Ordinary English words that happen to fit the BIC shape are rejected
+  case-insensitively using a compact embedded dictionary derived from Webster's
+  Second International word list plus common modern terms, including regular
+  plurals and verb/adjective inflections. Both the full token and, for
+  11-character tokens, the 8-character base are checked, so `REPUBLIC`,
+  `DISPLAYS`, `MESSAGES`, `ORDINARYXXX` and `DISPLAYS500` stay untouched.
+- Label words are case-insensitive ASCII letters separated by one or more
+  spaces, tabs, `-`, `_` or `/` (spaces/tabs at the phrase ends are ignored). A
+  label phrase (after ignoring spaces/tabs at its ends) is at most 32 bytes and
+  is either the exact phrase `bank identifier code`, or one to four words, each
+  one of `BIC`, `SWIFT`, `code`, `identifier`, `id`, `number` or `no`, in any
+  order with at least one `BIC` or `SWIFT`. The phrase must stand alone at a
+  token boundary; an unrecognized preceding word or attached letter/digit
+  rejects the label (for example `non-SWIFT:`, `fake-BIC:` and `1BIC:` are not
+  labels). A label before the token uses `:` or `=` after the phrase, optionally
+  with spaces, tabs and a single or double quote around the phrase or token (as
+  in `BIC: DEUTDEFF`, `bic=deutdeff`, `Swift code: deutdeff500`,
+  `SWIFT=BPKOPLPWXXX`, `bic/swift: DEUTDEFF` or `"bic": "DEUTDEFF"`). A label
+  can instead be enclosed in matching parentheses or brackets immediately before
+  the token or after it, with optional spaces and tabs between the token and the
+  group and inside the parentheses/brackets around the phrase (such as
+  `(BIC) DEUTDEFF`, `DEUTDEFF (BIC)`, `deutdeff (BIC)` or
+  `(  bic identifier number  ) DEUTDEFF`). Only spaces and tabs are accepted as
+  label whitespace; newlines and carriage returns are not.
+- Lowercase and mixed-case tokens require a valid label, for example
+  `BIC: deutdeff`, `SWIFT: DeUtDeFf`, `Swift code: deutdeff500` or
+  `(BIC) deutdeff`. Unlabeled tokens must be uppercase, so bare `deutdeff`,
+  `DeUtDeFf`, `deutdeff500` and `bpkoplpwxxx` stay untouched. Uppercase codes
+  are matched with or without a label, including all-letter codes such as
+  `DEUTDEFF`, `BPKOPLPW`, `BPKOPLPWXXX` and `NLBXXKPR`. Ordinary-word filtering
+  still applies when labeled, so `SWIFT: messages` and `BIC: business` stay
+  untouched. Labels separated from the token only by whitespace are not labels,
+  and malformed label-like prefixes/suffixes or newline-separated labels reject
+  the match, so prose such as `SWIFT messages`, `SWIFT branches`,
+  `SWIFT deutdeff`, `BIC deutdeff`, `non-SWIFT: DEUTDEFF` or
+  `BIC\n: DEUTDEFF` stays untouched.
+
 Custom names are independent of built-in names. Keep at least one detector enabled.
 
 Patterns compile once at startup. An unreadable file, invalid regex, unknown
@@ -330,13 +372,44 @@ unspecified skipped, version-like context rejected), IPv6 addresses validated by
 `inet_pton` (loopback/unspecified/multicast skipped), 48-bit MAC addresses in
 colon, hyphen and dotted notation (case-insensitive hex octets; unseparated hex
 strings and MAC-shaped slices of longer hex runs rejected), payment cards (13–19
-digits with Luhn), IBANs (country-specific length and mod-97), BIC/SWIFT
-codes (ISO 9362 structure and ISO 3166-1 alpha-2 country code), Polish PESEL,
+digits with Luhn), VINs (17 uppercase ISO 3779 characters excluding `I`, `O` and
+`Q`, with the check-digit and label rules below), IMEIs (exactly 15 digits with
+Luhn, rejecting all-identical digits), ICCIDs (18–22 digits starting with `89`
+and Luhn-valid), IBANs (country-specific length and mod-97), BIC/SWIFT codes
+(ISO 9362 structure, ISO 3166-1 alpha-2 country code including SWIFT's `XK` for
+Kosovo, and the ordinary-word/hex/label disambiguation above), Polish PESEL,
 NIP and 9/14-digit REGON checksums, and US SSN syntax/range checks. Invalid
 checksums, version strings and unrelated numeric values stay untouched.
 
-Built-in names are `phone`, `ipv4`, `ipv6`, `mac_address`, `bic_swift`,
-`payment_card`, `iban`, `pesel`, `nip`, `regon` and `ssn`; they support `disabled`, `builtin_actions` and
+- **VIN.** A VIN is exactly 17 uppercase ASCII alphanumeric characters from the
+  ISO 3779 set (`I`, `O` and `Q` excluded), on token boundaries. All-identical
+  placeholders such as `00000000000000000` or `11111111111111111` are rejected,
+  even when labeled. For vehicles whose WMI starts with `1`–`5` (North America)
+  or `L` (China, following the Chinese GB 16735 check-digit standard rather than
+  Great Britain), the check digit is required and must match, whether or not the
+  VIN is labeled. For other WMIs (for example European `W`, `S` and `V` prefixes,
+  where `S` is used by UK manufacturers), an explicit label such as `VIN:`,
+  `VIN No.`, `vehicle identification number:`, `chassis number`, `chassis no.`,
+  `(VIN)` or a JSON `"vin"` field is required; the check digit is not mandatory,
+  so labeled European VINs that fail the North American check digit are still
+  detected. Unlabeled values with non-North-American/Chinese WMIs are rejected
+  even when the check digit happens to validate, preventing arbitrary
+  17-character uppercase tokens from matching.
+- **IMEI.** Exactly 15 digits passing Luhn on token boundaries; all-identical
+  digits and 16-digit IMEISV values (whose trailing software version has no
+  checksum) are not detected. Because some 15-digit payment cards (notably
+  American Express) are also Luhn-valid, a 15-digit Luhn-valid value can match
+  both `imei` and `payment_card`; overlapping matches collapse to one masked
+  span and restore normally, detection counts reflect that single resolved span,
+  and disabling either detector leaves the other active.
+- **ICCID.** 18–22 digits (typically 19–20 for telecom SIM identifiers)
+  starting with `89`, passing Luhn, on token boundaries. Longer digit runs,
+  wrong prefixes, invalid checksums and non-leading `89` substrings are
+  rejected.
+
+Built-in names are `phone`, `ipv4`, `ipv6`, `mac_address`, `bic_swift`, `vin`,
+`imei`, `iccid`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn` and
+`finnish_id`; they support `disabled`, `builtin_actions` and
 `allowlist.builtin`. The country-specific checks live in the shared validator
 layer alongside PESEL, NIP, REGON and IBAN rules, so the same country
 rules can be reused by future detectors.
@@ -421,7 +494,8 @@ Detected credentials are redacted irreversibly by default. This covers
 tool results. Their values are replaced with `[REDACTED]` and never enter the
 request/local reversal map, so a provider response or streamed delta cannot
 restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
-`ipv6`, `mac_address`, `bic_swift`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`,
+`ipv6`, `mac_address`, `bic_swift`, `vin`, `imei`, `iccid`, `payment_card`,
+`iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`,
 `postal_address`, `date_of_birth`, `record_id` and `filesystem_path` remain
 reversible masks by default.
 

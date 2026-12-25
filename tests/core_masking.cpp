@@ -580,6 +580,7 @@ BOOST_AUTO_TEST_CASE(bic_swift_masking) {
         "deutdeff500",
         "BPKOPLPWXXX",
         "HSBCGB2L",
+        "NLBXXKPR",
     };
     for (const auto& code : codes) {
         const auto text = "bic=" + code + ".";
@@ -598,6 +599,70 @@ BOOST_AUTO_TEST_CASE(bic_swift_masking) {
     BOOST_CHECK(!masked_list.contains("BPKOPLPW"));
     BOOST_CHECK_EQUAL(masking.restore(masked_list), list);
 
+    const std::vector<std::string> unlabeled_codes = {
+        "DEUTDEFF",
+        "DEUTDEFF500",
+        "BPKOPLPW",
+        "BPKOPLPWXXX",
+        "NLBXXKPR",
+        "BARCGB22",
+        "CHASUS33",
+        "HSBCGB2L",
+        "DEUTXKFF500",
+    };
+    for (const std::string& code : unlabeled_codes) {
+        const auto masked_unlabeled = masking.mask(code);
+        BOOST_CHECK_MESSAGE(masked_unlabeled.starts_with("CAMO_"), masked_unlabeled);
+        BOOST_CHECK_EQUAL(masking.restore(masked_unlabeled), code);
+    }
+
+    const std::vector<std::pair<std::string, std::string>> labeled_cases = {
+        {"BIC: DEUTDEFF", "DEUTDEFF"},
+        {"BIC: DEUTDEFF500", "DEUTDEFF500"},
+        {"BIC: deutdeff", "deutdeff"},
+        {"SWIFT: DeUtDeFf", "DeUtDeFf"},
+        {"SWIFT=deutdeff", "deutdeff"},
+        {"bic=DeUtDeFf", "DeUtDeFf"},
+        {"SWIFT: deutdeff500", "deutdeff500"},
+        {"bic=deutdeff500", "deutdeff500"},
+        {"Swift code: DeUtDeFf500", "DeUtDeFf500"},
+        {"Swift code: deutdeff500", "deutdeff500"},
+        {"BIC CODE: deutdeff", "deutdeff"},
+        {"SWIFT=BPKOPLPWXXX", "BPKOPLPWXXX"},
+        {"SWIFT identifier: BPKOPLPWXXX", "BPKOPLPWXXX"},
+        {"bic/swift: BPKOPLPWXXX", "BPKOPLPWXXX"},
+        {"bank identifier code: DEUTDEFF", "DEUTDEFF"},
+        {"bank identifier code: deutdeff", "deutdeff"},
+        {"BIC: NLBXXKPR", "NLBXXKPR"},
+        {"BIC: nlbxxkpr", "nlbxxkpr"},
+        {"swift: NLBXXKPR", "NLBXXKPR"},
+        {"DEUTDEFF (BIC)", "DEUTDEFF"},
+        {"deutdeff (BIC)", "deutdeff"},
+        {"(BIC) DEUTDEFF", "DEUTDEFF"},
+        {"(BIC) deutdeff", "deutdeff"},
+        {"(    bic identifier identifier number    ) DEUTDEFF", "DEUTDEFF"},
+        {"[    bic identifier identifier number    ] DEUTDEFF", "DEUTDEFF"},
+        {"DEUTDEFF (    bic identifier identifier number    )", "DEUTDEFF"},
+        {R"({"bic": "DEUTDEFF"})", "DEUTDEFF"},
+        {R"({"bic": "deutdeff"})", "deutdeff"},
+    };
+    for (const auto& [text, code] : labeled_cases) {
+        const auto masked_labeled = masking.mask(text);
+        BOOST_CHECK_MESSAGE(!masked_labeled.contains(code), masked_labeled);
+        BOOST_CHECK_EQUAL(masking.restore(masked_labeled), text);
+    }
+
+    const auto slash = "BIC: DEUTDEFF/DEUTDEFF500";
+    const auto masked_slash = masking.mask(slash);
+    BOOST_CHECK(!masked_slash.contains("DEUTDEFF"));
+    BOOST_CHECK(!masked_slash.contains("DEUTDEFF500"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_slash), slash);
+    const auto hyphen = "DEUTDEFF500-report";
+    const auto masked_hyphen = masking.mask(hyphen);
+    BOOST_CHECK(!masked_hyphen.contains("DEUTDEFF500"));
+    BOOST_CHECK(masked_hyphen.ends_with("-report"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_hyphen), hyphen);
+
     const auto classified = camo::load_patterns(Json::object(), true);
     camo::Masking classify_masking(classified);
     const auto classified_bic = classify_masking.mask("DEUTDEFF500");
@@ -611,10 +676,90 @@ BOOST_AUTO_TEST_CASE(bic_swift_masking) {
              "ORDINARY",
              "operator",
              "OPERATOR",
+             "ACCIDENT",
+             "ABERDEEN",
+             "ABRASION",
+             "ADMITTED",
+             "CIVILIAN",
              "PASSWORD",
              "SOFTWARE",
              "INTERNAL",
+             "DEADBEEF",
+             "DEADBEEF500",
+             "BIC: DEADBEEF500",
+             "SWIFT=facebeef",
+             "CAFEBABE",
              "ABCDEFGH",
+             "republic",
+             "Republic",
+             "REPUBLIC",
+             "portugal",
+             "Portugal",
+             "PORTUGAL",
+             "displays",
+             "Displays",
+             "DISPLAYS",
+             "missions",
+             "Missions",
+             "MISSIONS",
+             "billings",
+             "Billings",
+             "BILLINGS",
+             "facebeef",
+             "FACEBEEF",
+             "FACEBEEFXXX",
+             "FACEBEEF500",
+             "DEADBEEFXXX",
+             "DEADBEEF500",
+             "ordinaryxxx",
+             "ORDINARYXXX",
+             "ORDINARY500",
+             "DISPLAYS500",
+             "MISSIONS500",
+             "BILLINGS500",
+             "MESSAGESXXX",
+             "BRANCHESXXX",
+             "BUSINESSXXX",
+             "PORTUGALXXX",
+             "REPUBLICXXX",
+             "SWIFT messages",
+             "SWIFT branches",
+             "SWIFT messages: deutdeff",
+             "SWIFT branches: deutdeff",
+             "SWIFT deutdeff",
+             "BIC deutdeff",
+             "SWIFT code deutdeff",
+             "BIC\n: DEUTDEFF",
+             "BIC\r: DEUTDEFF",
+             "BIC:\nDEUTDEFF",
+             "BIC:\rDEUTDEFF",
+             "BIC\n: deutdeff500",
+             "(BIC\n) DEUTDEFF",
+             "(BIC)\nDEUTDEFF",
+             "SWIFT: messages",
+             "BIC: business",
+             "non-SWIFT: deutdeff",
+             "non-SWIFT: DEUTDEFF",
+             "non-SWIFT: deutdeff500",
+             "fake-BIC: business",
+             "fake-BIC: DEUTDEFF",
+             "fake-BIC: deutdeff500",
+             "1BIC: deutdeff",
+             "1BIC: DEUTDEFF",
+             "1BIC: deutdeff500",
+             "\"(BIC)\" deutdeff",
+             "(BIC) \"deutdeff\"",
+             "deutdeff (BIC)-x",
+             "deutdeff (BIC)/x",
+             "deutdeff",
+             "DeUtDeFf",
+             "bpkoplpw",
+             "deutdeff500",
+             "bpkoplpwxxx",
+             "DEUT-DEFF",
+             "DEUT/DEFF",
+             "REPUBLIC/PORTUGAL",
+             "republic-portugal",
              "DEUTZZFF",
              "DEUTXXFF",
              "DEUT00FF",
@@ -624,7 +769,10 @@ BOOST_AUTO_TEST_CASE(bic_swift_masking) {
              "DEUTDEFF5000",
              "DEUTDEFF50000",
              "XDEUTDEFF",
+             "XDEUTDEFF500",
+             "DEUTDEFF500Y",
              "DEUTDEFFY",
+             "DEUTDEFF500_report",
              "deutdeff_500"}) {
         BOOST_CHECK_EQUAL(masking.mask(text), text);
     }
@@ -650,6 +798,295 @@ BOOST_AUTO_TEST_CASE(bic_swift_masking) {
     const auto still_masked = allowed.mask("BPKOPLPW");
     BOOST_CHECK(still_masked.starts_with("CAMO_"));
     BOOST_CHECK_EQUAL(allowed.restore(still_masked), "BPKOPLPW");
+}
+
+BOOST_AUTO_TEST_CASE(vin_masking) {
+    camo::Masking masking;
+    const std::vector<std::string> vins = {
+        "1HGCM82633A004352",
+        "1M8GDM9AXKP042788",
+        "5YJ3E1EA8KF000001",
+        "LZWADAGA1EB123456",
+        "WVWZZZ1KX6W123456",
+    };
+    for (const auto& vin : vins) {
+        const auto text = "vin=" + vin + ".";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(masked.starts_with("vin=CAMO_"), masked);
+        BOOST_CHECK_MESSAGE(masked.ends_with("."), masked);
+        BOOST_CHECK(!masked.contains(vin));
+        BOOST_REQUIRE_GT(masked.size(), std::string("vin=.").size());
+        const auto token = masked.substr(4, masked.size() - 5);
+        BOOST_CHECK_EQUAL(masking.restore(token), vin);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    const auto list = "vins 1HGCM82633A004352 and 1M8GDM9AXKP042788";
+    const auto masked_list = masking.mask(list);
+    BOOST_CHECK(!masked_list.contains("1HGCM82633A004352"));
+    BOOST_CHECK(!masked_list.contains("1M8GDM9AXKP042788"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_list), list);
+
+    const std::string eu_vin = "WBA3A5C50DF594133";
+    BOOST_CHECK_EQUAL(masking.mask(eu_vin), eu_vin);
+    for (const std::string& text : {
+             std::string("VIN: ") + eu_vin,
+             std::string("vin=") + eu_vin,
+             std::string("Vehicle identification number: ") + eu_vin,
+             std::string("chassis number ") + eu_vin,
+             eu_vin + " (VIN)",
+             std::string("(VIN) ") + eu_vin,
+             std::string("{\"vin\": \"") + eu_vin + "\"}",
+             std::string("VIN No. ") + eu_vin,
+             std::string("chassis no. ") + eu_vin,
+             std::string("(VIN No.) ") + eu_vin,
+             std::string("(Chassis No.) ") + eu_vin,
+             std::string("[VIN No.] ") + eu_vin,
+             eu_vin + " (VIN No.)",
+             eu_vin + " (Chassis No.)",
+             eu_vin + " [Chassis No.]",
+             std::string("VIN \"") + eu_vin + "\"",
+             std::string("{\"vin\":\n \"") + eu_vin + "\"}"}) {
+        const auto masked_labeled = masking.mask(text);
+        BOOST_CHECK_MESSAGE(!masked_labeled.contains(eu_vin), masked_labeled);
+        BOOST_CHECK_EQUAL(masking.restore(masked_labeled), text);
+    }
+
+    for (const auto& eu : {std::string("SALGS2DF8DA123456"), std::string("VF1KZ0Y0A12345678")}) {
+        BOOST_CHECK_EQUAL(masking.mask(eu), eu);
+        for (const auto& text : {std::string("VIN: ") + eu, std::string("vin=") + eu}) {
+            const auto masked = masking.mask(text);
+            BOOST_CHECK_MESSAGE(!masked.contains(eu), masked);
+            BOOST_CHECK_EQUAL(masking.restore(masked), text);
+        }
+    }
+    for (const auto& na_or_cn : {std::string("1HGCM82633A004352"), std::string("LZWADAGA1EB123456")}) {
+        const auto masked = masking.mask(na_or_cn);
+        BOOST_CHECK_MESSAGE(masked.starts_with("CAMO_"), masked);
+        BOOST_CHECK_EQUAL(masking.restore(masked), na_or_cn);
+    }
+
+    const auto classified = camo::load_patterns(Json::object(), true);
+    camo::Masking classify_masking(classified);
+    const auto classified_vin = classify_masking.mask("1HGCM82633A004352");
+    BOOST_CHECK(classified_vin.starts_with("CAMO_"));
+    BOOST_CHECK(classify_masking.counts.types["vin"] == 1u);
+    BOOST_CHECK_EQUAL(classify_masking.restore(classified_vin), "1HGCM82633A004352");
+
+    for (const std::string text : {
+             "1HGCM82643A004352",
+             "VIN: 1HGCM82643A004352",
+             "5YJ3E1EA7KF000001",
+             "VIN: 5YJ3E1EA7KF000001",
+             "LZWADAGA2EB123456",
+             "VIN: LZWADAGA2EB123456",
+             "1HGCM826I3A004352",
+             "1HGCM826O3A004352",
+             "1HGCM826Q3A004352",
+             "1hgcm82633a004352",
+             "1HGCM82633A00435",
+             "1HGCM82633A0043520",
+             "ABCDEFGHJKLMNPRST",
+             "WVWZZZ1KX6W123456",
+             "ABCDEFGH723456789",
+             "00000000000000000",
+             "VIN: 00000000000000000",
+             "11111111111111111",
+             "VIN: 11111111111111111",
+             "VIN: 1HGCM82633A00435"}) {
+        BOOST_CHECK_EQUAL(masking.mask(text), text);
+    }
+
+    camo::Masking disabled(
+        camo::load_patterns(Json::parse(R"({"disabled":["vin"]})")));
+    BOOST_CHECK_EQUAL(disabled.mask("1HGCM82633A004352"), "1HGCM82633A004352");
+    BOOST_CHECK_EQUAL(disabled.mask("VIN: " + eu_vin), "VIN: " + eu_vin);
+
+    camo::Masking redact(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"vin":"redact"}})")));
+    BOOST_CHECK_EQUAL(redact.mask("1HGCM82633A004352"), "[REDACTED]");
+    BOOST_CHECK_EQUAL(redact.restore("[REDACTED]"), "[REDACTED]");
+
+    camo::Masking blocked(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"vin":"block"}})")));
+    BOOST_CHECK_THROW(blocked.mask("1HGCM82633A004352"), camo::PolicyBlocked);
+    BOOST_CHECK_EQUAL(blocked.mask("ordinary text"), "ordinary text");
+
+    camo::Masking allowed(camo::load_patterns(Json::parse(R"({
+        "allowlist": {"builtin": {"vin": ["1HGCM82633A004352"]}}
+    })")));
+    BOOST_CHECK_EQUAL(allowed.mask("1HGCM82633A004352"), "1HGCM82633A004352");
+    const auto still_masked = allowed.mask("1M8GDM9AXKP042788");
+    BOOST_CHECK(still_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(allowed.restore(still_masked), "1M8GDM9AXKP042788");
+}
+
+BOOST_AUTO_TEST_CASE(imei_masking) {
+    camo::Masking masking;
+    const std::vector<std::string> imeis = {
+        "356938035643809",
+        "490154203237518",
+        "860123456789014",
+        "011234567890126",
+    };
+    for (const auto& imei : imeis) {
+        const auto text = "imei=" + imei + ".";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(masked.starts_with("imei=CAMO_"), masked);
+        BOOST_CHECK_MESSAGE(masked.ends_with("."), masked);
+        BOOST_CHECK(!masked.contains(imei));
+        BOOST_REQUIRE_GT(masked.size(), std::string("imei=.").size());
+        const auto token = masked.substr(5, masked.size() - 6);
+        BOOST_CHECK_EQUAL(masking.restore(token), imei);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    const auto list = "devices 356938035643809, 490154203237518 and 860123456789014";
+    const auto masked_list = masking.mask(list);
+    BOOST_CHECK(!masked_list.contains("356938035643809"));
+    BOOST_CHECK(!masked_list.contains("490154203237518"));
+    BOOST_CHECK(!masked_list.contains("860123456789014"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_list), list);
+
+    const auto classified = camo::load_patterns(Json::parse(R"({"disabled":["payment_card"]})"), true);
+    camo::Masking classify_masking(classified);
+    const auto classified_imei = classify_masking.mask("356938035643809");
+    BOOST_CHECK(classified_imei.starts_with("CAMO_"));
+    BOOST_CHECK(classify_masking.counts.types["imei"] == 1u);
+    BOOST_CHECK_EQUAL(classify_masking.restore(classified_imei), "356938035643809");
+
+    const auto overlap_classified = camo::load_patterns(Json::object(), true);
+    camo::Masking count_masking(overlap_classified);
+    const auto count_masked = count_masking.mask("356938035643809");
+    BOOST_CHECK(count_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(count_masking.counts.regex, 1u);
+    BOOST_CHECK_EQUAL(count_masking.counts.types.size(), 1u);
+    BOOST_CHECK_EQUAL(count_masking.counts.types.count("imei") +
+                      count_masking.counts.types.count("payment_card"), 1u);
+    BOOST_CHECK_EQUAL(count_masking.restore(count_masked), "356938035643809");
+
+    const auto overlap_masked = masking.mask("356938035643809");
+    BOOST_CHECK(overlap_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(overlap_masked.find("CAMO_", 1), std::string::npos);
+    BOOST_CHECK_EQUAL(masking.restore(overlap_masked), "356938035643809");
+    const std::string amex = "378282246310005";
+    camo::Masking without_imei(
+        camo::load_patterns(Json::parse(R"({"disabled":["imei"]})")));
+    const auto amex_masked = without_imei.mask(amex);
+    BOOST_CHECK(amex_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(without_imei.restore(amex_masked), amex);
+    camo::Masking without_card(
+        camo::load_patterns(Json::parse(R"({"disabled":["payment_card"]})")));
+    const auto imei_masked = without_card.mask("356938035643809");
+    BOOST_CHECK(imei_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(without_card.restore(imei_masked), "356938035643809");
+
+    for (const std::string text : {
+             "356938035643808",
+             "490154203237519",
+             "35693803564380",
+             "8601234567890123",
+             "860123456789012",
+             "35693803564380A",
+             "000000000000000",
+             "123456789012345",
+             "1356938035643809",
+             "9356938035643809",
+             "_356938035643809",
+             "356938035643809_",
+             "3569380356438090"}) {
+        BOOST_CHECK_EQUAL(masking.mask(text), text);
+    }
+
+    camo::Masking disabled(
+        camo::load_patterns(Json::parse(R"({"disabled":["imei"]})")));
+    BOOST_CHECK_EQUAL(disabled.mask("860123456789014"), "860123456789014");
+
+    camo::Masking redact(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"imei":"redact"}})")));
+    BOOST_CHECK_EQUAL(redact.mask("860123456789014"), "[REDACTED]");
+    BOOST_CHECK_EQUAL(redact.restore("[REDACTED]"), "[REDACTED]");
+
+    camo::Masking blocked(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"imei":"block"}})")));
+    BOOST_CHECK_THROW(blocked.mask("860123456789014"), camo::PolicyBlocked);
+    BOOST_CHECK_EQUAL(blocked.mask("ordinary text"), "ordinary text");
+
+    camo::Masking allowed(camo::load_patterns(Json::parse(R"({
+        "allowlist": {"builtin": {"imei": ["860123456789014"]}}
+    })")));
+    BOOST_CHECK_EQUAL(allowed.mask("860123456789014"), "860123456789014");
+    const auto still_masked = allowed.mask("011234567890126");
+    BOOST_CHECK(still_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(allowed.restore(still_masked), "011234567890126");
+}
+
+BOOST_AUTO_TEST_CASE(iccid_masking) {
+    camo::Masking masking;
+    const std::vector<std::string> iccids = {
+        "891234567890123001",
+        "8912345678901234562",
+        "89123456789012345675",
+        "891234567890123456788",
+        "8912345678901234567898",
+    };
+    for (const auto& iccid : iccids) {
+        const auto text = "iccid=" + iccid + ".";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(masked.starts_with("iccid=CAMO_"), masked);
+        BOOST_CHECK_MESSAGE(masked.ends_with("."), masked);
+        BOOST_CHECK(!masked.contains(iccid));
+        BOOST_REQUIRE_GT(masked.size(), std::string("iccid=.").size());
+        const auto token = masked.substr(6, masked.size() - 7);
+        BOOST_CHECK_EQUAL(masking.restore(token), iccid);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+    const auto list = "sims 891234567890123001 and 8912345678901234567898";
+    const auto masked_list = masking.mask(list);
+    BOOST_CHECK(!masked_list.contains("891234567890123001"));
+    BOOST_CHECK(!masked_list.contains("8912345678901234567898"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_list), list);
+
+    const auto classified = camo::load_patterns(Json::object(), true);
+    camo::Masking classify_masking(classified);
+    const auto classified_iccid = classify_masking.mask("8912345678901234562");
+    BOOST_CHECK(classified_iccid.starts_with("CAMO_"));
+    BOOST_CHECK(classify_masking.counts.types["iccid"] == 1u);
+    BOOST_CHECK_EQUAL(classify_masking.restore(classified_iccid), "8912345678901234562");
+
+    for (const std::string text : {
+             "8912345678901234563",
+             "891234567890123002",
+             "88123456789012345675",
+             "89123456789012345",
+             "89123456789012345600002",
+             "89123456789012345678980",
+             "89123456789012345A2",
+             "123456789012345678",
+             "18912345678901234562",
+             "891234567890123001A"}) {
+        BOOST_CHECK_EQUAL(masking.mask(text), text);
+    }
+
+    camo::Masking disabled(
+        camo::load_patterns(Json::parse(R"({"disabled":["iccid"]})")));
+    BOOST_CHECK_EQUAL(disabled.mask("8912345678901234562"), "8912345678901234562");
+
+    camo::Masking redact(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"iccid":"redact"}})")));
+    BOOST_CHECK_EQUAL(redact.mask("8912345678901234562"), "[REDACTED]");
+    BOOST_CHECK_EQUAL(redact.restore("[REDACTED]"), "[REDACTED]");
+
+    camo::Masking blocked(
+        camo::load_patterns(Json::parse(R"({"builtin_actions":{"iccid":"block"}})")));
+    BOOST_CHECK_THROW(blocked.mask("8912345678901234562"), camo::PolicyBlocked);
+    BOOST_CHECK_EQUAL(blocked.mask("ordinary text"), "ordinary text");
+
+    camo::Masking allowed(camo::load_patterns(Json::parse(R"({
+        "allowlist": {"builtin": {"iccid": ["8912345678901234562"]}}
+    })")));
+    BOOST_CHECK_EQUAL(allowed.mask("8912345678901234562"), "8912345678901234562");
+    const auto still_masked = allowed.mask("89123456789012345675");
+    BOOST_CHECK(still_masked.starts_with("CAMO_"));
+    BOOST_CHECK_EQUAL(allowed.restore(still_masked), "89123456789012345675");
 }
 
 BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {

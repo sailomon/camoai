@@ -241,7 +241,7 @@ BOOST_AUTO_TEST_CASE(regex_policy_actions_survive_cache_and_overlaps) {
             BOOST_CHECK_THROW(m.mask("AKIA0000000000000000@example.org"), camo::PolicyBlocked);
             BOOST_CHECK(m.counts.hits == (i ? 2u : 0u));
             if (classify) {
-                BOOST_CHECK(m.counts.types.at("email") == 2);
+                BOOST_CHECK(m.counts.types.at("email") == 1);
                 BOOST_CHECK(m.counts.types.at("aws") == 1);
             }
         }

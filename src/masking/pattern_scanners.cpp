@@ -582,6 +582,23 @@ GuardPtr builtin_prefilter(std::string_view name) {
     if (name == "payment_card") return guard([](std::string_view text, std::string_view) {
         return count_ascii_digits(text) >= 13;
     });
+    if (name == "vin") return guard([](std::string_view text, std::string_view) {
+        std::size_t run = 0;
+        for (unsigned char c : text) {
+            if (std::isalnum(c) != 0) {
+                if (++run >= 17) return true;
+            } else {
+                run = 0;
+            }
+        }
+        return false;
+    });
+    if (name == "imei") return guard([](std::string_view text, std::string_view) {
+        return has_digit_run(text, 15);
+    });
+    if (name == "iccid") return guard([](std::string_view text, std::string_view) {
+        return has_digit_run(text, 18);
+    });
     if (name == "iban") return guard([](std::string_view text, std::string_view) {
         return has_ascii_digit(text) && has_ascii_alpha(text);
     });
