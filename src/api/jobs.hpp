@@ -4,6 +4,7 @@
 #pragma once
 #include "api/protocol.hpp"
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <random>
@@ -21,6 +22,7 @@ public:
         Clock::time_point expiry;
         Masking masking;
         std::mutex lock;
+        std::atomic_bool busy{false};
         Entry(std::string id, std::string owner, Clock::time_point expires, const Masking& context)
             : ticket(std::move(id)),scope(std::move(owner)),expiry(expires),masking(context) {}
     };
@@ -78,15 +80,22 @@ public:
         std::lock_guard guard(mutex);
         entries.erase(entry->ticket);
     }
+    bool claim(const Handle& entry) { return !entry->busy.exchange(true); }
+    void release(const Handle& entry) { entry->busy.store(false); }
     bool protect(Json& response,const Handle& entry) {
         const auto id = response.at("id").get<std::string>();
-        if (id.empty() || id.size() > 256 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != id.npos ||
-            (!entry->upstream.empty() && id != entry->upstream) || now() >= entry->expiry)
-            throw std::invalid_argument("Invalid response identifier");
-        auto status = response.at("status").get<std::string>();
-        response["id"] = entry->ticket;
-        entry->upstream = id;
-        if (status != "queued" && status != "in_progress") { remove(entry); return false; }
+        bool done = false;
+        {
+            std::lock_guard guard(entry->lock);
+            if (id.empty() || id.size() > 256 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != id.npos ||
+                (!entry->upstream.empty() && id != entry->upstream) || now() >= entry->expiry)
+                throw std::invalid_argument("Invalid response identifier");
+            auto status = response.at("status").get<std::string>();
+            response["id"] = entry->ticket;
+            entry->upstream = id;
+            done = status != "queued" && status != "in_progress";
+        }
+        if (done) { remove(entry); return false; }
         return true;
     }
 private:
