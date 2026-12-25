@@ -49,8 +49,19 @@ int main() {
             }
             bool claude = j.contains("messages");
             std::smatch m;
-            std::string txt = req.body();
-            bool ok = std::regex_search(txt, m, std::regex("(CAMO_[a-f0-9]{32}_[0-9a-f]{4}_)"));
+            const std::string txt = req.body();
+            const std::regex token_re("(CAMO_[a-f0-9]{32}_[0-9a-f]{4}_)");
+            bool ok = false;
+            for (auto it = std::sregex_iterator(txt.begin(), txt.end(), token_re);
+                 it != std::sregex_iterator(); ++it) {
+                const auto pos = static_cast<std::size_t>(it->position(0));
+                if (pos > 0 && (txt[pos - 1] == ' ' || txt[pos - 1] == '\n' || txt[pos - 1] == '\t')) {
+                    m = *it;
+                    ok = true;
+                    break;
+                }
+            }
+            if (!ok) ok = std::regex_search(txt, m, token_re);
             bool follow = txt.find("function_call_output") != std::string::npos ||
                           txt.find("\"type\":\"tool_result\"") != std::string::npos;
             std::cout << "follow=" << follow << " ";

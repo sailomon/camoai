@@ -366,6 +366,8 @@ BOOST_AUTO_TEST_CASE(filesystem_path_masking) {
         "\\\\?\\UNC\\server\\share\\alice\\file.txt",
         "\\\\server\\share\\alice\\file.txt",
         "\\\\server\\My Share\\Żółw\\file name.txt",
+        R"(\\\\server\\share\\alice\\file.txt)",
+        R"(\\server\share\dir\\)",
         "/Users/alice/report!final.pdf",
         "/Users/alice/notes;draft.txt",
         "/Users/alice/what?.txt",
@@ -424,6 +426,7 @@ BOOST_AUTO_TEST_CASE(filesystem_path_masking) {
              "/Users/",
              "/home/",
              "\\\\alpha\\beta",
+             R"(\\server\\share\alice\file.txt)",
              "~",
              "~user",
              "~alice/Documents/secret.txt",
@@ -439,6 +442,13 @@ BOOST_AUTO_TEST_CASE(filesystem_path_masking) {
              "file://example.com",
              "https://example.com/?path=file:///Users/alice/Documents/report.pdf",
              "https://example.com/file:///Users/alice/Documents/report.pdf"}) {
+        BOOST_CHECK_EQUAL(masking.mask(text), text);
+        BOOST_CHECK_EQUAL(masking.restore(text), text);
+    }
+
+    for (const std::string text : {
+             R"(\\n- pass\\n+ return 123\\n*** End Patch)",
+             R"(\\\\n- pass\\\\n+ return 123\\\\n*** End Patch)"}) {
         BOOST_CHECK_EQUAL(masking.mask(text), text);
         BOOST_CHECK_EQUAL(masking.restore(text), text);
     }

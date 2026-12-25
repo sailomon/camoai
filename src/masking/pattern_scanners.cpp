@@ -523,6 +523,38 @@ bool filesystem_end_boundary(std::string_view text, std::size_t end) {
     return true;
 }
 
+bool filesystem_unc_path(std::string_view text, std::size_t start, std::size_t& end) {
+    std::size_t leading = 0;
+    while (start + leading < text.size() && text[start + leading] == '\\') ++leading;
+    if (leading != 2 && leading != 4) return false;
+    const std::size_t separator_run = leading / 2;
+    std::size_t pos = start + leading;
+    std::size_t count = 0;
+    std::size_t last_end = pos;
+    while (pos < text.size()) {
+        auto component = parse_path_component(text, pos, '\\', false);
+        if (!component.ok) break;
+        last_end = component.end;
+        ++count;
+        if (!component.separated) break;
+        std::size_t run = 0;
+        while (component.end + run < text.size() && text[component.end + run] == '\\') ++run;
+        const std::size_t next_pos = component.end + run;
+        const bool has_next = next_pos < text.size() &&
+            parse_path_component(text, next_pos, '\\', false).ok &&
+            (run == separator_run || !filesystem_end_boundary(text, next_pos));
+        if (!has_next) {
+            last_end = next_pos;
+            break;
+        }
+        if (run != separator_run) return false;
+        pos = next_pos;
+    }
+    if (count < 3) return false;
+    end = last_end;
+    return true;
+}
+
 bool filesystem_drive_users(std::string_view text, std::size_t pos, std::size_t& after) {
     if (pos + 9 > text.size()) return false;
     if (!std::isalpha(static_cast<unsigned char>(text[pos])) || text[pos + 1] != ':' ||
@@ -636,12 +668,7 @@ void scan_filesystem_paths(std::string_view text, std::string_view, std::vector<
                         matched = true;
                     }
                 } else if (i + 1 < text.size() && text[i] == '\\' && text[i + 1] == '\\') {
-                    auto run = parse_path_segments(text, i + 2, '\\', 3);
-                    if (run.ok) {
-                        end = run.end;
-                        filesystem_include_trailing_separator(text, end, '\\');
-                        matched = true;
-                    }
+                    if (filesystem_unc_path(text, i, end)) matched = true;
                 } else if (text.compare(i, 7, "/Users/") == 0) {
                     auto run = parse_path_segments(text, i + 7, '/', 1);
                     if (run.ok) {
