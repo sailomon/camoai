@@ -101,7 +101,10 @@ requires a client key, use a placeholder such as `camoai-local`; CamoAI reads
 the provider key from its own environment.
 
 Prefer to install dependencies yourself? Follow [Build](#build) below, then run
-`./build/camoai`.
+`./build/camoai init` to detect installed clients (Claude Code, Codex CLI,
+Cursor, Cline, Ollama), generate a ready configuration file and print the
+client environment variables such as `ANTHROPIC_BASE_URL` and
+`OPENAI_BASE_URL`. Start the proxy with `./build/camoai` afterwards.
 
 ## Install from packages
 

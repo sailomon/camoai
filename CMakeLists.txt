@@ -316,6 +316,8 @@ if(BUILD_TESTING)
         add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -DPROXY=$<TARGET_FILE:camoai>
             -DCASE=${name} -DEXPECTED=${expected} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_result.cmake)
     endfunction()
+    add_test(NAME init COMMAND ${CMAKE_COMMAND} -DPROXY=$<TARGET_FILE:camoai>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/init.cmake)
     check_cli(doctor 0)
     check_cli(benchmark_cli 0)
     check_cli(benchmark_bounds 2)

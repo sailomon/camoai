@@ -17,6 +17,33 @@ received the tool result on a second turn. Both CLIs read the original local
 file. This checks transport and restoration. Live accounts and other agent
 clients require separate verification.
 
+## Automatic configuration
+
+Run `camoai init` to detect installed clients from `PATH` and their user
+configuration directories. The interactive wizard lets you select the tools to
+configure, asks for the local port and output path, writes a ready JSON
+configuration file and prints the environment variables for each selected
+client. The generated file only includes the providers needed by the selected
+tools, for example Anthropic for Claude Code, OpenAI for Codex CLI, Cursor and
+Cline, and a local Ollama provider when Ollama is selected.
+
+```sh
+camoai init
+# Non-interactive: use all detected tools and defaults
+camoai init --yes --config ./camoai.json --port 8080
+```
+
+Use `--dry-run` to preview the result, `--force` to overwrite an existing file
+and `--json` for a machine-readable report. Cursor native inference through
+CamoAI remains unverified; when Cursor is selected, the wizard also prints the
+optional local prompt hook described below.
+
+When only Claude Code is selected, the generated configuration sets
+`default_provider` to `anthropic` because CamoAI requires a default provider.
+The Anthropic API only implements the Messages protocol, so `/v1/chat/completions`
+is not usable with that provider; select an OpenAI-compatible client (Codex CLI,
+Cursor or Cline) or Ollama if you also need that route.
+
 ## Start the proxy
 
 Use the [provider example](../examples/camoai.providers.example.json) in a dedicated

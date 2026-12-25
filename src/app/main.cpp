@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "app/config.hpp"
+#include "app/init.hpp"
 #include "app/server.hpp"
 #include "app/offline.hpp"
 #include "ops/diagnostics.hpp"
@@ -28,10 +29,13 @@ struct CurlRuntime {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "init")
+        return camo::init_command(argc, argv);
     if (argc > 1 && (std::string_view(argv[1]) == "doctor" || std::string_view(argv[1]) == "benchmark"))
         return camo::diagnostics(argc,argv);
     if (argc > 1 && std::string_view(argv[1]) != "--help") return camo::offline(argc, argv);
-    if (argc > 1) std::cout << "camoai doctor [--config PATH] [--json]\n"
+    if (argc > 1) std::cout << "camoai init [--config PATH] [--port PORT] [--yes] [--force] [--dry-run] [--json]\n"
+                               "camoai doctor [--config PATH] [--json]\n"
                                "camoai benchmark [--config PATH] [--file PATH] [--iterations N] [--json]\n"
                                "camoai cursor-hook < event.json\n";
     if (argc != 1) {
