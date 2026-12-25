@@ -238,6 +238,8 @@ jobs:
               shellcheck --severity=warning "$file"
             fi
           done
+      - name: Test installer
+        run: sh tests/installer.sh
       - name: Check Markdown links
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
