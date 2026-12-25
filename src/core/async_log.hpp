@@ -68,7 +68,6 @@ class AsyncLog {
                             missing = i;
                             ++gaps;
                         }
-                        if (gaps > 1) return false;
                         if (gaps == 1) {
                             for (unsigned i = missing; i; --i) {
                                 auto from = i == 1 ? path : path + "." + std::to_string(i - 1);
@@ -98,45 +97,34 @@ class AsyncLog {
         if (info.st_size + line.size() > settings.log_bytes) {
             ::close(fd);
             if (!settings.log_retention) {
-                fd = ::open(path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_TRUNC | O_CREAT, 0600);
+                fd = ::open(path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_CREAT, 0600);
                 if (fd < 0) return false;
                 struct stat truncated{};
                 if (!verify(fd, truncated)) { ::close(fd); return false; }
+                if (::ftruncate(fd, 0) != 0 || !verify(fd, truncated)) { ::close(fd); return false; }
             } else {
                 bool had_oldest = false;
                 if (rename_retry(oldest, backup)) had_oldest = true;
                 else if (errno != ENOENT) return false;
                 struct Moved { std::string from, to; };
                 std::deque<Moved> done;
-                auto undo = [&] {
+                auto rollback = [&] {
                     for (auto it = done.rbegin(); it != done.rend(); ++it)
-                        if (!rename_retry(it->to, it->from)) return false;
+                        if (!rename_retry(it->to, it->from)) return;
                     if (had_oldest) {
                         struct stat at_oldest{};
-                        if (::lstat(oldest.c_str(), &at_oldest) == 0 || errno != ENOENT) return false;
-                        if (!rename_retry(backup, oldest)) return false;
+                        if (::lstat(oldest.c_str(), &at_oldest) == 0 || errno != ENOENT) return;
+                        if (!rename_retry(backup, oldest)) return;
                     }
-                    return true;
                 };
-                auto rollback = [&] { return undo(); };
                 for (unsigned i = settings.log_retention; i; --i) {
                     auto from = i == 1 ? path : path + "." + std::to_string(i-1);
                     auto to = path + "." + std::to_string(i);
                     if (rename_retry(from, to)) done.push_back({from, to});
-                    else if (errno != ENOENT) {
-                        if (!rollback()) {
-                            // Leave .rotating as marker; run() counts the failed append once.
-                        }
-                        return false;
-                    }
+                    else if (errno != ENOENT) { rollback(); return false; }
                 }
                 fd = ::open(path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600);
-                if (fd < 0) {
-                    if (!rollback()) {
-                        // Leave .rotating as marker; run() counts the failed append once.
-                    }
-                    return false;
-                }
+                if (fd < 0) { rollback(); return false; }
                 struct stat created{};
                 auto discard_created = [&] {
                     ::close(fd);
@@ -144,9 +132,7 @@ class AsyncLog {
                     if (::lstat(path.c_str(), &at_path) == 0 && at_path.st_dev == created.st_dev && at_path.st_ino == created.st_ino)
                         ::unlink(path.c_str());
                     fd = -1;
-                    if (!rollback()) {
-                        // Leave .rotating as marker; run() counts the failed append once.
-                    }
+                    rollback();
                 };
                 if (verify(fd, created)) {
                     if (had_oldest && ::unlink(backup.c_str()) != 0) { discard_created(); return false; }
