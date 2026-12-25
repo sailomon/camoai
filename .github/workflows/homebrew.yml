@@ -23,7 +23,10 @@ concurrency:
 jobs:
   update:
     name: update formula
-    if: github.event_name != 'release' || !github.event.release.prerelease
+    # Disabled while GitHub-hosted macOS runners are unavailable. Set the
+    # repository variable ENABLE_MACOS_RUNNERS=true to re-enable once the
+    # hosted macOS pool recovers.
+    if: ${{ vars.ENABLE_MACOS_RUNNERS == 'true' && (github.event_name != 'release' || !github.event.release.prerelease) }}
     runs-on: macos-15
     timeout-minutes: 120
     env:
