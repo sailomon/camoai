@@ -39,16 +39,17 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/ccache
-          key: ${{ runner.os }}-coverage-ccache-${{ github.sha }}
+          key: ${{ runner.os }}-coverage-clang19-ccache-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-coverage-ccache-
+            ${{ runner.os }}-coverage-clang19-ccache-${{ hashFiles('CMakeLists.txt') }}-
+            ${{ runner.os }}-coverage-clang19-ccache-
       - name: Cache FetchContent dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build-cov/_deps
-          key: ${{ runner.os }}-coverage-deps-${{ hashFiles('CMakeLists.txt') }}
+          key: ${{ runner.os }}-coverage-clang19-deps-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: |
-            ${{ runner.os }}-coverage-deps-
+            ${{ runner.os }}-coverage-clang19-deps-
       - name: Configure
         env:
           CXX: clang++-19
