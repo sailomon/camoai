@@ -103,6 +103,7 @@ jobs:
     needs: prepare
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    continue-on-error: ${{ matrix.platform == 'macos' }}
     strategy:
       fail-fast: false
       matrix:
@@ -117,19 +118,16 @@ jobs:
             uname_arch: aarch64
             runner: ubuntu-24.04-arm
             cxx: g++-14
-          # macOS jobs disabled: GitHub-hosted macOS runners (macos-15,
-          # macos-15-intel, macos-26, macos-26-intel) are not acquired and jobs
-          # time out. Re-enable when the hosted macOS pool recovers:
-          # - platform: macos
-          #   arch: arm64
-          #   uname_arch: arm64
-          #   runner: macos-15
-          #   cxx: clang++
-          # - platform: macos
-          #   arch: x86_64
-          #   uname_arch: x86_64
-          #   runner: macos-15-intel
-          #   cxx: clang++
+          - platform: macos
+            arch: arm64
+            uname_arch: arm64
+            runner: macos-15
+            cxx: clang++
+          - platform: macos
+            arch: x86_64
+            uname_arch: x86_64
+            runner: macos-15-intel
+            cxx: clang++
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -206,6 +204,7 @@ jobs:
   publish:
     name: publish GitHub release
     needs: [prepare, build]
+    if: ${{ always() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -234,12 +233,23 @@ jobs:
         run: |
           git archive --format=tar.gz --prefix="camoai-${VERSION}/" \
             -o "dist/camoai-${VERSION}-source.tar.gz" HEAD
+      - name: Stage installer
+        run: cp install.sh dist/install.sh
       - name: Generate checksums
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          for target in linux-x86_64 linux-arm64; do
-            test -f "dist/camoai-${VERSION}-${target}.tar.gz"
+          : > available-targets.txt
+          for target in linux-x86_64 linux-arm64 macos-arm64 macos-x86_64; do
+            if [ -f "dist/camoai-${VERSION}-${target}.tar.gz" ]; then
+              echo "$target" >> available-targets.txt
+            fi
+          done
+          for required in linux-x86_64 linux-arm64; do
+            if ! grep -qx "$required" available-targets.txt; then
+              echo "::error::Missing required archive for $required"
+              exit 1
+            fi
           done
           (
             cd dist
@@ -253,14 +263,35 @@ jobs:
           {
             echo "# CamoAI ${TAG}"
             echo
-            echo "Prebuilt CamoAI ${VERSION} archives for Linux x86_64 and arm64."
+            echo "Prebuilt CamoAI ${VERSION} archives."
+            echo
+            echo "## One-line install"
+            echo
+            echo "\`\`\`sh"
+            echo "curl -fsSL https://raw.githubusercontent.com/sailomon/camoai/main/install.sh | sh"
+            echo "\`\`\`"
+            echo
+            echo "The installer detects the platform, downloads the matching archive,"
+            echo "verifies it against \`SHA256SUMS\` and installs into \`\$HOME/.local\`"
+            echo "(override with \`CAMOAI_PREFIX\`; pin a release with \`CAMOAI_VERSION=${VERSION}\`)."
             echo
             echo "## Downloads"
             echo
             echo "| Platform | Asset |"
             echo "|---|---|"
-            echo "| Linux x86_64 | \`camoai-${VERSION}-linux-x86_64.tar.gz\` |"
-            echo "| Linux arm64 | \`camoai-${VERSION}-linux-arm64.tar.gz\` |"
+            if grep -qx linux-x86_64 available-targets.txt; then
+              echo "| Linux x86_64 | \`camoai-${VERSION}-linux-x86_64.tar.gz\` |"
+            fi
+            if grep -qx linux-arm64 available-targets.txt; then
+              echo "| Linux arm64 | \`camoai-${VERSION}-linux-arm64.tar.gz\` |"
+            fi
+            if grep -qx macos-arm64 available-targets.txt; then
+              echo "| macOS arm64 | \`camoai-${VERSION}-macos-arm64.tar.gz\` |"
+            fi
+            if grep -qx macos-x86_64 available-targets.txt; then
+              echo "| macOS x86_64 | \`camoai-${VERSION}-macos-x86_64.tar.gz\` |"
+            fi
+            echo "| Installer | \`install.sh\` |"
             echo "| Source | \`camoai-${VERSION}-source.tar.gz\` |"
             echo "| Checksums | \`SHA256SUMS\` |"
             echo
@@ -279,8 +310,22 @@ jobs:
             echo "\`\`\`"
             echo
             echo "Linux archives require glibc 2.39 or newer (built on Ubuntu 24.04)."
-            echo "macOS builds are currently compiled from source; GitHub-hosted"
-            echo "macOS runners are unavailable, so macOS release jobs are disabled."
+            if grep -qx macos-arm64 available-targets.txt && grep -qx macos-x86_64 available-targets.txt; then
+              echo "macOS archives are built on macOS 15 runners (arm64 and x86_64), require"
+              echo "macOS 15 or newer and are ad-hoc signed, not notarized."
+            elif grep -qx macos-arm64 available-targets.txt || grep -qx macos-x86_64 available-targets.txt; then
+              echo "Some macOS archives were not published for this release; see the table above."
+              echo "macOS archives require macOS 15 or newer and are ad-hoc signed, not notarized."
+            else
+              echo "macOS archives were not published for this release."
+            fi
+            echo
+            echo "macOS users can also install with Homebrew:"
+            echo
+            echo "\`\`\`sh"
+            echo "brew tap sailomon/camoai"
+            echo "brew install camoai"
+            echo "\`\`\`"
             echo
             echo "## Changes"
             echo
@@ -330,7 +375,7 @@ jobs:
             echo "created=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Dispatch Homebrew formula update
-        if: ${{ steps.publish.outputs.created == 'false' && !contains(needs.prepare.outputs.tag, '-') }}
+        if: ${{ !contains(needs.prepare.outputs.tag, '-') }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}

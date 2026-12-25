@@ -138,39 +138,52 @@ cpack --config build/CPackConfig.cmake -G RPM -B dist
 
 ## Homebrew (macOS)
 
-CamoAI includes a Homebrew formula in this repository. Tap it with the custom
-repository URL, then install and verify the binary:
+CamoAI is available from the `sailomon/camoai` Homebrew tap:
 
 ```sh
-brew tap sailomon/camoai https://github.com/sailomon/camoai
-brew install sailomon/camoai/camoai
+brew tap sailomon/camoai
+brew install camoai
 camoai doctor --json
 ```
 
 The formula builds CamoAI from source with CMake and installs its runtime
 dependencies with Homebrew. Xcode Command Line Tools are required, and there
 are no prebuilt bottles yet. Update an existing installation with
-`brew update && brew upgrade sailomon/camoai/camoai`. New stable GitHub releases
-update the formula automatically through [homebrew.yml](.github/workflows/homebrew.yml);
-that workflow is disabled while GitHub-hosted macOS runners are unavailable, so
-update the formula manually or re-run it once runners recover.
+`brew update && brew upgrade camoai`. New stable GitHub releases update the
+formula automatically through [homebrew.yml](.github/workflows/homebrew.yml),
+which validates it on a hosted macOS runner before committing.
 
 ## Prebuilt binaries
 
-Tagged releases publish prebuilt Linux archives on
-[GitHub Releases](https://github.com/sailomon/camoai/releases) for x86_64 and
-arm64. Each binary archive contains `bin/camoai`, the non-system runtime
-libraries it needs in `lib/`, `LICENSE`, `NOTICE` and `RUNNING.md`; keep `bin/`
-and `lib/` together. Releases also include `camoai-VERSION-source.tar.gz` and a
-`SHA256SUMS` file.
+Tagged releases publish prebuilt archives on
+[GitHub Releases](https://github.com/sailomon/camoai/releases) for Linux
+x86_64/arm64 and macOS arm64/x86_64. Each binary archive contains `bin/camoai`,
+the non-system runtime libraries it needs in `lib/`, `LICENSE`, `NOTICE` and
+`RUNNING.md`; keep `bin/` and `lib/` together. Releases also include
+`camoai-VERSION-source.tar.gz`, `install.sh` and a `SHA256SUMS` file.
+
+### One-line installer
+
+Install the latest release on Linux x86_64/arm64 or macOS arm64/x86_64:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sailomon/camoai/main/install.sh | sh
+```
+
+The installer detects the platform and architecture, downloads the matching
+archive, verifies it against `SHA256SUMS` and installs the bundle into
+`$HOME/.local/lib/camoai` with a `$HOME/.local/bin/camoai` launcher. Override
+the prefix with `CAMOAI_PREFIX=/some/prefix` or pin a release with
+`CAMOAI_VERSION=0.1.0`; the installer also accepts `--prefix` and `--version`.
+Add `$HOME/.local/bin` to `PATH` if it is not already there.
 
 Linux archives are built on Ubuntu 24.04 and require glibc 2.39 or newer.
-GitHub-hosted macOS runners are currently unavailable, so macOS release jobs are
-disabled and macOS users should follow [Build](#build) below. Windows is not
-supported.
+macOS archives are built on macOS 15 runners, require macOS 15 or newer and are
+ad-hoc signed (not notarized). Windows is not supported.
 
-Download and run a Linux x86_64 binary (replace `0.1.0` with the release you
-want; use `linux-arm64` on ARM64):
+To download an archive manually on Linux x86_64 (replace `0.1.0` with the
+release you want and choose `linux-arm64`, `macos-arm64` or `macos-x86_64` as
+needed):
 
 ```sh
 version=0.1.0
@@ -263,11 +276,10 @@ badge is green only when line coverage is above 90%, and red otherwise.
 [fuzz.yml](.github/workflows/fuzz.yml) runs short libFuzzer smoke sessions for
 the masking and stream harnesses on pushes to `main` and pull requests.
 [release.yml](.github/workflows/release.yml)
-builds the Linux release archives on `v*` tags or a manual `workflow_dispatch`
-run and publishes them with checksums, sources and release notes on GitHub
-Releases. Prerelease tags such as `v0.1.0-rc.1` are marked as prereleases and do
-not update Homebrew. macOS release matrix entries are kept commented out until
-GitHub-hosted macOS runners are available again.
+builds the Linux and macOS release archives on `v*` tags or a manual
+`workflow_dispatch` run and publishes them with checksums, sources, the
+installer and release notes on GitHub Releases. Prerelease tags such as
+`v0.1.0-rc.1` are marked as prereleases and do not update Homebrew.
 [container.yml](.github/workflows/container.yml) builds and publishes the
 multi-platform image to GHCR for `v*` tags and manual dispatches.
 [packages.yml](.github/workflows/packages.yml) builds `.deb` and `.rpm` packages
