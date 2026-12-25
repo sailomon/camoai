@@ -80,6 +80,12 @@ public:
         std::lock_guard guard(mutex);
         entries.erase(entry->ticket);
     }
+    void remove_if_no_upstream(const Handle& entry) {
+        std::lock_guard entryGuard(entry->lock);
+        if (!entry->upstream.empty()) return;
+        std::lock_guard guard(mutex);
+        entries.erase(entry->ticket);
+    }
     bool claim(const Handle& entry) { return !entry->busy.exchange(true); }
     void release(const Handle& entry) { entry->busy.store(false); }
     bool protect(Json& response,const Handle& entry) {
