@@ -3,6 +3,7 @@
 
 #include "api/protocol.hpp"
 #include "api/mcp.hpp"
+#include "core/credential_fingerprint.hpp"
 
 #include <boost/test/unit_test.hpp>
 #include <algorithm>
@@ -333,4 +334,20 @@ BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
     camo::Masking disabled_masking(disabled);
     BOOST_CHECK_EQUAL(disabled_masking.mask("call +1-415-555-0134 from 203.0.113.10"),
                       "call +1-415-555-0134 from 203.0.113.10");
+}
+
+BOOST_AUTO_TEST_CASE(gateway_credential_fingerprint_is_keyed) {
+    const auto key = camo::parse_pseudonym_key(std::string(64, 'a'));
+    const auto rotated = camo::parse_pseudonym_key(std::string(64, 'b'));
+    const auto open = camo::gateway_credential_fingerprint("open", key);
+    BOOST_REQUIRE_EQUAL(open.size(), 64u);
+    BOOST_CHECK(open.find_first_not_of("0123456789abcdef") == std::string::npos);
+    BOOST_CHECK_EQUAL(open, camo::gateway_credential_fingerprint("open", key));
+    BOOST_CHECK(open != camo::gateway_credential_fingerprint("scoped", key));
+    BOOST_CHECK(open != camo::gateway_credential_fingerprint("open", rotated));
+    BOOST_CHECK(open != camo::gateway_credential_fingerprint("open"));
+    BOOST_CHECK(camo::gateway_credential_fingerprint("", key).empty());
+    const auto ephemeral = camo::gateway_credential_fingerprint("open");
+    BOOST_CHECK_EQUAL(ephemeral, camo::gateway_credential_fingerprint("open"));
+    BOOST_CHECK(ephemeral != open);
 }

@@ -5,7 +5,6 @@
 
 #include "core/pseudonyms.hpp"
 
-#include <array>
 #include <optional>
 #include <random>
 #include <string>

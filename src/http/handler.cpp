@@ -393,8 +393,8 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     auto job_owner = [&] {
         Json owner = Json::array({pseudonym_scope, application, client.project});
-        if (!client.gateway_lease.credential().empty())
-            owner.push_back(gateway_credential_fingerprint(client.gateway_lease.credential(), config.pseudonym_key));
+        if (!client.event.gateway_credential.empty())
+            owner.push_back(client.event.gateway_credential);
         return owner.dump();
     };
     if (!ticket.empty()) {

@@ -58,7 +58,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `responses` | string | Provider alias for Responses routes. |
 | `messages` | string | Provider alias for Messages routes. |
 | `gemini` | string | Provider alias for Gemini routes. |
-| `pseudonyms` | object, no extra keys | Deterministic HMAC pseudonym settings. |
+| `pseudonyms` | object, no extra keys | Deterministic HMAC pseudonym settings. Restart required. |
 | `pseudonyms.key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding a 64-digit hex HMAC key. |
 | `restore` | object, no extra keys | Response restoration policy for text, arguments, tools and fields. |
 | `restore.text` | boolean | Restore tokens in text fields. |

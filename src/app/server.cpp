@@ -246,6 +246,7 @@ void serve(Config& config) {
     const auto settings = config.server;
     const auto admin = config.management;
     const auto parallelism = config.parallelism;
+    const auto pseudonym_key = config.pseudonym_key;
     std::atomic_uint active{0};
     std::atomic_uint connections{0};
     auto scheduler = config.detection.workers;
@@ -272,7 +273,7 @@ void serve(Config& config) {
             arm();
             try {
                 auto next = std::make_shared<Config>(config_from_env(scheduler));
-                if (const auto changes = restart_required_changes(requested, admin, parallelism, *next); !changes.empty()) {
+                if (const auto changes = restart_required_changes(requested, admin, parallelism, pseudonym_key, *next); !changes.empty()) {
                     std::string fields;
                     for (const auto& field : changes) fields += (fields.empty() ? "" : ", ") + field;
                     throw std::invalid_argument("Restart required: " + fields);

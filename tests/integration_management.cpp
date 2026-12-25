@@ -546,6 +546,7 @@ BOOST_FIXTURE_TEST_CASE(reload_rejects_restart_only_changes, Fixture) {
                    {"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
                    {"default_provider", "mock"},
                    {"server", {{"workers", 2}, {"max_connections", 2}, {"max_concurrent_requests", 2}}}};
+    const auto initial_config = config;
     proxy.launch(config, root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     auto stats = [&] {
@@ -568,6 +569,15 @@ BOOST_FIXTURE_TEST_CASE(reload_rejects_restart_only_changes, Fixture) {
     const auto report = stats();
     BOOST_CHECK_EQUAL(report.at("reloads"), 0);
     BOOST_CHECK_EQUAL(report.at("reload_failures"), 1);
+    config = initial_config;
+    config["pseudonyms"] = {{"key_env", "TEST_PSEUDONYM_KEY"}};
+    proxy.reload(config);
+    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while (stats().at("reload_failures") != 2 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const auto pseudonym_report = stats();
+    BOOST_CHECK_EQUAL(pseudonym_report.at("reloads"), 0);
+    BOOST_CHECK_EQUAL(pseudonym_report.at("reload_failures"), 2);
     proxy.terminate_cleanly();
 }
 BOOST_AUTO_TEST_SUITE_END()

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "integration_fixture.hpp"
+#include "core/credential_fingerprint.hpp"
 
 #include <boost/beast/websocket.hpp>
 
@@ -186,6 +187,33 @@ BOOST_AUTO_TEST_CASE(gateway_auth_scopes_and_management) {
         BOOST_REQUIRE_EQUAL(fingerprint.size(), 64u);
         BOOST_CHECK(fingerprint.find_first_not_of("0123456789abcdef") == std::string::npos);
     }
+}
+
+BOOST_AUTO_TEST_CASE(gateway_credential_fingerprint_uses_configured_key) {
+    GatewayContext ctx;
+    auto config = provider_config(ctx);
+    config["gateway"] = {{"credentials", {{"open", {{"api_key_env", "CAMOAI_INSTALL_KEY"}}}}}};
+    config["management"] = {{"enabled", true}};
+    config["pseudonyms"] = {{"key_env", "TEST_PSEUDONYM_KEY"}};
+    ctx.launch(config);
+
+    auto client = ctx.send(prompt(), chat, {{"x-api-key", "install-key"}});
+    Exchange provider(ctx.listener);
+    provider.reply(R"({"choices":[{"message":{"role":"assistant","content":"plain"}}]})");
+    BOOST_REQUIRE_EQUAL(receive(client).result_int(), 200u);
+
+    const auto key = camo::parse_pseudonym_key(std::string(64, 'a'));
+    const auto expected = camo::gateway_credential_fingerprint("open", key);
+    bool recorded = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    for (;;) {
+        const auto audit = admin_get(ctx, "/audit");
+        for (const auto& event : audit.at("events"))
+            recorded |= event.value("gateway_credential", "") == expected;
+        if (recorded || std::chrono::steady_clock::now() >= deadline) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    BOOST_CHECK(recorded);
 }
 
 BOOST_AUTO_TEST_CASE(gateway_rotation_and_reload) {

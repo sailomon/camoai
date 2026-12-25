@@ -111,7 +111,7 @@
     "gemini": {"type": "string", "description": "Provider alias for Gemini routes."},
     "pseudonyms": {
       "type": "object",
-      "description": "Deterministic HMAC pseudonym settings.",
+      "description": "Deterministic HMAC pseudonym settings. Restart required.",
       "required": ["key_env"],
       "additionalProperties": false,
       "properties": {"key_env": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_]+$", "description": "Environment variable holding a 64-digit hex HMAC key."}}

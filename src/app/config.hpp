@@ -111,6 +111,7 @@ public:
 std::vector<std::string> restart_required_changes(const ServerSettings& requested,
                                                   const ManagementSettings& management,
                                                   const Json& parallelism,
+                                                  const std::optional<PseudonymKey>& pseudonym_key,
                                                   const Config& candidate);
 
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {});

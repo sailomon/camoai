@@ -35,8 +35,10 @@ Add this top-level setting to use deterministic pseudonyms across requests.
 
 Generate a dedicated key once with `openssl rand -hex 32` and supply the same
 64 hex digits through the named environment variable on each restart. A missing
-or malformed key stops startup. The default without this section is a fresh
-random prefix for every request.
+or malformed key stops startup. Changing or removing this section requires a
+restart. The default without this section is a fresh random prefix for every
+request. Gateway credential fingerprints use the same key with a separate HMAC
+input prefix.
 
 The HMAC-SHA256 input includes the provider name and base URL, then the exact
 matched bytes. Changing the key, provider or CamoAI derivation version changes

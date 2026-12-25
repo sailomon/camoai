@@ -388,11 +388,13 @@ ConfigErrors::ConfigErrors(std::vector<std::string> issues) : invalid_argument([
 std::vector<std::string> restart_required_changes(const ServerSettings& requested,
                                                   const ManagementSettings& management,
                                                   const Json& parallelism,
+                                                  const std::optional<PseudonymKey>& pseudonym_key,
                                                   const Config& candidate) {
     std::vector<std::string> changes;
     if (candidate.server != requested) changes.emplace_back("server");
     if (candidate.management != management) changes.emplace_back("management");
     if (candidate.parallelism != parallelism) changes.emplace_back("parallelism");
+    if (candidate.pseudonym_key != pseudonym_key) changes.emplace_back("pseudonyms");
     return changes;
 }
 
