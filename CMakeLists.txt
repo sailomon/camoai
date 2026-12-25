@@ -838,5 +838,41 @@ if(BUILD_TESTING AND CAMOAI_AGENT_TESTS)
     set_tests_properties(agents PROPERTIES TIMEOUT 600)
 endif()
 
+# Ad-hoc sign every test executable with get-task-allow so macOS debugging and
+# leak tools (leaks, lldb, malloc_history) can inspect writable memory. Keep
+# production binaries such as camoai free of this debugging entitlement.
+if(APPLE AND BUILD_TESTING)
+    find_program(CAMOAI_CODESIGN_EXECUTABLE codesign)
+    if(CAMOAI_CODESIGN_EXECUTABLE)
+        set(CAMOAI_DEBUG_ENTITLEMENTS "${CMAKE_CURRENT_BINARY_DIR}/camoai-test-debug.entitlements")
+        file(GENERATE OUTPUT "${CAMOAI_DEBUG_ENTITLEMENTS}" CONTENT [=[<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.get-task-allow</key>
+    <true/>
+</dict>
+</plist>
+]=])
+        get_directory_property(camo_test_targets DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" BUILDSYSTEM_TARGETS)
+        foreach(target IN LISTS camo_test_targets)
+            if(target STREQUAL "camoai")
+                continue()
+            endif()
+            get_target_property(target_type "${target}" TYPE)
+            if(target_type STREQUAL "EXECUTABLE")
+                add_custom_command(TARGET ${target} POST_BUILD
+                    COMMAND "${CAMOAI_CODESIGN_EXECUTABLE}" --force --sign -
+                        --timestamp=none --entitlements "${CAMOAI_DEBUG_ENTITLEMENTS}"
+                        "$<TARGET_FILE:${target}>"
+                    COMMENT "Signing test executable ${target} with get-task-allow"
+                    VERBATIM)
+            endif()
+        endforeach()
+    else()
+        message(STATUS "codesign not found; test binaries will not be made debuggable")
+    endif()
+endif()
+
 include(packaging/CPackConfig.cmake)
 include(CPack)
