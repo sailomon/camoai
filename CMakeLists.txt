@@ -351,6 +351,11 @@ if(BUILD_TESTING)
         message(STATUS "Real OCR media test disabled: tesseract not found")
     endif()
     target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework re2::re2)
+    add_executable(camo_transport_tests tests/transport.cpp src/http/transport.cpp src/http/routing.cpp src/api/responses_socket.cpp)
+    target_link_libraries(camo_transport_tests PRIVATE camo_core Boost::unit_test_framework CURL::libcurl Threads::Threads)
+    add_test(NAME core_transport_retry_observation COMMAND camo_transport_tests)
+    set_tests_properties(core_transport_retry_observation PROPERTIES TIMEOUT 60
+        FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     if(APPLE AND CAMOAI_SANITIZER STREQUAL "none")
         find_program(CAMOAI_LEAKS leaks)
     endif()
@@ -864,12 +869,7 @@ if(APPLE AND BUILD_TESTING)
                 add_custom_command(TARGET ${target} POST_BUILD
                     # Suppress codesign's harmless "replacing existing signature"
                     # stderr noise, but surface its output if signing fails.
-                    COMMAND sh -c [=[
-                        out=$("$1" --force --sign - --timestamp=none --entitlements "$2" "$3" 2>&1) || {
-                            printf '%s\n' "$out" >&2
-                            exit 1
-                        }
-                    ]=] sh "${CAMOAI_CODESIGN_EXECUTABLE}"
+                    COMMAND sh -c [=[out=$("$1" --force --sign - --timestamp=none --entitlements "$2" "$3" 2>&1) || { printf '%s\n' "$out" >&2; exit 1; };]=] sh "${CAMOAI_CODESIGN_EXECUTABLE}"
                         "${CAMOAI_DEBUG_ENTITLEMENTS}" "$<TARGET_FILE:${target}>"
                     VERBATIM)
             endif()
