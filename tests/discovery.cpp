@@ -577,28 +577,24 @@ BOOST_AUTO_TEST_CASE(public_literals_matcher_is_cached) {
 }
 
 BOOST_AUTO_TEST_CASE(observation_stops_scanning_after_hit_limit) {
-    const std::string token = "Gg1Gg1Gg1Gg1Gg1Gg1Gg1Gg1";
-    std::string tail = "10.0.0.1 ";
-    tail.reserve(8 * 1024 * 1024);
-    while (tail.size() + token.size() + 1 < 8 * 1024 * 1024) {
-        tail += token;
-        tail += ' ';
-    }
+    const std::string tail = "10.0.0.1 ";
     std::string hits;
     for (int i = 0; i < 2048; ++i) hits += "AB12AAAAAAAAAAA ";
-    auto measure = [](const std::string& content) {
+    auto scan = [](const std::string& content) {
         camo::Observation o({{"detectors", {"bank_accounts", "email", "entropy", "internal_ips",
             "national_ids", "personal_names", "unknown_credentials"}}, {"workers", 1}, {"min_length", 24}});
-        const auto begin = std::chrono::steady_clock::now();
         o.submit(R"({"input":")" + content + R"("})", "test", "ide", "timing", "forwarded");
         await_scans(o, 1);
-        const auto elapsed = std::chrono::steady_clock::now() - begin;
         BOOST_CHECK_EQUAL(o.summary().at("failures_total"), 0);
-        return elapsed;
+        return o.summary();
     };
-    const auto full = measure(tail);
-    const auto capped = measure(hits + tail);
-    BOOST_CHECK_LT(capped, full * 0.5);
+    const auto full = scan(tail);
+    BOOST_CHECK_EQUAL(full.at("scanned_requests_total"), 1);
+    BOOST_CHECK_EQUAL(full.at("truncated_requests_total"), 0);
+    const auto capped = scan(hits + tail);
+    BOOST_CHECK_EQUAL(capped.at("scanned_requests_total"), 1);
+    BOOST_CHECK_EQUAL(capped.at("occurrences_total"), 2048);
+    BOOST_CHECK_EQUAL(capped.at("truncated_requests_total"), 1);
 }
 
 BOOST_AUTO_TEST_CASE(observation_preserves_secrets_resembling_mapping_tokens) {
