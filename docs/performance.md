@@ -2,14 +2,16 @@
 
 [Documentation](README.md) · [Privacy policy](privacy.md) · [Specialist model comparison](specialist-model.md)
 
-This profile covers every built-in detector and the full local HTTP proxy on the fixed
-synthetic input [`tests/fixtures/performance_input.txt`](../tests/fixtures/performance_input.txt)
-(1,460 UTF-8 bytes containing every supported PII/credential/date/address
-category). Measurements were taken on the same Apple MacBook M3 Pro, CPU only,
+This profile covers every built-in detector (44 categories) and the full local HTTP proxy on
+the fixed synthetic input [`tests/fixtures/performance_input.txt`](../tests/fixtures/performance_input.txt)
+(1,924 UTF-8 bytes containing every supported PII/credential/date/address category,
+including MAC address, BIC/SWIFT, VIN, IMEI, ICCID, filesystem paths and crypto wallets).
+Measurements were taken on the same Apple MacBook M3 Pro, CPU only,
 with the detection cache disabled, 3 warm repetitions of 300 iterations per
 detector, 3 warm repetitions of 100 keep-alive HTTP requests for the full proxy,
-and 2 cold process runs. The baseline is commit `52a91ca` before the performance
-optimizations.
+and 2 cold process runs. The earlier 30-detector, 1,460-byte baseline is
+historical; the numbers below were recorded on the current tree with the expanded
+fixture.
 
 ## Reproduce
 
@@ -42,75 +44,88 @@ into the report.
 
 ## Individual detectors (warm, cache disabled)
 
-| Detector | Baseline p50 (µs) | Optimized p50 (µs) | p95 (µs) | p99 (µs) | Throughput (req/s) |
-|---|---:|---:|---:|---:|---:|
-| `private_key` | 5.8 | 0.3 | 0.3 | 0.6 | 3,201,537 |
-| `email` | 10.5 | 4.9 | 6.3 | 7.0 | 194,049 |
-| `openai` | 8.4 | 3.0 | 3.7 | 4.0 | 322,955 |
-| `aws` | 8.4 | 3.0 | 3.0 | 3.8 | 336,795 |
-| `github` | 8.4 | 3.0 | 3.0 | 3.2 | 338,251 |
-| `gitlab` | 8.4 | 3.0 | 3.8 | 4.0 | 318,979 |
-| `azure` | 8.4 | 3.0 | 3.8 | 3.9 | 327,986 |
-| `google` | 8.6 | 3.1 | 4.0 | 4.1 | 306,915 |
-| `stripe` | 8.4 | 3.0 | 3.8 | 4.0 | 330,622 |
-| `connection_string` | 8.7 | 3.3 | 3.4 | 4.1 | 302,573 |
-| `api_key` | 8.8 | 3.4 | 3.5 | 4.5 | 289,937 |
-| `cookie_header` | 9.0 | 3.6 | 4.6 | 4.9 | 262,143 |
-| `github_pat` | 8.7 | 2.9 | 3.7 | 3.8 | 335,213 |
-| `slack` | 8.4 | 2.9 | 3.0 | 3.8 | 338,599 |
-| `jwt` | 8.4 | 3.0 | 3.1 | 3.7 | 317,349 |
-| `phone` | 9.7 | 4.1 | 5.2 | 6.8 | 236,959 |
-| `ipv4` | 9.4 | 3.8 | 4.8 | 5.1 | 255,328 |
-| `ipv6` | 14.5 | 3.8 | 4.9 | 5.1 | 251,280 |
-| `payment_card` | 9.2 | 3.8 | 4.9 | 5.2 | 250,676 |
-| `iban` | 9.4 | 4.0 | 4.2 | 5.2 | 249,837 |
-| `pesel` | 9.2 | 3.8 | 4.8 | 5.0 | 257,015 |
-| `nip` | 9.5 | 3.9 | 4.9 | 5.2 | 249,818 |
-| `regon` | 9.2 | 3.7 | 4.2 | 4.9 | 263,378 |
-| `ssn` | 8.5 | 3.0 | 3.8 | 5.2 | 316,848 |
-| `bearer` | 8.8 | 3.4 | 4.4 | 5.7 | 275,313 |
-| `prose_secret` | 9.0 | 3.5 | 4.2 | 5.5 | 279,200 |
-| `payment_code` | 9.2 | 3.9 | 4.9 | 5.2 | 250,547 |
-| `postal_address` | 11.0 | 5.5 | 7.0 | 8.0 | 177,400 |
-| `date_of_birth` | 14.1 | 8.5 | 10.3 | 10.8 | 115,721 |
-| `credential` | 20.9 | 15.4 | 17.8 | 20.0 | 63,691 |
+| Detector | p50 (µs) | p95 (µs) | p99 (µs) | Throughput (req/s) |
+|---|---:|---:|---:|---:|
+| `private_key` | 77.125 | 79.625 | 87.458 | 12,927 |
+| `email` | 77.125 | 84.417 | 90.500 | 12,774 |
+| `openai` | 77.583 | 82.666 | 85.500 | 12,702 |
+| `aws` | 75.917 | 85.959 | 95.666 | 12,852 |
+| `github` | 82.417 | 89.083 | 96.042 | 11,973 |
+| `gitlab` | 75.875 | 85.916 | 90.083 | 12,953 |
+| `azure` | 78.500 | 86.209 | 101.708 | 12,612 |
+| `google` | 83.917 | 87.042 | 91.875 | 11,851 |
+| `stripe` | 76.417 | 79.542 | 82.334 | 13,019 |
+| `connection_string` | 84.791 | 91.875 | 106.875 | 11,598 |
+| `api_key` | 84.833 | 87.708 | 89.167 | 11,746 |
+| `cookie_header` | 84.125 | 87.292 | 88.542 | 11,831 |
+| `github_pat` | 75.333 | 83.666 | 85.000 | 13,138 |
+| `slack` | 74.875 | 78.875 | 87.625 | 13,183 |
+| `jwt` | 77.209 | 80.250 | 82.083 | 12,890 |
+| `phone` | 75.666 | 78.583 | 80.000 | 13,177 |
+| `ipv4` | 75.875 | 79.000 | 87.833 | 13,040 |
+| `ipv6` | 79.583 | 82.875 | 84.292 | 12,528 |
+| `mac_address` | 81.834 | 110.083 | 115.083 | 11,838 |
+| `payment_card` | 78.042 | 82.083 | 90.791 | 12,646 |
+| `iban` | 78.041 | 80.959 | 83.416 | 12,768 |
+| `bic_swift` | 84.291 | 87.709 | 90.084 | 11,776 |
+| `vin` | 80.584 | 86.542 | 94.708 | 12,168 |
+| `imei` | 79.208 | 82.916 | 89.667 | 12,505 |
+| `iccid` | 79.833 | 83.084 | 85.542 | 12,429 |
+| `passport` | 76.458 | 79.125 | 80.459 | 13,004 |
+| `tax_id` | 75.000 | 77.584 | 79.375 | 13,287 |
+| `account_number` | 75.833 | 83.084 | 88.291 | 13,054 |
+| `ein` | 76.583 | 79.125 | 83.625 | 13,022 |
+| `customer_id` | 73.709 | 76.750 | 78.667 | 13,484 |
+| `pesel` | 75.250 | 79.417 | 86.167 | 13,046 |
+| `nip` | 76.542 | 80.333 | 85.083 | 12,924 |
+| `regon` | 74.292 | 76.875 | 78.625 | 13,392 |
+| `ssn` | 75.458 | 78.500 | 83.209 | 13,177 |
+| `finnish_id` | 76.584 | 79.583 | 81.167 | 12,999 |
+| `bearer` | 78.375 | 81.459 | 84.375 | 12,685 |
+| `prose_secret` | 84.417 | 87.916 | 89.334 | 11,796 |
+| `payment_code` | 84.083 | 113.583 | 141.208 | 10,799 |
+| `postal_address` | 86.125 | 89.584 | 92.291 | 11,555 |
+| `date_of_birth` | 82.000 | 85.750 | 91.625 | 12,124 |
+| `record_id` | 101.125 | 113.375 | 120.875 | 9,683 |
+| `credential` | 80.375 | 85.667 | 94.208 | 12,289 |
+| `filesystem_path` | 107.417 | 111.250 | 116.334 | 9,264 |
+| `crypto_wallet` | 87.917 | 91.875 | 99.792 | 11,246 |
 
-The table records the original 30-detector baseline; `finnish_id`
-and `record_id` were added to the built-ins afterwards and are measured
-by the same profiling command when included (the script's `BUILTINS` list
-covers all 32 detectors).
+All 44 built-in detectors are in the profiler's `BUILTINS` list. Each measurement
+constructs a fresh `Masking` context per iteration for a fixed 1.92 KB input,
+so the p50 floor is dominated by shared per-request setup rather than the
+individual scanner. The slowest detectors are `filesystem_path`, `record_id`,
+`crypto_wallet` and `postal_address`, whose broader pattern/prefilter work
+scans the full input; all per-detector p50s are below 110 µs.
 
-The remaining slowest detectors are dominated by their intentionally broad
-context/phrase alternatives (`credential` credential-field expressions,
-`date_of_birth`, `postal_address`); still, all per-detector p50s are below 16 µs
-on the fixed 1.46 KB input. Cold process p50 (including process start and config
-load) ranged roughly 13–21 ms for individual detector profiles.
+Cold process p50 (including process start and config load) ranged from 43.8 ms
+to 67.3 ms across detectors (median 49.9 ms).
 
 ## Detection cache (warm, cache enabled)
 
 With the default detection cache enabled and the same repeated fixed input, all
-32 built-in detectors had a p50 of 2.0 µs or less on the Apple MacBook M3 Pro.
-The slowest cache-hit p50 values were `postal_address` (2.000 µs), `email`
-(1.833 µs), `date_of_birth` (1.750 µs), `phone` (1.542 µs), `nip` (1.417 µs),
-`ipv4` (1.375 µs), `payment_card` (1.375 µs) and `iban` (1.375 µs); the rest
-were 1.334 µs or faster. The cache only stores matched spans for repeated
-identical fragments within one process, not prompt text or pseudonyms.
+44 built-in detectors had a p50 of 2.4 µs or less on the Apple MacBook M3 Pro.
+The slowest cache-hit p50 values were `postal_address` (2.333 µs),
+`crypto_wallet` (2.333 µs), `email` (2.125 µs), `date_of_birth` (2.042 µs),
+`payment_card` (1.875 µs), `phone` (1.834 µs), `regon` (1.750 µs),
+`filesystem_path` (1.750 µs) and `bic_swift` (1.708 µs); the rest were
+1.708 µs or faster. The cache only stores matched spans for repeated identical
+fragments within one process, not prompt text or pseudonyms.
 
 ## Full HTTP proxy (cache disabled, keep-alive warm runs)
 
-| Metric | Baseline (`52a91ca`) | Optimized |
-|---|---:|---:|
-| Cold startup p50 | 64.1 ms | 62.7 ms |
-| Cold first request p50 | 5.0 ms | 4.8 ms |
-| Warm p50 | 0.440 ms | 0.426 ms |
-| Warm p95 | 0.589 ms | 0.648 ms |
-| Warm p99 | 0.733 ms | 0.731 ms |
-| Warm throughput | 2,277 req/s | 2,366 req/s |
+| Metric | Current measurement |
+|---|---:|
+| Cold startup p50 | 101.2 ms |
+| Cold first request p50 | 15.2 ms |
+| Warm p50 | 0.923 ms |
+| Warm p95 | 1.017 ms |
+| Warm p99 | 2.266 ms |
+| Warm throughput | 1,089 req/s |
 
 The full proxy measurement includes HTTP parsing, JSON request/response
 handling, the local recording provider and the complete default detector set, so
-its small end-to-end delta reflects the much larger per-detector gains being a
-subset of request time.
+its end-to-end time reflects the full request path rather than a single detector.
 
 ## Protection and precision check
 
