@@ -96,10 +96,18 @@ bool inspect_data_url(std::string& value, Masking& masking) {
     return true;
 }
 
-bool inspect_base64_field(std::string& value, std::string_view mime, Masking& masking) {
+bool inspect_base64_field(std::string& value, std::string_view mime, Masking& masking,
+                          bool& handled) {
+    handled = false;
     bool ok = false;
     auto bytes = detail::decode_base64(value, ok);
-    if (!ok) return false;
+    const bool requires_base64 = !mime.empty() && !detail::is_text_mime(mime);
+    if (!ok) return !requires_base64;
+    const bool known_media = bytes.starts_with("%PDF-") || bytes.starts_with("PK\x03\x04") ||
+        bytes.starts_with("PK\x05\x06") || detail::has_raster_magic(bytes);
+    if (!requires_base64 && !detail::looks_utf8_text(bytes) && !known_media)
+        return true;
+    handled = true;
     bool rewritten = false;
     if (!inspect_bytes(bytes, mime, rewritten, masking)) return false;
     if (rewritten) value = detail::encode_base64(bytes);
@@ -119,7 +127,11 @@ bool is_base64_field(std::string_view key) {
 bool inspect_string(std::string_view key, std::string& value, std::string_view mime,
                     Masking& masking) {
     if (value.starts_with("data:")) return inspect_data_url(value, masking);
-    if (is_base64_field(key)) return inspect_base64_field(value, mime, masking);
+    if (is_base64_field(key)) {
+        bool handled = false;
+        if (!inspect_base64_field(value, mime, masking, handled)) return false;
+        if (handled) return true;
+    }
     auto redacted_value = masking.redact_in_place(value);
     if (redacted_value != value) {
         if (is_url_field(key) && value.find('%') != std::string::npos) {
