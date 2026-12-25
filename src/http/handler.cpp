@@ -7,6 +7,7 @@
 #include "api/compression.hpp"
 #include "ops/dashboard.hpp"
 #include "detection/detection_cache.hpp"
+#include "core/credential_fingerprint.hpp"
 #include "core/errors.hpp"
 #include "detection/observation.hpp"
 #include "http/routes.hpp"
@@ -148,7 +149,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         auto admitted = config.gateway_auth->admit(*token, client.project, application);
         if (!admitted) return client.error(admitted.error());
         client.gateway_lease = std::move(*admitted);
-        client.event.gateway_credential = client.gateway_lease.credential();
+        client.event.gateway_credential = gateway_credential_fingerprint(client.gateway_lease.credential());
     }
     if (target == "/v1/messages?beta=true" || target == "/v1/messages/count_tokens?beta=true") {
         target.resize(target.find('?'));
@@ -394,7 +395,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     auto job_owner = [&] {
         Json owner = Json::array({pseudonym_scope, application, client.project});
         if (!client.gateway_lease.credential().empty())
-            owner.push_back(client.gateway_lease.credential());
+            owner.push_back(gateway_credential_fingerprint(client.gateway_lease.credential()));
         return owner.dump();
     };
     if (!ticket.empty()) {
