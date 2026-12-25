@@ -10,7 +10,11 @@ on:
   pull_request:
     paths:
       - CMakeLists.txt
+      - LICENSE
+      - NOTICE
+      - README.md
       - packaging/**
+      - src/**
       - .github/workflows/packages.yml
   workflow_dispatch:
 
@@ -98,6 +102,13 @@ jobs:
           test "${#rpms[@]}" -eq 1
           deb="${debs[0]}"
           rpm="${rpms[0]}"
+          test -f "$deb.sha256"
+          test -f "$rpm.sha256"
+          (
+            cd dist
+            sha256sum -c "$(basename "$deb").sha256"
+            sha256sum -c "$(basename "$rpm").sha256"
+          )
           version="$(sed -n 's/^project(CamoAI VERSION \([^ ]*\).*/\1/p' CMakeLists.txt)"
           release="$(sed -n 's/^set(CAMOAI_PACKAGE_RELEASE "\([^"]*\)".*/\1/p' packaging/CPackConfig.cmake)"
           test -n "$version"
@@ -149,6 +160,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: package
     runs-on: ubuntu-24.04
+    concurrency:
+      group: release-publish-${{ github.ref_name }}
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write
@@ -172,9 +186,14 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           mapfile -t assets < <(find release-assets -maxdepth 1 -type f | sort)
           test "${#assets[@]}" -gt 0
+          prerelease_args=()
+          if [[ "$tag" == *-* ]]; then
+            prerelease_args+=(--prerelease --latest=false)
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" --clobber
           else
             gh release create "$tag" "${assets[@]}" \
-              --title "CamoAI ${tag#v}" --generate-notes
+              --title "CamoAI ${tag#v}" --generate-notes \
+              "${prerelease_args[@]}"
           fi
