@@ -350,8 +350,10 @@ configured project or application scopes, and can set `requests_per_minute`
 and `max_concurrent_requests` for that installation. Clients present the token
 in exactly one of `Authorization: Bearer`, `x-api-key` or `x-goog-api-key`;
 missing, duplicate or conflicting credentials return 401, denied scopes 403,
-rate limits 429 and saturated concurrency 503. Audit events include the
-credential name as `gateway_credential`.
+rate limits 429 and saturated concurrency 503. Audit events include a keyed
+fingerprint of the credential name as `gateway_credential`, never the plaintext
+name or token; fingerprints are keyed by `pseudonyms.key_env` when configured,
+otherwise by an ephemeral per-process key.
 
 To rotate without a restart, start the corporate process with both token
 variables, switch and reload the credential names via SIGHUP, update

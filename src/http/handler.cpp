@@ -7,6 +7,7 @@
 #include "api/compression.hpp"
 #include "ops/dashboard.hpp"
 #include "detection/detection_cache.hpp"
+#include "core/credential_fingerprint.hpp"
 #include "core/errors.hpp"
 #include "detection/observation.hpp"
 #include "http/routes.hpp"
@@ -19,9 +20,7 @@
 #include <boost/beast/websocket/rfc6455.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cctype>
-#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -148,7 +147,8 @@ void handle_request(const std::shared_ptr<Client>& connection,
         auto admitted = config.gateway_auth->admit(*token, client.project, application);
         if (!admitted) return client.error(admitted.error());
         client.gateway_lease = std::move(*admitted);
-        client.event.gateway_credential = client.gateway_lease.credential();
+        client.event.gateway_credential = gateway_credential_fingerprint(client.gateway_lease.credential(),
+                                                                         config.pseudonym_key);
     }
     if (target == "/v1/messages?beta=true" || target == "/v1/messages/count_tokens?beta=true") {
         target.resize(target.find('?'));
@@ -394,7 +394,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     auto job_owner = [&] {
         Json owner = Json::array({pseudonym_scope, application, client.project});
         if (!client.gateway_lease.credential().empty())
-            owner.push_back(client.gateway_lease.credential());
+            owner.push_back(gateway_credential_fingerprint(client.gateway_lease.credential(), config.pseudonym_key));
         return owner.dump();
     };
     if (!ticket.empty()) {

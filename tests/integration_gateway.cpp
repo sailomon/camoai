@@ -5,6 +5,8 @@
 
 #include <boost/beast/websocket.hpp>
 
+#include <set>
+
 BOOST_AUTO_TEST_SUITE(integration)
 
 namespace {
@@ -165,22 +167,25 @@ BOOST_AUTO_TEST_CASE(gateway_auth_scopes_and_management) {
     BOOST_CHECK(admin_get(ctx, "/stats").contains("reloads"));
     BOOST_CHECK_EQUAL(receive(ctx.send(Json{}, "/healthz", {}, http::verb::get)).result_int(), 200u);
 
-    bool open_recorded = false;
-    bool scoped_recorded = false;
+    std::set<std::string> recorded;
     const auto recorded_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     for (;;) {
         const auto audit = admin_get(ctx, "/audit");
         for (const auto& event : audit.at("events")) {
             if (!event.contains("gateway_credential")) continue;
-            open_recorded |= event.at("gateway_credential") == "open";
-            scoped_recorded |= event.at("gateway_credential") == "scoped";
+            recorded.insert(event.at("gateway_credential").get<std::string>());
         }
-        if (open_recorded && scoped_recorded) break;
+        if (recorded.size() >= 2) break;
         if (std::chrono::steady_clock::now() >= recorded_deadline) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    BOOST_CHECK(open_recorded);
-    BOOST_CHECK(scoped_recorded);
+    BOOST_REQUIRE_EQUAL(recorded.size(), 2u);
+    BOOST_CHECK(!recorded.contains("open"));
+    BOOST_CHECK(!recorded.contains("scoped"));
+    for (const auto& fingerprint : recorded) {
+        BOOST_REQUIRE_EQUAL(fingerprint.size(), 64u);
+        BOOST_CHECK(fingerprint.find_first_not_of("0123456789abcdef") == std::string::npos);
+    }
 }
 
 BOOST_AUTO_TEST_CASE(gateway_rotation_and_reload) {
@@ -314,16 +319,24 @@ BOOST_AUTO_TEST_CASE(gateway_websocket_and_background_jobs) {
         result.reply(R"({"id":"resp_abc","status":"completed"})");
         BOOST_CHECK_EQUAL(receive(poll).result_int(), 200u);
 
-        bool recorded = false;
+        std::set<std::string> recorded;
         const auto recorded_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
         for (;;) {
             const auto audit = admin_get(ctx, "/audit");
-            for (const auto& event : audit.at("events"))
-                recorded |= event.value("gateway_credential", "") == "laptop";
-            if (recorded || std::chrono::steady_clock::now() >= recorded_deadline) break;
+            for (const auto& event : audit.at("events")) {
+                if (!event.contains("gateway_credential")) continue;
+                recorded.insert(event.at("gateway_credential").get<std::string>());
+            }
+            if (!recorded.empty() || std::chrono::steady_clock::now() >= recorded_deadline) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        BOOST_CHECK(recorded);
+        BOOST_REQUIRE_EQUAL(recorded.size(), 2u);
+        BOOST_CHECK(!recorded.contains("laptop"));
+        BOOST_CHECK(!recorded.contains("other"));
+        for (const auto& fingerprint : recorded) {
+            BOOST_REQUIRE_EQUAL(fingerprint.size(), 64u);
+            BOOST_CHECK(fingerprint.find_first_not_of("0123456789abcdef") == std::string::npos);
+        }
     }
 }
 
