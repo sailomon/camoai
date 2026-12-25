@@ -3,6 +3,7 @@
 
 #include "api/protocol.hpp"
 #include "api/mcp.hpp"
+#include "core/json_policy.hpp"
 
 #include <boost/test/unit_test.hpp>
 
@@ -267,6 +268,21 @@ BOOST_AUTO_TEST_CASE(json_policy_unknown_fields) {
                                                              {"content", "hello"}, {"unknown_field", "person@example.org"}}})}};
     BOOST_CHECK_NO_THROW(camo::mask_native(allowed, permissive, Api::responses));
     BOOST_CHECK(!allowed.dump().contains("person@example.org"));
+}
+
+BOOST_AUTO_TEST_CASE(known_field_covers_adapter_protocol_fields) {
+    for (const auto* key : {
+             "stream_id", "generate", "sequence_number", "system_fingerprint",
+             "summary_index", "item_id", "partial_json", "content_block",
+             "content_block_index", "content_block_start", "content_block_delta",
+             "content_block_stop", "message_stop", "mimeType", "mime_type", "media_type",
+             "content_type", "filename", "file_url", "file_uri", "imageUri", "fileUri",
+             "base64", "bytes", "video", "inlineData", "fileData", "inline_data", "file_data",
+             "model", "messages", "input", "contents", "jsonrpc", "method", "params",
+             "candidates", "generationConfig", "capabilities", "clientInfo", "protocolVersion"}) {
+        BOOST_TEST_CONTEXT(key) { BOOST_CHECK(camo::json_policy::known_field(key)); }
+    }
+    BOOST_CHECK(!camo::json_policy::known_field("unknown_field"));
 }
 
 BOOST_AUTO_TEST_CASE(native_rejects_invalid_shapes_and_protected_fields) {
