@@ -10,6 +10,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -956,6 +957,321 @@ bool validate_finnish_id(std::string_view text, std::size_t start, std::size_t e
     number += raw.substr(7, 3);
     const int index = static_cast<int>(std::stoll(number) % 31);
     return raw[10] == checksum[static_cast<std::size_t>(index)];
+}
+
+namespace {
+
+std::array<std::uint8_t, 32> crypto_sha256(std::string_view data) {
+    static constexpr std::uint32_t constants[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+        0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+        0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+        0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+        0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+        0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+        0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+        0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+        0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+    std::uint32_t state[8] = {
+        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+    };
+    auto rotr = [](std::uint32_t value, unsigned count) {
+        return (value >> count) | (value << (32u - count));
+    };
+    std::string padded(data);
+    padded.push_back(static_cast<char>(0x80));
+    while (padded.size() % 64 != 56) padded.push_back('\0');
+    const std::uint64_t bits = static_cast<std::uint64_t>(data.size()) * 8u;
+    for (int shift = 56; shift >= 0; shift -= 8)
+        padded.push_back(static_cast<char>((bits >> shift) & 0xffu));
+    for (std::size_t offset = 0; offset < padded.size(); offset += 64) {
+        std::uint32_t words[64];
+        for (std::size_t i = 0; i < 16; ++i) {
+            const auto* p = reinterpret_cast<const unsigned char*>(padded.data() + offset + i * 4);
+            words[i] = (static_cast<std::uint32_t>(p[0]) << 24) |
+                       (static_cast<std::uint32_t>(p[1]) << 16) |
+                       (static_cast<std::uint32_t>(p[2]) << 8) |
+                       static_cast<std::uint32_t>(p[3]);
+        }
+        for (std::size_t i = 16; i < 64; ++i) {
+            const auto s0 = rotr(words[i - 15], 7) ^ rotr(words[i - 15], 18) ^ (words[i - 15] >> 3);
+            const auto s1 = rotr(words[i - 2], 17) ^ rotr(words[i - 2], 19) ^ (words[i - 2] >> 10);
+            words[i] = words[i - 16] + s0 + words[i - 7] + s1;
+        }
+        auto a = state[0], b = state[1], c = state[2], d = state[3];
+        auto e = state[4], f = state[5], g = state[6], h = state[7];
+        for (std::size_t i = 0; i < 64; ++i) {
+            const auto s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            const auto ch = (e & f) ^ (~e & g);
+            const auto temp1 = h + s1 + ch + constants[i] + words[i];
+            const auto s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            const auto maj = (a & b) ^ (a & c) ^ (b & c);
+            const auto temp2 = s0 + maj;
+            h = g;
+            g = f;
+            f = e;
+            e = d + temp1;
+            d = c;
+            c = b;
+            b = a;
+            a = temp1 + temp2;
+        }
+        state[0] += a;
+        state[1] += b;
+        state[2] += c;
+        state[3] += d;
+        state[4] += e;
+        state[5] += f;
+        state[6] += g;
+        state[7] += h;
+    }
+    std::array<std::uint8_t, 32> digest{};
+    for (std::size_t i = 0; i < 8; ++i) {
+        digest[i * 4] = static_cast<std::uint8_t>(state[i] >> 24);
+        digest[i * 4 + 1] = static_cast<std::uint8_t>(state[i] >> 16);
+        digest[i * 4 + 2] = static_cast<std::uint8_t>(state[i] >> 8);
+        digest[i * 4 + 3] = static_cast<std::uint8_t>(state[i]);
+    }
+    return digest;
+}
+
+std::uint64_t crypto_rotl64(std::uint64_t value, unsigned count) {
+    return (value << count) | (value >> (64u - count));
+}
+
+void crypto_keccak_permute(std::array<std::uint64_t, 25>& state) {
+    static constexpr std::uint64_t round_constants[24] = {
+        0x0000000000000001ull, 0x0000000000008082ull, 0x800000000000808aull,
+        0x8000000080008000ull, 0x000000000000808bull, 0x0000000080000001ull,
+        0x8000000080008081ull, 0x8000000000008009ull, 0x000000000000008aull,
+        0x0000000000000088ull, 0x0000000080008009ull, 0x000000008000000aull,
+        0x000000008000808bull, 0x800000000000008bull, 0x8000000000008089ull,
+        0x8000000000008003ull, 0x8000000000008002ull, 0x8000000000000080ull,
+        0x000000000000800aull, 0x800000008000000aull, 0x8000000080008081ull,
+        0x8000000000008080ull, 0x0000000080000001ull, 0x8000000080008008ull
+    };
+    static constexpr unsigned rotation[24] = {
+        1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14,
+        27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44
+    };
+    static constexpr unsigned lane[24] = {
+        10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4,
+        15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1
+    };
+    std::array<std::uint64_t, 5> column{};
+    for (std::size_t round = 0; round < 24; ++round) {
+        for (std::size_t i = 0; i < 5; ++i)
+            column[i] = state[i] ^ state[i + 5] ^ state[i + 10] ^ state[i + 15] ^ state[i + 20];
+        for (std::size_t i = 0; i < 5; ++i) {
+            const auto t = column[(i + 4) % 5] ^ crypto_rotl64(column[(i + 1) % 5], 1);
+            for (std::size_t j = 0; j < 25; j += 5) state[j + i] ^= t;
+        }
+        auto current = state[1];
+        for (std::size_t i = 0; i < 24; ++i) {
+            const auto j = lane[i];
+            const auto next = state[j];
+            state[j] = crypto_rotl64(current, rotation[i]);
+            current = next;
+        }
+        for (std::size_t j = 0; j < 25; j += 5) {
+            for (std::size_t i = 0; i < 5; ++i) column[i] = state[j + i];
+            for (std::size_t i = 0; i < 5; ++i)
+                state[j + i] ^= (~column[(i + 1) % 5]) & column[(i + 2) % 5];
+        }
+        state[0] ^= round_constants[round];
+    }
+}
+
+std::array<std::uint8_t, 32> crypto_keccak256(std::string_view data) {
+    constexpr std::size_t rate = 136;
+    std::array<std::uint64_t, 25> state{};
+    auto absorb = [&](const std::array<std::uint8_t, rate>& block) {
+        for (std::size_t i = 0; i < rate; ++i)
+            state[i / 8] ^= static_cast<std::uint64_t>(block[i]) << ((i % 8) * 8);
+        crypto_keccak_permute(state);
+    };
+    std::size_t offset = 0;
+    while (data.size() - offset >= rate) {
+        std::array<std::uint8_t, rate> block{};
+        std::memcpy(block.data(), data.data() + offset, rate);
+        absorb(block);
+        offset += rate;
+    }
+    std::array<std::uint8_t, rate> block{};
+    const auto remaining = data.size() - offset;
+    if (remaining) std::memcpy(block.data(), data.data() + offset, remaining);
+    block[remaining] ^= 0x01;
+    block[rate - 1] ^= 0x80;
+    absorb(block);
+    std::array<std::uint8_t, 32> digest{};
+    for (std::size_t i = 0; i < 32; ++i)
+        digest[i] = static_cast<std::uint8_t>(state[i / 8] >> ((i % 8) * 8));
+    return digest;
+}
+
+int base58_value(char c) {
+    static constexpr std::string_view alphabet =
+        "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    const auto index = alphabet.find(c);
+    return index == std::string_view::npos ? -1 : static_cast<int>(index);
+}
+
+bool validate_base58check(std::string_view raw, std::uint8_t expected_version) {
+    std::vector<std::uint8_t> number;
+    for (const char c : raw) {
+        const int value = base58_value(c);
+        if (value < 0) return false;
+        int carry = value;
+        for (auto& byte : number) {
+            carry += byte * 58;
+            byte = static_cast<std::uint8_t>(carry & 0xff);
+            carry >>= 8;
+        }
+        while (carry > 0) {
+            number.push_back(static_cast<std::uint8_t>(carry & 0xff));
+            carry >>= 8;
+        }
+    }
+    std::size_t zeros = 0;
+    while (zeros < raw.size() && raw[zeros] == '1') ++zeros;
+    if (zeros + number.size() != 25) return false;
+    std::array<std::uint8_t, 25> bytes{};
+    std::size_t cursor = 0;
+    for (; cursor < zeros; ++cursor) bytes[cursor] = 0;
+    for (std::size_t i = number.size(); i > 0; --i) bytes[cursor++] = number[i - 1];
+    if (bytes[0] != expected_version) return false;
+    const auto first = crypto_sha256(std::string_view(
+        reinterpret_cast<const char*>(bytes.data()), 21));
+    const auto second = crypto_sha256(std::string_view(
+        reinterpret_cast<const char*>(first.data()), first.size()));
+    for (std::size_t i = 0; i < 4; ++i)
+        if (bytes[21 + i] != second[i]) return false;
+    return true;
+}
+
+int bech32_value(char c) {
+    static constexpr std::string_view charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    const auto index = charset.find(c);
+    return index == std::string_view::npos ? -1 : static_cast<int>(index);
+}
+
+bool validate_bech32(std::string_view raw) {
+    if (raw.size() < 14 || raw.size() > 90) return false;
+    bool has_lower = false;
+    bool has_upper = false;
+    for (const char c : raw) {
+        if (c >= 'a' && c <= 'z') has_lower = true;
+        else if (c >= 'A' && c <= 'Z') has_upper = true;
+    }
+    if (has_lower && has_upper) return false;
+    std::string lower(raw);
+    for (auto& c : lower)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if (!lower.starts_with("bc1")) return false;
+    std::vector<std::uint8_t> data;
+    data.reserve(lower.size() - 3);
+    for (std::size_t i = 3; i < lower.size(); ++i) {
+        const int value = bech32_value(lower[i]);
+        if (value < 0) return false;
+        data.push_back(static_cast<std::uint8_t>(value));
+    }
+    if (data.size() < 11) return false;
+    static constexpr std::uint32_t generator[5] = {
+        0x3b6a57b2u, 0x26508e6du, 0x1ea119fau, 0x3d4233ddu, 0x2a1462b3u
+    };
+    auto polymod_step = [&](std::uint32_t checksum, std::uint8_t value) {
+        const auto top = static_cast<std::uint8_t>(checksum >> 25);
+        checksum = ((checksum & 0x1ffffffu) << 5) ^ value;
+        for (std::size_t i = 0; i < 5; ++i)
+            if ((top >> i) & 1u) checksum ^= generator[i];
+        return checksum;
+    };
+    std::uint32_t checksum = 1;
+    for (const char c : std::string_view("bc"))
+        checksum = polymod_step(checksum, static_cast<std::uint8_t>(c >> 5));
+    checksum = polymod_step(checksum, 0);
+    for (const char c : std::string_view("bc"))
+        checksum = polymod_step(checksum, static_cast<std::uint8_t>(c & 31));
+    for (const auto value : data) checksum = polymod_step(checksum, value);
+    const auto version = data.front();
+    if (version > 16) return false;
+    const std::uint32_t expected = version == 0 ? 1u : 0x2bc830a3u;
+    if (checksum != expected) return false;
+    const auto payload_size = data.size() - 6;
+    std::vector<std::uint8_t> program;
+    std::uint32_t accumulator = 0;
+    int bits = 0;
+    for (std::size_t i = 1; i < payload_size; ++i) {
+        accumulator = (accumulator << 5) | data[i];
+        bits += 5;
+        if (bits >= 8) {
+            bits -= 8;
+            program.push_back(static_cast<std::uint8_t>((accumulator >> bits) & 0xffu));
+        }
+    }
+    if (bits >= 5 || (accumulator & ((1u << bits) - 1u)) != 0) return false;
+    if (version == 0) return program.size() == 20 || program.size() == 32;
+    return program.size() >= 2 && program.size() <= 40;
+}
+
+bool validate_ethereum_address(std::string_view raw) {
+    if (raw.size() != 42 || raw[0] != '0' || raw[1] != 'x') return false;
+    std::string lower(40, '0');
+    bool has_lower = false;
+    bool has_upper = false;
+    for (std::size_t i = 0; i < 40; ++i) {
+        const char c = raw[2 + i];
+        if (c >= '0' && c <= '9') lower[i] = c;
+        else if (c >= 'a' && c <= 'f') {
+            lower[i] = c;
+            has_lower = true;
+        } else if (c >= 'A' && c <= 'F') {
+            lower[i] = static_cast<char>(c - 'A' + 'a');
+            has_upper = true;
+        } else return false;
+    }
+    // Precision-first policy: require EIP-55 mixed-case checksum casing.
+    if (!has_lower || !has_upper) return false;
+    const auto hash = crypto_keccak256(lower);
+    for (std::size_t i = 0; i < 40; ++i) {
+        const char c = raw[2 + i];
+        if (c >= '0' && c <= '9') continue;
+        const auto nibble = static_cast<std::uint8_t>(
+            (i % 2 == 0) ? (hash[i / 2] >> 4) : (hash[i / 2] & 0x0f));
+        const char expected = nibble >= 8
+            ? static_cast<char>(lower[i] - 'a' + 'A') : lower[i];
+        if (c != expected) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool validate_crypto_wallet(std::string_view text, std::size_t start, std::size_t end) {
+    if (!token_boundaries(text, start, end)) return false;
+    const auto raw = text.substr(start, end - start);
+    if (raw.size() >= 3 &&
+        ((raw[0] == 'b' && raw[1] == 'c' && raw[2] == '1') ||
+         (raw[0] == 'B' && raw[1] == 'C' && raw[2] == '1'))) return validate_bech32(raw);
+    if (raw.front() == '0') return validate_ethereum_address(raw);
+    if (raw.front() == 'T') {
+        if (raw.size() != 34) return false;
+        return validate_base58check(raw, 0x41);
+    }
+    if (raw.front() == '1' || raw.front() == '3') {
+        if (raw.size() < 25 || raw.size() > 34) return false;
+        return validate_base58check(raw, raw.front() == '1' ? 0x00 : 0x05);
+    }
+    return false;
 }
 
 } // namespace camo::detail

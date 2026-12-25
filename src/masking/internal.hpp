@@ -318,6 +318,7 @@ bool validate_finnish_id(std::string_view text, std::size_t start, std::size_t e
 bool validate_vin(std::string_view text, std::size_t start, std::size_t end);
 bool validate_imei(std::string_view text, std::size_t start, std::size_t end);
 bool validate_iccid(std::string_view text, std::size_t start, std::size_t end);
+bool validate_crypto_wallet(std::string_view text, std::size_t start, std::size_t end);
 
 std::string date_of_birth_expression();
 std::string postal_address_expression();

@@ -65,6 +65,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"record_id", {}},
         {"credential", {}},
         {"filesystem_path", {}},
+        {"crypto_wallet", {}},
     };
     // Capture only the value. Keep labels on the same line and reject token fragments.
     auto labeled_id = [](std::string label, std::string format) {
@@ -124,6 +125,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"date_of_birth", {date_of_birth_expression(), validate_date_of_birth, PatternAction::mask, 2, {2}}},
         {"record_id", {record_id_expression(), validate_record_id, PatternAction::mask, 2, {2}}},
         {"filesystem_path", {{}, {}, PatternAction::mask}},
+        {"crypto_wallet", {R"((?:\b(?:bc1|BC1)[02-9ac-hj-np-zAC-HJ-NP-Z]{11,71}\b|\b[13][1-9A-HJ-NP-Za-km-z]{24,33}\b|\b0x[0-9a-fA-F]{40}\b|\bT[1-9A-HJ-NP-Za-km-z]{33}\b))", validate_crypto_wallet}},
     };
     if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
     for (const auto& key : config.items()) {
