@@ -260,9 +260,13 @@ inline std::vector<StructuredCandidate> plan_structured_candidates(
         while (end > start && std::isspace(static_cast<unsigned char>(text[end - 1]))) --end;
         return {start, end};
     };
-    auto parse_delimited = [&](char delimiter, std::size_t max_records = 512) {
+    auto parse_delimited = [&](char delimiter, std::size_t max_records = 512,
+                               std::size_t total_record_cap = 512,
+                               std::size_t min_score = 0) -> std::vector<ParsedRecord> {
         std::vector<ParsedRecord> records;
         std::size_t pos = 0;
+        std::size_t width = 0;
+        std::size_t consistent = 0;
 #ifdef CAMOAI_TEST_INTERNALS
         auto count_scan = [&](std::size_t n) { structured_scan_chars += n; };
 #else
@@ -300,10 +304,10 @@ inline std::vector<StructuredCandidate> plan_structured_candidates(
                            text[pos] != '\r') ++pos;
                     count_scan(pos - skip_start);
                 } else {
-                    std::size_t j = pos;
+                    std::size_t j = q;
                     while (j < text.size() && text[j] != delimiter && text[j] != '\n' &&
                            text[j] != '\r') ++j;
-                    count_scan(j - pos);
+                    count_scan(j - q);
                     content = {pos, j};
                     pos = j;
                 }
@@ -318,7 +322,16 @@ inline std::vector<StructuredCandidate> plan_structured_candidates(
                 if (pos < text.size() && text[pos] == '\n') ++pos;
                 break;
             }
-            if (nonempty) records.push_back(std::move(record));
+            if (nonempty) {
+                if (records.empty()) width = record.size();
+                if (record.size() == width) ++consistent;
+                records.push_back(std::move(record));
+                if (min_score != 0 && width != 0) {
+                    const std::size_t remaining_cap =
+                        total_record_cap > records.size() ? total_record_cap - records.size() : 0;
+                    if ((consistent + remaining_cap) * width <= min_score) return {};
+                }
+            }
         }
         return records;
     };
@@ -337,26 +350,53 @@ inline std::vector<StructuredCandidate> plan_structured_candidates(
     };
 
     // Delimited tables: recover cells whose header has person/name semantics.
+    constexpr char delimiters[] = {',', ';', '\t', '|'};
+    bool delimiter_present[4] = {false, false, false, false};
+    std::size_t content_line_count = 0;
+    bool line_has_content = false;
+    for (unsigned char c : text) {
+        if (c == '\r' || c == '\n') {
+            if (line_has_content) ++content_line_count;
+            line_has_content = false;
+            continue;
+        }
+        if (!std::isspace(c)) line_has_content = true;
+        switch (c) {
+        case ',': delimiter_present[0] = true; break;
+        case ';': delimiter_present[1] = true; break;
+        case '\t': delimiter_present[2] = true; break;
+        case '|': delimiter_present[3] = true; break;
+        default: break;
+        }
+    }
+    if (line_has_content) ++content_line_count;
+
     char best_delimiter = 0;
     std::size_t best_score = 0;
     std::vector<ParsedRecord> best_records;
-    for (char delimiter : {',', ';', '\t', '|'}) {
-        if (text.find(delimiter) == std::string_view::npos) continue;
-        const auto header = parse_delimited(delimiter, 1);
-        if (header.empty() || header.front().size() < 2) continue;
-        auto records = parse_delimited(delimiter);
-        if (records.size() < 2) continue;
-        const auto width = records.front().size();
-        if (width < 2) continue;
-        std::size_t consistent = 0;
-        for (const auto& record : records)
-            if (record.size() == width) ++consistent;
-        if (consistent < 2 || consistent * 2 < records.size()) continue;
-        const auto score = consistent * width;
-        if (score > best_score) {
-            best_score = score;
-            best_delimiter = delimiter;
-            best_records = std::move(records);
+    const std::size_t record_cap = std::min<std::size_t>(content_line_count, 512);
+    if (record_cap >= 2) {
+        for (std::size_t d = 0; d < 4; ++d) {
+            if (!delimiter_present[d]) continue;
+            const char delimiter = delimiters[d];
+            const auto header = parse_delimited(delimiter, 1);
+            if (header.empty() || header.front().size() < 2) continue;
+            const auto header_width = header.front().size();
+            if (best_score != 0 && record_cap * header_width <= best_score) continue;
+            auto records = parse_delimited(delimiter, 512, record_cap, best_score);
+            if (records.size() < 2) continue;
+            const auto width = records.front().size();
+            if (width < 2) continue;
+            std::size_t consistent = 0;
+            for (const auto& record : records)
+                if (record.size() == width) ++consistent;
+            if (consistent < 2 || consistent * 2 < records.size()) continue;
+            const auto score = consistent * width;
+            if (score > best_score) {
+                best_score = score;
+                best_delimiter = delimiter;
+                best_records = std::move(records);
+            }
         }
     }
     if (best_delimiter != 0 && best_records.size() >= 2) {
