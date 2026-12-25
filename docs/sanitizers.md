@@ -16,7 +16,7 @@ cmake --build --preset tsan -j 4
 ctest --preset tsan
 ```
 
-The same presets run as separate jobs in [sanitizers.yml](../.github/workflows/sanitizers.yml) on Linux with Clang and Ninja. The TSan job lowers `vm.mmap_rnd_bits` on the runner. The combined `asan-ubsan` preset remains available for one-build ASan/UBSan runs.
+The same presets run as separate jobs in [sanitizers.yml](../.github/workflows/sanitizers.yml) on Linux with GCC 14 and Ninja. The TSan job lowers `vm.mmap_rnd_bits` on the runner. The combined `asan-ubsan` preset remains available for one-build ASan/UBSan runs.
 
 AddressSanitizer checks memory access. UndefinedBehaviorSanitizer detects invalid operations. ThreadSanitizer checks data races in a separate build. A clean run only covers the schedules and inputs exercised. HTTP suites get a 300-second timeout under instrumentation. Inspect the first diagnostic and `Testing/Temporary/LastTest.log` in the relevant build directory if a run fails. Optional NER and agent fixtures require their usual configuration flags on the preset configure command.
 
@@ -34,8 +34,10 @@ cmake --build build-fuzz --parallel
 
 The fuzz targets accept arbitrary bytes, bound input to 64 KiB and catch policy
 exceptions; crashes or sanitizer findings are failures. They are not part of
-the default build or test run.
+the default build or test run. [fuzz.yml](../.github/workflows/fuzz.yml) runs
+short libFuzzer smoke sessions for both harnesses on pushes to `main` and pull
+requests.
 
 On macOS, when `leaks` is available, the regular uninstrumented suite also checks the core test process and the offline scanner at exit. Run those checks separately with `ctest --test-dir build -L memory --output-on-failure`. These checks do not inspect spawned proxy processes. On supported Linux toolchains, ASan can run LeakSanitizer at exit.
 
-The [configuration guide](README.md) lists runtime settings. Production builds default to `CAMOAI_SANITIZER=none`.
+The [configuration reference](configuration.md) lists runtime settings. Production builds default to `CAMOAI_SANITIZER=none`.
