@@ -38,22 +38,53 @@ class AsyncLog {
         const auto& path = settings.log_file;
         if (line.size() > settings.log_bytes) return false;
         auto open_log = [&] { return ::open(path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_APPEND | O_CREAT, 0600); };
+        auto verify = [](int fd, struct stat& info) {
+            return ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1 &&
+                   (info.st_mode & 0777) == 0600;
+        };
         int fd = open_log();
         if (fd < 0) return false;
         struct stat info{};
-        if (::fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_nlink != 1 || (info.st_mode & 0077)) {
+        if (!verify(fd, info)) {
             ::close(fd);
             return false;
         }
         if (info.st_size + line.size() > settings.log_bytes) {
             ::close(fd);
+            const auto backup = path + ".rotating";
+            const auto oldest = path + "." + std::to_string(settings.log_retention);
+            bool had_oldest = false;
+            if (settings.log_retention) {
+                if (::rename(oldest.c_str(), backup.c_str()) == 0) had_oldest = true;
+                else if (errno != ENOENT) return false;
+            }
+            struct Moved { std::string from, to; };
+            std::deque<Moved> done;
+            auto undo = [&] {
+                for (auto it = done.rbegin(); it != done.rend(); ++it)
+                    ::rename(it->to.c_str(), it->from.c_str());
+                if (had_oldest) ::rename(backup.c_str(), oldest.c_str());
+            };
             for (unsigned i = settings.log_retention; i; --i) {
                 auto from = i == 1 ? path : path + "." + std::to_string(i-1);
                 auto to = path + "." + std::to_string(i);
-                if (::rename(from.c_str(), to.c_str()) && errno != ENOENT) return false;
+                if (::rename(from.c_str(), to.c_str()) == 0) done.push_back({from, to});
+                else if (errno != ENOENT) { undo(); return false; }
             }
-            fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, 0600);
-            if (fd < 0) return false;
+            fd = ::open(path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600);
+            if (fd < 0) { undo(); return false; }
+            struct stat created{};
+            auto discard_created = [&] {
+                ::close(fd);
+                struct stat at_path{};
+                if (::lstat(path.c_str(), &at_path) == 0 && at_path.st_dev == created.st_dev && at_path.st_ino == created.st_ino)
+                    ::unlink(path.c_str());
+                fd = -1;
+                undo();
+            };
+            if (verify(fd, created)) {
+                if (had_oldest && ::unlink(backup.c_str()) != 0) { discard_created(); return false; }
+            } else { discard_created(); return false; }
         }
         bool ok = write_all(fd, line);
         return ::close(fd) == 0 && ok;
