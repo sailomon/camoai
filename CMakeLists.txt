@@ -862,10 +862,15 @@ if(APPLE AND BUILD_TESTING)
             get_target_property(target_type "${target}" TYPE)
             if(target_type STREQUAL "EXECUTABLE")
                 add_custom_command(TARGET ${target} POST_BUILD
-                    COMMAND "${CAMOAI_CODESIGN_EXECUTABLE}" --force --sign -
-                        --timestamp=none --entitlements "${CAMOAI_DEBUG_ENTITLEMENTS}"
-                        "$<TARGET_FILE:${target}>"
-                    COMMENT "Signing test executable ${target} with get-task-allow"
+                    # Suppress codesign's harmless "replacing existing signature"
+                    # stderr noise, but surface its output if signing fails.
+                    COMMAND sh -c [=[
+                        out=$("$1" --force --sign - --timestamp=none --entitlements "$2" "$3" 2>&1) || {
+                            printf '%s\n' "$out" >&2
+                            exit 1
+                        }
+                    ]=] sh "${CAMOAI_CODESIGN_EXECUTABLE}"
+                        "${CAMOAI_DEBUG_ENTITLEMENTS}" "$<TARGET_FILE:${target}>"
                     VERBATIM)
             endif()
         endforeach()
