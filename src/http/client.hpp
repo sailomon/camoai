@@ -25,6 +25,7 @@
 #include <charconv>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -37,7 +38,7 @@ class Client {
     boost::asio::io_context io_;
 public:
     explicit Client(const ServerSettings& settings) : server(settings), stream(io_) {}
-    ~Client() { release_connection(); }
+    ~Client() { release_job(); release_connection(); }
     RequestEvent event;
     // Only the request worker accesses this flag. After handoff the stream owns event.
     bool handed_off = false;
@@ -57,10 +58,16 @@ public:
     std::shared_ptr<Observation> observer;
     std::shared_ptr<Jobs> jobs;
     Jobs::Handle job;
+    bool job_claimed = false;
     std::string project;
     GatewayLease gateway_lease;
 
     const ServerSettings& server;
+
+    void release_job() {
+        if (job && job_claimed) jobs->release(job);
+        job_claimed = false;
+    }
 
     void reset_request() {
         event = RequestEvent{};
@@ -68,6 +75,7 @@ public:
         keep_alive = false;
         processing = nullptr;
         observer.reset();
+        release_job();
         jobs.reset();
         job.reset();
         project.clear();
@@ -151,7 +159,13 @@ public:
     void reply_body(boost::beast::http::status status, std::string payload, const char* type) {
         event.status = static_cast<unsigned>(status);
         // Release a failed background job before the caller can observe the error and retry.
-        if (job && job->upstream.empty()) jobs->remove(job);
+        if (job) {
+            if (status >= boost::beast::http::status::bad_request || !event.error_code.empty()) jobs->remove(job);
+            else jobs->remove_if_no_upstream(job);
+        }
+        // Do not hold the job claim until the handler unwinds: the client may
+        // already have observed the response and started the next poll.
+        release_job();
         boost::beast::http::response<boost::beast::http::string_body> response{status, version};
         response.keep_alive(keep_alive);
         response.set(boost::beast::http::field::content_type, type);
