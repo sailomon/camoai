@@ -159,10 +159,7 @@ public:
     void reply_body(boost::beast::http::status status, std::string payload, const char* type) {
         event.status = static_cast<unsigned>(status);
         // Release a failed background job before the caller can observe the error and retry.
-        if (job) {
-            if (status >= boost::beast::http::status::bad_request || !event.error_code.empty()) jobs->remove(job);
-            else jobs->remove_if_no_upstream(job);
-        }
+        if (job) jobs->remove_if_no_upstream(job);
         // Do not hold the job claim until the handler unwinds: the client may
         // already have observed the response and started the next poll.
         release_job();

@@ -50,7 +50,8 @@ public:
             const auto end = start + word.size();
             // Prefer a complete repeated name when the prefix also matches.
             const auto full = seed.full;
-            if (!full.empty() && text.substr(0, end).ends_with(full)) {
+            if (!full.empty() && end <= text.size() && full.size() <= end &&
+                text.substr(end - full.size(), full.size()) == full) {
                 const auto begin = end - full.size();
                 if (!begin || std::string_view(" \r\n\t(,;:").find(text[begin - 1]) != std::string_view::npos)
                     start = begin;

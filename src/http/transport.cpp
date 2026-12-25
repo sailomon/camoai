@@ -14,6 +14,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace camo {
@@ -268,40 +269,53 @@ void observe_upstream_upload(Client& client, CURL* curl, const Provider& config,
 
 void forward(CURL* curl, Client& client, const Provider& config, std::string_view payload,
              camo::Masking& masking, bool streaming, const ForwardHeaders& headers) {
-    curl_easy_reset(curl);
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(
-        build_forward_headers(config, headers, streaming), curl_slist_free_all);
-    Transfer transfer(curl, client, masking, streaming, config.api);
-    if (config.api == Api::mcp) {
-        transfer.mcp_id = parse_json(payload).value("id",Json());
-        if (headers.mcp_protocol_version) {
-            const auto& version = *headers.mcp_protocol_version;
-            if (version.size() != 10 || version.find_first_not_of("0123456789-") != version.npos)
-                return client.error(errors::invalid);
+    constexpr int max_attempts = 4;
+    for (int attempt = 0; ; ++attempt) {
+        curl_easy_reset(curl);
+        std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(
+            build_forward_headers(config, headers, streaming), curl_slist_free_all);
+        Transfer transfer(curl, client, masking, streaming, config.api);
+        if (config.api == Api::mcp) {
+            transfer.mcp_id = parse_json(payload).value("id",Json());
+            if (headers.mcp_protocol_version) {
+                const auto& version = *headers.mcp_protocol_version;
+                if (version.size() != 10 || version.find_first_not_of("0123456789-") != version.npos)
+                    return client.error(errors::invalid);
+            }
         }
+        configure_upstream(curl, config, client.server, list.get());
+        const auto option = [curl](CURLoption name, auto value) { set_upstream_option(curl, name, value); };
+        if (config.operation == Operation::models) {
+            option(CURLOPT_HTTPGET, 1L);
+        } else {
+            option(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(payload.size()));
+            option(CURLOPT_POSTFIELDS, payload.data());
+        }
+        option(CURLOPT_WRITEFUNCTION, &Transfer::receive);
+        option(CURLOPT_WRITEDATA, &transfer);
+        option(CURLOPT_NOPROGRESS, 0L);
+        option(CURLOPT_XFERINFODATA, &client);
+        option(CURLOPT_XFERINFOFUNCTION, +[](void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
+            auto& client = *static_cast<Client*>(data);
+            if (client.stop.stop_possible() && client.stop.stop_requested()) return 1;
+            return client.peer_disconnected() ? 1 : 0;
+        });
+        const auto start = Clock::now();
+        auto result = curl_easy_perform(curl);
+        client.event.upstream_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        observe_upstream_upload(client, curl, config, payload);
+        long status = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+        const bool retryable = status >= 500 && status <= 599;
+        const bool cancelled = (client.stop.stop_possible() && client.stop.stop_requested()) ||
+                               client.peer_disconnected();
+        if (retryable && !streaming && attempt + 1 < max_attempts && !cancelled) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200u << attempt));
+            continue;
+        }
+        transfer.finish(result);
+        return;
     }
-    configure_upstream(curl, config, client.server, list.get());
-    const auto option = [curl](CURLoption name, auto value) { set_upstream_option(curl, name, value); };
-    if (config.operation == Operation::models) {
-        option(CURLOPT_HTTPGET, 1L);
-    } else {
-        option(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(payload.size()));
-        option(CURLOPT_POSTFIELDS, payload.data());
-    }
-    option(CURLOPT_WRITEFUNCTION, &Transfer::receive);
-    option(CURLOPT_WRITEDATA, &transfer);
-    option(CURLOPT_NOPROGRESS, 0L);
-    option(CURLOPT_XFERINFODATA, &client);
-    option(CURLOPT_XFERINFOFUNCTION, +[](void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
-        auto& client = *static_cast<Client*>(data);
-        if (client.stop.stop_possible() && client.stop.stop_requested()) return 1;
-        return client.peer_disconnected() ? 1 : 0;
-    });
-    const auto start = Clock::now();
-    auto result = curl_easy_perform(curl);
-    client.event.upstream_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-    observe_upstream_upload(client, curl, config, payload);
-    transfer.finish(result);
 }
 
 } // namespace camo

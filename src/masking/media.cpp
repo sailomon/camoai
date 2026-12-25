@@ -103,10 +103,6 @@ bool inspect_base64_field(std::string& value, std::string_view mime, Masking& ma
     auto bytes = detail::decode_base64(value, ok);
     const bool requires_base64 = !mime.empty() && !detail::is_text_mime(mime);
     if (!ok) return !requires_base64;
-    const bool known_media = bytes.starts_with("%PDF-") || bytes.starts_with("PK\x03\x04") ||
-        bytes.starts_with("PK\x05\x06") || detail::has_raster_magic(bytes);
-    if (!requires_base64 && !detail::looks_utf8_text(bytes) && !known_media)
-        return true;
     handled = true;
     bool rewritten = false;
     if (!inspect_bytes(bytes, mime, rewritten, masking)) return false;

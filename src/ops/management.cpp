@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ops/management.hpp"
-#include "core/credential_fingerprint.hpp"
 #include "core/errors.hpp"
 
 #include <boost/asio/post.hpp>
@@ -185,7 +184,7 @@ void Management::record(const RequestEvent& e) {
               {"protocol", e.ingress ? "http" : api == Api::chat ? "chat" : api == Api::messages ? "messages" : api == Api::gemini ? "gemini" : "responses"}};
     if (!e.project.empty()) base["project"] = e.project;
     if (!e.application.empty()) base["application"] = e.application;
-    if (!e.gateway_credential.empty()) base["gateway_credential"] = gateway_credential_fingerprint(e.gateway_credential);
+    if (!e.gateway_credential.empty()) base["gateway_credential"] = e.gateway_credential;
     base["transport"] = e.websocket ? "websocket" : "http";
     if (!e.error_code.empty()) base["error_code"] = e.error_code;
     if (settings_.timings) base["duration_ms"] = std::chrono::duration<double, std::milli>(now - e.start).count();
