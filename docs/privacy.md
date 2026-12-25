@@ -265,13 +265,15 @@ Unicode-aware and may contain spaces and common punctuation. Trailing path
 separators are included in the matched span for every path form (including
 multiple consecutive separators), so an allowlist entry for a path ending in a
 separator must include that separator. In a non-final component (followed by a
-path separator), spaces are kept. In a final component, a following word
-continues the match only when it starts with `(`, `.`, an uppercase ASCII
-letter, a digit, or a non-ASCII character, or contains a `.` followed by a word
-character; otherwise the span ends at the first space, so trailing lowercase
-prose is not consumed. A `.`, `,`, `;`, `:`, `!` or `?` immediately followed by
-a space also ends the match before that punctuation, while trailing sentence
-punctuation is excluded unless it belongs to a final `.`/`..` segment. Adjacent
+path separator), spaces are kept. In a final component, spaces and following
+words are kept as part of the path, including lowercase words such as
+`/Users/alice/my project` and `C:\Users\Bob\New folder`. The match stops before
+common lowercase prose connectors (for example `and`, `was`, `let`, `then` or
+`continue`), so `Please inspect /Users/alice/report and let me know` leaves
+` and let me know` unmasked. A final component containing a `.`, `,`, `;`, `:`, `!` or `?`
+immediately followed by a space also ends the match before that punctuation,
+while trailing sentence punctuation is excluded unless it belongs to a final
+`.`/`..` segment. Adjacent
 paths separated by `,`, `;`, or `:` (when followed by another recognized path
 token such as an absolute, home, UNC, `~/`, `file://`, or drive path) are
 detected as separate spans, without consuming the punctuation or the start of

@@ -66,7 +66,10 @@ inline bool unicode_word_codepoint(uint32_t cp) {
 
 inline std::size_t previous_codepoint_start(std::string_view text, std::size_t position) {
     auto start = position;
-    while (start > 0 && (static_cast<unsigned char>(text[start - 1]) & 0xC0) == 0x80) --start;
+    for (std::size_t continuation = 0; start > 0 && continuation < 3; ++continuation) {
+        if ((static_cast<unsigned char>(text[start - 1]) & 0xC0) != 0x80) break;
+        --start;
+    }
     if (start > 0) --start;
     return start;
 }

@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstddef>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -248,7 +249,7 @@ PathComponent parse_path_component(std::string_view text, std::size_t start, cha
         const auto first_space = text.substr(start, end - start).find(' ');
         if (first_space != std::string_view::npos) {
             const std::size_t space_pos = start + first_space;
-            bool keep_spaces = true;
+            std::size_t accepted_end = space_pos;
             std::size_t i = space_pos + 1;
             while (i < end) {
                 while (i < end && text[i] == ' ') ++i;
@@ -257,10 +258,28 @@ PathComponent parse_path_component(std::string_view text, std::size_t start, cha
                 while (i < end && text[i] != ' ') ++i;
                 const auto [cp, size] = decode_codepoint(text, word_start);
                 (void)size;
+                static const std::set<std::string, std::less<>> prose_words{
+                    "a", "an", "the", "this", "that", "these", "those", "and", "or",
+                    "but", "nor", "so", "yet", "of", "in", "on", "at", "to", "from",
+                    "by", "with", "without", "about", "into", "onto", "over", "under",
+                    "after", "before", "between", "through", "during", "as", "than",
+                    "then", "for", "is", "am", "are", "was", "were", "be", "been",
+                    "being", "do", "does", "did", "done", "has", "have", "had",
+                    "having", "can", "could", "will", "would", "shall", "should",
+                    "may", "might", "must", "i", "me", "my", "you", "your", "he",
+                    "him", "his", "she", "her", "it", "its", "we", "us", "our",
+                    "they", "them", "their", "not", "no", "yes", "if", "unless",
+                    "while", "when", "where", "which", "who", "whom", "whose",
+                    "what", "why", "how", "let", "know", "please", "created",
+                    "yesterday", "now", "continue"
+                };
                 bool continues = cp == '(' || cp == '.' ||
                     (cp < 0x80 && (std::isupper(static_cast<unsigned char>(cp)) ||
                                    std::isdigit(static_cast<unsigned char>(cp)))) ||
                     cp >= 0x80;
+                if (cp < 0x80 && std::islower(static_cast<unsigned char>(cp)))
+                    continues = !prose_words.contains(
+                        lowercase(text.substr(word_start, i - word_start)));
                 if (!continues) {
                     for (std::size_t j = word_start; j + 1 < i; ++j) {
                         if (text[j] != '.') continue;
@@ -273,11 +292,11 @@ PathComponent parse_path_component(std::string_view text, std::size_t start, cha
                     }
                 }
                 if (!continues) {
-                    keep_spaces = false;
+                    end = accepted_end;
                     break;
                 }
+                accepted_end = i;
             }
-            if (!keep_spaces) end = space_pos;
         }
     }
     int round_balance = 0;

@@ -460,6 +460,40 @@ BOOST_AUTO_TEST_CASE(filesystem_path_masking) {
     BOOST_CHECK_EQUAL(masking.mask("C:\\Users\\Bob\\report and let me know"),
                       masking.mask("C:\\Users\\Bob\\report") + " and let me know");
 
+    for (const std::string& path : {
+             std::string("/Users/alice/my project"),
+             std::string("/Users/alice/new folder"),
+             std::string("/Users/alice/New folder"),
+             std::string("/Users/alice/Research And Development"),
+             std::string("/Users/alice/My Project"),
+             std::string("/home/alice/my folder"),
+             std::string("~/New folder"),
+             std::string("file:///Users/alice/New folder"),
+             std::string("C:\\Users\\Bob\\my folder"),
+             std::string("C:\\Users\\Bob\\New folder"),
+             std::string("C:\\Users\\Bob\\My Project")}) {
+        const std::string text = "Please inspect " + path + ".";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(masked == "Please inspect " + masking.mask(path) + ".",
+                            text << " => " << masked);
+        BOOST_CHECK_MESSAGE(!masked.contains(" project"), text << " => " << masked);
+        BOOST_CHECK_MESSAGE(!masked.contains(" folder"), text << " => " << masked);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+        BOOST_CHECK_EQUAL(masking.mask("path=" + path), "path=" + masking.mask(path));
+    }
+    for (const auto& [text, path] : {
+             std::pair{std::string("Please inspect /Users/alice/my project and let me know"),
+                       std::string("/Users/alice/my project")},
+             std::pair{std::string("Please inspect /Users/alice/New folder and let me know"),
+                       std::string("/Users/alice/New folder")},
+             std::pair{std::string("Please inspect C:\\Users\\Bob\\New folder and let me know"),
+                       std::string("C:\\Users\\Bob\\New folder")}}) {
+        const std::string expected = "Please inspect " + masking.mask(path) + " and let me know";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_EQUAL(masked, expected);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+
     const std::string json_path =
         R"({"url":"https://example.com","path":"/Users/alice/project"})";
     const auto masked_json = masking.mask(json_path);
@@ -981,6 +1015,41 @@ BOOST_AUTO_TEST_CASE(filesystem_path_list_boundaries) {
     BOOST_CHECK(masked_allowed_colon.starts_with("~/a:C:\\Users\\Bob\\docs:"));
     BOOST_CHECK(!masked_allowed_colon.contains("file:///Users/bob/x"));
     BOOST_CHECK_EQUAL(allowed.restore(masked_allowed_colon), allowed_colon_list);
+}
+
+BOOST_AUTO_TEST_CASE(filesystem_path_scanner_scaling) {
+    camo::Masking masking;
+    const std::size_t size = 128 * 1024;
+    std::string continuation = "/Users/alice/x";
+    continuation.append(size, '\x80');
+    const auto continuation_start = std::chrono::steady_clock::now();
+    const auto masked_continuation = masking.mask(continuation);
+    const auto continuation_elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - continuation_start);
+    BOOST_REQUIRE(masked_continuation.starts_with("CAMO_"));
+    const auto continuation_suffix = masked_continuation.find('\x80');
+    BOOST_REQUIRE(continuation_suffix != std::string::npos);
+    BOOST_CHECK_EQUAL(masked_continuation.size() - continuation_suffix, size);
+    BOOST_CHECK_EQUAL(masking.restore(masked_continuation), continuation);
+    BOOST_CHECK_LT(continuation_elapsed.count(), 1000);
+
+    std::string ascii(size, 'a');
+    std::string base64;
+    const std::string base64_chunk = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODkrLw";
+    while (base64.size() < size) base64 += base64_chunk;
+    base64.resize(size);
+    std::string jwt;
+    const std::string jwt_chunk = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.";
+    while (jwt.size() < size) jwt += jwt_chunk;
+    jwt.resize(size);
+    for (const std::string* vector : {&ascii, &base64, &jwt}) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto masked = masking.mask(*vector);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start);
+        BOOST_CHECK(!masked.empty());
+        BOOST_CHECK_LT(elapsed.count(), 1000);
+    }
 }
 
 BOOST_AUTO_TEST_CASE(mac_address_masking) {
