@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "http/transport.hpp"
+#include "http/upload_observation.hpp"
 #include "api/adapters.hpp"
 #include "core/errors.hpp"
 #include "detection/observation.hpp"
@@ -183,6 +184,13 @@ bool valid_mcp_version(std::string_view version) {
     return day >= 1 && day <= max_day;
 }
 
+void submit_upstream_upload(Client& client, const Provider& config, std::string_view payload,
+                            const UploadObservation& upload) {
+    if (!client.observer || payload.empty()) return;
+    client.observer->submit(payload, config.name, client.event.application, client.event.project,
+                            upload.outcome(payload.size()));
+}
+
 } // namespace
 
 std::expected<ForwardHeaders, RequestError> forward_headers(const http::fields& fields, const Provider& provider) {
@@ -259,17 +267,17 @@ void configure_upstream(CURL* curl, const Provider& config, const ServerSettings
 }
 
 void observe_upstream_upload(Client& client, CURL* curl, const Provider& config, std::string_view payload) {
-    if (!client.observer || payload.empty()) return;
     curl_off_t sent = 0;
     const auto measured = curl_easy_getinfo(curl, CURLINFO_SIZE_UPLOAD_T, &sent) == CURLE_OK;
-    const auto outcome = !measured ? "unknown" : sent == 0 ? "failed" :
-        sent < static_cast<curl_off_t>(payload.size()) ? "partial" : "forwarded";
-    client.observer->submit(payload, config.name, client.event.application, client.event.project, outcome);
+    UploadObservation upload;
+    upload.observe(sent, measured);
+    submit_upstream_upload(client, config, payload, upload);
 }
 
 void forward(CURL* curl, Client& client, const Provider& config, std::string_view payload,
              camo::Masking& masking, bool streaming, const ForwardHeaders& headers) {
     constexpr int max_attempts = 4;
+    UploadObservation upload;
     for (int attempt = 0; ; ++attempt) {
         curl_easy_reset(curl);
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(
@@ -303,7 +311,10 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
         const auto start = Clock::now();
         auto result = curl_easy_perform(curl);
         client.event.upstream_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-        observe_upstream_upload(client, curl, config, payload);
+        curl_off_t attempt_sent = 0;
+        const auto attempt_measured =
+            curl_easy_getinfo(curl, CURLINFO_SIZE_UPLOAD_T, &attempt_sent) == CURLE_OK;
+        upload.observe(attempt_sent, attempt_measured);
         long status = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
         const bool retryable = config.operation == Operation::models && status >= 500 && status <= 599;
@@ -313,6 +324,7 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
             std::this_thread::sleep_for(std::chrono::milliseconds(200u << attempt));
             continue;
         }
+        submit_upstream_upload(client, config, payload, upload);
         transfer.finish(result);
         return;
     }
