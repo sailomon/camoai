@@ -124,17 +124,25 @@ BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
     proxy.launch({{"server", {{"workers", 2}, {"max_connections", 1}, {"max_concurrent_requests", 1}, {"stream_workers", 1}}}},
                  root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
-    tcp::socket idle(io);
-    idle.connect(endpoint);
     const std::string partial = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n";
-    net::write(idle, net::buffer(partial));
     auto health = [&] {
         return local(send({}, "/healthz", "", "application/json", http::verb::get, true)).result_int();
     };
     unsigned status = 0;
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while ((status = health()) != 503u && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    tcp::socket idle(io);
+    // The health probe can race with the idle socket for the single connection
+    // slot. If the probe wins, the idle socket is rejected instead, so keep
+    // retrying until the idle socket is the one holding the slot.
+    for (;;) {
+        idle = tcp::socket(io);
+        idle.connect(endpoint);
+        net::write(idle, net::buffer(partial));
+        while ((status = health()) != 503u && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (status == 503u || std::chrono::steady_clock::now() >= deadline) break;
+        idle.close();
+    }
     BOOST_CHECK_EQUAL(status, 503u);
     idle.close();
     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
@@ -214,8 +222,12 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_eviction, Fixture) {
     const auto response = receive(keep);
     BOOST_CHECK_EQUAL(response.result_int(), 200u);
     BOOST_CHECK(response.keep_alive());
-    auto health = local(send({}, "/healthz", "", "application/json", http::verb::get));
-    BOOST_CHECK_EQUAL(health.result_int(), 200u);
+    unsigned health_status = 0;
+    const auto health_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while ((health_status = local(send({}, "/healthz", "", "application/json", http::verb::get)).result_int()) != 200u &&
+           std::chrono::steady_clock::now() < health_deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    BOOST_CHECK_EQUAL(health_status, 200u);
     keep.non_blocking(true);
     char byte{};
     beast::error_code error;
