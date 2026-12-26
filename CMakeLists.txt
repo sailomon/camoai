@@ -210,6 +210,71 @@ if(NOT CAMO_YAML_TARGET)
         INTERFACE_INCLUDE_DIRECTORIES "${YAML_INCLUDE_DIR}")
     set(CAMO_YAML_TARGET camo_yaml)
 endif()
+
+# LTO is portable and opt-in on non-Apple platforms; local macOS builds enable
+# LTO and native-CPU tuning by default. Release/package workflows explicitly
+# disable native tuning so distributed macOS binaries stay portable.
+# Native-CPU tuning is deliberately limited to native macOS builds: Apple has
+# only arm64/x86_64 families, while Linux/Windows binaries span many CPU
+# generations. It is never applied to FetchContent dependencies or release
+# artifacts and is rejected for cross-compilation.
+if(APPLE)
+    set(camoai_lto_default ON)
+    set(camoai_native_arch_default ON)
+else()
+    set(camoai_lto_default OFF)
+    set(camoai_native_arch_default OFF)
+endif()
+option(CAMOAI_ENABLE_LTO "Enable link-time optimization for CamoAI targets" ${camoai_lto_default})
+option(CAMOAI_ENABLE_NATIVE_ARCH
+    "Tune native macOS builds for the host CPU (-march=native; local native builds only)"
+    ${camoai_native_arch_default})
+
+if(CAMOAI_ENABLE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT camoai_ipo_supported OUTPUT camoai_ipo_output LANGUAGES CXX)
+    if(NOT camoai_ipo_supported)
+        message(FATAL_ERROR "CAMOAI_ENABLE_LTO is not supported by this compiler: ${camoai_ipo_output}")
+    endif()
+    # Initializes INTERPROCEDURAL_OPTIMIZATION on targets created below.
+    # CMake maps this to -flto (GCC/Clang) or /GL + /LTCG (MSVC). Dependencies
+    # configured above deliberately keep their own compiler flags.
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
+    message(STATUS "CamoAI: LTO enabled")
+endif()
+
+set(CAMOAI_NATIVE_ARCH_ENABLED FALSE)
+if(CAMOAI_ENABLE_NATIVE_ARCH)
+    set(camoai_native_arch_blocked "")
+    if(CMAKE_CROSSCOMPILING)
+        set(camoai_native_arch_blocked "cross-compilation is active")
+    elseif(CMAKE_OSX_ARCHITECTURES)
+        list(LENGTH CMAKE_OSX_ARCHITECTURES camoai_osx_arch_count)
+        if(camoai_osx_arch_count GREATER 1)
+            set(camoai_native_arch_blocked "multi-architecture Apple builds are not native")
+        elseif(NOT CMAKE_OSX_ARCHITECTURES STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR)
+            set(camoai_native_arch_blocked "the Apple target architecture differs from the host")
+        endif()
+    endif()
+
+    if(NOT APPLE)
+        message(WARNING
+            "CAMOAI_ENABLE_NATIVE_ARCH is only applied to native macOS builds; "
+            "ignoring on ${CMAKE_SYSTEM_NAME}")
+    elseif(MSVC)
+        message(WARNING "CAMOAI_ENABLE_NATIVE_ARCH is ignored with MSVC (no -march=native equivalent)")
+    elseif(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(WARNING "CAMOAI_ENABLE_NATIVE_ARCH is ignored for ${CMAKE_CXX_COMPILER_ID}")
+    elseif(camoai_native_arch_blocked)
+        message(FATAL_ERROR
+            "CAMOAI_ENABLE_NATIVE_ARCH=ON is not allowed here: ${camoai_native_arch_blocked}. "
+            "Use a portable target architecture flag for cross/distributed builds.")
+    else()
+        set(CAMOAI_NATIVE_ARCH_ENABLED TRUE)
+        message(STATUS "CamoAI: native architecture tuning enabled on macOS (-march=native)")
+    endif()
+endif()
+
 set(CAMO_MASKING_SOURCES
     src/masking/masking.cpp
     src/masking/tokens.cpp
@@ -268,6 +333,9 @@ add_library(camo_core STATIC src/api/adapters.cpp src/masking/encoded.cpp ${CAMO
     src/detection/detection_cache.cpp src/detection/work_sharing.cpp)
 target_link_libraries(camo_core PRIVATE ${CAMO_YAML_TARGET})
 target_compile_features(camo_core PUBLIC cxx_std_23)
+if(CAMOAI_NATIVE_ARCH_ENABLED)
+    target_compile_options(camo_core PRIVATE -march=native)
+endif()
 if(APPLE AND NOT ICU_ROOT)
     find_path(ICU_ROOT include/unicode/normalizer2.h PATHS /opt/homebrew/opt/icu4c /usr/local/opt/icu4c NO_DEFAULT_PATH)
 endif()
@@ -312,6 +380,9 @@ add_custom_target(camoai_dashboard_assets DEPENDS "${CAMOAI_DASHBOARD_HEADER}")
 
 add_executable(camoai src/app/main.cpp src/app/config.cpp src/app/config_parse.cpp src/app/server.cpp src/http/handler.cpp src/http/routes.cpp src/http/routing.cpp src/http/transport.cpp src/http/async_transport.cpp src/api/responses_socket.cpp src/ops/management.cpp "${CAMOAI_DASHBOARD_HEADER}")
 target_include_directories(camoai PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+if(CAMOAI_NATIVE_ARCH_ENABLED)
+    target_compile_options(camoai PRIVATE -march=native)
+endif()
 add_dependencies(camoai camoai_dashboard_assets)
 target_compile_definitions(camoai PRIVATE CAMOAI_VERSION="${PROJECT_VERSION}")
 target_link_libraries(camoai PRIVATE camo_core Boost::headers CURL::libcurl Threads::Threads)

@@ -162,7 +162,9 @@ jobs:
         env:
           CXX: ${{ matrix.cxx }}
         run: |
+          # Release binaries must stay portable: enable LTO, never native-arch tuning.
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DCAMOAI_ENABLE_LTO=ON -DCAMOAI_ENABLE_NATIVE_ARCH=OFF \
             -DCMAKE_INSTALL_PREFIX="$PWD/stage"
       - name: Build
         run: cmake --build build --parallel 2 --target camoai
