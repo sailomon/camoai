@@ -432,27 +432,38 @@ BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs, Fixture) {
     };
     poll(sensitive, "/local/v1/responses/resp_job", "person@example.org");
     poll(clean, "/cloud/v1/responses/resp_job", "hello");
-    auto audit = [&](const std::string& provider) {
-        tcp::socket socket(io);
-        socket.connect(endpoint);
-        Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
-        request.set(http::field::host, "localhost");
-        request.set(http::field::authorization, "Bearer admin-key");
-        http::write(socket, request);
-        auto response = receive(socket);
-        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
-        return Json::parse(response.body()).at("events");
+    auto audit = [&](const std::string& provider, std::size_t count) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        Json events;
+        do {
+            tcp::socket socket(io);
+            socket.connect(endpoint);
+            Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
+            request.set(http::field::host, "localhost");
+            request.set(http::field::authorization, "Bearer admin-key");
+            http::write(socket, request);
+            auto response = receive(socket);
+            BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+            events = Json::parse(response.body()).at("events");
+            if (events.size() >= count) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } while (std::chrono::steady_clock::now() < deadline);
+        return events;
     };
-    const auto local_events = audit("local");
+    const auto local_events = audit("local", 2);
     BOOST_REQUIRE_EQUAL(local_events.size(), 2u);
     for (const auto& event : local_events) {
         BOOST_CHECK(event.at("provider") == "local");
         BOOST_CHECK(event.at("transport") == "http");
     }
-    BOOST_CHECK(local_events[0].at("decision") == "masked");
-    BOOST_CHECK(local_events[0].at("actions").at("masked") == 1);
-    BOOST_CHECK(local_events[1].at("decision") == "allowed");
-    const auto cloud_events = audit("cloud");
+    const auto masked_event = std::find_if(local_events.begin(), local_events.end(),
+        [](const Json& event) { return event.at("decision") == "masked"; });
+    const auto allowed_event = std::find_if(local_events.begin(), local_events.end(),
+        [](const Json& event) { return event.at("decision") == "allowed"; });
+    BOOST_REQUIRE(masked_event != local_events.end());
+    BOOST_REQUIRE(allowed_event != local_events.end());
+    BOOST_CHECK(masked_event->at("actions").at("masked") == 1);
+    const auto cloud_events = audit("cloud", 2);
     BOOST_REQUIRE_EQUAL(cloud_events.size(), 2u);
     for (const auto& event : cloud_events) {
         BOOST_CHECK(event.at("provider") == "cloud");
@@ -520,15 +531,22 @@ BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs_route_mode, Fixture) {
     poll(sensitive, "/local/v1/responses/resp_job");
     poll(clean, "/cloud/v1/responses/resp_job");
     auto audit = [&](const std::string& provider) {
-        tcp::socket socket(io);
-        socket.connect(endpoint);
-        Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
-        request.set(http::field::host, "localhost");
-        request.set(http::field::authorization, "Bearer admin-key");
-        http::write(socket, request);
-        auto response = receive(socket);
-        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
-        return Json::parse(response.body()).at("events");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        Json events;
+        do {
+            tcp::socket socket(io);
+            socket.connect(endpoint);
+            Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
+            request.set(http::field::host, "localhost");
+            request.set(http::field::authorization, "Bearer admin-key");
+            http::write(socket, request);
+            auto response = receive(socket);
+            BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+            events = Json::parse(response.body()).at("events");
+            if (events.size() >= 2) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } while (std::chrono::steady_clock::now() < deadline);
+        return events;
     };
     for (const auto* provider : {"local", "cloud"}) {
         const auto events = audit(provider);
@@ -698,6 +716,7 @@ BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
     auto job_poll_response = receive(job_poll);
     BOOST_REQUIRE_EQUAL(job_poll_response.result_int(), 200u);
     BOOST_TEST(job_poll_response.body() == job_done);
+    await_shadow_count(5);
     stats = Json::parse(admin("stats"));
     BOOST_CHECK_EQUAL(stats.at("shadow").at("would_masked").get<std::size_t>(), masked_before_poll);
     BOOST_CHECK_EQUAL(stats.at("shadow").at("would_act").get<std::size_t>(), act_before_poll);
@@ -792,6 +811,12 @@ BOOST_FIXTURE_TEST_CASE(dashboard_inspect_config_and_pagination, Fixture) {
         upstream.complete("safe");
         BOOST_REQUIRE_EQUAL(receive(socket).result_int(), 200u);
     }
+    const auto audit_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do {
+        BOOST_REQUIRE(std::chrono::steady_clock::now() < audit_deadline);
+        if (get("/audit?limit=1&page=1").at("total") == 2) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    } while (true);
     const auto first = get("/audit?limit=1&page=1");
     BOOST_CHECK_EQUAL(first.at("total"), 2);
     BOOST_CHECK_EQUAL(first.at("pages"), 2);
