@@ -94,9 +94,11 @@ if(APPLE AND NOT CURL_ROOT AND NOT CURL_LIBRARY AND NOT CURL_INCLUDE_DIR)
     endif()
     if(EXISTS "${camo_sdk}/usr/lib/libcurl.tbd" AND EXISTS "${camo_sdk}/usr/include/curl/curl.h")
         add_library(CURL::libcurl UNKNOWN IMPORTED)
+        # Do not add <sdk>/usr/include as an explicit system include: it is
+        # already on the compiler's sysroot search path, and placing it ahead
+        # of libc++ breaks #include_next lookups of C headers such as stddef.h.
         set_target_properties(CURL::libcurl PROPERTIES
-            IMPORTED_LOCATION "${camo_sdk}/usr/lib/libcurl.tbd"
-            INTERFACE_INCLUDE_DIRECTORIES "${camo_sdk}/usr/include")
+            IMPORTED_LOCATION "${camo_sdk}/usr/lib/libcurl.tbd")
     endif()
 endif()
 if(NOT TARGET CURL::libcurl)
