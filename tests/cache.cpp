@@ -145,7 +145,7 @@ BOOST_AUTO_TEST_CASE(single_flight_success_and_failure) {
         release.set_value();
         BOOST_CHECK(has_metric(cache, "singleflight_waits_total 7"));
         for (auto& reader : readers) {
-            if (fail) BOOST_CHECK_THROW(reader.get(), camo::PolicyBlocked);
+            if (fail) BOOST_CHECK_THROW(static_cast<void>(reader.get()), camo::PolicyBlocked);
             else BOOST_CHECK(reader.get().at(0).redact);
         }
         BOOST_TEST(calls.load() == 1u);
