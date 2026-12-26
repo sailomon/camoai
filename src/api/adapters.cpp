@@ -6,6 +6,21 @@
 #include <stdexcept>
 
 namespace camo::adapters {
+namespace {
+PreparedRequest shadow_prepared(std::string_view input, Operation operation) {
+    bool streaming = false;
+    try {
+        const auto body = Json::parse(input, nullptr, false);
+        if (!body.is_discarded() && body.is_object()) {
+            const auto it = body.find("stream");
+            if (it != body.end() && it->is_boolean()) streaming = it->get<bool>();
+        }
+    } catch (...) {
+    }
+    if (operation != Operation::generate) streaming = false;
+    return PreparedRequest{std::string(input), streaming};
+}
+} // namespace
 
 bool ChatCompletionsAdapter::prepare(Json& body, Masking& masking) {
     return mask_request(body, masking);
@@ -64,12 +79,28 @@ prepare(std::string_view input, Api api, Operation operation, Masking& masking) 
         masking.inspect_encoded(body);
         return PreparedRequest{body.dump(), streaming};
     } catch (const ToolInjection&) {
+        if (masking.shadow()) {
+            ++masking.counts.would_blocked;
+            return shadow_prepared(input, operation);
+        }
         return std::unexpected(errors::injection);
     } catch (const ProtectedField& field) {
+        if (masking.shadow()) {
+            ++masking.counts.would_blocked;
+            return shadow_prepared(input, operation);
+        }
         return std::unexpected(errors::field(field.kind));
     } catch (const PolicyBlocked&) {
+        if (masking.shadow()) {
+            ++masking.counts.would_blocked;
+            return shadow_prepared(input, operation);
+        }
         return std::unexpected(errors::policy);
     } catch (const InferenceFailed&) {
+        if (masking.shadow()) {
+            ++masking.counts.shadow_errors;
+            return shadow_prepared(input, operation);
+        }
         return std::unexpected(errors::detector);
     } catch (const Json::exception&) {
         return std::unexpected(invalid);

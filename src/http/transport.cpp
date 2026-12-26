@@ -30,7 +30,19 @@ public:
     Json mcp_id;
     Transfer(CURL* curl, Client& client, Masking& masking, bool streaming, Api api)
         : curl_(curl), client_(client), masking_(masking), streaming_(streaming),
-          api_(api), sse_(masking, [&client](std::string_view frame) { client.chunk(frame); }, api, client.server.max_sse_event_bytes) {}
+          api_(api), raw_(masking.shadow()),
+          sse_(masking, [&client](std::string_view frame) { client.chunk(frame); }, api, client.server.max_sse_event_bytes) {
+        if (raw_ && client_.emit) {
+            raw_framer_ = std::make_unique<SseFramer>(client_.server.max_sse_event_bytes,
+                [this](std::string_view, std::string_view data) {
+                    if (data.empty() || data == "[DONE]") return;
+                    std::string frame = "data: ";
+                    frame.append(data);
+                    client_.chunk(frame);
+                },
+                [] {}, [] { return false; });
+        }
+    }
 
     static std::size_t receive(char* data, std::size_t size, std::size_t count, void* context) noexcept {
         try {
@@ -44,6 +56,15 @@ public:
 
     void finish(CURLcode result) {
         if (started_) {
+            client_.event.input_tokens = raw_ ? raw_usage_.input_tokens : sse_.input_tokens;
+            client_.event.output_tokens = raw_ ? raw_usage_.output_tokens : sse_.output_tokens;
+            if (raw_) {
+                if (result != CURLE_OK && result != CURLE_ABORTED_BY_CALLBACK &&
+                    client_.event.error_code.empty())
+                    client_.event.error_code = errors::stream_interrupted;
+                client_.end_sse();
+                return;
+            }
             if (sse_.done()) return;
             if (api_ == Api::gemini && result == CURLE_OK) return client_.end_sse();
             if (client_.event.error_code.empty()) client_.event.error_code = errors::stream_interrupted;
@@ -84,10 +105,24 @@ public:
             client_.error(errors::invalid_upstream_response);
             return;
         }
+        if (raw_) {
+            try {
+                auto inspected = camo::parse_json(body_);
+                camo::capture_usage(inspected, client_.event.input_tokens, client_.event.output_tokens);
+                if (client_.shadow_job) client_.jobs->track_shadow(inspected, client_.shadow_job);
+                if (api_ == Api::mcp) adapters::McpAdapter::protect(inspected, masking_, mcp_id);
+            } catch (...) {
+                ++masking_.counts.shadow_errors;
+            }
+            client_.event.counts = masking_.counts;
+            client_.reply_body(http::status::ok, body_, "application/json");
+            return;
+        }
 
         Json response;
         try {
             response = camo::parse_json(body_);
+            camo::capture_usage(response, client_.event.input_tokens, client_.event.output_tokens);
             if (client_.job) client_.jobs->protect(response,client_.job);
             if (api_ == Api::mcp) {
                 adapters::McpAdapter::protect(response,masking_,mcp_id);
@@ -126,6 +161,12 @@ private:
                 started_ = true;
                 client_.begin_sse();
             }
+            if (raw_) {
+                raw_usage_.feed(bytes);
+                if (raw_framer_) raw_framer_->feed(bytes);
+                else client_.chunk(bytes);
+                return;
+            }
             if (sse_.done()) return;
             sse_.feed(bytes);
             if (sse_.done()) client_.end_sse();
@@ -142,8 +183,11 @@ private:
     camo::Masking& masking_;
     bool streaming_;
     Api api_;
+    bool raw_;
     bool started_ = false;
     camo::SseResponse sse_;
+    camo::ShadowUsageParser raw_usage_;
+    std::unique_ptr<SseFramer> raw_framer_;
     std::string body_;
 };
 

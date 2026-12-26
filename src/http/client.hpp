@@ -58,6 +58,7 @@ public:
     std::shared_ptr<Observation> observer;
     std::shared_ptr<Jobs> jobs;
     Jobs::Handle job;
+    Jobs::Handle shadow_job;
     bool job_claimed = false;
     std::string project;
     GatewayLease gateway_lease;

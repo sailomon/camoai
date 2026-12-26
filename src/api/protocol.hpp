@@ -39,6 +39,21 @@ void restore_arguments(Json& value, Masking& masking, const std::string& tool, b
 void restore_native(Json& body, Masking& masking);
 
 Json parse_json(std::string_view input);
+void capture_usage(const Json& payload, std::uint64_t& input, std::uint64_t& output);
+
+// Best-effort token usage reader for raw shadow SSE streams. Never throws on
+// malformed or oversized upstream data and never rewrites forwarded bytes.
+class ShadowUsageParser {
+public:
+    void feed(std::string_view bytes);
+    std::uint64_t input_tokens = 0, output_tokens = 0;
+private:
+    void line(std::string_view value);
+    static constexpr std::size_t limit_ = 64 * 1024;
+    std::string line_;
+    bool skipping_ = false;
+    bool skip_lf_ = false;
+};
 bool mask_request(Json& request, Masking& masking);
 void restore_response(Json& response, Masking& masking);
 
@@ -51,6 +66,7 @@ public:
     void feed(std::string_view bytes);
     bool done() const { return done_; }
     std::size_t buffered_bytes() const { return budget_.used(); }
+    std::uint64_t input_tokens = 0, output_tokens = 0;
 
 private:
     struct Pending {

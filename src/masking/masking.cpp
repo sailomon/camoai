@@ -98,7 +98,10 @@ void Masking::check_tool(std::string_view text) const {
     if (!guard_) return;
     {
         std::lock_guard lock(re2_mutex());
-        if (RE2::PartialMatch(text, *guard_)) throw ToolInjection();
+        if (RE2::PartialMatch(text, *guard_)) {
+            if (shadow_) { ++counts.would_blocked; return; }
+            throw ToolInjection();
+        }
     }
     // Match across spacing, punctuation, invisible formatting and common substitutions.
     static const RE2 separators(R"([\p{Z}\p{P}\p{Cf}\s_*]+)");
@@ -119,7 +122,10 @@ void Masking::check_tool(std::string_view text) const {
     }
     {
         std::lock_guard lock(re2_mutex());
-        if (RE2::PartialMatch(normalized,commands)) throw ToolInjection();
+        if (RE2::PartialMatch(normalized,commands)) {
+            if (shadow_) { ++counts.would_blocked; return; }
+            throw ToolInjection();
+        }
     }
 }
 
@@ -133,8 +139,21 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
             detector_->detect(text, entities);
             return entities;
         };
-        const auto entities = cache_ ? cache_->detect(text, true, detect, nullptr, true) : detect();
-        if (!entities.empty()) throw PolicyBlocked();
+        Detections entities;
+        try {
+            entities = cache_ ? cache_->detect(text, true, detect, nullptr, true) : detect();
+        } catch (const PolicyBlocked&) {
+            if (!shadow_) throw;
+            return true;
+        } catch (const InferenceFailed&) {
+            if (!shadow_) throw;
+            ++counts.shadow_errors;
+            return false;
+        }
+        if (!entities.empty()) {
+            if (shadow_) return true;
+            throw PolicyBlocked();
+        }
     }
     if (mentions_remembered(text)) return true;
     if ((literal_count() || entropy_threshold) && !discover(*this, text, nullptr).empty()) return true;
@@ -218,13 +237,23 @@ bool Masking::is_credential_field(std::string_view key) const {
 
 std::string Masking::mask_context(std::string_view text, PatternAction action, std::string_view name) {
     if (text.empty() || is_mapped_token(text)) return std::string(text);
-    if (action == PatternAction::block) throw PolicyBlocked();
+    if (action == PatternAction::block) {
+        if (shadow_) {
+            ++counts.regex;
+            ++counts.types[std::string(name)];
+            ++counts.would_blocked;
+            return std::string(text);
+        }
+        throw PolicyBlocked();
+    }
     ++counts.regex;
     ++counts.types[std::string(name)];
     if (action == PatternAction::redact) {
+        if (shadow_) { ++counts.would_redacted; return std::string(text); }
         ++counts.redacted;
         return "[REDACTED]";
     }
+    if (shadow_) { ++counts.would_masked; return std::string(text); }
     ++counts.masked;
     return mapping_token(text);
 }
@@ -235,13 +264,23 @@ std::string Masking::mask_credential(std::string_view text) {
         (credentials_ && text.size() < credentials_->min_length))
         return std::string(text);
     const auto action = credential_action();
-    if (action == PatternAction::block) throw PolicyBlocked();
+    if (action == PatternAction::block) {
+        if (shadow_) {
+            ++counts.regex;
+            ++counts.types["credential"];
+            ++counts.would_blocked;
+            return std::string(text);
+        }
+        throw PolicyBlocked();
+    }
     ++counts.regex;
     ++counts.types["credential"];
     if (action == PatternAction::redact) {
+        if (shadow_) { ++counts.would_redacted; return std::string(text); }
         ++counts.redacted;
         return "[REDACTED]";
     }
+    if (shadow_) { ++counts.would_masked; return std::string(text); }
     ++counts.masked;
     return mapping_token(text);
 }
@@ -443,7 +482,7 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
                 ++observed_counts.types[patterns_.front().groups->at(span.group - 1)];
         }
     };
-    if (std::ranges::any_of(spans, &Detection::block)) {
+    if (!shadow_ && std::ranges::any_of(spans, &Detection::block)) {
         resolve_detections(spans);
         count_resolved(spans);
         throw PolicyBlocked();
@@ -455,7 +494,15 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
             detector_->detect(text, matches);
             return matches;
         };
-        ner_entities = cache_ ? cache_->detect(text, true, ner, observed, true) : ner();
+        try {
+            ner_entities = cache_ ? cache_->detect(text, true, ner, observed, true) : ner();
+        } catch (const PolicyBlocked&) {
+            if (!shadow_) throw;
+            ++counts.would_blocked;
+        } catch (const InferenceFailed&) {
+            if (!shadow_) throw;
+            ++counts.shadow_errors;
+        }
         // Filter after the cache lookup so policy never changes a cached result.
         if (!privacy.repeated_mentions)
             std::erase_if(ner_entities, [](const Detection& d) { return d.source == DetectionSource::repeated; });
@@ -470,13 +517,17 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
     spans.insert(spans.end(), local.begin(), local.end());
     resolve_detections(spans);
     if (privacy.repeated_mentions && !ner_entities.empty()) {
-        if (remember) remember_entities(text, ner_entities, spans);
+        if (remember && !shadow_) remember_entities(text, ner_entities, spans);
         document_surnames(text, ner_entities, spans);
         apply_repeated_mentions(text, spans);
         resolve_detections(spans);
     }
     count_resolved(spans);
-    if (std::ranges::any_of(spans, &Detection::block)) throw PolicyBlocked();
+    const auto blocked = std::ranges::count_if(spans, &Detection::block);
+    if (blocked) {
+        if (!shadow_) throw PolicyBlocked();
+        counts.would_blocked += static_cast<std::size_t>(blocked);
+    }
     return spans;
 }
 
@@ -488,11 +539,17 @@ std::string Masking::redact_in_place(std::string_view text, bool inspect_entitie
     std::size_t offset = 0;
     for (const auto& span : spans) {
         output.append(text.substr(offset, span.start - offset));
+        if (span.block) {
+            output.append(text.substr(span.start, span.end - span.start));
+            offset = span.end;
+            continue;
+        }
         output += "[REDACTED]";
-        ++counts.redacted;
+        if (shadow_) ++counts.would_redacted; else ++counts.redacted;
         offset = span.end;
     }
     output.append(text.substr(offset));
+    if (shadow_) return std::string(text);
     return output;
 }
 
@@ -501,7 +558,11 @@ bool Masking::has_detection(std::string_view text, bool inspect_entities) {
     if (spans.empty()) return false;
     // The caller is inspecting an opaque binary payload that will be removed
     // instead of ring-fencing individual spans; mark the request sensitive.
-    ++counts.redacted;
+    // In shadow, blocked spans are already counted by detect_spans; do not also
+    // report the same opaque payload as a redaction.
+    const bool blocked = std::ranges::any_of(spans, &Detection::block);
+    if (shadow_) { if (!blocked) ++counts.would_redacted; }
+    else ++counts.redacted;
     return true;
 }
 
@@ -515,8 +576,13 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         const auto end = span.end;
         const auto match = text.substr(start, end - start);
         output.append(text.substr(offset, start - offset));
-        if (span.redact) ++counts.redacted;
-        else ++counts.masked;
+        if (span.block) {
+            output.append(match);
+            offset = end;
+            continue;
+        }
+        if (span.redact) { if (shadow_) ++counts.would_redacted; else ++counts.redacted; }
+        else { if (shadow_) ++counts.would_masked; else ++counts.masked; }
         if (span.redact) {
             output += "[REDACTED]";
             offset = end;
@@ -533,6 +599,7 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
     extern void capture_proxy_spans(std::size_t, std::size_t, const Detections&);
     capture_proxy_spans(text.size(), output.size(), spans);
 #endif
+    if (shadow_) return std::string(text);
     return output;
 }
 

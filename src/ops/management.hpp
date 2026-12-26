@@ -21,10 +21,13 @@ struct RequestEvent {
     Clock::time_point start = Clock::now();
     const Provider* provider = nullptr;
     DetectionCounts counts;
+    std::uint64_t input_tokens = 0, output_tokens = 0;
     unsigned status = 0;
     bool blocked = false;
     bool websocket = false;
     bool ingress = false;
+    bool shadow = false;
+    const Provider* would_route_provider = nullptr;
     std::string application;
     std::string project;
     std::string gateway_credential; // Keyed fingerprint from ingress, never the raw name or token.
@@ -32,6 +35,9 @@ struct RequestEvent {
     std::string_view error_code;
     double processing_ms = 0;
     double upstream_ms = 0;
+    // Decoded prompt bytes before local transforms and bytes actually forwarded upstream (0 when blocked).
+    std::uint64_t prompt_bytes = 0;
+    std::uint64_t sent_bytes = 0;
 };
 
 struct EventQuery {
@@ -39,14 +45,20 @@ struct EventQuery {
     bool stream = false;
     unsigned limit = defaults::event_page;
     std::uint64_t since = 0;
-    std::map<std::string, std::string> filters;
+    std::uint64_t before = 0;
+    unsigned page = 0;
+    std::map<std::string, std::vector<std::string>> filters;
     explicit EventQuery(std::string_view target);
 };
 
 struct EventPage {
     std::vector<std::shared_ptr<const Json>> events;
     std::uint64_t cursor = 0;
+    std::uint64_t oldest = 0;
+    std::uint64_t total = 0;
+    Json facets = Json::object();
     bool gap = false;
+    bool has_more = false;
 };
 
 class Management {
@@ -57,6 +69,7 @@ public:
     void record(const RequestEvent& event);
     Json stats(unsigned active);
     std::string error_metrics();
+    std::string usage_metrics();
     std::atomic_uint reloads{}, reload_failures{};
     AsyncLog output;
     std::atomic_bool stopping{false};
@@ -84,7 +97,7 @@ private:
     };
     struct Dropped {
         std::uint64_t timestamp{};
-        std::string application, provider, request_id, error_code, decision, level, component;
+        std::string application, provider, request_id, error_code, decision, mode, would_decision, level, component;
     };
     struct History {
         std::deque<Entry> entries;
@@ -101,7 +114,13 @@ private:
     std::condition_variable changed_;
     History logs_, audit_;
     std::map<std::string,std::uint64_t> errors_;
+    std::map<std::string,std::uint64_t> masked_types_;
     std::uint64_t completed_{}, failed_{}, blocked_{};
+    std::uint64_t masked_{}, redacted_{}, input_tokens_{}, output_tokens_{}, token_reports_{};
+    std::uint64_t token_baseline_{}, token_sent_{}, token_impact_reports_{};
+    std::uint64_t would_act_{}, would_masked_{}, would_redacted_{}, would_blocked_{}, would_routed_{}, shadow_errors_{};
+    struct LatencySample { Clock::time_point at; double ms; };
+    std::deque<LatencySample> latency_;
     unsigned streams_{};
     bool joined_{};
     std::unique_ptr<boost::asio::thread_pool> pool_;

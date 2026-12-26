@@ -23,6 +23,7 @@ public:
         Masking masking;
         std::mutex lock;
         std::atomic_bool busy{false};
+        bool shadow = false;
         Entry(std::string id, std::string owner, Clock::time_point expires, const Masking& context)
             : ticket(std::move(id)),scope(std::move(owner)),expiry(expires),masking(context) {}
     };
@@ -88,6 +89,53 @@ public:
     }
     bool claim(const Handle& entry) { return !entry->busy.exchange(true); }
     void release(const Handle& entry) { entry->busy.store(false); }
+    // Shadow mode tracks upstream background jobs for audit/metrics only: no
+    // capacity slot, no claim and no response ID rewrite. Entries are indexed
+    // by the upstream response ID returned to the client.
+    Handle make_shadow(const std::string& scope, const Masking& masking, bool sensitive = false) {
+        std::array<unsigned,48> pool{};
+        std::random_device rng;
+        std::string id;
+        for (unsigned attempt = 0; attempt < 8; ++attempt) {
+            for (auto& v : pool) v = rng();
+            id = "shadow_";
+            for (unsigned i=0;i<48;++i) id += characters::lowercase_hex[pool[i] & 15];
+            std::lock_guard guard(mutex);
+            if (!shadow_entries.contains(id)) break;
+            id.clear();
+        }
+        if (id.empty()) return {};
+        auto job = std::make_shared<Entry>(id,scope,now()+retention,masking);
+        job->sensitive = sensitive;
+        job->shadow = true;
+        return job;
+    }
+    void track_shadow(Json& response, const Handle& entry) {
+        const auto id = response.at("id").get<std::string>();
+        const auto status = response.at("status").get<std::string>();
+        if (id.empty() || id.size() > 256 ||
+            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != id.npos)
+            throw std::invalid_argument("Invalid response identifier");
+        const bool terminal = status != "queued" && status != "in_progress";
+        std::lock_guard guard(mutex);
+        expire();
+        if (now() >= entry->expiry) return;
+        std::lock_guard entryGuard(entry->lock);
+        if (!entry->upstream.empty() && entry->upstream != id)
+            throw std::invalid_argument("Invalid response identifier");
+        if (const auto it = shadow_entries.find(id); it != shadow_entries.end() && it->second != entry)
+            throw std::invalid_argument("Invalid response identifier");
+        entry->upstream = id;
+        if (terminal) shadow_entries.erase(id);
+        else shadow_entries[id] = entry;
+    }
+    Handle lookup_shadow(const std::string& id, const std::string& scope) {
+        std::lock_guard guard(mutex);
+        expire();
+        auto it = shadow_entries.find(id);
+        if (it == shadow_entries.end() || it->second->scope != scope) return {};
+        return it->second;
+    }
     bool protect(Json& response,const Handle& entry) {
         const auto id = response.at("id").get<std::string>();
         bool done = false;
@@ -105,12 +153,17 @@ public:
         return true;
     }
 private:
-    void expire() { const auto instant = now(); std::erase_if(entries,[instant](auto& p){return p.second->expiry <= instant;}); }
+    void expire() {
+        const auto instant = now();
+        std::erase_if(entries,[instant](auto& p){return p.second->expiry <= instant;});
+        std::erase_if(shadow_entries,[instant](auto& p){return p.second->expiry <= instant;});
+    }
     std::mutex mutex;
     std::condition_variable cv;
     std::chrono::seconds retention{};
     unsigned capacity{};
     std::map<std::string,Handle> entries;
+    std::map<std::string,Handle> shadow_entries;
     std::jthread reaper;
 };
 }

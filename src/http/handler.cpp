@@ -5,7 +5,7 @@
 #include "api/adapters.hpp"
 #include "http/async_transport.hpp"
 #include "api/compression.hpp"
-#include "ops/dashboard.hpp"
+#include "ops/dashboard_assets.hpp"
 #include "detection/detection_cache.hpp"
 #include "core/credential_fingerprint.hpp"
 #include "core/errors.hpp"
@@ -39,7 +39,9 @@ void handle_request(const std::shared_ptr<Client>& connection,
                     const std::shared_ptr<const Config>& config_owner, CURL* curl,
                     std::atomic_uint& active, Management& management, StreamPool& streams) {
     const Config& config = *config_owner;
+    const bool shadow = config.enforcement == Enforcement::shadow;
     auto& client = *connection;
+    client.event.shadow = shadow;
     auto& buffer = client.buffer;
     http::request_parser<http::string_body> parser;
     parser.header_limit(client.server.max_header_bytes);
@@ -61,10 +63,12 @@ void handle_request(const std::shared_ptr<Client>& connection,
     const auto& request = parser.get();
     client.version = request.version();
     const bool allow_keep_alive = request.keep_alive() && request.version() == 11;
+    const bool dashboard_action = config.management.dashboard && request.method() == http::verb::post &&
+        (request.target() == "/inspect" ||
+         (request.target().starts_with("/discovery/findings/") && request.target().ends_with("/dismiss")));
     if (request.count(http::field::host) != 1 || !routing::local_host(request[http::field::host], config.server.port) ||
-        (request.count(http::field::origin) != 0 && !(config.management.dashboard &&
-         request.count(http::field::origin) == 1 && request.method() == http::verb::post &&
-         request.target().starts_with("/discovery/findings/") && request.target().ends_with("/dismiss") &&
+        (request.count(http::field::origin) != 0 && !(dashboard_action &&
+         request.count(http::field::origin) == 1 &&
          request[http::field::origin] == "http://" + std::string(request[http::field::host])))) {
         client.event.ingress = true;
         client.error(errors::access_denied);
@@ -79,6 +83,29 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.keep_alive = allow_keep_alive && parser.is_done();
         return client.reply_body(http::status::ok, dashboard_html, "text/html; charset=utf-8");
     }
+    if (config.management.dashboard && request.target() == "/inspect") {
+        client.keep_alive = false;
+        if (request.method() != http::verb::post || request.version() != 11 || request.count(http::field::expect) != 0)
+            return client.error(request.method() == http::verb::post ? errors::unsupported_http : errors::method_not_allowed);
+        if (request.count(http::field::authorization) != 1 ||
+            !management.authorized(request[http::field::authorization]))
+            return client.error(errors::unauthorized);
+        if (request.count(http::field::content_type) != 1 ||
+            !routing::media_is(request[http::field::content_type], "application/json") ||
+            request.count(http::field::content_encoding) != 0)
+            return client.error(errors::unsupported_media_type);
+        const auto read_inspect = client.run([&](auto done) {
+            http::async_read(client.stream, buffer, parser, done);
+        });
+        if (read_inspect) {
+            if (read_inspect == http::error::body_limit) client.error(errors::body_too_large);
+            else client.error(errors::invalid_body);
+            return;
+        }
+        client.keep_alive = allow_keep_alive && parser.is_done();
+        routes::handle_inspect(connection, config, parser.get().body());
+        return;
+    }
     if (request.method() == http::verb::get && request.target() == "/metrics") {
         client.keep_alive = allow_keep_alive && parser.is_done();
         if (config.management.dashboard && (request.count(http::field::authorization) != 1 ||
@@ -90,10 +117,19 @@ void handle_request(const std::shared_ptr<Client>& connection,
         metrics += "camoai_log_errors_total " + std::to_string(management.output.errors.load()) + "\n";
         if (config.observation) metrics += config.observation->metrics();
         metrics += management.error_metrics();
+        metrics += management.usage_metrics();
         if (policy.detector) metrics += policy.detector->quality_metrics();
         metrics += "camoai_ner_inferences_total " + std::to_string(policy.detector ? policy.detector->inferences() : 0) + "\n";
         metrics += "camoai_assisted_tasks_total " + std::to_string(policy.workers->assisted()) + "\n";
         client.reply_body(http::status::ok, std::move(metrics), "text/plain; version=0.0.4");
+        return;
+    }
+    if (config.management.dashboard && request.method() == http::verb::get && request.target() == "/config") {
+        client.keep_alive = allow_keep_alive && parser.is_done();
+        if (request.count(http::field::authorization) != 1 ||
+            !management.authorized(request[http::field::authorization]))
+            return client.error(errors::unauthorized);
+        client.reply(http::status::ok, config_preview(config));
         return;
     }
     client.keep_alive = allow_keep_alive && parser.is_done();
@@ -190,9 +226,17 @@ void handle_request(const std::shared_ptr<Client>& connection,
         return client.error(errors::not_found);
     }
     std::string ticket;
+    std::string shadow_ticket;
     if (config.jobs && target.starts_with("/v1/responses/job_")) {
         ticket = target.substr(std::string_view("/v1/responses/").size());
         target = "/v1/responses";
+    } else if (shadow && config.jobs && target.starts_with("/v1/responses/")) {
+        const auto id = std::string_view(target).substr(std::string_view("/v1/responses/").size());
+        if (!id.empty() && id.size() <= 256 &&
+            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string_view::npos) {
+            shadow_ticket = target.substr(std::string_view("/v1/responses/").size());
+            target = "/v1/responses";
+        }
     }
     const auto route = config.routes.find(target);
     if (route == config.routes.end()) {
@@ -243,7 +287,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         active_policy = &*scoped_policy;
     }
     const auto& policy = *active_policy;
-    const bool models = route->second.operation == Operation::models || !ticket.empty();
+    const bool models = route->second.operation == Operation::models || !ticket.empty() || !shadow_ticket.empty();
     const bool websocket = ticket.empty() && target == "/v1/responses" && beast::websocket::is_upgrade(request) &&
                            parser.is_done() && buffer.size() == 0;
     if (!websocket && request.method() != (models ? http::verb::get : http::verb::post)) {
@@ -368,15 +412,23 @@ void handle_request(const std::shared_ptr<Client>& connection,
                 return;
             }
             auto& turn = *turn_opt;
+            turn.set_shadow(shadow);
+            if (shadow) turn.disable_restore();
+            if (!warmup) channel.event.prompt_bytes = payload.size();
             auto prepared = adapters::prepare(payload,route->second.api,route->second.operation,turn);
             channel.event.processing_ms = std::chrono::duration<double,std::milli>(Clock::now()-channel.event.start).count();
             const auto& selected = selected_route(turn);
             const bool route_sensitive = &selected != &route->second;
             const bool raw_sensitive = route_sensitive && config.sensitive_mode == SensitiveMode::route;
+            if (shadow && sensitive_route && (turn.counts.would_masked > 0 || turn.counts.would_redacted > 0)) {
+                ++turn.counts.would_routed;
+                channel.event.would_route_provider = sensitive_route;
+            }
             if (raw_sensitive) turn.disable_restore();
             else if (prepared && route_sensitive) turn.rescope(prepared->payload, scope_for(selected));
             channel.event.provider = &selected;
             channel.event.counts = std::move(turn.counts);
+            if (!prepared && !warmup) channel.event.prompt_bytes = payload.size();
             if (!prepared) {
                 channel.error(prepared.error());
             } else if (warmup) {
@@ -385,7 +437,9 @@ void handle_request(const std::shared_ptr<Client>& connection,
             } else if (!stop.stop_requested()) {
                 std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> upstream(curl_easy_init(),curl_easy_cleanup);
                 if (!upstream) throw std::runtime_error("Cannot create upstream");
-                const std::string_view routed = raw_sensitive ? std::string_view(payload) : std::string_view(prepared->payload);
+                const std::string_view routed = shadow ? std::string_view(payload) :
+                    raw_sensitive ? std::string_view(payload) : std::string_view(prepared->payload);
+                channel.event.sent_bytes = routed.size();
                 forward(upstream.get(),channel,selected,routed,turn,true,headers);
             }
             if (stop.stop_requested()) channel.event.error_code = errors::cancelled;
@@ -397,24 +451,39 @@ void handle_request(const std::shared_ptr<Client>& connection,
             owner.push_back(client.event.gateway_credential);
         return owner.dump();
     };
-    if (!ticket.empty()) {
+    if (!ticket.empty() || !shadow_ticket.empty()) {
         const auto owner = job_owner();
-        client.jobs = config.jobs;
-        client.job = config.jobs->lookup(ticket,owner);
-        if (!client.job) return client.error(errors::not_found);
-        if (!config.jobs->claim(client.job)) return client.error(errors::conflict);
-        client.job_claimed = true;
+        Jobs::Handle job;
+        if (!ticket.empty()) {
+            job = config.jobs->lookup(ticket,owner);
+            if (!job) return client.error(errors::not_found);
+            if (!shadow) {
+                client.jobs = config.jobs;
+                client.job = job;
+                if (!config.jobs->claim(client.job)) return client.error(errors::conflict);
+                client.job_claimed = true;
+            }
+        } else {
+            job = config.jobs->lookup_shadow(shadow_ticket,owner);
+            if (!job) return client.error(errors::not_found);
+            client.jobs = config.jobs;
+            client.shadow_job = job;
+        }
         std::string upstream;
-        { std::lock_guard guard(client.job->lock); upstream = client.job->upstream; }
-        if (upstream.empty() || !config.jobs->lookup(ticket,owner))
+        { std::lock_guard guard(job->lock); upstream = job->upstream; }
+        if (upstream.empty() || (!ticket.empty() && !config.jobs->lookup(ticket,owner)))
             return client.error(errors::not_found);
-        const auto* local = route_for(client.job->sensitive);
+        const auto* local = route_for(job->sensitive);
         const auto& base = local ? *local : route->second;
         client.event.provider = &base;
         auto provider = base;
         provider.operation = Operation::models;
         provider.upstream_url += "/" + upstream;
-        auto context = client.job->masking;
+        auto context = job->masking;
+        if (shadow) {
+            context.set_shadow(true);
+            context.disable_restore();
+        }
         return forward(curl,client,provider,{},context,false,headers);
     }
     std::optional<Masking> masking_opt;
@@ -428,6 +497,8 @@ void handle_request(const std::shared_ptr<Client>& connection,
         return client.error(errors::source_failed);
     }
     auto& masking = *masking_opt;
+    masking.set_shadow(shadow);
+    if (shadow) masking.disable_restore();
     if (!gemini_suffix.empty() || !query.empty()) {
         try {
             if (!gemini_suffix.empty()) masking.protect_field(gemini_suffix, ProtectedField::Kind::identifier);
@@ -458,20 +529,28 @@ void handle_request(const std::shared_ptr<Client>& connection,
             return client.error(errors::invalid_compression);
         }
     }
+    client.event.prompt_bytes = body.size();
     auto prepared = adapters::prepare(body, route->second.api, route->second.operation, masking);
     client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-    client.event.counts = masking.counts;
     if (!prepared) {
+        client.event.counts = masking.counts;
         client.error(prepared.error());
         return;
     }
     const auto& selected = selected_route(masking);
     const bool route_sensitive = &selected != &route->second;
     const bool raw_sensitive = route_sensitive && config.sensitive_mode == SensitiveMode::route;
+    if (shadow && sensitive_route && (masking.counts.would_masked > 0 || masking.counts.would_redacted > 0)) {
+        ++masking.counts.would_routed;
+        client.event.would_route_provider = sensitive_route;
+    }
     if (raw_sensitive) masking.disable_restore();
     else if (route_sensitive) masking.rescope(prepared->payload, scope_for(selected));
-    std::string routed_payload = raw_sensitive ? std::string(body) : std::move(prepared->payload);
+    std::string routed_payload = shadow ? std::string(body) :
+        raw_sensitive ? std::string(body) : std::move(prepared->payload);
     client.event.provider = &selected;
+    client.event.counts = masking.counts;
+    client.event.sent_bytes = routed_payload.size();
     if (!gemini_suffix.empty()) {
         auto gemini = selected;
         gemini.upstream_url += gemini_suffix;
@@ -484,26 +563,32 @@ void handle_request(const std::shared_ptr<Client>& connection,
         return forward(curl, client, gemini, routed_payload, masking, false, headers);
     }
     if (config.jobs && target == "/v1/responses" && parse_json(routed_payload).value("background",Json(false)) == true) {
-        if (prepared->streaming) return client.error(errors::invalid);
         const auto owner = job_owner();
-        client.jobs = config.jobs;
-        client.job = config.jobs->reserve(owner,masking,route_sensitive);
-        if (!client.job) return client.error(errors::job_capacity);
-        if (!config.jobs->claim(client.job)) {
-            config.jobs->remove(client.job);
-            return client.error(errors::job_capacity);
+        if (!shadow) {
+            if (prepared->streaming) return client.error(errors::invalid);
+            client.jobs = config.jobs;
+            client.job = config.jobs->reserve(owner,masking,route_sensitive);
+            if (!client.job) return client.error(errors::job_capacity);
+            if (!config.jobs->claim(client.job)) {
+                config.jobs->remove(client.job);
+                return client.error(errors::job_capacity);
+            }
+            client.job_claimed = true;
+            try {
+                forward(curl,client,selected,routed_payload,masking,false,headers);
+            } catch (...) {
+                config.jobs->remove(client.job);
+                throw;
+            }
+            bool empty = false;
+            { std::lock_guard guard(client.job->lock); empty = client.job->upstream.empty(); }
+            if (empty || client.event.status != 200) config.jobs->remove(client.job);
+            return;
         }
-        client.job_claimed = true;
-        try {
-            forward(curl,client,selected,routed_payload,masking,false,headers);
-        } catch (...) {
-            config.jobs->remove(client.job);
-            throw;
+        if (!prepared->streaming) {
+            client.jobs = config.jobs;
+            client.shadow_job = config.jobs->make_shadow(owner, masking, route_sensitive);
         }
-        bool empty = false;
-        { std::lock_guard guard(client.job->lock); empty = client.job->upstream.empty(); }
-        if (empty || client.event.status != 200) config.jobs->remove(client.job);
-        return;
     }
     if (prepared->streaming) {
         if (!launch_stream(std::shared_ptr<const Provider>(config_owner, &selected),

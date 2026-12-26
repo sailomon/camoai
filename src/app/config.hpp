@@ -17,6 +17,7 @@ namespace camo {
 
 enum class Operation { generate, count_tokens, compact, models };
 enum class SensitiveMode { mask, route };
+enum class Enforcement { enforce, shadow };
 
 struct Provider {
     std::string upstream_url;
@@ -88,6 +89,7 @@ struct Config {
     std::map<std::string, Provider> routes;
     std::map<std::string, Provider> sensitive_routes;
     SensitiveMode sensitive_mode = SensitiveMode::mask;
+    Enforcement enforcement = Enforcement::enforce;
     DetectionPolicy detection;
     std::optional<PseudonymKey> pseudonym_key;
     ManagementSettings management;
@@ -113,6 +115,7 @@ std::vector<std::string> restart_required_changes(const ServerSettings& requeste
                                                   const Json& parallelism,
                                                   const std::optional<PseudonymKey>& pseudonym_key,
                                                   const Config& candidate);
+Json config_preview(const Config& config);
 
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {});
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify);

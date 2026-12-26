@@ -540,6 +540,146 @@ BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs_route_mode, Fixture) {
     }
 }
 
+BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {
+        {"enforcement", "shadow"},
+        {"disabled", Json::array({"aws"})},
+        {"management", {{"enabled", true}, {"include_detection_counts", true}}},
+        {"jobs", {{"enabled", true}, {"capacity", 1}, {"ttl_seconds", 10}}},
+        {"patterns", {{"customer", "CUST-[0-9]{6}"},
+                      {"restricted", {{"literal", "Project [A]+"}, {"action", "block"}}}}},
+        {"providers", {{"cloud", {{"base_url", root + "/cloud/v1"}, {"api_key_env", "FIRST_KEY"}}},
+                       {"local", {{"base_url", root + "/local/v1"}}}}},
+        {"default_provider", "cloud"},
+        {"sensitive_provider", "local"},
+        {"responses", "cloud"}
+    };
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    struct RawUpstream {
+        tcp::socket socket;
+        Request request;
+    };
+    auto accept_request = [&]() -> RawUpstream {
+        auto socket = test::accept(listener);
+        beast::flat_buffer buffer;
+        Request request;
+        test::ReadDeadline deadline(socket.native_handle());
+        http::read(socket, buffer, request);
+        return {std::move(socket), std::move(request)};
+    };
+    auto reply = [](tcp::socket& socket, std::string body, std::string type = "application/json") {
+        Response response{http::status::ok, 11};
+        response.keep_alive(false);
+        response.set(http::field::content_type, type);
+        response.body() = std::move(body);
+        response.prepare_payload();
+        http::write(socket, response);
+    };
+    auto admin = [&](const std::string& path) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, "/" + path, 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        auto response = receive(socket);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return response.body();
+    };
+    // Non-streaming: original request bytes reach the default provider and raw response is returned.
+    Json chat = prompt();
+    auto client = send(chat, "/v1/chat/completions");
+    auto upstream = accept_request();
+    BOOST_CHECK(upstream.request.target() == "/cloud/v1/chat/completions");
+    BOOST_TEST(upstream.request.body() == chat.dump());
+    BOOST_CHECK(upstream.request.body().contains(secret));
+    const std::string raw_response =
+        R"({"id":"resp", "choices":[{"message":{"role":"assistant","content":"person@example.org"}}], "usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}})";
+    reply(upstream.socket, raw_response);
+    auto response = receive(client);
+    BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+    BOOST_TEST(response.body() == raw_response);
+    auto routed = Json::parse(admin("audit?mode=shadow&would_decision=routed&provider=cloud"));
+    BOOST_REQUIRE_EQUAL(routed.at("events").size(), 1u);
+    const auto& event = routed.at("events")[0];
+    BOOST_CHECK(event.at("mode") == "shadow");
+    BOOST_CHECK(event.at("decision") == "allowed");
+    BOOST_CHECK(event.at("would_decision") == "routed");
+    BOOST_CHECK(event.at("would_route") == true);
+    BOOST_CHECK(event.at("would_route_provider") == "local");
+    BOOST_CHECK(event.at("would_actions").at("masked") >= 2);
+    BOOST_CHECK(event.at("would_actions").at("blocked") == 0);
+    BOOST_CHECK(Json::parse(admin("audit?mode=enforce")).at("events").empty());
+    BOOST_CHECK(Json::parse(admin("audit?would_decision=blocked")).at("events").empty());
+    BOOST_CHECK(admin("metrics").find("camoai_shadow_would_masked_total") != std::string::npos);
+    auto stats = Json::parse(admin("stats"));
+    BOOST_CHECK(stats.at("input_tokens") == 3);
+    BOOST_CHECK(stats.at("output_tokens") == 4);
+    BOOST_CHECK(stats.at("shadow").at("would_act") == 1);
+    BOOST_CHECK(stats.at("shadow").at("would_routed") == 1);
+    BOOST_CHECK(stats.at("detections").empty());
+    // Block policy is reported but does not block or modify the request.
+    Json restricted{{"model", "mock"},
+                    {"messages", Json::array({{{"role", "user"}, {"content", "Project [A]+ person@example.org"}}})}};
+    auto blocked_client = send(restricted, "/v1/chat/completions");
+    auto blocked_upstream = accept_request();
+    BOOST_CHECK(blocked_upstream.request.target() == "/cloud/v1/chat/completions");
+    BOOST_TEST(blocked_upstream.request.body() == restricted.dump());
+    const std::string blocked_raw = R"({"choices":[]})";
+    reply(blocked_upstream.socket, blocked_raw);
+    auto blocked_response = receive(blocked_client);
+    BOOST_REQUIRE_EQUAL(blocked_response.result_int(), 200u);
+    BOOST_TEST(blocked_response.body() == blocked_raw);
+    auto blocked_events = Json::parse(admin("audit?mode=shadow&would_decision=blocked")).at("events");
+    BOOST_REQUIRE_EQUAL(blocked_events.size(), 1u);
+    BOOST_CHECK(blocked_events[0].at("would_actions").at("blocked") >= 1);
+    BOOST_CHECK(blocked_events[0].at("decision") == "allowed");
+    // Streaming: raw request and raw SSE bytes pass through unchanged.
+    Json streaming = prompt("mock", true);
+    auto stream_client = send(streaming, "/v1/chat/completions");
+    auto stream_upstream = accept_request();
+    BOOST_CHECK(stream_upstream.request.target() == "/cloud/v1/chat/completions");
+    BOOST_TEST(stream_upstream.request.body() == streaming.dump());
+    BOOST_CHECK(stream_upstream.request.body().contains(secret));
+    const std::string raw_sse =
+        ": comment\n\nevent: delta\ndata: {\"choices\":[{\"delta\":{\"content\":\"person@example.org\"}}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":6}}\r\n\r\ndata: [DONE]\n\n";
+    reply(stream_upstream.socket, raw_sse, "text/event-stream");
+    auto stream_response = receive(stream_client);
+    BOOST_REQUIRE_EQUAL(stream_response.result_int(), 200u);
+    BOOST_TEST(stream_response.body() == raw_sse);
+    stats = Json::parse(admin("stats"));
+    BOOST_CHECK(stats.at("input_tokens") == 8);
+    BOOST_CHECK(stats.at("output_tokens") == 10);
+    // Background Responses jobs are forwarded without creating or claiming a job ticket.
+    Json background{{"background", true}, {"model", "mock"}, {"input", "person@example.org"}};
+    auto job_client = send(background, "/v1/responses");
+    auto job_upstream = accept_request();
+    BOOST_CHECK(job_upstream.request.target() == "/cloud/v1/responses");
+    BOOST_TEST(job_upstream.request.body() == background.dump());
+    const std::string job_raw = R"({"id":"resp_abc","status":"queued"})";
+    reply(job_upstream.socket, job_raw);
+    auto job_response = receive(job_client);
+    BOOST_REQUIRE_EQUAL(job_response.result_int(), 200u);
+    BOOST_TEST(job_response.body() == job_raw);
+    BOOST_CHECK(!job_response.body().contains("job_"));
+    auto job_poll = send({}, "/v1/responses/resp_abc", "", "application/json", http::verb::get);
+    auto job_poll_upstream = accept_request();
+    BOOST_CHECK(job_poll_upstream.request.method() == http::verb::get);
+    BOOST_CHECK(job_poll_upstream.request.target() == "/cloud/v1/responses/resp_abc");
+    const std::string job_done = R"({"id":"resp_abc","status":"completed"})";
+    reply(job_poll_upstream.socket, job_done);
+    auto job_poll_response = receive(job_poll);
+    BOOST_REQUIRE_EQUAL(job_poll_response.result_int(), 200u);
+    BOOST_TEST(job_poll_response.body() == job_done);
+    auto job_client_two = send(background, "/v1/responses");
+    auto job_upstream_two = accept_request();
+    BOOST_CHECK(job_upstream_two.request.target() == "/cloud/v1/responses");
+    reply(job_upstream_two.socket, job_raw);
+    BOOST_CHECK_EQUAL(receive(job_client_two).result_int(), 200u);
+}
+
 BOOST_FIXTURE_TEST_CASE(reload_rejects_restart_only_changes, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     Json config = {{"management", {{"enabled", true}}},

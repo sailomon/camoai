@@ -2062,6 +2062,24 @@ BOOST_AUTO_TEST_CASE(continuation_context_rejects_near_zero_probability) {
     BOOST_CHECK(context.accept("I-LOC", .45, .9, 1.0, true, true));
 }
 
+BOOST_AUTO_TEST_CASE(shadow_has_detection_counts_would_actions) {
+    camo::Masking masking(camo::load_patterns(Json::parse(R"({
+        "patterns": {"contact": {"literal": "person@example.org"},
+                     "deny": {"literal": "DENY-ME", "action": "block"}}
+    })")));
+    masking.set_shadow(true);
+    BOOST_CHECK(masking.has_detection("contact person@example.org"));
+    BOOST_CHECK_EQUAL(masking.counts.would_redacted, 1u);
+    BOOST_CHECK_EQUAL(masking.counts.would_blocked, 0u);
+    BOOST_CHECK_EQUAL(masking.counts.redacted, 0u);
+    BOOST_CHECK(masking.has_detection("DENY-ME"));
+    BOOST_CHECK_EQUAL(masking.counts.would_blocked, 1u);
+    BOOST_CHECK_EQUAL(masking.counts.would_redacted, 1u);
+    BOOST_CHECK(!masking.has_detection("plain text"));
+    BOOST_CHECK_EQUAL(masking.counts.would_redacted, 1u);
+    BOOST_CHECK_EQUAL(masking.counts.would_blocked, 1u);
+}
+
 #ifdef CAMOAI_WITH_ONNX
 BOOST_AUTO_TEST_CASE(ner_extend_span_respects_digit_boundaries) {
     using camo::detail::BertDetector;

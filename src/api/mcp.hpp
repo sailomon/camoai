@@ -34,7 +34,7 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
         const auto protected_value = masking.mask_credential(raw);
         if (protected_value != raw) node = protected_value;
     } else if (node.is_structured()) {
-        if (is_mcp_media(node)) throw std::invalid_argument("Unsupported MCP binary content");
+        if (!masking.shadow() && is_mcp_media(node)) throw std::invalid_argument("Unsupported MCP binary content");
         if (node.is_array()) {
             const bool had_items = !node.empty();
             Json kept = Json::array();
@@ -43,7 +43,7 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
                 if (is_mcp_media(item)) {
                     saw_media = true;
                     const bool safe = media::inspect(item, masking, true);
-                    if (masking.privacy.media == PrivacySettings::Media::strip || !safe) continue;
+                    if (!masking.shadow() && (masking.privacy.media == PrivacySettings::Media::strip || !safe)) continue;
                     kept.push_back(std::move(item));
                     continue;
                 }
@@ -62,11 +62,11 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
             if (is_mcp_media(value)) {
                 saw_media = true;
                 const bool safe = media::inspect(value, masking, true);
-                if (masking.privacy.media == PrivacySettings::Media::strip || !safe) erase_keys.push_back(key);
+                if (!masking.shadow() && (masking.privacy.media == PrivacySettings::Media::strip || !safe)) erase_keys.push_back(key);
                 continue;
             }
             masking.protect_field(key,ProtectedField::Kind::key);
-            if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
+            if (!masking.shadow() && !data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
                 !json_policy::known_field(key))
                 throw std::invalid_argument("Unsupported MCP field");
             const bool nested_credential = credential_context || masking.is_credential_field(key);
@@ -144,7 +144,7 @@ inline bool prepare_mcp(Json& body, Masking& masking) {
     }
     if (body.contains("params")) {
         if (!body.at("params").is_object()) throw std::invalid_argument("Invalid MCP params");
-        if (inspect_mcp(body.at("params"), masking, false) &&
+        if (inspect_mcp(body.at("params"), masking, false) && !masking.shadow() &&
             masking.privacy.media == PrivacySettings::Media::reject)
             throw std::invalid_argument("Unsupported MCP binary content");
     }
@@ -155,7 +155,7 @@ inline void protect_mcp_result(Json& body, Masking& masking, const Json& id) {
         body.contains("result") == body.contains("error")) throw std::invalid_argument("Invalid MCP result");
     auto& result = body.at(body.contains("result") ? "result" : "error");
     if (!result.is_object()) throw std::invalid_argument("Invalid MCP result body");
-    if (inspect_mcp(result, masking, true) &&
+    if (inspect_mcp(result, masking, true) && !masking.shadow() &&
         masking.privacy.media == PrivacySettings::Media::reject)
         throw std::invalid_argument("Unsupported MCP binary content");
     masking.inspect_encoded(result);

@@ -145,10 +145,11 @@ initial HTTP handshake. Disconnected clients release their slots when a write fa
 
 Use exact, case-sensitive values as plain query parameters. For example,
 `/audit?provider=openai&decision=masked&limit=20`. Both snapshots and streams
-accept `application`, `provider`, `request_id`, `since` (inclusive Unix milliseconds) and
+accept `application`, `provider`, `request_id`, `mode=enforce|shadow`, `since` (inclusive Unix milliseconds) and
 `limit` (1–1000, default 100). Logs also accept `component=proxy` and
 `level=info|warn`. Audit decisions are `allowed`, `masked`, `redacted`,
-`blocked` or `failed`.
+`blocked` or `failed`; shadow audits additionally filter by
+`would_decision=allowed|masked|redacted|blocked|routed`.
 
 The newest matching records appear in chronological order. Streams replay
 that initial page and continue with new matches. Idle streams send comment
@@ -182,6 +183,26 @@ Counters reset on restart. For WebSocket turns the status describes the bridged 
 Prompts, replies, headers, raw URLs, token mappings and exception text are
 excluded. Provider aliases, timings and detection counts can still reveal
 activity, so restrict access to the key.
+
+### Shadow (audit-only) mode
+
+With `"enforcement": "shadow"` the proxy forwards the original request bytes,
+routing and response unchanged, creates no token mappings or background jobs,
+and performs no response restoration. Enforcement rules are still evaluated so
+each shadow record can report `mode: "shadow"`, `would_decision`
+(`blocked` > `routed` > `redacted` > `masked` > `allowed`),
+`would_actions` (`masked`, `redacted`, `blocked`), `would_route`,
+`would_route_provider` when a `sensitive_provider` route would be selected,
+and `shadow_errors` for detector failures. The real `decision` field remains
+the actual outcome (`allowed` or `failed`). No raw PII values are recorded.
+Metrics expose `camoai_shadow_would_act_total` (requests with at least one
+would-mask, would-redact or would-block action), `camoai_shadow_would_masked_total`,
+`camoai_shadow_would_redacted_total`, `camoai_shadow_would_blocked_total`,
+`camoai_shadow_would_routed_total` and `camoai_shadow_errors_total`. The
+per-action counters count spans or entities, so a single request can contribute
+multiple actions and multiple PII types; `would_act` counts requests, not
+detections. Shadow detections do not update `camoai_masked_secrets_by_type_total`
+or `stats.detections`, which describe real enforcement masking only.
 
 ### Active rules and processing errors
 

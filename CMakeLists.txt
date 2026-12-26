@@ -292,7 +292,25 @@ if(CAMOAI_ONNXRUNTIME_ROOT)
     endif()
 endif()
 
-add_executable(camoai src/app/main.cpp src/app/config.cpp src/app/config_parse.cpp src/app/server.cpp src/http/handler.cpp src/http/routes.cpp src/http/routing.cpp src/http/transport.cpp src/http/async_transport.cpp src/api/responses_socket.cpp src/ops/management.cpp)
+set(CAMOAI_DASHBOARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/ops/dashboard")
+set(CAMOAI_DASHBOARD_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ops/dashboard_assets.hpp")
+add_custom_command(
+    OUTPUT "${CAMOAI_DASHBOARD_HEADER}"
+    COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE_DIR=${CAMOAI_DASHBOARD_DIR}"
+        "-DOUTPUT=${CAMOAI_DASHBOARD_HEADER}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_dashboard.cmake"
+    DEPENDS
+        "${CAMOAI_DASHBOARD_DIR}/index.html"
+        "${CAMOAI_DASHBOARD_DIR}/dashboard.css"
+        "${CAMOAI_DASHBOARD_DIR}/dashboard.js"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_dashboard.cmake"
+    VERBATIM)
+add_custom_target(camoai_dashboard_assets DEPENDS "${CAMOAI_DASHBOARD_HEADER}")
+
+add_executable(camoai src/app/main.cpp src/app/config.cpp src/app/config_parse.cpp src/app/server.cpp src/http/handler.cpp src/http/routes.cpp src/http/routing.cpp src/http/transport.cpp src/http/async_transport.cpp src/api/responses_socket.cpp src/ops/management.cpp "${CAMOAI_DASHBOARD_HEADER}")
+target_include_directories(camoai PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_dependencies(camoai camoai_dashboard_assets)
 target_compile_definitions(camoai PRIVATE CAMOAI_VERSION="${PROJECT_VERSION}")
 target_link_libraries(camoai PRIVATE camo_core Boost::headers CURL::libcurl Threads::Threads)
 install(TARGETS camoai RUNTIME DESTINATION bin)
@@ -493,6 +511,8 @@ if(BUILD_TESTING)
     # Reuse the production proxy entry point and configuration, instrumenting only masking.
     get_target_property(proxy_sources camoai SOURCES)
     add_executable(camo_exact_proxy ${proxy_sources} tests/proxy_spans.cpp ${CAMO_MASKING_SOURCES})
+    target_include_directories(camo_exact_proxy PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    add_dependencies(camo_exact_proxy camoai_dashboard_assets)
     target_compile_definitions(camo_exact_proxy PRIVATE CAMOAI_TEST_PROXY_SPANS CAMOAI_VERSION="${PROJECT_VERSION}")
     target_link_libraries(camo_exact_proxy PRIVATE camo_core CURL::libcurl re2::re2 Threads::Threads)
 
@@ -787,6 +807,7 @@ if(BUILD_TESTING)
     add_integration_group(integration_keep_alive_idle keep_alive_idle_timeout)
     add_integration_group(integration_streaming stream_handoff_frees_http_worker stream_handoff)
     add_integration_group(integration_jobs background_job_scope local_messages_gateway)
+    add_integration_group(integration_shadow_mode shadow_mode_audit_only)
     add_integration_group(integration_sensitive_jobs sensitive_background_jobs sensitive_background_jobs_route_mode)
     add_integration_group(integration_discovery_projects discovery_projects_and_mcp)
     add_integration_group(integration_discovery_stream discovery_only_stream)

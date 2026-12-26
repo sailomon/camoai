@@ -354,7 +354,7 @@ std::vector<std::string> collect_issues(const Json& settings) {
     }
     static const std::set<std::string_view> known{
         "server", "management", "codex_models", "providers", "default_provider",
-        "sensitive_provider", "sensitive_mode", "fallback_provider", "responses", "messages", "gemini", "pseudonyms",
+        "sensitive_provider", "sensitive_mode", "enforcement", "fallback_provider", "responses", "messages", "gemini", "pseudonyms",
         "restore", "privacy", "secrets", "entropy", "tool_guard", "parallelism",
         "cache", "ner", "project_rules", "provider_rules", "application_rules",
         "mcp_servers", "jobs", "notifications", "discovery", "encoded",
@@ -420,6 +420,11 @@ std::vector<std::string> collect_issues(const Json& settings) {
             issues.emplace_back("providers: sensitive_mode must be mask or route");
         if (!settings.contains("sensitive_provider"))
             issues.emplace_back("providers: sensitive_mode requires sensitive_provider");
+    }
+    if (settings.contains("enforcement")) {
+        const auto& enforcement = settings.at("enforcement");
+        if (!enforcement.is_string() || (enforcement != "enforce" && enforcement != "shadow"))
+            issues.emplace_back("enforcement: must be enforce or shadow");
     }
     if (settings.contains("codex_models")) {
         const auto& models = settings.at("codex_models");

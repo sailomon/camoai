@@ -53,6 +53,10 @@ struct Inspector {
         masking.decode_budget -= bytes;
     }
     void check(std::string_view text) {
+        if (masking.shadow()) {
+            if (masking.contains_secret(text, true)) ++masking.counts.would_blocked;
+            return;
+        }
         if (masking.mask(text) != text) throw PolicyBlocked();
     }
     void decoded(std::string_view value, unsigned depth) {
@@ -171,6 +175,7 @@ void Masking::inspect_encoded(const Json& body) {
     try {
         if (decode_depth) Inspector{*this}.walk(body,0,0);
     } catch (const PolicyBlocked&) {
+        if (shadow_) { ++counts.would_blocked; return; }
         throw ProtectedField(ProtectedField::Kind::encoded);
     }
 }

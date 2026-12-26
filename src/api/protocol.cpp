@@ -5,6 +5,7 @@
 #include "masking/media.hpp"
 #include "api/protocol.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -141,7 +142,7 @@ bool mask_request(Json& request, Masking& masking) {
                 } else if (media_part_type(part)) {
                     saw_media = true;
                     const bool safe = media::inspect(part, masking);
-                    if (masking.privacy.media == PrivacySettings::Media::strip || !safe) continue;
+                    if (!masking.shadow() && (masking.privacy.media == PrivacySettings::Media::strip || !safe)) continue;
                     kept.push_back(std::move(part));
                 } else {
                     require(false);
@@ -156,8 +157,8 @@ bool mask_request(Json& request, Masking& masking) {
             if (message.contains("tool_calls")) mask_tool_fields(message.at("tool_calls"), masking);
         }
     }
-    if (media_only) throw std::invalid_argument("Unsupported media-only content");
-    if (saw_media && masking.privacy.media == PrivacySettings::Media::reject)
+    if (media_only && !masking.shadow()) throw std::invalid_argument("Unsupported media-only content");
+    if (saw_media && !masking.shadow() && masking.privacy.media == PrivacySettings::Media::reject)
         throw std::invalid_argument("Unsupported media");
     return streaming;
 }
@@ -181,6 +182,82 @@ void restore_response(Json& response, Masking& masking) {
                 restore_arguments(fn.at("arguments"), masking, name, true);
             }
         }
+    }
+}
+
+namespace {
+
+std::uint64_t usage_number(const Json& object, const char* key) {
+    if (!object.is_object()) return 0;
+    const auto it = object.find(key);
+    if (it == object.end()) return 0;
+    if (it->is_number_unsigned()) return it->get<std::uint64_t>();
+    if (it->is_number_integer()) {
+        const auto value = it->get<std::int64_t>();
+        return value > 0 ? static_cast<std::uint64_t>(value) : 0;
+    }
+    return 0;
+}
+
+void capture_usage_object(const Json& usage, std::uint64_t& input, std::uint64_t& output) {
+    if (!usage.is_object()) return;
+    input = std::max({input, usage_number(usage, "prompt_tokens"), usage_number(usage, "input_tokens"),
+                      usage_number(usage, "promptTokenCount")});
+    output = std::max({output, usage_number(usage, "completion_tokens"), usage_number(usage, "output_tokens"),
+                       usage_number(usage, "candidatesTokenCount")});
+}
+
+} // namespace
+
+void capture_usage(const Json& payload, std::uint64_t& input, std::uint64_t& output) {
+    if (!payload.is_object()) return;
+    if (const auto it = payload.find("usage"); it != payload.end()) capture_usage_object(*it, input, output);
+    if (const auto it = payload.find("usageMetadata"); it != payload.end()) capture_usage_object(*it, input, output);
+    for (const auto* wrapper : {"message", "response"}) {
+        const auto it = payload.find(wrapper);
+        if (it == payload.end() || !it->is_object()) continue;
+        const auto usage = it->find("usage");
+        if (usage != it->end()) capture_usage_object(*usage, input, output);
+    }
+}
+
+void ShadowUsageParser::feed(std::string_view bytes) {
+    std::size_t pos = 0;
+    while (pos < bytes.size()) {
+        if (skip_lf_) {
+            skip_lf_ = false;
+            if (bytes[pos] == '\n') { ++pos; continue; }
+        }
+        const auto newline = bytes.find_first_of("\r\n", pos);
+        const auto stop = newline == std::string_view::npos ? bytes.size() : newline;
+        if (stop > pos) {
+            const auto length = stop - pos;
+            if (!skipping_ && line_.size() + length <= limit_)
+                line_.append(bytes.data() + pos, length);
+            else {
+                line_.clear();
+                skipping_ = true;
+            }
+            pos = stop;
+        }
+        if (newline == std::string_view::npos) return;
+        const char delimiter = bytes[pos++];
+        if (!skipping_) line(line_);
+        line_.clear();
+        skipping_ = false;
+        skip_lf_ = delimiter == '\r';
+    }
+}
+
+void ShadowUsageParser::line(std::string_view value) {
+    if (!value.starts_with("data:")) return;
+    value.remove_prefix(5);
+    if (value.starts_with(' ')) value.remove_prefix(1);
+    if (value.empty() || value == "[DONE]") return;
+    try {
+        const auto payload = Json::parse(value, nullptr, false);
+        if (!payload.is_discarded()) capture_usage(payload, input_tokens, output_tokens);
+    } catch (...) {
     }
 }
 
@@ -244,6 +321,7 @@ void SseResponse::process_event(std::string_view event_line, std::string_view da
     }
 
     auto chunk = parse_json(data);
+    capture_usage(chunk, input_tokens, output_tokens);
     choices(chunk);
     for (auto& choice : chunk.at("choices")) {
         const auto& index = choice.at("index");

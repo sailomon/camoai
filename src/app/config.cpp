@@ -86,6 +86,13 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         }
         config.server.listen_address = override_host;
     }
+    if (settings.contains("enforcement")) {
+        const auto& enforcement = settings.at("enforcement");
+        if (!enforcement.is_string() || (enforcement != "enforce" && enforcement != "shadow"))
+            throw std::runtime_error("Expected enforcement enforce or shadow");
+        config.enforcement = enforcement == "shadow" ? Enforcement::shadow : Enforcement::enforce;
+        settings.erase("enforcement");
+    }
     if (settings.contains("sensitive_mode")) {
         const auto& mode = settings.at("sensitive_mode");
         if (!mode.is_string() || (mode != "mask" && mode != "route"))
@@ -396,6 +403,116 @@ std::vector<std::string> restart_required_changes(const ServerSettings& requeste
     if (candidate.parallelism != parallelism) changes.emplace_back("parallelism");
     if (candidate.pseudonym_key != pseudonym_key) changes.emplace_back("pseudonyms");
     return changes;
+}
+
+Json config_preview(const Config& config) {
+    auto api_name = [](Api api) -> const char* {
+        switch (api) {
+            case Api::chat: return "chat";
+            case Api::messages: return "messages";
+            case Api::responses: return "responses";
+            case Api::gemini: return "gemini";
+            case Api::mcp: return "mcp";
+        }
+        return "chat";
+    };
+    auto operation_name = [](Operation operation) -> const char* {
+        switch (operation) {
+            case Operation::generate: return "generate";
+            case Operation::count_tokens: return "count_tokens";
+            case Operation::compact: return "compact";
+            case Operation::models: return "models";
+        }
+        return "generate";
+    };
+    auto route_list = [&](const std::map<std::string, Provider>& routes) {
+        Json list = Json::array();
+        for (const auto& [path, provider] : routes) {
+            list.push_back({
+                {"path", path}, {"provider", provider.name}, {"api", api_name(provider.api)},
+                {"operation", operation_name(provider.operation)}, {"upstream_url", provider.upstream_url},
+                {"base_url", provider.base_url}, {"auth", provider.auth},
+                {"api_key_configured", !provider.api_key.empty()}, {"rule_counts", provider.rule_counts}
+            });
+        }
+        return list;
+    };
+    Json routes = route_list(config.routes);
+    Json sensitive_routes = route_list(config.sensitive_routes);
+    Json scopes = Json::object();
+    for (const auto& [name, rules] : config.applications) scopes[name]["application_rules"] = rules.size();
+    for (const auto& [name, rules] : config.projects) scopes[name]["project_rules"] = rules.size();
+    Json gateway = Json::object();
+    for (const auto& [name, credential] : config.gateway.credentials) {
+        gateway[name] = {
+            {"projects", credential.projects}, {"applications", credential.applications},
+            {"requests_per_minute", credential.requests_per_minute},
+            {"max_concurrent_requests", credential.max_concurrent_requests},
+            {"api_key_configured", !credential.api_key.empty()},
+            {"previous_api_key_configured", !credential.previous_api_key.empty()}
+        };
+    }
+    const auto& privacy = config.detection.privacy;
+    return {
+        {"server", {
+            {"listen_address", config.server.listen_address}, {"port", config.server.port},
+            {"workers", config.server.workers}, {"max_connections", config.server.max_connections},
+            {"stream_workers", config.server.stream_workers},
+            {"max_concurrent_requests", config.server.max_concurrent_requests},
+            {"connect_timeout_seconds", config.server.connect_timeout_seconds},
+            {"upstream_timeout_seconds", config.server.upstream_timeout_seconds},
+            {"client_timeout_seconds", config.server.client_timeout.count()},
+            {"max_header_bytes", config.server.max_header_bytes},
+            {"max_request_bytes", config.server.max_request_bytes},
+            {"max_response_bytes", config.server.max_response_bytes},
+            {"max_sse_event_bytes", config.server.max_sse_event_bytes}
+        }},
+        {"management", {
+            {"enabled", !config.management.bearer.empty()}, {"bearer_configured", !config.management.bearer.empty()},
+            {"capacity", config.management.capacity}, {"retention_minutes", config.management.retention_minutes},
+            {"max_streams", config.management.max_streams}, {"logs", config.management.logs},
+            {"audit", config.management.audit}, {"timings", config.management.timings},
+            {"counts", config.management.counts}, {"warnings_only", config.management.warnings_only},
+            {"dashboard", config.management.dashboard}, {"log_console", config.management.log_console},
+            {"log_file", config.management.log_file}, {"log_queue", config.management.log_queue},
+            {"log_bytes", config.management.log_bytes}, {"log_retention", config.management.log_retention},
+            {"notifications", {
+                {"enabled", config.management.notifications.enabled},
+                {"system_log", config.management.notifications.system_log},
+                {"interval_seconds", config.management.notifications.interval_seconds}
+            }}
+        }},
+        {"enforcement", config.enforcement == Enforcement::shadow ? "shadow" : "enforce"},
+        {"sensitive_mode", config.sensitive_mode == SensitiveMode::route ? "route" : "mask"},
+        {"routes", std::move(routes)}, {"sensitive_routes", std::move(sensitive_routes)},
+        {"applications", config.applications.empty() ? Json::array() : [&] {
+            Json names = Json::array();
+            for (const auto& [name, rules] : config.applications) names.push_back(name);
+            return names;
+        }()},
+        {"projects", config.projects.empty() ? Json::array() : [&] {
+            Json names = Json::array();
+            for (const auto& [name, rules] : config.projects) names.push_back(name);
+            return names;
+        }()},
+        {"scope_rule_counts", std::move(scopes)},
+        {"parallelism", config.parallelism}, {"codex_models", config.codex_models},
+        {"pseudonyms", {{"key_configured", config.pseudonym_key.has_value()}}},
+        {"gateway", {{"credentials", std::move(gateway)}}},
+        {"detection", {
+            {"patterns", config.detection.patterns.size()},
+            {"ner_enabled", static_cast<bool>(config.detection.detector)},
+            {"privacy", {
+                {"unknown_fields", privacy.unknown_fields == PrivacySettings::UnknownFields::reject ? "reject" : "inspect"},
+                {"media", privacy.media == PrivacySettings::Media::reject ? "reject" :
+                           privacy.media == PrivacySettings::Media::strip ? "strip" : "inspect"},
+                {"ocr_enabled", !privacy.ocr_command.empty()},
+                {"ocr_timeout_ms", privacy.ocr_timeout_ms},
+                {"ocr_max_output_bytes", privacy.ocr_max_output_bytes},
+                {"profile", privacy.profile}, {"repeated_mentions", privacy.repeated_mentions}
+            }}
+        }}
+    };
 }
 
 } // namespace camo

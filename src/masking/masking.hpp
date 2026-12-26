@@ -168,7 +168,7 @@ public:
         if (policy.credentials) credentials_ = policy.credentials;
         if (policy.json_context) json_context_ = policy.json_context;
     }
-    DetectionCounts counts;
+    mutable DetectionCounts counts;
     RestoreRules restore_rules;
     std::vector<std::string> literals;
     std::shared_ptr<const SecretSet> literal_snapshot;
@@ -192,6 +192,8 @@ public:
     bool scoped() const { return restore_enabled_ && (!restore_rules.tools.empty() || !restore_rules.fields.empty()); }
     bool restore_enabled() const { return restore_enabled_; }
     void disable_restore() { restore_enabled_ = false; }
+    void set_shadow(bool enabled) { shadow_ = enabled; }
+    bool shadow() const { return shadow_; }
     void rescope(std::string& payload, std::string scope);
     void check_tool(std::string_view text) const;
     bool contains_secret(std::string_view text, bool inspect_entities = true) const;
@@ -205,10 +207,19 @@ public:
         return json_context_ ? json_context_->match(key, path) : nullptr;
     }
     void protect_field(std::string_view text, ProtectedField::Kind kind, bool inspect_entities = true) const {
-        bool sensitive;
+        bool sensitive = false;
         try { sensitive = contains_secret(text, inspect_entities); }
-        catch (const PolicyBlocked&) { throw ProtectedField(kind); }
-        if (sensitive) throw ProtectedField(kind);
+        catch (const PolicyBlocked&) {
+            if (shadow_) { ++counts.would_blocked; return; }
+            throw ProtectedField(kind);
+        } catch (const InferenceFailed&) {
+            if (shadow_) { ++counts.shadow_errors; return; }
+            throw;
+        }
+        if (sensitive) {
+            if (shadow_) { ++counts.would_blocked; return; }
+            throw ProtectedField(kind);
+        }
     }
     std::string mask(std::string_view text, bool inspect_entities = true);
     std::string redact_in_place(std::string_view text, bool inspect_entities = true);
@@ -249,6 +260,7 @@ private:
     std::vector<RememberedEntity> remembered_;
     std::size_t remaining_restored_bytes_ = limits::max_restored_bytes;
     bool restore_enabled_ = true;
+    bool shadow_ = false;
 };
 
 } // namespace camo

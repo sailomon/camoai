@@ -54,6 +54,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `default_provider` | string | Provider alias for /v1/chat/completions. |
 | `sensitive_provider` | string | Provider alias for requests that masked or redacted detected PII; clean requests use the normal route. |
 | `sensitive_mode` | string, enum: mask, route | How sensitive requests are sent to sensitive_provider: mask detected PII before forwarding (default) or route the raw request without masking or response restoration. |
+| `enforcement` | string, enum: enforce, shadow | Policy enforcement mode: enforce blocks, masks, redacts and routes sensitive traffic (default); shadow forwards original requests and responses unchanged while auditing what would have happened. |
 | `fallback_provider` | string | Provider alias used for omitted responses and messages mappings. |
 | `responses` | string | Provider alias for Responses routes. |
 | `messages` | string | Provider alias for Messages routes. |

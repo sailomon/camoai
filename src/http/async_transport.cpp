@@ -39,7 +39,7 @@ namespace http = beast::http;
 class AsyncStreamState {
 public:
     AsyncStreamState(Client& client, Masking& masking, Api api, std::stop_token stop)
-        : client_(client), api_(api), stop_(stop),
+        : client_(client), api_(api), stop_(stop), raw_(masking.shadow()),
           sse_(masking, [&client](std::string_view frame) { client.chunk(frame); }, api, client.server.max_sse_event_bytes) {
         client_.deferred_stream = true;
     }
@@ -106,6 +106,11 @@ public:
             started_ = true;
             client_.begin_sse();
         }
+        if (raw_) {
+            raw_usage_.feed(bytes);
+            client_.chunk(bytes);
+            return;
+        }
         if (!sse_.done()) {
             sse_.feed(bytes);
             if (sse_.done()) client_.end_sse();
@@ -114,14 +119,23 @@ public:
 
     void set_curl(CURL* curl) { curl_ = curl; }
     void set_headers(curl_slist* headers) { headers_ = headers; }
-    bool completed() const { return sse_.done(); }
+    bool completed() const { return !raw_ && sse_.done(); }
 
     void finish(CURLcode result) {
+        client_.event.input_tokens = raw_ ? raw_usage_.input_tokens : sse_.input_tokens;
+        client_.event.output_tokens = raw_ ? raw_usage_.output_tokens : sse_.output_tokens;
         if (result == CURLE_ABORTED_BY_CALLBACK && client_.peer_disconnected()) {
             if (client_.event.error_code.empty()) client_.event.error_code = errors::client_write_failed;
             return;
         }
         if (started_) {
+            if (raw_) {
+                if (result != CURLE_OK && result != CURLE_ABORTED_BY_CALLBACK &&
+                    client_.event.error_code.empty())
+                    client_.event.error_code = errors::stream_interrupted;
+                client_.end_sse();
+                return;
+            }
             if (sse_.done()) {
                 if (callback_failed_ && client_.event.error_code.empty())
                     client_.event.error_code = errors::stream_interrupted;
@@ -167,11 +181,13 @@ private:
     Client& client_;
     Api api_;
     std::stop_token stop_;
+    bool raw_;
     bool started_ = false;
     bool callback_failed_ = false;
     bool frame_limit_ = false;
     std::chrono::steady_clock::time_point pending_deadline_{};
     SseResponse sse_;
+    ShadowUsageParser raw_usage_;
 };
 
 CURL* make_easy(CURL* curl, AsyncStreamState& state, const ServerSettings& settings, const Provider& config,

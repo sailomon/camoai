@@ -3,40 +3,18 @@
 
 #include "ops/management.hpp"
 #include "core/errors.hpp"
+#include "core/json_filter.hpp"
+#include "core/query.hpp"
 
 #include <boost/asio/post.hpp>
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <limits>
 
 namespace camo {
 
 namespace {
-
-int hex_digit(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
-std::string decode_query(std::string_view value) {
-    std::string decoded;
-    decoded.reserve(value.size());
-    for (std::size_t i = 0; i < value.size(); ++i) {
-        if (value[i] != '%') {
-            decoded.push_back(value[i]);
-            continue;
-        }
-        if (i + 2 >= value.size()) throw std::invalid_argument("Invalid filter");
-        const int high = hex_digit(value[i + 1]);
-        const int low = hex_digit(value[i + 2]);
-        if (high < 0 || low < 0) throw std::invalid_argument("Invalid filter");
-        decoded.push_back(static_cast<char>((high << 4) | low));
-        i += 2;
-    }
-    return decoded;
-}
 
 std::size_t rule_count(const Json& rules, const char* key) {
     if (!rules.is_object()) return 0;
@@ -73,6 +51,8 @@ Management::Dropped Management::summarize(const Json& data) {
     read("request_id", dropped.request_id);
     read("error_code", dropped.error_code);
     read("decision", dropped.decision);
+    read("mode", dropped.mode);
+    read("would_decision", dropped.would_decision);
     read("level", dropped.level);
     read("component", dropped.component);
     return dropped;
@@ -87,9 +67,12 @@ bool Management::matches_query(const Dropped& dropped, const EventQuery& query) 
         else if (key == "request_id") actual = &dropped.request_id;
         else if (key == "error_code") actual = &dropped.error_code;
         else if (key == "decision") actual = &dropped.decision;
+        else if (key == "mode") actual = &dropped.mode;
+        else if (key == "would_decision") actual = &dropped.would_decision;
         else if (key == "level") actual = &dropped.level;
         else if (key == "component") actual = &dropped.component;
-        if (!actual || *actual != expected) return false;
+        if (!actual) return true; // Unknown metadata field may have matched a dropped entry.
+        if (std::find(expected.begin(), expected.end(), *actual) == expected.end()) return false;
     }
     return true;
 }
@@ -110,19 +93,27 @@ EventQuery::EventQuery(std::string_view target) {
             if (eq == pair.npos) throw std::invalid_argument("Invalid filter");
             auto key = decode_query(encoded_key);
             auto value = decode_query(encoded_value);
-            if (value.empty() || !filters.emplace(key, value).second)
-                throw std::invalid_argument("Invalid filter");
-            if (key == "limit" || key == "since") {
+            if (value.empty()) throw std::invalid_argument("Invalid filter");
+            if (key == "limit" || key == "since" || key == "before" || key == "page") {
+                if (filters.contains(key)) throw std::invalid_argument("Invalid filter");
                 std::uint64_t n{};
                 auto end = value.data() + value.size();
                 auto result = std::from_chars(value.data(), end, n);
                 if (result.ec != std::errc{} || result.ptr != end) throw std::invalid_argument("Invalid number");
                 if (key == "since") since = n;
-                else if (!n || n > limits::event_page) throw std::invalid_argument("Invalid limit");
+                else if (key == "before") before = n;
+                else if (key == "page") {
+                    if (!n || n > 1000000) throw std::invalid_argument("Invalid number");
+                    page = static_cast<unsigned>(n);
+                } else if (!n || n > limits::event_page) throw std::invalid_argument("Invalid limit");
                 else limit = static_cast<unsigned>(n);
-            } else if (key != "application" && key != "provider" && key != "request_id" && key != "error_code" &&
-                       !(audit ? key == "decision" : key == "level" || key == "component")) {
-                throw std::invalid_argument("Unknown filter");
+                filters[key].push_back(value);
+            } else {
+                if (!valid_filter_field(key)) throw std::invalid_argument("Unknown filter");
+                if ((!audit && (key == "decision" || key == "would_decision")) ||
+                    (audit && (key == "level" || key == "component")))
+                    throw std::invalid_argument("Unknown filter");
+                filters[key].push_back(value);
             }
         }
         if (sep == target.npos) break;
@@ -130,6 +121,8 @@ EventQuery::EventQuery(std::string_view target) {
     }
     filters.erase("since");
     filters.erase("limit");
+    filters.erase("before");
+    filters.erase("page");
 }
 
 Management::Management(const ManagementSettings& settings) : output(settings), settings_(settings) {
@@ -146,6 +139,7 @@ bool Management::authorized(std::string_view header) const {
 }
 
 void Management::expire(Clock::time_point now) {
+    while (!latency_.empty() && now - latency_.front().at > std::chrono::minutes(5)) latency_.pop_front();
     for (auto history : {&logs_, &audit_}) {
         auto& entries = history->entries;
         while (!entries.empty() && (entries.size() > settings_.capacity ||
@@ -179,6 +173,11 @@ void Management::record(const RequestEvent& e) {
     const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     const bool failed = !e.status || e.status >= 400 || !e.error_code.empty();
+    const auto& c = e.counts;
+    const bool would_routed = e.shadow && (e.would_route_provider != nullptr || c.would_routed > 0);
+    const char* would_decision = !e.shadow ? nullptr :
+        c.would_blocked ? "blocked" : would_routed ? "routed" :
+        c.would_redacted ? "redacted" : c.would_masked ? "masked" : "allowed";
     const auto api = e.provider ? e.provider->api : Api::chat;
     Json base{{"timestamp", timestamp}, {"provider", e.provider ? e.provider->name : "ingress"}, {"status", e.status},
               {"protocol", e.ingress ? "http" : api == Api::chat ? "chat" : api == Api::messages ? "messages" : api == Api::gemini ? "gemini" : "responses"}};
@@ -187,10 +186,57 @@ void Management::record(const RequestEvent& e) {
     if (!e.gateway_credential.empty()) base["gateway_credential"] = e.gateway_credential;
     base["transport"] = e.websocket ? "websocket" : "http";
     if (!e.error_code.empty()) base["error_code"] = e.error_code;
+    base["mode"] = e.shadow ? "shadow" : "enforce";
+    if (e.shadow) {
+        base["would_decision"] = would_decision;
+        base["would_route"] = would_routed;
+        base["would_actions"] = {{"masked", c.would_masked}, {"redacted", c.would_redacted},
+                                 {"blocked", c.would_blocked}};
+        if (e.would_route_provider) base["would_route_provider"] = e.would_route_provider->name;
+        if (c.shadow_errors) base["shadow_errors"] = c.shadow_errors;
+    }
     if (settings_.timings) base["duration_ms"] = std::chrono::duration<double, std::milli>(now - e.start).count();
     std::unique_lock lock(mutex_);
     base["request_id"] = std::to_string(++completed_);
+    latency_.push_back({now, e.processing_ms > 0 ? e.processing_ms : std::chrono::duration<double, std::milli>(now - e.start).count()});
+    if (latency_.size() > 4096) latency_.pop_front();
     if (has_error) ++errors_[std::string(e.error_code)];
+    input_tokens_ += e.input_tokens;
+    output_tokens_ += e.output_tokens;
+    if (e.input_tokens || e.output_tokens) ++token_reports_;
+    if (e.prompt_bytes && (e.sent_bytes || e.blocked)) {
+        const auto estimate = [](std::uint64_t bytes) { return (bytes + 3) / 4; };
+        std::uint64_t baseline = 0, sent = 0;
+        if (e.input_tokens && e.sent_bytes) {
+            sent = e.input_tokens;
+            baseline = (sent * e.prompt_bytes + e.sent_bytes / 2) / e.sent_bytes;
+        } else {
+            baseline = estimate(e.prompt_bytes);
+            sent = e.sent_bytes ? estimate(e.sent_bytes) : 0;
+        }
+        token_baseline_ += baseline;
+        token_sent_ += sent;
+        ++token_impact_reports_;
+    }
+    masked_ += e.counts.masked;
+    redacted_ += e.counts.redacted;
+    would_masked_ += e.counts.would_masked;
+    would_redacted_ += e.counts.would_redacted;
+    would_blocked_ += e.counts.would_blocked;
+    if (e.shadow && (e.counts.would_masked || e.counts.would_redacted || e.counts.would_blocked))
+        ++would_act_;
+    would_routed_ += would_routed ? 1 : 0;
+    shadow_errors_ += e.counts.shadow_errors;
+    if (!e.shadow) {
+        std::size_t classified = 0;
+        for (const auto& [name, count] : e.counts.types) {
+            if (name != "project_secret" && name != "entropy") classified += count;
+            masked_types_[name] += count;
+        }
+        const auto remaining = e.counts.regex > classified ? e.counts.regex - classified : std::size_t{};
+        if (remaining) masked_types_["custom"] += remaining;
+        if (e.counts.ner) masked_types_["ner"] += e.counts.ner;
+    }
     if (output.enabled() && (failed || !settings_.warnings_only)) {
         auto metadata = base;
         metadata["level"] = failed ? "warn" : "info";
@@ -210,7 +256,6 @@ void Management::record(const RequestEvent& e) {
                                    failed ? "Request failed" : "Request completed"}});
     }
     if (settings_.audit) {
-        auto& c = e.counts;
         Json rules = Json::object();
         if (e.provider && e.provider->rule_counts.is_object()) rules = e.provider->rule_counts;
         for (auto key : {"builtin","custom","ner","total"})
@@ -252,11 +297,72 @@ std::string Management::error_metrics() {
     return metrics;
 }
 
+std::string Management::usage_metrics() {
+    std::lock_guard lock(mutex_);
+    auto escape = [](std::string_view value) {
+        std::string escaped;
+        for (const char c : value) {
+            if (c == '\\' || c == '"') { escaped.push_back('\\'); escaped.push_back(c); }
+            else if (c == '\n') escaped += "\\n";
+            else escaped.push_back(c);
+        }
+        return escaped;
+    };
+    const double impact = token_baseline_
+        ? (static_cast<double>(token_sent_) - static_cast<double>(token_baseline_)) /
+              static_cast<double>(token_baseline_) * 100.0
+        : 0.0;
+    const double impact_pct = std::round(impact * 100.0) / 100.0;
+    std::string metrics =
+        "camoai_masked_secrets_total " + std::to_string(masked_) + "\n"
+        "camoai_redacted_secrets_total " + std::to_string(redacted_) + "\n"
+        "camoai_shadow_would_act_total " + std::to_string(would_act_) + "\n"
+        "camoai_shadow_would_masked_total " + std::to_string(would_masked_) + "\n"
+        "camoai_shadow_would_redacted_total " + std::to_string(would_redacted_) + "\n"
+        "camoai_shadow_would_blocked_total " + std::to_string(would_blocked_) + "\n"
+        "camoai_shadow_would_routed_total " + std::to_string(would_routed_) + "\n"
+        "camoai_shadow_errors_total " + std::to_string(shadow_errors_) + "\n"
+        "camoai_upstream_tokens_total{dir=\"input\"} " + std::to_string(input_tokens_) + "\n"
+        "camoai_upstream_tokens_total{dir=\"output\"} " + std::to_string(output_tokens_) + "\n"
+        "camoai_token_volume_baseline_tokens_total " + std::to_string(token_baseline_) + "\n"
+        "camoai_token_volume_sent_tokens_total " + std::to_string(token_sent_) + "\n"
+        "camoai_token_impact_percent " + std::to_string(impact_pct) + "\n";
+    for (const auto& [name, count] : masked_types_)
+        metrics += "camoai_masked_secrets_by_type_total{type=\"" + escape(name) + "\"} " + std::to_string(count) + "\n";
+    return metrics;
+}
+
 Json Management::stats(unsigned active) {
     std::lock_guard lock(mutex_);
-    expire(Clock::now());
+    const auto now = Clock::now();
+    expire(now);
+    Json detections = Json::object();
+    for (const auto& [name, count] : masked_types_) detections[name] = count;
+    std::vector<double> recent;
+    for (auto it = latency_.rbegin(); it != latency_.rend() && now - it->at <= std::chrono::seconds(60); ++it)
+        recent.push_back(it->ms);
+    std::sort(recent.begin(), recent.end());
+    auto percentile = [&](double q) {
+        if (recent.empty()) return 0.0;
+        const auto index = std::min(recent.size() - 1, static_cast<std::size_t>(std::ceil(q * recent.size())) - 1);
+        return std::round(recent[index] * 100.0) / 100.0;
+    };
+    Json latency{{"p50", percentile(0.50)}, {"p95", percentile(0.95)}, {"p99", percentile(0.99)}, {"samples", recent.size()}};
+    const double impact = token_baseline_
+        ? (static_cast<double>(token_sent_) - static_cast<double>(token_baseline_)) /
+              static_cast<double>(token_baseline_) * 100.0
+        : 0.0;
+    const double impact_pct = std::round(impact * 100.0) / 100.0;
     return {{"log_dropped",output.dropped.load()}, {"log_errors",output.errors.load()}, {"reloads",reloads.load()}, {"reload_failures",reload_failures.load()}, {"active", active}, {"completed", completed_}, {"failed", failed_}, {"blocked", blocked_},
-            {"streams", streams_}, {"logs", logs_.entries.size()}, {"audit", audit_.entries.size()}};
+            {"token_impact_pct", impact_pct}, {"token_baseline_tokens", token_baseline_},
+            {"token_sent_tokens", token_sent_}, {"token_impact_reports", token_impact_reports_},
+            {"streams", streams_}, {"logs", logs_.entries.size()}, {"audit", audit_.entries.size()},
+            {"masked", masked_}, {"redacted", redacted_}, {"masked_secrets", masked_ + redacted_},
+            {"input_tokens", input_tokens_}, {"output_tokens", output_tokens_}, {"token_reports", token_reports_}, {"detections", std::move(detections)},
+            {"shadow", {{"would_act", would_act_}, {"would_masked", would_masked_}, {"would_redacted", would_redacted_},
+                         {"would_blocked", would_blocked_}, {"would_routed", would_routed_},
+                         {"errors", shadow_errors_}}},
+            {"latency_ms", std::move(latency)}};
 }
 
 EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t> cursor) {
@@ -276,18 +382,35 @@ EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t>
             if (!page.gap && history.dropped_overflow) page.gap = true;
         }
     }
+    auto matches = [&](const Json& data) {
+        if (data.at("timestamp") < query.since) return false;
+        return json_filter::matches(data, query.filters);
+    };
+    std::vector<std::pair<std::uint64_t, std::shared_ptr<const Json>>> matched;
+    const bool with_facets = !query.stream && !cursor;
     for (auto it = history.entries.rbegin(); it != history.entries.rend(); ++it) {
+        if (with_facets && it->data->at("timestamp") >= query.since)
+            collect_facets(*it->data, page.facets);
         if (cursor && it->sequence <= *cursor) break;
-        const auto& data = *it->data;
-        if (data.at("timestamp") < query.since) continue;
-        if (!std::all_of(query.filters.begin(), query.filters.end(), [&](const auto& filter) {
-            return data.contains(filter.first) && data.at(filter.first) == filter.second;
-        })) continue;
-        if (page.events.size() == query.limit) {
-            page.gap = true;
-            break;
-        }
-        page.events.push_back(it->data);
+        if (query.before && it->sequence >= query.before) continue;
+        if (!matches(*it->data)) continue;
+        matched.emplace_back(it->sequence, it->data);
+    }
+    page.total = matched.size();
+    std::size_t offset = 0;
+    if (query.page) {
+        const auto requested = static_cast<std::uint64_t>(query.page - 1) * query.limit;
+        offset = requested > matched.size() ? matched.size() : static_cast<std::size_t>(requested);
+    }
+    const auto end = std::min(matched.size(), offset + query.limit);
+    for (auto index = offset; index < end; ++index) {
+        page.events.push_back(matched[index].second);
+        page.oldest = matched[index].first;
+    }
+    page.has_more = end < matched.size();
+    if (!query.page && page.has_more) {
+        if (query.before) page.has_more = true;
+        else page.gap = true;
     }
     std::reverse(page.events.begin(), page.events.end());
     return page;

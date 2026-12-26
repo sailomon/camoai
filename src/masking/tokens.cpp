@@ -26,6 +26,7 @@ std::string Masking::make_token(std::size_t index) const {
 }
 
 std::string Masking::mapping_token(std::string_view match) {
+    if (shadow_) return "[CAMO_SHADOW]";
     if (key_) {
         if (prefix_.empty()) prefix_ = token::prefix;
         const auto id = stable_token(*key_, scope_, match);

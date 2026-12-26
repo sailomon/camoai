@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "http/routes.hpp"
+#include "api/adapters.hpp"
 #include "core/errors.hpp"
 #include "detection/observation.hpp"
 #include "http/routing.hpp"
@@ -64,13 +65,68 @@ bool handle_management(const std::shared_ptr<Client>& client, Management& manage
                     client->error(errors::stream_limit);
                 else client->handed_off = true;
             } else {
+                auto page = management.read(query);
                 Json events = Json::array();
-                for (auto& event : management.read(query).events) events.push_back(*event);
-                client->reply(http::status::ok, {{"events", std::move(events)}});
+                for (auto& event : page.events) events.push_back(*event);
+                const auto pages = (page.total + query.limit - 1) / query.limit;
+                client->reply(http::status::ok, {{"events", std::move(events)}, {"has_more", page.has_more},
+                                                 {"cursor", page.oldest}, {"total", page.total}, {"pages", pages},
+                                                 {"facets", std::move(page.facets)}});
             }
         } catch (const std::invalid_argument&) {
             client->error(errors::invalid_query);
         }
+    }
+    return true;
+}
+
+bool handle_inspect(const std::shared_ptr<Client>& client, const Config& config, std::string_view body) {
+    try {
+        auto request = parse_json(body);
+        if (!request.is_object()) throw std::invalid_argument("Expected JSON object");
+        DetectionPolicy policy = config.detection;
+        policy.cache.reset();
+        Masking masking(policy, config.pseudonym_key, "");
+        Json masked;
+        if (request.contains("text") && request.at("text").is_string()) {
+            masked = masking.mask(request.at("text").get_ref<const std::string&>());
+        } else {
+            auto protocol = request.value("protocol", std::string("chat"));
+            request.erase("protocol");
+            Api api = Api::chat;
+            if (protocol == "messages") api = Api::messages;
+            else if (protocol == "responses") api = Api::responses;
+            else if (protocol == "gemini") api = Api::gemini;
+            else if (protocol != "chat") throw std::invalid_argument("Unknown protocol");
+            auto prepared = adapters::prepare(request.dump(), api, Operation::generate, masking);
+            if (!prepared) {
+                if (prepared.error().code == "policy_blocked") {
+                    client->reply(http::status::ok, {{"masked", nullptr}, {"blocked", true}});
+                    return true;
+                }
+                client->error(prepared.error());
+                return true;
+            }
+            masked = parse_json(prepared->payload);
+        }
+        const auto& counts = masking.counts;
+        std::size_t classified = 0;
+        Json detections = Json::object();
+        for (const auto& [name, count] : counts.types) {
+            if (name != "project_secret" && name != "entropy") classified += count;
+            detections[name] = count;
+        }
+        const auto remaining = counts.regex > classified ? counts.regex - classified : std::size_t{};
+        detections["custom"] = detections.value("custom", std::size_t{}) + remaining;
+        detections["ner"] = detections.value("ner", std::size_t{}) + counts.ner;
+        client->reply(http::status::ok, {{"masked", std::move(masked)},
+                                         {"detections", std::move(detections)},
+                                         {"actions", {{"masked", counts.masked}, {"redacted", counts.redacted}}},
+                                         {"blocked", false}});
+    } catch (const PolicyBlocked&) {
+        client->reply(http::status::ok, {{"masked", nullptr}, {"blocked", true}});
+    } catch (const std::exception&) {
+        client->error(errors::invalid);
     }
     return true;
 }

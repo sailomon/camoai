@@ -3,6 +3,8 @@
 
 #include "detection/observation.hpp"
 #include "detection/discovery.hpp"
+#include "core/json_filter.hpp"
+#include "core/query.hpp"
 #include <re2/re2.h>
 #include <algorithm>
 #include <atomic>
@@ -377,18 +379,33 @@ std::string Observation::metrics() {
 }
 Json Observation::page(std::string_view query, bool stream) {
     uint64_t after = 0, limit = 100;
-    std::string category, project;
+    unsigned page = 0;
+    bool seen_after = false, seen_limit = false, seen_page = false;
+    std::map<std::string,std::vector<std::string>> filters;
     while (!query.empty()) {
         auto pos = query.find('&'); auto field = query.substr(0,pos);
         auto eq = field.find('=');
         if (eq == field.npos) invalid();
-        auto k = field.substr(0,eq), v = field.substr(eq+1);
-        if (k == "category") category = v;
-        else if (k == "project") project = v;
-        else {
-            if (k != "after" && k != "limit") invalid();
-            auto [end,ec] = std::from_chars(v.data(),v.data()+v.size(),k == "after" ? after : limit);
-            if (ec != std::errc{} || end != v.data()+v.size() || !limit || limit > 500) invalid();
+        auto k = decode_query(field.substr(0,eq)), v = decode_query(field.substr(eq+1));
+        if (v.empty()) invalid();
+        if (k == "after" || k == "limit" || k == "page") {
+            bool& seen = k == "after" ? seen_after : k == "limit" ? seen_limit : seen_page;
+            if (seen) invalid();
+            seen = true;
+            uint64_t n{};
+            auto [end,ec] = std::from_chars(v.data(),v.data()+v.size(),n);
+            if (ec != std::errc{} || end != v.data()+v.size()) invalid();
+            if (k == "after") after = n;
+            else if (k == "limit") {
+                if (!n || n > 500) invalid();
+                limit = n;
+            } else {
+                if (!n || n > 1000000) invalid();
+                page = static_cast<unsigned>(n);
+            }
+        } else {
+            if (!valid_filter_field(k)) invalid();
+            filters[k].push_back(v);
         }
         if (pos == query.npos) break;
         query.remove_prefix(pos+1);
@@ -396,23 +413,41 @@ Json Observation::page(std::string_view query, bool stream) {
     auto& s = *state;
     std::lock_guard lock(s.mutex);
     s.expire();
-    std::map<uint64_t,const Json*> selected;
+    Json facets = Json::object();
+    std::vector<std::pair<uint64_t,const Json*>> base;
     for (auto& [id,item] : s.records) {
-        if (item.at("dismissed") == true || (!category.empty() && item.at("category") != category) || (!project.empty() && item.at("project") != project)) continue;
-        uint64_t cursor = item.at("cursor");
-        if (cursor > after) selected[cursor] = &item;
+        if (item.at("dismissed") == true) continue;
+        collect_facets(item, facets);
+        if (!json_filter::matches(item, filters)) continue;
+        base.emplace_back(item.at("cursor").get<uint64_t>(), &item);
     }
+    std::sort(base.begin(), base.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    const uint64_t total = base.size();
     Json items = Json::array();
     bool has_more = false;
-    for (auto it = selected.begin(); it != selected.end(); ++it) {
-        if (items.size() == limit) {
-            has_more = true;
-            break;
+    if (page) {
+        const auto requested = static_cast<uint64_t>(page - 1) * limit;
+        const std::size_t offset = requested > base.size() ? base.size() : static_cast<std::size_t>(requested);
+        const auto end = std::min(base.size(), offset + static_cast<std::size_t>(limit));
+        for (auto index = offset; index < end; ++index) {
+            items.push_back(*base[index].second);
+            after = base[index].first;
         }
-        items.push_back(*it->second);
-        after = it->first;
+        has_more = end < base.size();
+    } else {
+        std::vector<std::pair<uint64_t,const Json*>> selected;
+        for (const auto& entry : base) if (entry.first > after) selected.push_back(entry);
+        for (const auto& entry : selected) {
+            if (items.size() == limit) {
+                has_more = true;
+                break;
+            }
+            items.push_back(*entry.second);
+            after = entry.first;
+        }
     }
-    return {{"findings",items},{"cursor",after},{"has_more",has_more}};
+    return {{"findings",items},{"cursor",after},{"has_more",has_more},{"total",total},
+            {"pages",(total + limit - 1) / limit},{"facets",std::move(facets)}};
 }
 Json Observation::detail(std::string_view id, bool dismiss) {
     auto& s = *state;

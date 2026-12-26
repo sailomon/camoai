@@ -52,7 +52,7 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
             if (is_media_object(item)) {
                 saw_media = true;
                 const bool safe = media::inspect(item, masking);
-                if (masking.privacy.media == PrivacySettings::Media::strip || !safe) continue;
+                if (!masking.shadow() && (masking.privacy.media == PrivacySettings::Media::strip || !safe)) continue;
                 kept.push_back(std::move(item));
                 continue;
             }
@@ -66,7 +66,10 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
         if (had_items && value.empty())
             throw std::invalid_argument("Unsupported media-only content");
     } else if (value.is_object()) {
-        if (is_media_object(value)) throw std::invalid_argument("Unsupported media");
+        if (is_media_object(value)) {
+            if (masking.shadow()) { media::inspect(value, masking); return; }
+            throw std::invalid_argument("Unsupported media");
+        }
         auto type = value.find("type");
         tool_result = tool_result || value.contains("functionResponse") || value.contains("function_response") || (type != value.end() && (*type == "tool_result" ||
             *type == "function_call_output" || *type == "custom_tool_call_output" ||
@@ -82,7 +85,7 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
                     masking.check_tool(key);
                     masking.check_tool(text);
                 }
-                if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
+                if (!masking.shadow() && !data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
                     !json_policy::known_field(key))
                     throw std::invalid_argument("Unsupported request field");
                 masking.protect_field(key,ProtectedField::Kind::key);
@@ -106,12 +109,12 @@ void mask_values_impl(Json& value, Masking& masking, bool decode_tools,
             if (is_media_object(item)) {
                 saw_media = true;
                 const bool safe = media::inspect(item, masking);
-                if (masking.privacy.media == PrivacySettings::Media::strip || !safe) erase_keys.push_back(key);
+                if (!masking.shadow() && (masking.privacy.media == PrivacySettings::Media::strip || !safe)) erase_keys.push_back(key);
                 continue;
             }
             if (tool_result) masking.check_tool(key);
             masking.protect_field(key,ProtectedField::Kind::key);
-            if (!data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
+            if (!masking.shadow() && !data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
                 !json_policy::known_field(key))
                 throw std::invalid_argument("Unsupported request field");
             if (opaque_field(key) && item.is_string()) {
@@ -188,7 +191,7 @@ bool mask_values(Json& value, Masking& masking) {
 } // namespace
 
 void mask_tool_fields(Json& value, Masking& masking) {
-    if (mask_values(value, masking) &&
+    if (mask_values(value, masking) && !masking.shadow() &&
         masking.privacy.media == PrivacySettings::Media::reject)
         throw std::invalid_argument("Unsupported media");
 }
@@ -196,7 +199,7 @@ void mask_tool_fields(Json& value, Masking& masking) {
 bool mask_native(Json& body, Masking& masking, Api api) {
     if (api == Api::gemini) {
         if (!body.at("contents").is_array()) throw std::invalid_argument("Missing contents");
-        if (mask_values(body, masking) && masking.privacy.media == PrivacySettings::Media::reject)
+        if (mask_values(body, masking) && !masking.shadow() && masking.privacy.media == PrivacySettings::Media::reject)
             throw std::invalid_argument("Unsupported media");
         return false;
     }
@@ -208,7 +211,7 @@ bool mask_native(Json& body, Masking& masking, Api api) {
     if (!input.is_array() && !(api == Api::responses && input.is_string())) {
         throw std::invalid_argument("Unsupported input");
     }
-    if (mask_values(body, masking) && masking.privacy.media == PrivacySettings::Media::reject)
+    if (mask_values(body, masking) && !masking.shadow() && masking.privacy.media == PrivacySettings::Media::reject)
         throw std::invalid_argument("Unsupported media");
     return body.value("stream", false);
 }
@@ -256,6 +259,7 @@ void restore_native(Json& body, Masking& masking) {
 
 void SseResponse::gemini_event(std::string_view data) {
     auto chunk = parse_json(data);
+    capture_usage(chunk, input_tokens, output_tokens);
     if (!chunk.is_object() || !chunk.contains("candidates") || !chunk.at("candidates").is_array()) {
         restore_native(chunk, masking_);
         return emit_json(chunk);
@@ -307,6 +311,7 @@ void SseResponse::gemini_event(std::string_view data) {
 
 void SseResponse::native_event(std::string_view event, std::string_view data) {
     auto chunk = parse_json(data);
+    capture_usage(chunk, input_tokens, output_tokens);
     const auto send = [&](const Json& value, std::string_view event_name) {
         emit_((event_name.empty() ? "" : std::string(event_name) + "\n") + "data: " + value.dump() + "\n\n");
     };

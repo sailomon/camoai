@@ -37,8 +37,8 @@ camo::Provider provider_with_rules() {
 
 BOOST_AUTO_TEST_CASE(management_query_decodes_percent_encoding) {
     auto query = camo::EventQuery("/logs?application=foo%2Dbar&%70rovider=a%20b");
-    BOOST_CHECK_EQUAL(query.filters.at("application"), "foo-bar");
-    BOOST_CHECK_EQUAL(query.filters.at("provider"), "a b");
+    BOOST_CHECK_EQUAL(query.filters.at("application").at(0), "foo-bar");
+    BOOST_CHECK_EQUAL(query.filters.at("provider").at(0), "a b");
     BOOST_CHECK_THROW(camo::EventQuery("/logs?application=%2"), std::invalid_argument);
     BOOST_CHECK_THROW(camo::EventQuery("/logs?application=%zz"), std::invalid_argument);
     auto settings = audit_settings();
@@ -60,7 +60,10 @@ BOOST_AUTO_TEST_CASE(management_query_allows_empty_pairs) {
     BOOST_CHECK(camo::EventQuery("/logs?&").filters.empty());
     auto trailing = camo::EventQuery("/logs?application=foo&");
     BOOST_CHECK_EQUAL(trailing.filters.size(), 1u);
-    BOOST_CHECK_EQUAL(trailing.filters.at("application"), "foo");
+    BOOST_CHECK_EQUAL(trailing.filters.at("application").at(0), "foo");
+    auto repeated = camo::EventQuery("/logs?provider=a&provider=b&application=c");
+    BOOST_CHECK_EQUAL(repeated.filters.at("provider").size(), 2u);
+    BOOST_CHECK_THROW(camo::EventQuery("/logs?bad%20key=x"), std::invalid_argument);
 }
 
 BOOST_AUTO_TEST_CASE(diagnostics_reports_output_failure) {
@@ -263,6 +266,110 @@ BOOST_AUTO_TEST_CASE(management_handles_incomplete_rule_counts) {
     BOOST_CHECK_EQUAL(normalized.at("custom").get<std::size_t>(), 3u);
     BOOST_CHECK_EQUAL(normalized.at("ner").get<std::size_t>(), 0u);
     BOOST_CHECK_EQUAL(normalized.at("total").get<std::size_t>(), 6u);
+}
+
+BOOST_AUTO_TEST_CASE(management_shadow_audit_actions) {
+    auto settings = audit_settings();
+    camo::Management management(settings);
+    auto provider = provider_with_rules();
+    auto local = provider_with_rules();
+    local.name = "local";
+    camo::RequestEvent event;
+    event.provider = &provider;
+    event.status = 200;
+    event.shadow = true;
+    event.counts.would_masked = 2;
+    event.counts.would_routed = 1;
+    event.counts.shadow_errors = 1;
+    event.counts.regex = 2;
+    event.counts.types["email"] = 2;
+    event.would_route_provider = &local;
+    management.record(event);
+    auto page = management.read(camo::EventQuery("/audit?mode=shadow&would_decision=routed"));
+    BOOST_REQUIRE_EQUAL(page.events.size(), 1u);
+    const auto& recorded = *page.events.front();
+    BOOST_CHECK(recorded.at("mode") == "shadow");
+    BOOST_CHECK(recorded.at("decision") == "allowed");
+    BOOST_CHECK(recorded.at("would_decision") == "routed");
+    BOOST_CHECK(recorded.at("would_route") == true);
+    BOOST_CHECK(recorded.at("would_route_provider") == "local");
+    BOOST_CHECK_EQUAL(recorded.at("would_actions").at("masked").get<std::size_t>(), 2u);
+    BOOST_CHECK_EQUAL(recorded.at("would_actions").at("redacted").get<std::size_t>(), 0u);
+    BOOST_CHECK_EQUAL(recorded.at("would_actions").at("blocked").get<std::size_t>(), 0u);
+    BOOST_CHECK_EQUAL(recorded.at("shadow_errors").get<std::size_t>(), 1u);
+    BOOST_CHECK(management.read(camo::EventQuery("/audit?mode=enforce")).events.empty());
+    BOOST_CHECK(management.read(camo::EventQuery("/audit?would_decision=blocked")).events.empty());
+    camo::RequestEvent blocked;
+    blocked.provider = &provider;
+    blocked.status = 200;
+    blocked.shadow = true;
+    blocked.counts.would_blocked = 1;
+    blocked.counts.would_masked = 1;
+    management.record(blocked);
+    auto blocked_page = management.read(camo::EventQuery("/audit?mode=shadow&would_decision=blocked"));
+    BOOST_REQUIRE_EQUAL(blocked_page.events.size(), 1u);
+    BOOST_CHECK(blocked_page.events.front()->at("would_decision") == "blocked");
+    camo::RequestEvent enforced;
+    enforced.provider = &provider;
+    enforced.status = 200;
+    management.record(enforced);
+    auto enforced_page = management.read(camo::EventQuery("/audit?mode=enforce"));
+    BOOST_REQUIRE_EQUAL(enforced_page.events.size(), 1u);
+    BOOST_CHECK(enforced_page.events.front()->at("mode") == "enforce");
+    BOOST_CHECK(!enforced_page.events.front()->contains("would_decision"));
+    const auto stats = management.stats(0);
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("would_act").get<std::size_t>(), 2u);
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("would_masked").get<std::size_t>(), 3u);
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("would_blocked").get<std::size_t>(), 1u);
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("would_routed").get<std::size_t>(), 1u);
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("errors").get<std::size_t>(), 1u);
+    BOOST_CHECK(stats.at("detections").empty());
+    const auto metrics = management.usage_metrics();
+    BOOST_CHECK(metrics.find("camoai_shadow_would_act_total 2\n") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_shadow_would_masked_total 3\n") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_masked_secrets_by_type_total") == std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_shadow_would_blocked_total 1\n") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_shadow_would_routed_total 1\n") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_shadow_errors_total 1\n") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(management_token_impact) {
+    auto management = std::make_unique<camo::Management>(audit_settings());
+    camo::Provider provider;
+    provider.name = "local";
+    camo::RequestEvent shrunk;
+    shrunk.provider = &provider;
+    shrunk.status = 200;
+    shrunk.prompt_bytes = 400;
+    shrunk.sent_bytes = 300;
+    management->record(shrunk);
+    auto stats = management->stats(0);
+    BOOST_CHECK_EQUAL(stats.at("token_baseline_tokens").get<std::uint64_t>(), 100u);
+    BOOST_CHECK_EQUAL(stats.at("token_sent_tokens").get<std::uint64_t>(), 75u);
+    BOOST_CHECK_EQUAL(stats.at("token_impact_reports").get<std::uint64_t>(), 1u);
+    BOOST_CHECK_CLOSE(stats.at("token_impact_pct").get<double>(), -25.0, 0.01);
+    camo::RequestEvent grown;
+    grown.provider = &provider;
+    grown.status = 200;
+    grown.prompt_bytes = 100;
+    grown.sent_bytes = 200;
+    management->record(grown);
+    camo::RequestEvent blocked;
+    blocked.provider = &provider;
+    blocked.status = 403;
+    blocked.blocked = true;
+    blocked.prompt_bytes = 400;
+    blocked.sent_bytes = 0;
+    management->record(blocked);
+    stats = management->stats(0);
+    BOOST_CHECK_EQUAL(stats.at("token_baseline_tokens").get<std::uint64_t>(), 225u);
+    BOOST_CHECK_EQUAL(stats.at("token_sent_tokens").get<std::uint64_t>(), 125u);
+    BOOST_CHECK_EQUAL(stats.at("token_impact_reports").get<std::uint64_t>(), 3u);
+    BOOST_CHECK_CLOSE(stats.at("token_impact_pct").get<double>(), -44.44, 0.01);
+    const auto metrics = management->usage_metrics();
+    BOOST_CHECK(metrics.find("camoai_token_volume_baseline_tokens_total 225\n") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_token_volume_sent_tokens_total 125\n") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_token_impact_percent -44.44") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(management_destructor_stops_streams) {

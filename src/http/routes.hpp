@@ -18,6 +18,8 @@ bool handle_management(const std::shared_ptr<Client>& client, Management& manage
                        const boost::beast::http::request<boost::beast::http::string_body>& request,
                        unsigned active);
 
+bool handle_inspect(const std::shared_ptr<Client>& client, const Config& config, std::string_view body);
+
 bool handle_discovery(const std::shared_ptr<Client>& client, const Config& config,
                       Management& management,
                       const boost::beast::http::request<boost::beast::http::string_body>& request);
