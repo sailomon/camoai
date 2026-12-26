@@ -17,6 +17,8 @@ namespace camo::adapters {
 struct PreparedRequest {
     std::string payload;
     bool streaming;
+    std::string model;
+    std::string effort;
 };
 
 struct ScanResult {
@@ -50,7 +52,8 @@ struct McpAdapter {
 };
 
 std::expected<PreparedRequest, RequestError>
-prepare(std::string_view input, Api api, Operation operation, Masking& masking);
+prepare(std::string_view input, Api api, Operation operation, Masking& masking,
+        RequestTelemetry* telemetry = nullptr);
 
 void restore(Api api, Json& response, Masking& masking);
 

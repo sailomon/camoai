@@ -40,6 +40,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
                     std::atomic_uint& active, Management& management, StreamPool& streams) {
     const Config& config = *config_owner;
     const bool shadow = config.enforcement == Enforcement::shadow;
+    const bool passthrough = config.enforcement == Enforcement::passthrough;
     auto& client = *connection;
     client.event.shadow = shadow;
     auto& buffer = client.buffer;
@@ -134,7 +135,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     client.keep_alive = allow_keep_alive && parser.is_done();
     if (routes::handle_discovery(connection, config, management, request)) return;
-    if (routes::handle_management(connection, management, config.management, request, active.load())) return;
+    if (routes::handle_management(connection, management, config.management, request, active.load(), streams.active())) return;
     client.keep_alive = false;
     client.event.ingress = true;
     auto scope = routing::parse_scope(std::string(request.target()), config);
@@ -210,6 +211,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         return;
     }
     std::string gemini_suffix;
+    std::string gemini_model;
     bool gemini_stream = false;
     if (target.starts_with("/v1beta/models/")) {
         const auto delimiter = target.find(':');
@@ -220,6 +222,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
             model.empty() || model.find_first_not_of(characters::gemini_model) != model.npos ||
             model == "." || model == "..")
             return client.error(errors::invalid);
+        gemini_model = normalize_telemetry_value(model, limits::max_model_name_bytes);
         gemini_suffix = target.substr(7);
         target = "/v1beta/models";
     } else if (target == "/v1beta/models") {
@@ -412,10 +415,17 @@ void handle_request(const std::shared_ptr<Client>& connection,
                 return;
             }
             auto& turn = *turn_opt;
-            turn.set_shadow(shadow);
-            if (shadow) turn.disable_restore();
+            turn.set_shadow(shadow || passthrough);
+            if (shadow || passthrough) turn.disable_restore();
             if (!warmup) channel.event.prompt_bytes = payload.size();
-            auto prepared = adapters::prepare(payload,route->second.api,route->second.operation,turn);
+            RequestTelemetry telemetry;
+            auto prepared = passthrough
+                ? std::expected<adapters::PreparedRequest, RequestError>(
+                      adapters::PreparedRequest{payload, false, {}, {}})
+                : adapters::prepare(payload,route->second.api,route->second.operation,turn,&telemetry);
+            channel.event.model = route->second.api == Api::gemini && !gemini_model.empty()
+                ? gemini_model : std::move(telemetry.model);
+            channel.event.effort = std::move(telemetry.effort);
             channel.event.processing_ms = std::chrono::duration<double,std::milli>(Clock::now()-channel.event.start).count();
             const auto& selected = selected_route(turn);
             const bool route_sensitive = &selected != &route->second;
@@ -437,7 +447,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
             } else if (!stop.stop_requested()) {
                 std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> upstream(curl_easy_init(),curl_easy_cleanup);
                 if (!upstream) throw std::runtime_error("Cannot create upstream");
-                const std::string_view routed = shadow ? std::string_view(payload) :
+                const std::string_view routed = (shadow || passthrough) ? std::string_view(payload) :
                     raw_sensitive ? std::string_view(payload) : std::string_view(prepared->payload);
                 channel.event.sent_bytes = routed.size();
                 forward(upstream.get(),channel,selected,routed,turn,true,headers);
@@ -533,7 +543,21 @@ void handle_request(const std::shared_ptr<Client>& connection,
         }
     }
     client.event.prompt_bytes = body.size();
-    auto prepared = adapters::prepare(body, route->second.api, route->second.operation, masking);
+    if (passthrough) {
+        masking.set_shadow(true);
+        masking.disable_restore();
+        auto selected = route->second;
+        if (!gemini_suffix.empty()) selected.upstream_url += gemini_suffix;
+        client.event.provider = &route->second;
+        client.event.sent_bytes = body.size();
+        forward(curl, client, selected, std::string(body), masking, false, headers);
+        return;
+    }
+    RequestTelemetry telemetry;
+    auto prepared = adapters::prepare(body, route->second.api, route->second.operation, masking, &telemetry);
+    client.event.model = route->second.api == Api::gemini && !gemini_model.empty()
+        ? gemini_model : std::move(telemetry.model);
+    client.event.effort = std::move(telemetry.effort);
     client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     if (!prepared) {
         client.event.counts = masking.counts;

@@ -217,6 +217,40 @@ BOOST_AUTO_TEST_CASE(serial_paths_and_parallel_regex) {
     BOOST_CHECK(hidden.find("CUST") == std::string::npos);
     BOOST_TEST(masking.restore(hidden) == text);
 }
+
+BOOST_AUTO_TEST_CASE(sharded_builtins_match_serial_detection) {
+    const auto options = Json::parse(R"({
+        "builtin_actions":{"email":"redact","aws":"block"},
+        "patterns":{
+            "customer":{"regex":"CUST-[0-9]+","action":"mask"},
+            "project":{"literal":"Project [A]+","action":"block"}
+        }
+    })");
+    const std::vector<std::string> inputs{
+        "name@example.org CUST-12 192.168.1.10 Project AAA",
+        "contact: first.last+tag@sub.example.org, ip 10.0.0.1",
+        "CUST-1 CUST-2 m@example.org",
+    };
+    for (bool classify : {false, true}) {
+        const auto serial = camo::load_patterns(options, classify);
+        for (std::size_t shards : {2u, 4u, 8u}) {
+            const auto split = camo::load_patterns(options, classify, nullptr, shards);
+            for (const auto& input : inputs) {
+                camo::Masking expected(serial);
+                camo::Masking actual(split);
+                const auto expected_text = expected.mask(input);
+                const auto actual_text = actual.mask(input);
+                BOOST_TEST(actual_text == expected_text);
+                BOOST_TEST(actual.restore(actual_text) == expected.restore(expected_text));
+                BOOST_TEST(actual.counts.masked == expected.counts.masked);
+                BOOST_TEST(actual.counts.redacted == expected.counts.redacted);
+                BOOST_CHECK(actual.counts.types == expected.counts.types);
+                BOOST_CHECK_THROW(actual.mask("AKIA0000000000000000"), camo::PolicyBlocked);
+                BOOST_CHECK_THROW(actual.mask("Project [A]+"), camo::PolicyBlocked);
+            }
+        }
+    }
+}
 } // namespace
 
 BOOST_AUTO_TEST_CASE(regex_policy_actions_survive_cache_and_overlaps) {

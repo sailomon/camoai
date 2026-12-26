@@ -328,7 +328,8 @@ std::string postal_address_expression();
 std::string record_id_expression();
 
 Patterns build_patterns(const Json& config, bool classify = false,
-                        const CredentialSettings* configured = nullptr);
+                        const CredentialSettings* configured = nullptr,
+                        std::size_t regex_shards = 1);
 
 inline std::string random_prefix() {
     std::random_device random;

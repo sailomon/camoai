@@ -17,7 +17,7 @@ namespace camo {
 
 enum class Operation { generate, count_tokens, compact, models };
 enum class SensitiveMode { mask, route };
-enum class Enforcement { enforce, shadow };
+enum class Enforcement { enforce, shadow, passthrough };
 
 struct Provider {
     std::string upstream_url;

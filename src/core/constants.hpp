@@ -61,6 +61,7 @@ inline constexpr std::size_t max_restored_bytes = 32 * mebibyte;
 inline constexpr std::size_t max_distinct_secrets = 4096;
 inline constexpr std::size_t max_pending_deltas = 128;
 inline constexpr std::size_t max_model_name_bytes = 256;
+inline constexpr std::size_t max_effort_bytes = 64;
 inline constexpr std::size_t max_stop_sequences = 4;
 inline constexpr int max_json_depth = 32;
 } // namespace limits

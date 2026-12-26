@@ -150,6 +150,19 @@ public:
         BOOST_FAIL("Graceful shutdown timed out");
     }
 
+    long resident_kb() const {
+        BOOST_REQUIRE(pid_ > 0);
+        const auto command = "ps -o rss= -p " + std::to_string(pid_);
+        FILE* pipe = popen(command.c_str(), "r");
+        BOOST_REQUIRE(pipe);
+        char line[64]{};
+        const bool read = std::fgets(line, sizeof line, pipe) != nullptr;
+        const int closed = pclose(pipe);
+        BOOST_REQUIRE(read);
+        BOOST_REQUIRE_EQUAL(closed, 0);
+        return std::strtol(line, nullptr, 10);
+    }
+
     unsigned short port() const {
         std::string line;
         char byte;

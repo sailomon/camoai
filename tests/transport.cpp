@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -83,6 +84,8 @@ BOOST_AUTO_TEST_CASE(upstream_retries_observe_upload_once) {
     client.observer = observation;
     client.event.application = "ide";
     client.event.project = "repo";
+    client.event.model = "gpt-4o";
+    client.event.effort = "high";
     client.emit = [](Json) {};
 
     camo::Provider provider;
@@ -113,6 +116,8 @@ BOOST_AUTO_TEST_CASE(upstream_retries_observe_upload_once) {
     const auto finding = await_finding(*observation);
     BOOST_REQUIRE(!finding.is_null());
     BOOST_CHECK_EQUAL(finding.at("outcome"), "failed");
+    BOOST_CHECK_EQUAL(finding.at("model"), "gpt-4o");
+    BOOST_CHECK_EQUAL(finding.at("effort"), "high");
 }
 
 BOOST_AUTO_TEST_CASE(upload_outcome_aggregates_retry_attempts) {
@@ -180,4 +185,22 @@ BOOST_AUTO_TEST_CASE(upload_is_observed_before_response_handling_throws) {
     BOOST_CHECK_EQUAL(observation->summary().at("scanned_requests_total"), 1);
     BOOST_REQUIRE(!finding.is_null());
     BOOST_CHECK_EQUAL(finding.at("outcome"), "forwarded");
+}
+
+BOOST_AUTO_TEST_CASE(client_buffer_trim_releases_large_capacity) {
+    const auto server_settings = settings();
+    camo::Client client(server_settings);
+    auto prepared = client.buffer.prepare(96 * 1024);
+    std::memset(prepared.data(), 'x', prepared.size());
+    client.buffer.commit(prepared.size());
+    client.buffer.consume(prepared.size() - 32 * 1024);
+    BOOST_REQUIRE_GT(client.buffer.capacity(), 64u * 1024);
+    BOOST_REQUIRE_EQUAL(client.buffer.size(), 32u * 1024);
+
+    client.trim_buffer();
+
+    BOOST_CHECK_LE(client.buffer.capacity(), 64u * 1024);
+    BOOST_REQUIRE_EQUAL(client.buffer.size(), 32u * 1024);
+    BOOST_CHECK_EQUAL(std::string_view(static_cast<const char*>(client.buffer.data().data()), client.buffer.size()),
+                      std::string(32 * 1024, 'x'));
 }

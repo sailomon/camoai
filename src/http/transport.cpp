@@ -232,7 +232,7 @@ void submit_upstream_upload(Client& client, const Provider& config, std::string_
                             const UploadObservation& upload) {
     if (!client.observer || payload.empty()) return;
     client.observer->submit(payload, config.name, client.event.application, client.event.project,
-                            upload.outcome(payload.size()));
+                            upload.outcome(payload.size()), client.event.model, client.event.effort);
 }
 
 } // namespace

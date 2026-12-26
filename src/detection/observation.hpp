@@ -20,7 +20,8 @@ public:
     ~Observation();
     void configure_notifications(Notifications settings);
     void submit(std::string_view payload, const std::string& provider, std::string_view application,
-                const std::string& project, std::string_view outcome) noexcept;
+                const std::string& project, std::string_view outcome,
+                std::string_view model = {}, std::string_view effort = {}) noexcept;
     Json summary();
     std::string metrics();
     Json page(std::string_view query, bool stream = false);

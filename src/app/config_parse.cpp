@@ -423,8 +423,9 @@ std::vector<std::string> collect_issues(const Json& settings) {
     }
     if (settings.contains("enforcement")) {
         const auto& enforcement = settings.at("enforcement");
-        if (!enforcement.is_string() || (enforcement != "enforce" && enforcement != "shadow"))
-            issues.emplace_back("enforcement: must be enforce or shadow");
+        if (!enforcement.is_string() ||
+            (enforcement != "enforce" && enforcement != "shadow" && enforcement != "passthrough"))
+            issues.emplace_back("enforcement: must be enforce, shadow or passthrough");
     }
     if (settings.contains("codex_models")) {
         const auto& models = settings.at("codex_models");

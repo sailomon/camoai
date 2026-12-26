@@ -7,18 +7,20 @@
 
 namespace camo::adapters {
 namespace {
-PreparedRequest shadow_prepared(std::string_view input, Operation operation) {
+PreparedRequest shadow_prepared(std::string_view input, Api api, Operation operation) {
     bool streaming = false;
+    RequestTelemetry telemetry;
     try {
         const auto body = Json::parse(input, nullptr, false);
         if (!body.is_discarded() && body.is_object()) {
             const auto it = body.find("stream");
             if (it != body.end() && it->is_boolean()) streaming = it->get<bool>();
+            telemetry = request_telemetry(body, api);
         }
     } catch (...) {
     }
     if (operation != Operation::generate) streaming = false;
-    return PreparedRequest{std::string(input), streaming};
+    return PreparedRequest{std::string(input), streaming, std::move(telemetry.model), std::move(telemetry.effort)};
 }
 } // namespace
 
@@ -63,10 +65,18 @@ void McpAdapter::protect(Json& response, Masking& masking, const Json& id) {
 }
 
 std::expected<PreparedRequest, RequestError>
-prepare(std::string_view input, Api api, Operation operation, Masking& masking) {
+prepare(std::string_view input, Api api, Operation operation, Masking& masking,
+        RequestTelemetry* telemetry) {
     using errors::invalid;
+    RequestTelemetry extracted;
+    if (telemetry) *telemetry = {};
+    auto populate = [&] {
+        if (telemetry) *telemetry = extracted;
+    };
     try {
         auto body = parse_json(input);
+        extracted = request_telemetry(body, api);
+        populate();
         bool streaming = false;
         switch (api) {
             case Api::chat: streaming = ChatCompletionsAdapter::prepare(body, masking); break;
@@ -77,29 +87,33 @@ prepare(std::string_view input, Api api, Operation operation, Masking& masking) 
         }
         if (streaming && operation != Operation::generate) return std::unexpected(invalid);
         masking.inspect_encoded(body);
-        return PreparedRequest{body.dump(), streaming};
+        return PreparedRequest{body.dump(), streaming, std::move(extracted.model), std::move(extracted.effort)};
     } catch (const ToolInjection&) {
         if (masking.shadow()) {
             ++masking.counts.would_blocked;
-            return shadow_prepared(input, operation);
+            populate();
+            return shadow_prepared(input, api, operation);
         }
         return std::unexpected(errors::injection);
     } catch (const ProtectedField& field) {
         if (masking.shadow()) {
             ++masking.counts.would_blocked;
-            return shadow_prepared(input, operation);
+            populate();
+            return shadow_prepared(input, api, operation);
         }
         return std::unexpected(errors::field(field.kind));
     } catch (const PolicyBlocked&) {
         if (masking.shadow()) {
             ++masking.counts.would_blocked;
-            return shadow_prepared(input, operation);
+            populate();
+            return shadow_prepared(input, api, operation);
         }
         return std::unexpected(errors::policy);
     } catch (const InferenceFailed&) {
         if (masking.shadow()) {
             ++masking.counts.shadow_errors;
-            return shadow_prepared(input, operation);
+            populate();
+            return shadow_prepared(input, api, operation);
         }
         return std::unexpected(errors::detector);
     } catch (const Json::exception&) {

@@ -347,6 +347,7 @@ void serve(Config& config) {
                 if (client->keep_alive && client->event.status != 0 &&
                     client->event.error_code != errors::client_write_failed) {
                     client->reset_request();
+                    client->trim_buffer();
                     if (hub.add(client)) return false;
                 }
                 client->reset_for_reuse();

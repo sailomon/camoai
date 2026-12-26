@@ -22,6 +22,8 @@ public:
     void run(std::size_t count, std::size_t bytes, bool ner,
              const std::function<void(std::size_t)>& task);
     std::size_t assisted() const { return assisted_.load(); }
+    bool parallel_regex_enabled() const { return parallel_regex_; }
+    unsigned max_workers_per_request() const { return max_helpers_ + 1; }
 
 private:
     struct Batch;

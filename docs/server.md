@@ -115,7 +115,7 @@ A single window or single compiled regex stays on the calling thread.
 | `reserved_workers` | 2 | Keep this many workers available for HTTP, counting the acceptor. The implicit default is capped at workers minus one. |
 | `min_parallel_bytes` | 4096 | Minimum bytes in one fragment for adaptive scheduling. |
 | `parallel_ner` | true | Distribute NER windows among available workers. |
-| `parallel_regex` | false | Distribute independent expressions. Built-ins use one combined expression. |
+| `parallel_regex` | true | Distribute independent expressions. Built-ins are sharded into up to `max_workers_per_request` expressions so separate detector groups can run on different workers. |
 
 Both parallel modes use available workers only. A worker waiting for an
 upstream transfer or single-flight result cannot take additional tasks.

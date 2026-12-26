@@ -21,8 +21,9 @@ const Patterns& default_patterns() {
     return defaults;
 }
 
-Patterns load_patterns(const Json& config, bool classify, const CredentialSettings* credentials) {
-    return build_patterns(config, classify, credentials);
+Patterns load_patterns(const Json& config, bool classify, const CredentialSettings* credentials,
+                       std::size_t regex_shards) {
+    return build_patterns(config, classify, credentials, regex_shards);
 }
 
 Patterns extra_patterns(const Json& rules) {

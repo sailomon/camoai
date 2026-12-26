@@ -37,7 +37,7 @@ void stream_events(Client& client, Management& management, const EventQuery& que
 
 bool handle_management(const std::shared_ptr<Client>& client, Management& management,
                        const ManagementSettings& settings,
-                       const http::request<http::string_body>& request, unsigned active) {
+                       const http::request<http::string_body>& request, unsigned active, unsigned active_streams) {
     if (settings.bearer.empty()) return false;
     const auto target = request.target();
     const auto path = target.substr(0, target.find('?'));
@@ -53,7 +53,7 @@ bool handle_management(const std::shared_ptr<Client>& client, Management& manage
     } else if (request.method() != http::verb::get || request.version() != 11) {
         client->error(errors::method_not_allowed);
     } else if (target == "/stats") {
-        client->reply(http::status::ok, management.stats(active));
+        client->reply(http::status::ok, management.stats(active, active_streams));
     } else if (target == "/version") {
         client->reply(http::status::ok, {{"name", "CamoAI"}, {"version", CAMOAI_VERSION}});
     } else {

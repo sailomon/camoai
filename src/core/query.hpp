@@ -49,7 +49,7 @@ inline bool valid_filter_field(std::string_view key) {
 }
 
 inline void add_facet(nlohmann::json& facets, const std::string& field, const std::string& value) {
-    if (value.empty() || value.size() > 160) return;
+    if (value.empty() || value.size() > 256) return;
     auto& list = facets[field];
     if (!list.is_array()) list = nlohmann::json::array();
     constexpr std::size_t max_values = 100;

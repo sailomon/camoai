@@ -61,6 +61,8 @@ Management::Dropped Management::summarize(const Json& data) {
     };
     read("application", dropped.application);
     read("provider", dropped.provider);
+    read("model", dropped.model);
+    read("effort", dropped.effort);
     read("request_id", dropped.request_id);
     read("error_code", dropped.error_code);
     read("decision", dropped.decision);
@@ -77,6 +79,8 @@ bool Management::matches_query(const Dropped& dropped, const EventQuery& query) 
         const std::string* actual = nullptr;
         if (key == "application") actual = &dropped.application;
         else if (key == "provider") actual = &dropped.provider;
+        else if (key == "model") actual = &dropped.model;
+        else if (key == "effort") actual = &dropped.effort;
         else if (key == "request_id") actual = &dropped.request_id;
         else if (key == "error_code") actual = &dropped.error_code;
         else if (key == "decision") actual = &dropped.decision;
@@ -197,6 +201,8 @@ void Management::record(const RequestEvent& e) {
               {"protocol", e.ingress ? "http" : api == Api::chat ? "chat" : api == Api::messages ? "messages" : api == Api::gemini ? "gemini" : "responses"}};
     if (!e.project.empty()) base["project"] = e.project;
     if (!e.application.empty()) base["application"] = e.application;
+    if (!e.model.empty()) base["model"] = e.model;
+    if (!e.effort.empty()) base["effort"] = e.effort;
     if (!e.gateway_credential.empty()) base["gateway_credential"] = e.gateway_credential;
     base["transport"] = e.websocket ? "websocket" : "http";
     if (!e.error_code.empty()) base["error_code"] = e.error_code;
@@ -214,6 +220,7 @@ void Management::record(const RequestEvent& e) {
     base["request_id"] = std::to_string(++completed_);
     latency_.push_back({now, e.processing_ms > 0 ? e.processing_ms : std::chrono::duration<double, std::milli>(now - e.start).count()});
     if (latency_.size() > 4096) latency_.pop_front();
+    if (e.status) ++status_codes_[e.status];
     if (has_error) ++errors_[std::string(e.error_code)];
     input_tokens_ += e.input_tokens;
     output_tokens_ += e.output_tokens;
@@ -331,17 +338,21 @@ std::string Management::usage_metrics() {
         "camoai_token_volume_baseline_tokens_total " + std::to_string(token_baseline_) + "\n"
         "camoai_token_volume_sent_tokens_total " + std::to_string(token_sent_) + "\n"
         "camoai_token_impact_percent " + std::to_string(impact_pct) + "\n";
+    for (const auto& [code, count] : status_codes_)
+        metrics += "camoai_http_responses_total{status=\"" + std::to_string(code) + "\"} " + std::to_string(count) + "\n";
     for (const auto& [name, count] : masked_types_)
         metrics += "camoai_masked_secrets_by_type_total{type=\"" + escape(name) + "\"} " + std::to_string(count) + "\n";
     return metrics;
 }
 
-Json Management::stats(unsigned active) {
+Json Management::stats(unsigned active, unsigned active_streams) {
     std::lock_guard lock(mutex_);
     const auto now = Clock::now();
     expire(now);
     Json detections = Json::object();
     for (const auto& [name, count] : masked_types_) detections[name] = count;
+    Json status_codes = Json::object();
+    for (const auto& [code, count] : status_codes_) status_codes[std::to_string(code)] = count;
     std::vector<double> recent;
     for (auto it = latency_.rbegin(); it != latency_.rend() && now - it->at <= std::chrono::seconds(60); ++it)
         recent.push_back(it->ms);
@@ -362,9 +373,10 @@ Json Management::stats(unsigned active) {
     return {{"uptime_seconds", uptime}, {"log_dropped",output.dropped.load()}, {"log_errors",output.errors.load()}, {"reloads",reloads.load()}, {"reload_failures",reload_failures.load()}, {"active", active}, {"completed", completed_}, {"failed", failed_}, {"blocked", blocked_},
             {"token_impact_pct", impact_pct}, {"token_baseline_tokens", token_baseline_},
             {"token_sent_tokens", token_sent_}, {"token_impact_reports", token_impact_reports_},
-            {"streams", streams_}, {"logs", logs_.entries.size()}, {"audit", audit_.entries.size()},
+            {"streams", streams_}, {"active_streams", active_streams}, {"logs", logs_.entries.size()}, {"audit", audit_.entries.size()},
             {"masked", masked_}, {"redacted", redacted_}, {"masked_secrets", masked_ + redacted_},
             {"input_tokens", input_tokens_}, {"output_tokens", output_tokens_}, {"token_reports", token_reports_}, {"detections", std::move(detections)},
+            {"status_codes", std::move(status_codes)},
             {"shadow", {{"would_act", would_act_}, {"would_masked", would_masked_}, {"would_redacted", would_redacted_},
                          {"would_blocked", would_blocked_}, {"would_routed", would_routed_},
                          {"errors", shadow_errors_}}},

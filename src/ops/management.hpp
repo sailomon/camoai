@@ -32,6 +32,8 @@ struct RequestEvent {
     const Provider* would_route_provider = nullptr;
     std::string application;
     std::string project;
+    std::string model;
+    std::string effort;
     std::string gateway_credential; // Keyed fingerprint from ingress, never the raw name or token.
     std::size_t app_rules = 0;
     std::string_view error_code;
@@ -69,7 +71,7 @@ public:
     ~Management() { join_streams(); }
     bool authorized(std::string_view header) const;
     void record(const RequestEvent& event);
-    Json stats(unsigned active);
+    Json stats(unsigned active, unsigned active_streams = 0);
     std::string error_metrics();
     std::string usage_metrics();
     std::atomic_uint reloads{}, reload_failures{};
@@ -99,7 +101,7 @@ private:
     };
     struct Dropped {
         std::uint64_t timestamp{};
-        std::string application, provider, request_id, error_code, decision, mode, would_decision, level, component;
+        std::string application, provider, model, effort, request_id, error_code, decision, mode, would_decision, level, component;
     };
     struct History {
         std::deque<Entry> entries;
@@ -120,6 +122,7 @@ private:
     std::condition_variable changed_;
     History logs_, audit_;
     std::map<std::string,std::uint64_t> errors_;
+    std::map<unsigned,std::uint64_t> status_codes_;
     std::map<std::string,std::uint64_t> masked_types_;
     std::uint64_t completed_{}, failed_{}, blocked_{};
     std::uint64_t masked_{}, redacted_{}, input_tokens_{}, output_tokens_{}, token_reports_{};

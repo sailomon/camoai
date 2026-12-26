@@ -14,7 +14,7 @@ try{const saved=Number(localStorage.getItem('camoai_refresh_ms'));if(REFRESH_OPT
 function touch(){if(key)deadline=Date.now()+IDLE_MS}
 function stopStats(){if(statsTimer)clearInterval(statsTimer);statsTimer=0}
 function startStats(){stopStats();if(!key||!refreshMs)return;
- statsTimer=setInterval(async()=>{if(!key)return;try{const stats=await api('/stats');if(key)renderCards(stats)}catch(e){}},refreshMs)}
+ statsTimer=setInterval(async()=>{if(!key)return;try{const stats=await api('/stats');if(key){renderCards(stats);if(tab!==6)$('#status').textContent=statusLabel(stats,tab===2?refreshLabel():'')}}catch(e){}},refreshMs)}
 function stopIdle(){if(idleTimer)clearInterval(idleTimer);if(refreshTimer)clearTimeout(refreshTimer);refreshTimer=0;stopStats();idleTimer=0;$('#idle').hidden=true}
 function refreshLabel(){return refreshMs?'Refreshing every '+(refreshMs/1000)+' s':'Auto-refresh off'}
 function formatUptime(seconds){const total=Math.max(0,Math.floor(Number(seconds)||0));const d=Math.floor(total/86400),h=Math.floor(total%86400/3600),m=Math.floor(total%3600/60),s=total%60;const parts=[];if(d)parts.push(d+'d');if(d||h)parts.push(h+'h');if(d||h||m)parts.push(m+'m');parts.push(s+'s');return parts.join(' ')}
@@ -59,7 +59,7 @@ const CARD_LABELS=[
  ['input_tokens','Tokens in','#1971c2',true],
  ['output_tokens','Tokens out','#7048e8',true],
  ['active','Active','#f08c00',false],
- ['streams','Streams','#1098ad',false],
+ ['active_streams','Streams','#1098ad',false],
  ['failed','Failed','#c92a2a',true]
 ];
 const MAX_WINDOW_MS=60*60*1000, history={}, previous={}; let lastSample=0, lastStats=null;
@@ -67,8 +67,28 @@ const WINDOW_OPTIONS=[30000,60000,120000,300000,900000,1800000,3600000];
 let windowMs=300000;
 try{const saved=Number(localStorage.getItem('camoai_chart_window'));if(WINDOW_OPTIONS.includes(saved))windowMs=saved}catch(e){}
 const LATENCY_DEFS=[{key:'latency_p50',label:'p50',color:'#2f9e44'},{key:'latency_p95',label:'p95',color:'#f08c00'},{key:'latency_p99',label:'p99',color:'#c92a2a'}];
+const STATUS_DEFS=[{key:'status_100',label:'1xx',color:'#7048e8'},{key:'status_200',label:'2xx',color:'#2f9e44'},{key:'status_300',label:'3xx',color:'#1971c2'},{key:'status_400',label:'4xx',color:'#e67700'},{key:'status_500',label:'5xx',color:'#c92a2a'}];
+function statusCodeCounts(sc){
+ if(!sc||typeof sc!=='object')return [];
+ return Object.entries(sc).map(([code,count])=>[String(code),Number(count)||0])
+  .filter(([code,count])=>/^\d{3}$/.test(code)&&count>0)
+  .sort((a,b)=>Number(a[0])-Number(b[0]));
+}
+function statusClassTotals(sc){
+ const totals={100:0,200:0,300:0,400:0,500:0};
+ for(const [code,count] of statusCodeCounts(sc)){
+  const cls=Math.floor(Number(code)/100)*100;
+  if(cls in totals)totals[cls]+=count;
+ }
+ return totals;
+}
+function statusColor(code){
+ const cls=Math.floor(Number(code)/100)*100;
+ const def=STATUS_DEFS.find(d=>d.label===cls+'xx');
+ return def?def.color:'#496d67';
+}
 function svgNode(tag,attrs){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs||{}))n.setAttribute(k,v);return n}
-function fmt(v){if(!Number.isFinite(v))return '0';return v>=100?String(Math.round(v)):String(Number(v.toFixed(2)))}
+function fmt(v){if(!Number.isFinite(v))return '0';const sign=v<0?'-':'',abs=Math.abs(v);if(abs<1000)return sign+(abs>=100?String(Math.round(abs)):String(Number(abs.toFixed(2))));const units=['k','M','B','T','P','E'];let unit=-1,n=abs;while(n>=1000&&unit<units.length-1){n/=1000;unit++}let s=n.toFixed(3);if(Number(s)>=1000&&unit<units.length-1){n/=1000;unit++;s=n.toFixed(3)}s=s.replace(/0+$/,'').replace(/\.$/,'').replace('.',',');return sign+s+units[unit]}
 function fmtPct(v){if(!Number.isFinite(v))return '0%';const r=Math.round(v*10)/10;return (r>0?'+':'')+r+'%'}
 function windowLabel(){return windowMs>=60000?(windowMs/60000)+' min':(windowMs/1000)+' s'}
 function visibleSeries(k,now=Date.now()){return (history[k]||[]).filter(p=>p.t>=now-windowMs)}
@@ -112,6 +132,18 @@ function sample(stats){
   for(const d of LATENCY_DEFS){
    const series=history[d.key]||(history[d.key]=[]);
    series.push({t:now,v:Number(lat[d.label])||0});
+   while(series.length&&series[0].t<now-MAX_WINDOW_MS-60000)series.shift();
+  }
+ }
+ const sc=stats.status_codes;
+ if(sc&&typeof sc==='object'){
+  const buckets=statusClassTotals(sc);
+  for(const c of [100,200,300,400,500]){
+   const key='status_'+c,value=buckets[c],prev=previous[key];
+   const rate=(prev!==undefined&&dt>0)?Math.max(0,value-prev)/dt:0;
+   previous[key]=value;
+   const series=history[key]||(history[key]=[]);
+   series.push({t:now,v:rate});
    while(series.length&&series[0].t<now-MAX_WINDOW_MS-60000)series.shift();
   }
  }
@@ -160,6 +192,9 @@ function openChart(k){
  }else if(k==='token_impact'){
   titleText='Token impact (%) · sent vs baseline estimate';
   groups=[{label:'Impact',color:'#d9480f',unit:'%',series:visibleSeries('token_impact')}];
+ }else if(k==='status_classes'){
+  titleText='HTTP status classes (responses/s)';
+  groups=STATUS_DEFS.map(d=>({label:d.label,color:d.color,unit:' /s',series:visibleSeries(d.key)}));
  }else{
   const def=CARD_LABELS.find(c=>c[0]===k);if(!def)return;
   titleText=def[1];
@@ -195,7 +230,7 @@ function openChart(k){
  const unit=groups[0].unit||'';
  left.textContent='Window: '+windowLabel()+' · '+total+' sample'+(total===1?'':'s');
  right.textContent=groups.length>1?'':'Peak: '+format(info.maxRaw,unit)+unit;
- if(groups.length>1)right.textContent='p50 / p95 / p99 · last 60 s';
+ if(groups.length>1)right.textContent=groups.map(g=>g.label).join(' / ')+' · last 60 s';
  if(!total)readout.textContent='No samples in this window';
  svg.onpointermove=e=>{
   let ref=null;
@@ -223,14 +258,14 @@ function renderCards(stats){lastStats=stats;const cards=$('#cards');cards.replac
  for(const [k,label,color,cumulative] of CARD_LABELS){if(!(k in stats))continue;
   const article=node(cards,'article','');article.className='card';
   node(article,'small',label);
-  const value=(k==='input_tokens'||k==='output_tokens')&&!stats.token_reports?'n/a':stats[k];
-  node(article,'strong',value);
+  const raw=(k==='input_tokens'||k==='output_tokens')&&!stats.token_reports?'n/a':stats[k];
+  node(article,'strong',typeof raw==='number'?fmt(raw):raw);
   const series=visibleSeries(k);
   if(series.length){article.append(sparkline(k,[{series,color,label}]));
    const last=series[series.length-1].v;
    const hint=node(article,'span','');
    hint.className='hint';
-   hint.textContent=(cumulative?'+'+fmt(last)+' /s':fmt(last))+' · click to enlarge';
+   hint.textContent=cumulative?'+'+fmt(last)+' /s':fmt(last);
   } else {const placeholder=node(article,'div','');placeholder.className='spark-empty'}
   if(k==='completed'){
    const q=visibleSeries('qps');
@@ -241,7 +276,7 @@ function renderCards(stats){lastStats=stats;const cards=$('#cards');cards.replac
    if(q.length){
     qcard.append(sparkline('qps',[{series:q,color:'#0b7285',label:'QPS'}]));
     const hint=node(qcard,'span','');hint.className='hint';
-    hint.textContent='requests/s · click to enlarge';
+    hint.textContent='requests/s';
    } else {const placeholder=node(qcard,'div','');placeholder.className='spark-empty'}
   }
  }
@@ -257,11 +292,11 @@ function renderCards(stats){lastStats=stats;const cards=$('#cards');cards.replac
  }
  if(stats.shadow&&typeof stats.shadow==='object'){
   const s=stats.shadow,total=(s.would_masked||0)+(s.would_redacted||0)+(s.would_blocked||0)+(s.would_routed||0);
-  const article=node(cards,'article','');article.className='card';
+  const article=node(cards,'article','');article.className='card shadow-card';
   node(article,'small','Shadow mode (would-actions)');
   node(article,'strong',fmt(total));
   const hint=node(article,'span','');hint.className='hint';
-  hint.textContent='act '+(s.would_act||0)+' · block '+(s.would_blocked||0)+' · route '+(s.would_routed||0)+' · redact '+(s.would_redacted||0)+' · mask '+(s.would_masked||0)+((s.errors||0)?' · errors '+s.errors:'');
+  hint.textContent='act '+fmt(s.would_act||0)+' · block '+fmt(s.would_blocked||0)+' · route '+fmt(s.would_routed||0)+' · redact '+fmt(s.would_redacted||0)+' · mask '+fmt(s.would_masked||0)+((s.errors||0)?' · errors '+fmt(s.errors):'');
  }
  const latencyGroups=LATENCY_DEFS.map(d=>({key:d.key,label:d.label,color:d.color,series:visibleSeries(d.key)}));
  if(latencyGroups.some(g=>g.series.length)){
@@ -277,11 +312,51 @@ function renderCards(stats){lastStats=stats;const cards=$('#cards');cards.replac
   }
   article.append(legend);
   article.append(sparkline('latency',latencyGroups));
-  const hint=node(article,'span','');hint.className='hint';hint.textContent='p50 / p95 / p99 · click to enlarge';
+  const hint=node(article,'span','');hint.className='hint';hint.textContent='p50 / p95 / p99';
  } else if('latency_ms' in stats){
   const article=node(cards,'article','');article.className='card latency-card';
   node(article,'small','Request latency (ms)');node(article,'strong','n/a');
   const placeholder=node(article,'div','');placeholder.className='spark-empty';
+ }
+ if(stats.status_codes&&typeof stats.status_codes==='object'){
+  const groups=STATUS_DEFS.map(d=>({key:d.key,label:d.label,color:d.color,series:visibleSeries(d.key)}));
+  const totals=statusClassTotals(stats.status_codes);
+  const totalAll=Object.values(totals).reduce((sum,v)=>sum+v,0);
+  const latest=groups.reduce((sum,g)=>sum+(g.series.length?g.series[g.series.length-1].v:0),0);
+  const article=node(cards,'article','');article.className='card status-card';
+  node(article,'small','HTTP status classes');
+  node(article,'strong',fmt(totalAll));
+  const legend=node(article,'div','');legend.className='legend';
+  for(const g of groups){
+   const item=node(legend,'span','');
+   const dot=node(item,'i','');dot.className='legend-dot';dot.style.background=g.color;
+   item.append(g.label+' '+fmt(totals[Number(g.label[0])*100]));
+  }
+  article.append(legend);
+  article.append(sparkline('status_classes',groups));
+  const hint=node(article,'span','');hint.className='hint';
+  hint.textContent='since start · '+(groups.some(g=>g.series.length)?fmt(latest)+' /s now':'no rate yet')+' · sparkline responses/s';
+  const codes=statusCodeCounts(stats.status_codes);
+  if(codes.length){
+   const codeArticle=node(cards,'article','');codeArticle.className='card status-codes-card';
+   node(codeArticle,'small','HTTP status codes');
+   node(codeArticle,'strong',fmt(totalAll));
+   const bars=node(codeArticle,'div','');bars.className='code-bars';
+   const max=Math.max(...codes.map(([,count])=>count));
+   const codesTotal=codes.reduce((sum,[,count])=>sum+count,0)||1;
+   for(const [code,count] of codes){
+    const row=node(bars,'div','');row.className='code-row';
+    const label=node(row,'span',code);label.className='code-label';
+    const track=node(row,'div','');track.className='code-track';
+    const fill=node(track,'div','');fill.className='code-fill';
+    if(fill.style){fill.style.width=(count/(max||1)*100).toFixed(1)+'%';fill.style.background=statusColor(code)}
+    const value=node(row,'span',fmt(count));value.className='code-count';
+    const share=node(row,'span',String(Number((count/codesTotal*100).toFixed(1)))+'%');share.className='code-share';
+   }
+   const codeHint=node(codeArticle,'span','');codeHint.className='hint';codeHint.textContent='occurrences since start';
+   codeArticle.append(bars);
+   codeArticle.append(codeHint);
+  }
  }
 }
 const PAGER_ICONS={
@@ -418,6 +493,9 @@ function renderCategories(stats){panel.replaceChildren();
  const all=Object.entries(stats.detections||{}).filter(([,v])=>v>0);
  node(panel,'small','Secrets masked by category');
  if(!all.length){node(panel,'p','No detections recorded yet.');return}
+ const total=all.reduce((sum,[,v])=>sum+v,0);
+ const colors=['rgba(25,113,194,.30)','rgba(47,158,68,.30)','rgba(217,72,15,.30)','rgba(112,72,232,.30)','rgba(230,119,0,.32)','rgba(12,133,153,.30)','rgba(194,37,92,.28)','rgba(92,148,13,.30)','rgba(59,91,219,.28)','rgba(174,62,201,.28)','rgba(240,140,0,.32)','rgba(0,148,117,.30)','rgba(155,72,28,.28)','rgba(34,139,230,.30)','rgba(214,51,108,.28)','rgba(95,168,16,.30)'];
+ const colorFor=new Map(all.map(([name],i)=>[name,colors[i%colors.length]]));
  const entries=[...all].sort((a,b)=>{
   const cmp=categorySort.key==='name'?String(a[0]).localeCompare(String(b[0])):a[1]-b[1];
   return categorySort.dir==='asc'?cmp:-cmp;
@@ -425,7 +503,7 @@ function renderCategories(stats){panel.replaceChildren();
  const box=node(panel,'div','');box.className='categories-panel';
  const table=node(box,'table','');table.className='data-table categories-table';
  const thead=node(table,'thead','');const hr=node(thead,'tr','');
- for(const [label,key] of [['Name','name'],['Value','value']]){
+ for(const [label,key] of [['Name','name'],['Value','value'],['Share','share']]){
   const th=node(hr,'th','');
   const active=categorySort.key===key;
   if(typeof th.setAttribute==='function')th.setAttribute('aria-sort',active?(categorySort.dir==='asc'?'ascending':'descending'):'none');
@@ -441,7 +519,14 @@ function renderCategories(stats){panel.replaceChildren();
  entries.forEach(([name,count])=>{
   const tr=node(tbody,'tr','');
   node(tr,'td',name);
-  node(tr,'td',String(count));
+  node(tr,'td',fmt(count));
+  const pct=total?count/total*100:0;
+  const share=node(tr,'td',String(Number(pct.toFixed(1)))+'%');
+  share.className='share-cell';
+  if(typeof share.style?.setProperty==='function'){
+   share.style.setProperty('--share',pct+'%');
+   share.style.setProperty('--bar-color',colorFor.get(name));
+  }
  });
 }
 function renderRecommendations(data){
@@ -453,7 +538,7 @@ function renderRecommendations(data){
  const all=raw.filter(row=>active.every(([field,values])=>!values.length||values.includes(String(lookupValue(row,field)??''))));
  const pages=Math.max(1,Math.ceil(all.length/pageSize));
  if(page>=pages)page=pages-1;
- node(panel,'small','Scanned requests: '+(data.scanned_requests??'n/a'));
+ node(panel,'small','Scanned requests: '+(typeof data.scanned_requests==='number'?fmt(data.scanned_requests):(data.scanned_requests??'n/a')));
  const table=node(panel,'table','');table.className='data-table';
  const thead=node(table,'thead','');const hr=node(thead,'tr','');
  for(const [label,field] of [['Category','category'],['Matches',null],['Suggestion',null]]){
@@ -466,7 +551,7 @@ function renderRecommendations(data){
  for(const row of slice){
   const tr=node(tbody,'tr','');
   node(tr,'td',row.category);
-  node(tr,'td',String(row.additional_matches_estimate??''));
+  node(tr,'td',typeof row.additional_matches_estimate==='number'?fmt(row.additional_matches_estimate):String(row.additional_matches_estimate??''));
   const td=node(tr,'td','');const pre=node(td,'pre',JSON.stringify(row.suggestion,null,2));pre.style.margin='0';
  }
  if(all.length>pageSize)node(panel,'small','Showing '+(page*pageSize+1)+'–'+Math.min(all.length,(page+1)*pageSize)+' of '+all.length);
@@ -522,9 +607,9 @@ function show(data,g){
  renderFilterBar(panel,facets);
  const table=node(panel,'table','');table.className='data-table';
  const thead=node(table,'thead','');const hr=node(thead,'tr','');
- const columns=data.findings?[['Time',null],['Category','category'],['Provider','provider'],['Details',null],['',null]]
-  :tab===2?[['Time',null],['Message','message'],['Provider','provider'],['Details',null]]
-  :[['Time',null],['Decision','decision'],['Provider','provider'],['Details',null]];
+ const columns=data.findings?[['Time',null],['Category','category'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null],['',null]]
+  :tab===2?[['Time',null],['Message','message'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null]]
+  :[['Time',null],['Decision','decision'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null]];
  for(const [label,field] of columns){
   const th=node(hr,'th','');node(th,'span',label);
   if(field)filterMenu(th,field,label,facets);
@@ -536,6 +621,8 @@ function show(data,g){
   node(tr,'td',eventDate(row).toLocaleTimeString());
   node(tr,'td',row.mode==='shadow'?'shadow: '+(row.would_decision||row.decision||row.message||row.category):(row.decision||row.message||row.category));
   providerCell(node(tr,'td',''),row.provider);
+  node(tr,'td',row.model||'');
+  node(tr,'td',row.effort||'');
   const key=rowKey(row);
   const detail=node(node(tr,'td',''),'details','');node(detail,'summary','Metadata');node(detail,'pre',JSON.stringify(row,null,2));
   if(openRows.has(key))detail.open=true;

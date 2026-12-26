@@ -455,6 +455,25 @@ BOOST_AUTO_TEST_CASE(discovery_clear_during_processing) {
     BOOST_CHECK(o.summary().at("unique_findings") == 1);
 }
 
+BOOST_AUTO_TEST_CASE(discovery_findings_record_model_and_effort) {
+    camo::Observation o({{"detectors", {"internal_ips"}}});
+    o.submit(R"({"input":"10.2.3.4"})", "test", "ide", "repo", "forwarded", "gpt-4o", "high");
+    await_scans(o, 1);
+    nlohmann::json page;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    do {
+        page = o.page("model=gpt-4o&effort=high");
+        if (!page.at("findings").empty()) break;
+        std::this_thread::yield();
+    } while (std::chrono::steady_clock::now() < deadline);
+    BOOST_REQUIRE_EQUAL(page.at("findings").size(), 1u);
+    BOOST_CHECK_EQUAL(page.at("findings").at(0).at("model"), "gpt-4o");
+    BOOST_CHECK_EQUAL(page.at("findings").at(0).at("effort"), "high");
+    BOOST_CHECK(page.at("facets").at("model") == nlohmann::json::array({"gpt-4o"}));
+    BOOST_CHECK(page.at("facets").at("effort") == nlohmann::json::array({"high"}));
+    BOOST_CHECK(o.page("model=claude-3").at("findings").empty());
+}
+
 BOOST_AUTO_TEST_CASE(discovery_expiration_between_pages) {
     std::atomic_int ms{0};
     camo::Observation o({{"retention_seconds",1},{"detectors",{"internal_ips"}}},[&]{

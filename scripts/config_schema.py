@@ -301,6 +301,7 @@ VALID_KEY_GROUPS = {
     "notifications": "valid_runtime_controls",
     "jobs": "valid_runtime_controls",
     "parallelism": "valid_runtime_controls",
+    "enforcement": "valid_runtime_controls",
     "patterns": "valid_routing",
     "json_context": "valid_routing",
     "providers": "valid_routing",
@@ -469,6 +470,7 @@ def check(proxy, groups=None):
         {"notifications": {"enabled": True, "target": "stderr", "interval_seconds": 5}},
         {"jobs": {"enabled": False, "ttl_seconds": 5, "capacity": 2}},
         {"parallelism": {"mode": "fixed", "work_stealing": True, "max_workers_per_request": 2, "reserved_workers": 1}},
+        {"enforcement": "passthrough"},
         {"patterns": {"customer": "CUST-[0-9]{6}"},
          "allowlist": {"builtin": {"email": ["public@example.org"]}, "custom": {"customer": ["CUST-000000"]}}},
         {"json_context": {"fields": {"record_id": {

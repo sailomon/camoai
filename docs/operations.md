@@ -211,6 +211,14 @@ or `stats.detections`, which describe real enforcement masking only. With
 breakdown of would-be detected types and `actions` as the real (zero) masking
 counts; `would_actions` carries what shadow mode would have done.
 
+### Pass-through baseline mode
+
+With `"enforcement": "passthrough"` the proxy skips detection and forwards the
+original request bytes and response unchanged. No masking, redaction, blocking,
+routing or audit decisions are produced. This mode exists only as a same-binary
+baseline for proxy latency comparisons; do not use it where privacy policy is
+required. `shadow` still evaluates rules for audit, while `passthrough` does not.
+
 ### Active rules and processing errors
 
 Every audit entry includes `rules`, even when `include_detection_counts` is

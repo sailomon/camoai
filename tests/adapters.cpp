@@ -99,4 +99,71 @@ BOOST_AUTO_TEST_CASE(adapter_dispatch_and_text_scan) {
         BOOST_CHECK(blocked.preview.empty());
     }
 }
+
+BOOST_AUTO_TEST_CASE(adapter_telemetry_extraction_and_retention) {
+    {
+        Masking masking;
+        Json request{{"model", " gpt-4o "}, {"reasoning_effort", " high "},
+                     {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}};
+        camo::RequestTelemetry telemetry;
+        auto prepared = camo::adapters::prepare(request.dump(), Api::chat, camo::Operation::generate,
+                                                masking, &telemetry);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK_EQUAL(prepared->model, "gpt-4o");
+        BOOST_CHECK_EQUAL(prepared->effort, "high");
+        BOOST_CHECK_EQUAL(telemetry.model, "gpt-4o");
+        BOOST_CHECK_EQUAL(telemetry.effort, "high");
+    }
+    {
+        Masking masking;
+        Json request{{"model", "claude-3"}, {"output_config", {{"effort", "max"}}}, {"max_tokens", 10},
+                     {"messages", Json::array({{{"role", "user"}, {"content", "hi"}}})}};
+        camo::RequestTelemetry telemetry;
+        auto prepared = camo::adapters::prepare(request.dump(), Api::messages, camo::Operation::generate,
+                                                masking, &telemetry);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK_EQUAL(prepared->model, "claude-3");
+        BOOST_CHECK_EQUAL(prepared->effort, "max");
+    }
+    {
+        Masking masking;
+        Json request{{"generationConfig", {{"thinkingConfig", {{"thinkingBudget", 8192}}}}},
+                     {"contents", Json::array({{{"role", "user"}, {"parts", Json::array({{{"text", "hi"}}})}}})}};
+        camo::RequestTelemetry telemetry;
+        auto prepared = camo::adapters::prepare(request.dump(), Api::gemini, camo::Operation::generate,
+                                                masking, &telemetry);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK(prepared->model.empty());
+        BOOST_CHECK_EQUAL(prepared->effort, "8192");
+    }
+    {
+        auto patterns = camo::load_patterns(Json{{"patterns", {{"deny", {{"literal", "DENY"}, {"action", "block"}}}}}});
+        Masking blocking(patterns);
+        Json request{{"model", "blocked-model"}, {"reasoning_effort", "high"},
+                     {"messages", Json::array({{{"role", "user"}, {"content", "DENY"}}})}};
+        camo::RequestTelemetry telemetry;
+        auto rejected = camo::adapters::prepare(request.dump(), Api::chat, camo::Operation::generate,
+                                                blocking, &telemetry);
+        BOOST_REQUIRE(!rejected);
+        BOOST_CHECK_EQUAL(rejected.error().code, "policy_blocked");
+        BOOST_CHECK_EQUAL(telemetry.model, "blocked-model");
+        BOOST_CHECK_EQUAL(telemetry.effort, "high");
+    }
+    {
+        auto patterns = camo::load_patterns(Json{{"patterns", {{"deny", {{"literal", "DENY"}, {"action", "block"}}}}}});
+        Masking shadow(patterns);
+        shadow.set_shadow(true);
+        Json request{{"model", "shadow-model"}, {"reasoning_effort", "low"},
+                     {"messages", Json::array({{{"role", "user"}, {"content", "DENY"}}})}};
+        camo::RequestTelemetry telemetry;
+        auto prepared = camo::adapters::prepare(request.dump(), Api::chat, camo::Operation::generate,
+                                                shadow, &telemetry);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK_EQUAL(prepared->payload, request.dump());
+        BOOST_CHECK_EQUAL(prepared->model, "shadow-model");
+        BOOST_CHECK_EQUAL(prepared->effort, "low");
+        BOOST_CHECK_EQUAL(telemetry.model, "shadow-model");
+        BOOST_CHECK_EQUAL(telemetry.effort, "low");
+    }
+}
 } // namespace

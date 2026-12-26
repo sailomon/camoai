@@ -54,7 +54,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `default_provider` | string | Provider alias for /v1/chat/completions. |
 | `sensitive_provider` | string | Provider alias for requests that masked or redacted detected PII; clean requests use the normal route. |
 | `sensitive_mode` | string, enum: mask, route | How sensitive requests are sent to sensitive_provider: mask detected PII before forwarding (default) or route the raw request without masking or response restoration. |
-| `enforcement` | string, enum: enforce, shadow | Policy enforcement mode: enforce blocks, masks, redacts and routes sensitive traffic (default); shadow forwards original requests and responses unchanged while auditing what would have happened. |
+| `enforcement` | string, enum: enforce, shadow, passthrough | Policy enforcement mode: enforce blocks, masks, redacts and routes sensitive traffic (default); shadow forwards original requests and responses unchanged while auditing what would have happened; passthrough forwards original bytes unchanged without running detection (baseline only). |
 | `fallback_provider` | string | Provider alias used for omitted responses and messages mappings. |
 | `responses` | string | Provider alias for Responses routes. |
 | `messages` | string | Provider alias for Messages routes. |
@@ -96,7 +96,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `parallelism.reserved_workers` | integer, minimum: 0, maximum: 255 | Workers kept available for HTTP acceptance; must be below server.workers. |
 | `parallelism.min_parallel_bytes` | integer, minimum: 0, maximum: 268435456 | Adaptive scheduling threshold in bytes. |
 | `parallelism.parallel_ner` | boolean | Distribute NER windows across workers. |
-| `parallelism.parallel_regex` | boolean | Distribute independent regex expressions. |
+| `parallelism.parallel_regex` | boolean | Distribute independent regex expressions, including sharded built-in detector groups. |
 | `cache` | object, no extra keys | Shared detection cache settings. |
 | `cache.enabled` | boolean | Enable the detection cache. |
 | `cache.strategy` | string, enum: lru | Cache eviction strategy. |

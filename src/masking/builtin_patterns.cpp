@@ -20,7 +20,7 @@
 namespace camo::detail {
 
 Patterns build_patterns(const Json& config, bool classify,
-                        const CredentialSettings* configured) {
+                        const CredentialSettings* configured, std::size_t regex_shards) {
     std::map<std::string, std::string> builtins = {
         {"private_key", R"((?s:-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----[A-Za-z0-9+/=\r\n]+?-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----))"},
         {"email", R"([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)"},
@@ -171,31 +171,68 @@ Patterns build_patterns(const Json& config, bool classify,
     };
 
     // Different actions must scan independently so a longer mask cannot hide a block.
-    Patterns patterns;
-    auto groups = std::make_shared<std::vector<std::string>>();
+    // Combined expressions can be split into independent shards so idle workers
+    // process separate detectors in parallel instead of scanning one huge regex.
+    struct Candidate { std::string name; std::string expression; GuardPtr guard; };
+    struct ActionGroup { PatternAction action; std::vector<Candidate> candidates; std::size_t shards = 1; };
+    std::vector<ActionGroup> action_groups;
+    std::size_t detectors_total = 0;
     for (auto action : {PatternAction::mask, PatternAction::redact, PatternAction::block}) {
-        const auto offset = static_cast<unsigned>(groups->size());
-        std::string combined;
-        std::size_t count = 0;
-        std::string only_name;
-        bool guardable = true;
-        std::vector<GuardPtr> guards;
+        ActionGroup group{action, {}};
         for (const auto& [name, pattern] : builtins) {
             if (name == "credential" || deterministic.contains(name)) continue;
             const auto selected = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
             if (selected != action || builtin_allow.contains(name)) continue;
-            ++count;
-            only_name = count == 1 ? name : std::string{};
-            if (auto guard = builtin_prefilter(name)) guards.push_back(std::move(guard));
-            else guardable = false;
-            if (!combined.empty()) combined += '|';
-            if (classify) {
-                groups->push_back(name);
-                combined += "(" + pattern + ")";
-            } else combined += pattern;
+            group.candidates.push_back({name, pattern, builtin_prefilter(name)});
         }
-        if (count) {
-            Pattern pattern{compile("builtins", combined), groups, count, action, offset};
+        if (!group.candidates.empty()) {
+            detectors_total += group.candidates.size();
+            action_groups.push_back(std::move(group));
+        }
+    }
+    const auto target_shards = std::max<std::size_t>(1, std::min(regex_shards, detectors_total));
+    std::size_t extra_shards = target_shards > action_groups.size()
+        ? target_shards - action_groups.size() : 0;
+    while (extra_shards > 0) {
+        ActionGroup* best = nullptr;
+        std::size_t best_load = 0;
+        for (auto& group : action_groups) {
+            if (group.shards >= group.candidates.size()) continue;
+            const auto load = (group.candidates.size() + group.shards - 1) / group.shards;
+            if (load > best_load || (load == best_load && best && group.candidates.size() >
+                                                             best->candidates.size())) {
+                best = &group;
+                best_load = load;
+            }
+        }
+        if (!best) break;
+        ++best->shards;
+        --extra_shards;
+    }
+    Patterns patterns;
+    auto groups = std::make_shared<std::vector<std::string>>();
+    for (const auto& group : action_groups) {
+        std::size_t next = 0;
+        for (std::size_t shard = 0; shard < group.shards; ++shard) {
+            const auto offset = static_cast<unsigned>(groups->size());
+            const auto count = group.candidates.size() / group.shards +
+                (shard < group.candidates.size() % group.shards ? 1 : 0);
+            std::string combined;
+            std::string only_name;
+            bool guardable = true;
+            std::vector<GuardPtr> guards;
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto& candidate = group.candidates[next++];
+                only_name = i == 0 ? candidate.name : std::string{};
+                if (candidate.guard) guards.push_back(candidate.guard);
+                else guardable = false;
+                if (!combined.empty()) combined += '|';
+                if (classify) {
+                    groups->push_back(candidate.name);
+                    combined += "(" + candidate.expression + ")";
+                } else combined += candidate.expression;
+            }
+            Pattern pattern{compile("builtins", combined), groups, count, group.action, offset};
             if (guardable && !guards.empty()) pattern.guard = combine_guards(std::move(guards));
             if (count == 1 && !only_name.empty()) pattern.fast_scanner = fast_scanner_for(only_name);
             patterns.push_back(std::move(pattern));

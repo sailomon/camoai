@@ -38,6 +38,14 @@ bool mask_native(Json& body, Masking& masking, Api api);
 void restore_arguments(Json& value, Masking& masking, const std::string& tool, bool encoded);
 void restore_native(Json& body, Masking& masking);
 
+struct RequestTelemetry {
+    std::string model;
+    std::string effort;
+};
+
+std::string normalize_telemetry_value(std::string_view value, std::size_t limit);
+RequestTelemetry request_telemetry(const Json& body, Api api);
+
 Json parse_json(std::string_view input);
 void capture_usage(const Json& payload, std::uint64_t& input, std::uint64_t& output);
 

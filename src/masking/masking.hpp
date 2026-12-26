@@ -89,7 +89,8 @@ CredentialSettings default_credentials();
 CredentialSettings load_credentials(const nlohmann::json& settings);
 
 Patterns load_patterns(const nlohmann::json& config, bool classify = false,
-                       const CredentialSettings* credentials = nullptr);
+                       const CredentialSettings* credentials = nullptr,
+                       std::size_t regex_shards = 1);
 const Patterns& default_patterns();
 Patterns extra_patterns(const nlohmann::json& rules);
 

@@ -39,8 +39,13 @@ BOOST_AUTO_TEST_CASE(chat_option_boundaries) {
         "temperature":null,"top_p":0.95,"presence_penalty":0,"frequency_penalty":1,
         "max_tokens":null,"max_completion_tokens":100,"stop":null,
         "parallel_tool_calls":false,"tool_choice":"auto","response_format":{"type":"json_object"},
-        "stream":true,"stream_options":{"include_obfuscation":true}
+        "reasoning_effort":"high","stream":true,"stream_options":{"include_obfuscation":true}
     })"));
+    auto null_effort = request;
+    null_effort["reasoning_effort"] = nullptr;
+    auto expected_null = null_effort;
+    BOOST_CHECK(camo::mask_request(null_effort, masking));
+    BOOST_CHECK(null_effort == expected_null);
     for (auto n : {std::size_t{1}, std::size_t{camo::choice_limit}}) {
         request["n"] = n;
         auto copy = request;
@@ -50,6 +55,7 @@ BOOST_AUTO_TEST_CASE(chat_option_boundaries) {
     for (const auto& overrides : Json::parse(R"([
         {"model":"bad model"},{"messages":[]},{"n":0},{"n":1.5},{"unsupported_option":true},
         {"temperature":false},{"seed":1.25},{"tools":{}},{"parallel_tool_calls":"true"},
+        {"reasoning_effort":true},{"reasoning_effort":1},
         {"stream_options":{}},{"stream":true,"stream_options":[]},
         {"stream":true,"stream_options":{"extra":true}},
         {"stream":true,"stream_options":{"include_usage":1}},
@@ -248,8 +254,13 @@ BOOST_AUTO_TEST_CASE(json_policy_unknown_fields) {
                              {"metadata", {{"custom_key", "custom_value"}}}};
     BOOST_CHECK_NO_THROW(camo::mask_native(responses_reasoning, strict, Api::responses));
     Json gemini_config{{"contents", Json::array({{{"role", "user"}, {"parts", Json::array({{{"text", "hello"}}})}}})},
-                       {"generationConfig", {{"maxOutputTokens", 20}, {"topP", 0.5}}}};
+                       {"generationConfig", {{"maxOutputTokens", 20}, {"topP", 0.5},
+                                             {"thinkingConfig", {{"thinkingLevel", "HIGH"}}}}}};
     BOOST_CHECK_NO_THROW(camo::mask_native(gemini_config, strict, Api::gemini));
+    Json anthropic_effort{{"model", "mock"}, {"max_tokens", 10},
+                          {"output_config", {{"effort", "high"}}},
+                          {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}};
+    BOOST_CHECK_NO_THROW(camo::mask_native(anthropic_effort, strict, Api::messages));
     Json formatted{{"model", "mock"}, {"input", "hello"},
                    {"text", {{"format", {{"type", "json_schema"}, {"name", "x"}, {"schema", {{"type", "object"}}}}}}}};
     BOOST_CHECK_NO_THROW(camo::mask_native(formatted, strict, Api::responses));
@@ -279,7 +290,9 @@ BOOST_AUTO_TEST_CASE(known_field_covers_adapter_protocol_fields) {
              "content_type", "filename", "file_url", "file_uri", "imageUri", "fileUri",
              "base64", "bytes", "video", "inlineData", "fileData", "inline_data", "file_data",
              "model", "messages", "input", "contents", "jsonrpc", "method", "params",
-             "candidates", "generationConfig", "capabilities", "clientInfo", "protocolVersion"}) {
+             "candidates", "generationConfig", "thinkingConfig", "thinkingLevel",
+             "thinkingBudget", "output_config", "reasoning_effort",
+             "capabilities", "clientInfo", "protocolVersion"}) {
         BOOST_TEST_CONTEXT(key) { BOOST_CHECK(camo::json_policy::known_field(key)); }
     }
     BOOST_CHECK(!camo::json_policy::known_field("unknown_field"));
@@ -448,5 +461,104 @@ BOOST_AUTO_TEST_CASE(messages_flush_only_at_matching_stop_or_terminal) {
     BOOST_REQUIRE_EQUAL(stream.events.size(), 5u);
     BOOST_CHECK(stream.events[3].at("delta").at("text") == "CAMO");
     BOOST_CHECK(stream.decoder.done());
+}
+
+BOOST_AUTO_TEST_CASE(request_telemetry_extracts_protocol_fields) {
+    {
+        auto telemetry = camo::request_telemetry(
+            Json{{"model", " gpt-4o "}, {"reasoning_effort", " high\n"},
+                 {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}},
+            Api::chat);
+        BOOST_CHECK_EQUAL(telemetry.model, "gpt-4o");
+        BOOST_CHECK_EQUAL(telemetry.effort, "high");
+    }
+    {
+        auto telemetry = camo::request_telemetry(
+            Json{{"model", "o3"}, {"reasoning", {{"effort", "medium"}}}}, Api::responses);
+        BOOST_CHECK_EQUAL(telemetry.model, "o3");
+        BOOST_CHECK_EQUAL(telemetry.effort, "medium");
+    }
+    {
+        auto telemetry = camo::request_telemetry(
+            Json{{"model", "o3"}, {"reasoning", Json::object()}, {"reasoning_effort", "low"}}, Api::responses);
+        BOOST_CHECK_EQUAL(telemetry.model, "o3");
+        BOOST_CHECK_EQUAL(telemetry.effort, "low");
+    }
+    {
+        auto telemetry = camo::request_telemetry(
+            Json{{"model", "claude-3"}, {"output_config", {{"effort", "max"}}}}, Api::messages);
+        BOOST_CHECK_EQUAL(telemetry.model, "claude-3");
+        BOOST_CHECK_EQUAL(telemetry.effort, "max");
+    }
+    {
+        auto telemetry = camo::request_telemetry(
+            Json{{"model", "claude-3"}, {"thinking", {{"type", "enabled"}, {"budget_tokens", 2048}}}},
+            Api::messages);
+        BOOST_CHECK_EQUAL(telemetry.model, "claude-3");
+        BOOST_CHECK_EQUAL(telemetry.effort, "enabled");
+    }
+    {
+        auto telemetry = camo::request_telemetry(
+            Json{{"model", "claude-3"}, {"thinking", {{"type", nullptr}, {"budget_tokens", 2048}}}},
+            Api::messages);
+        BOOST_CHECK_EQUAL(telemetry.model, "claude-3");
+        BOOST_CHECK_EQUAL(telemetry.effort, "2048");
+    }
+    {
+        auto telemetry = camo::request_telemetry(
+            Json{{"model", "body-model"}, {"generationConfig", {{"thinkingConfig", {{"thinkingLevel", "HIGH"}}}}}},
+            Api::gemini);
+        BOOST_CHECK(telemetry.model.empty());
+        BOOST_CHECK_EQUAL(telemetry.effort, "HIGH");
+    }
+    {
+        auto telemetry = camo::request_telemetry(
+            Json{{"model", "body-model"}, {"generationConfig", {{"thinkingConfig", {{"thinkingBudget", 8192}}}}}},
+            Api::gemini);
+        BOOST_CHECK(telemetry.model.empty());
+        BOOST_CHECK_EQUAL(telemetry.effort, "8192");
+    }
+    {
+        auto telemetry = camo::request_telemetry(Json{{"path", "x"}}, Api::mcp);
+        BOOST_CHECK(telemetry.model.empty());
+        BOOST_CHECK(telemetry.effort.empty());
+    }
+    {
+        auto telemetry = camo::request_telemetry(Json::array(), Api::chat);
+        BOOST_CHECK(telemetry.model.empty());
+        BOOST_CHECK(telemetry.effort.empty());
+        auto missing = camo::request_telemetry(Json::object(), Api::responses);
+        BOOST_CHECK(missing.model.empty());
+        BOOST_CHECK(missing.effort.empty());
+        auto wrong_types = camo::request_telemetry(
+            Json{{"model", 42}, {"reasoning_effort", true}}, Api::chat);
+        BOOST_CHECK(wrong_types.model.empty());
+        BOOST_CHECK(wrong_types.effort.empty());
+    }
+}
+
+BOOST_AUTO_TEST_CASE(request_telemetry_normalizes_values) {
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value(" \tmodel \r\n", 64), "model");
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value("mo\x01" "del\x7f", 64), "model");
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value("ab cd", 3), "ab");
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value("anything", 0), "");
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value("caf\xc3\xa9", 5), "caf\xc3\xa9");
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value("caf\xc3\xa9", 4), "caf");
+    std::string invalid = "mo";
+    invalid.push_back(static_cast<char>(0xff));
+    invalid += "del";
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value(invalid, 64), "model");
+    std::string bad_continuation = "a";
+    bad_continuation.push_back(static_cast<char>(0xc3));
+    bad_continuation += "b";
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value(bad_continuation, 64), "ab");
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value(std::string(300, 'm'), camo::limits::max_model_name_bytes).size(),
+                      camo::limits::max_model_name_bytes);
+    BOOST_CHECK_EQUAL(camo::normalize_telemetry_value(std::string(100, 'e'), camo::limits::max_effort_bytes).size(),
+                      camo::limits::max_effort_bytes);
+    auto telemetry = camo::request_telemetry(
+        Json{{"model", std::string(300, 'm')}, {"reasoning_effort", std::string(100, 'e')}}, Api::chat);
+    BOOST_CHECK_EQUAL(telemetry.model.size(), camo::limits::max_model_name_bytes);
+    BOOST_CHECK_EQUAL(telemetry.effort.size(), camo::limits::max_effort_bytes);
 }
 } // namespace

@@ -3,9 +3,11 @@
 
 #include "ops/management.hpp"
 #include "ops/diagnostics.hpp"
+#include "core/query.hpp"
 
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <future>
@@ -366,10 +368,19 @@ BOOST_AUTO_TEST_CASE(management_token_impact) {
     BOOST_CHECK_EQUAL(stats.at("token_sent_tokens").get<std::uint64_t>(), 125u);
     BOOST_CHECK_EQUAL(stats.at("token_impact_reports").get<std::uint64_t>(), 3u);
     BOOST_CHECK_CLOSE(stats.at("token_impact_pct").get<double>(), -44.44, 0.01);
+    BOOST_CHECK_EQUAL(stats.at("status_codes").at("200").get<std::uint64_t>(), 2u);
+    BOOST_CHECK_EQUAL(stats.at("status_codes").at("403").get<std::uint64_t>(), 1u);
     const auto metrics = management->usage_metrics();
     BOOST_CHECK(metrics.find("camoai_token_volume_baseline_tokens_total 225\n") != std::string::npos);
     BOOST_CHECK(metrics.find("camoai_token_volume_sent_tokens_total 125\n") != std::string::npos);
     BOOST_CHECK(metrics.find("camoai_token_impact_percent -44.44") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_http_responses_total{status=\"200\"} 2\n") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_http_responses_total{status=\"403\"} 1\n") != std::string::npos);
+    camo::RequestEvent no_response;
+    no_response.provider = &provider;
+    management->record(no_response);
+    BOOST_CHECK(!management->stats(0).at("status_codes").contains("0"));
+    BOOST_CHECK(management->usage_metrics().find("camoai_http_responses_total{status=\"0\"}") == std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(management_destructor_stops_streams) {
@@ -389,4 +400,100 @@ BOOST_AUTO_TEST_CASE(management_destructor_stops_streams) {
         BOOST_REQUIRE(started_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     }
     BOOST_CHECK(finished_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+}
+
+BOOST_AUTO_TEST_CASE(management_records_model_and_effort_facets_and_filters) {
+    auto settings = audit_settings();
+    settings.logs = true;
+    camo::Management management(settings);
+    auto provider = provider_with_rules();
+    camo::RequestEvent first;
+    first.provider = &provider;
+    first.status = 200;
+    first.model = "gpt-4o";
+    first.effort = "high";
+    management.record(first);
+    camo::RequestEvent second;
+    second.provider = &provider;
+    second.status = 200;
+    second.model = "claude-3";
+    management.record(second);
+    camo::RequestEvent bare;
+    bare.provider = &provider;
+    bare.status = 200;
+    management.record(bare);
+
+    auto audit = management.read(camo::EventQuery("/audit"));
+    BOOST_REQUIRE_EQUAL(audit.events.size(), 3u);
+    BOOST_CHECK_EQUAL(audit.events[0]->at("model"), "gpt-4o");
+    BOOST_CHECK_EQUAL(audit.events[0]->at("effort"), "high");
+    BOOST_CHECK_EQUAL(audit.events[1]->at("model"), "claude-3");
+    BOOST_CHECK(!audit.events[1]->contains("effort"));
+    BOOST_CHECK(!audit.events[2]->contains("model"));
+    BOOST_CHECK(!audit.events[2]->contains("effort"));
+    BOOST_CHECK(audit.facets.contains("model"));
+    BOOST_CHECK(audit.facets.at("model") == camo::Json::array({"claude-3", "gpt-4o"}));
+    BOOST_CHECK(audit.facets.at("effort") == camo::Json::array({"high"}));
+
+    auto by_model = management.read(camo::EventQuery("/audit?model=claude-3"));
+    BOOST_REQUIRE_EQUAL(by_model.events.size(), 1u);
+    BOOST_CHECK_EQUAL(by_model.events[0]->at("model"), "claude-3");
+    auto by_effort = management.read(camo::EventQuery("/audit?effort=high"));
+    BOOST_REQUIRE_EQUAL(by_effort.events.size(), 1u);
+    BOOST_CHECK_EQUAL(by_effort.events[0]->at("model"), "gpt-4o");
+    auto combined = management.read(camo::EventQuery("/audit?model=gpt-4o&effort=high"));
+    BOOST_CHECK_EQUAL(combined.events.size(), 1u);
+    auto mismatch = management.read(camo::EventQuery("/audit?model=gpt-4o&effort=low"));
+    BOOST_CHECK(mismatch.events.empty());
+    auto logs = management.read(camo::EventQuery("/logs?model=gpt-4o"));
+    BOOST_REQUIRE_EQUAL(logs.events.size(), 1u);
+    BOOST_CHECK_EQUAL(logs.events[0]->at("effort"), "high");
+    auto log_facets = management.read(camo::EventQuery("/logs"));
+    BOOST_CHECK(log_facets.facets.at("model") == camo::Json::array({"claude-3", "gpt-4o"}));
+}
+
+BOOST_AUTO_TEST_CASE(facet_values_accept_lengths_up_to_256_bytes) {
+    camo::Json facets = camo::Json::object();
+    camo::add_facet(facets, "effort", std::string(160, 'a'));
+    camo::add_facet(facets, "effort", std::string(257, 'd'));
+    for (std::size_t length = 161; length <= 256; ++length)
+        camo::add_facet(facets, "effort", std::string(length, 'b'));
+    const auto& values = facets.at("effort");
+    BOOST_REQUIRE_EQUAL(values.size(), 97u);
+    BOOST_CHECK_EQUAL(values[0], std::string(160, 'a'));
+    for (std::size_t i = 161; i <= 256; ++i)
+        BOOST_CHECK_EQUAL(values[i - 160], std::string(i, 'b'));
+    BOOST_CHECK(std::none_of(values.begin(), values.end(),
+                             [](const camo::Json& value) { return value.get<std::string>().size() == 257; }));
+}
+
+BOOST_AUTO_TEST_CASE(management_dropped_entries_honor_model_and_effort_filters) {
+    auto settings = audit_settings();
+    settings.logs = true;
+    settings.capacity = 1;
+    camo::Management management(settings);
+    auto provider = provider_with_rules();
+    auto record = [&](std::string model, std::string effort) {
+        camo::RequestEvent event;
+        event.provider = &provider;
+        event.status = 200;
+        event.model = std::move(model);
+        event.effort = std::move(effort);
+        management.record(event);
+    };
+    record("dropped-model", "low");
+    record("kept-model", "high");
+    auto matching = management.read(camo::EventQuery("/logs?model=kept-model"));
+    BOOST_CHECK(!matching.gap);
+    BOOST_REQUIRE_EQUAL(matching.events.size(), 1u);
+    BOOST_CHECK_EQUAL(matching.events[0]->at("effort"), "high");
+    auto dropped = management.read(camo::EventQuery("/logs?model=dropped-model"));
+    BOOST_CHECK(dropped.gap);
+    BOOST_CHECK(dropped.events.empty());
+    auto dropped_effort = management.read(camo::EventQuery("/logs?effort=low"));
+    BOOST_CHECK(dropped_effort.gap);
+    BOOST_CHECK(dropped_effort.events.empty());
+    auto kept_effort = management.read(camo::EventQuery("/logs?effort=high"));
+    BOOST_CHECK(!kept_effort.gap);
+    BOOST_CHECK_EQUAL(kept_effort.events.size(), 1u);
 }

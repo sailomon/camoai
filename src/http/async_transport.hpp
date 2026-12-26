@@ -34,6 +34,7 @@ public:
     StreamPool& operator=(const StreamPool&) = delete;
 
     bool submit(Job job);
+    unsigned active() const { return active_.load(); }
     CURLM* acquire_multi();
     void release_multi(CURLM* multi);
     void stop() { stop_.request_stop(); }

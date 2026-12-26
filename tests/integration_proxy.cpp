@@ -201,6 +201,82 @@ BOOST_FIXTURE_TEST_CASE(http_keep_alive_frees_worker, Fixture) {
     proxy.terminate_cleanly();
 }
 
+BOOST_FIXTURE_TEST_CASE(keep_alive_hub_trims_large_buffers, Fixture) {
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+    constexpr bool sanitized = true;
+#else
+    constexpr bool sanitized = false;
+#endif
+#elif defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+    constexpr bool sanitized = true;
+#else
+    constexpr bool sanitized = false;
+#endif
+    constexpr int connections = 24;
+    constexpr std::size_t body_size = 950000;
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
+                  {"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+                  {"default_provider", "mock"}, {"fallback_provider", "mock"},
+                  {"server", {{"workers", 1}, {"max_connections", connections + 4},
+                              {"max_concurrent_requests", 1}, {"max_request_bytes", 2 * 1024 * 1024},
+                              {"client_timeout_seconds", 600}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    BOOST_REQUIRE_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get, true)).result_int(), 200u);
+    const auto before = proxy.resident_kb();
+    std::vector<tcp::socket> parked;
+    parked.reserve(connections);
+    for (int i = 0; i < connections; ++i) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        auto body = prompt();
+        body["messages"][0]["content"] = std::string(body_size, static_cast<char>('a' + i % 26));
+        Request request{http::verb::post, chat, 11};
+        request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+        request.set(http::field::authorization, first_key);
+        request.set(http::field::content_type, "application/json");
+        request.keep_alive(true);
+        request.body() = body.dump();
+        request.prepare_payload();
+        http::write(socket, request);
+        Exchange upstream(listener);
+        upstream.complete("ok");
+        const auto response = receive(socket);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        BOOST_REQUIRE(response.keep_alive());
+        parked.push_back(std::move(socket));
+    }
+    if (!sanitized) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        long delta = 0;
+        for (;;) {
+            delta = proxy.resident_kb() - before;
+            if (delta < 12L * 1024 || std::chrono::steady_clock::now() >= deadline) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        BOOST_CHECK_MESSAGE(delta < 12L * 1024,
+                            "Keep-alive clients retained large request buffers: RSS delta "
+                                << delta << " KiB for " << connections << " connections");
+    }
+    tcp::socket reused = std::move(parked.front());
+    Request request{http::verb::post, chat, 11};
+    request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+    request.set(http::field::authorization, first_key);
+    request.set(http::field::content_type, "application/json");
+    request.keep_alive(true);
+    request.body() = prompt().dump();
+    request.prepare_payload();
+    http::write(reused, request);
+    Exchange upstream(listener);
+    upstream.complete("ok");
+    const auto response = receive(reused);
+    BOOST_CHECK_EQUAL(response.result_int(), 200u);
+    BOOST_CHECK(response.keep_alive());
+    proxy.terminate_cleanly();
+}
+
 BOOST_FIXTURE_TEST_CASE(keep_alive_idle_eviction, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     proxy.launch({{"disabled", {"aws"}},
@@ -931,4 +1007,41 @@ BOOST_FIXTURE_TEST_CASE(stable, Fixture) {
         upstream.complete(text);
         BOOST_CHECK(receive(client).body().find(secret) != std::string::npos);
     }
+}
+
+BOOST_FIXTURE_TEST_CASE(audit_records_model_and_effort, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"management", {{"enabled", true}}},
+                  {"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+                  {"default_provider", "mock"}, {"fallback_provider", "mock"}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    Json body{{"model", "gpt-4o-telemetry"}, {"reasoning_effort", "high"},
+              {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}};
+    auto client = send(body);
+    Exchange upstream(listener);
+    BOOST_CHECK(upstream.request.target() == "/v1/chat/completions");
+    BOOST_CHECK_EQUAL(upstream.body.at("model"), "gpt-4o-telemetry");
+    BOOST_CHECK_EQUAL(upstream.body.at("reasoning_effort"), "high");
+    upstream.reply(R"({"choices":[{"message":{"role":"assistant","content":"ok"}}]})");
+    BOOST_REQUIRE_EQUAL(receive(client).result_int(), 200u);
+    const auto events = audit_events(io, endpoint, "mock", 1);
+    BOOST_REQUIRE_EQUAL(events.size(), 1u);
+    BOOST_CHECK_EQUAL(events[0].at("model"), "gpt-4o-telemetry");
+    BOOST_CHECK_EQUAL(events[0].at("effort"), "high");
+    auto get = [&](std::string target) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, std::move(target), 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        auto response = receive(socket);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body());
+    };
+    const auto filtered = get("/audit?model=gpt-4o-telemetry&effort=high");
+    BOOST_REQUIRE_EQUAL(filtered.at("events").size(), 1u);
+    BOOST_CHECK(filtered.at("facets").at("model") == Json::array({"gpt-4o-telemetry"}));
+    BOOST_CHECK(filtered.at("facets").at("effort") == Json::array({"high"}));
+    BOOST_CHECK(get("/audit?model=other").at("events").empty());
 }

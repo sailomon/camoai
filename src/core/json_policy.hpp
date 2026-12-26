@@ -70,7 +70,7 @@ inline bool known_field(std::string_view key) {
         "phase", "client_metadata", "output_schema", "response_schema",
         "maxOutputTokens", "topP", "topK", "candidateCount", "stopSequences", "presencePenalty",
         "frequencyPenalty", "responseMimeType", "responseSchema", "responseModalities",
-        "thinkingConfig", "thinkingBudget", "includeThoughts", "category", "threshold",
+        "thinkingConfig", "thinkingLevel", "thinkingBudget", "includeThoughts", "output_config", "category", "threshold",
         "probability", "severity", "functionCallingConfig", "mode", "allowedFunctionNames",
         "retrievalConfig", "cachedContent", "executableCode", "codeExecutionResult", "language",
         "outcome", "videoMetadata", "startOffset", "endOffset", "fps", "responseLogprobs",

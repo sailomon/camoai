@@ -24,6 +24,7 @@
 #include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -101,6 +102,23 @@ public:
         release_connection();
         reset_request();
         buffer.consume(buffer.size());
+        trim_buffer();
+    }
+
+    // Keep-alive clients can stay parked in the hub between requests. Do not
+    // retain the capacity of a large body buffer for the lifetime of the socket.
+    void trim_buffer() {
+        constexpr std::size_t retained_limit = 64 * 1024;
+        if (buffer.capacity() <= retained_limit) return;
+        boost::beast::flat_buffer fresh;
+        const auto unread = buffer.size();
+        if (unread) {
+            const auto* source = static_cast<const char*>(buffer.data().data());
+            auto* target = static_cast<char*>(fresh.prepare(unread).data());
+            std::memcpy(target, source, unread);
+            fresh.commit(unread);
+        }
+        buffer = std::move(fresh);
     }
 
     boost::beast::tcp_stream stream;

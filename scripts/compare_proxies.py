@@ -313,7 +313,68 @@ def _run_combo(port: int, pid: int, upstream: _Upstream, size: int, concurrency:
     successes = requests - errors
     return {
         "size_bytes": size,
+        "load_mode": "concurrency",
+        "target_qps": None,
         "concurrency": concurrency,
+        "cache": cache_mode,
+        "requests": requests,
+        "errors": errors,
+        "forwarded_leaks": forwarded_leaks,
+        "structure_violations": structure_violations,
+        "throughput_per_s": round(successes / wall, 3) if wall > 0 and successes else 0.0,
+        "p50_ms": _percentile(latencies, 0.50),
+        "p95_ms": _percentile(latencies, 0.95),
+        "p99_ms": _percentile(latencies, 0.99),
+        "cpu_seconds": round(max(0.0, cpu_after - cpu_before), 3),
+        "max_sampled_rss_mb": round(max(rss_before, rss_after), 3),
+    }
+
+
+def _run_rate_combo(port: int, pid: int, upstream: _Upstream, size: int, qps: float,
+                    cache_mode: str, requests: int) -> dict:
+    """Open-loop rate-limited run: request starts at fixed 1/qps intervals."""
+    with upstream.lock:
+        upstream.gold_leaks = 0
+        upstream.bad_structure = 0
+    cpu_before, rss_before = _cpu_memory(pid)
+    payloads = []
+    for index in range(requests):
+        nonce = index if cache_mode == "cold" else None
+        payloads.append(_payload(size, nonce))
+
+    latencies: list[float] = []
+    errors = 0
+    started = time.perf_counter()
+
+    def send(index: int, due: float) -> tuple[bool, float]:
+        delay = due - time.perf_counter()
+        if delay > 0:
+            time.sleep(delay)
+        status, latency, _body = post_chat_completion(port, payloads[index])
+        return status == 200, latency
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, requests)) as pool:
+        futures = [
+            pool.submit(send, index, started + index / qps)
+            for index in range(requests)
+        ]
+        for future in concurrent.futures.as_completed(futures):
+            ok, latency = future.result()
+            if ok:
+                latencies.append(latency)
+            else:
+                errors += 1
+    wall = time.perf_counter() - started
+    cpu_after, rss_after = _cpu_memory(pid)
+    with upstream.lock:
+        forwarded_leaks = upstream.gold_leaks
+        structure_violations = upstream.bad_structure
+    successes = requests - errors
+    return {
+        "size_bytes": size,
+        "load_mode": "rate",
+        "target_qps": qps,
+        "concurrency": None,
         "cache": cache_mode,
         "requests": requests,
         "errors": errors,
@@ -344,16 +405,22 @@ def main() -> int:
                         help="comma-separated user content sizes in bytes "
                              "(defaults span 1 KiB to 1 MiB agent-style prompts)")
     parser.add_argument("--concurrency", default="1,4,16")
+    parser.add_argument("--qps", default="1,2",
+                        help="comma-separated open-loop arrival rates in requests/second")
     parser.add_argument("--requests", type=int, default=10,
-                        help="requests per size/concurrency/cache combination")
-    parser.add_argument("--systems", default="camoai,passthrough")
+                        help="requests per size/load/cache combination")
+    parser.add_argument("--systems", default="camoai,camoai-passthrough,passthrough")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     sizes = [int(item) for item in args.sizes.split(",") if item]
     levels = [int(item) for item in args.concurrency.split(",") if item]
+    rates = [float(item) for item in args.qps.split(",") if item]
+    if any(rate <= 0 for rate in rates):
+        raise SystemExit("qps levels must be positive")
     configured_systems = [item for item in args.systems.split(",") if item]
-    if any(item not in ("camoai", "passthrough") for item in configured_systems):
-        raise SystemExit("unsupported system; expected camoai,passthrough")
+    supported = ("camoai", "camoai-passthrough", "passthrough")
+    if any(item not in supported for item in configured_systems):
+        raise SystemExit("unsupported system; expected camoai,camoai-passthrough,passthrough")
 
     upstream = _Upstream(("127.0.0.1", 0))
     upstream_port = upstream.server_address[1]
@@ -363,28 +430,30 @@ def main() -> int:
     ports: dict[str, int] = {}
     pid_for: dict[str, int] = {}
     try:
-        if "camoai" in configured_systems:
-            process = launch_proxy(
-                {
-                    "server": {
-                        "port": 0,
-                        "workers": max(4, max(levels) + 2),
-                        "max_concurrent_requests": max(2, max(levels) + 2),
-                        # Leave headroom above the largest payload for the JSON envelope.
-                        "max_request_bytes": max(8 * 1024 * 1024, max(sizes) * 4),
-                    },
-                    "cache": {"enabled": True},
-                    "providers": {"mock": {"base_url": f"http://127.0.0.1:{upstream_port}/v1"}},
-                    "default_provider": "mock",
-                    "fallback_provider": "mock",
-                    "responses": "mock",
-                    "messages": "mock",
+        for name in configured_systems:
+            if name not in ("camoai", "camoai-passthrough"):
+                continue
+            config = {
+                "server": {
+                    "port": 0,
+                    "workers": max(4, max(levels) + 2),
+                    "max_concurrent_requests": max(2, max(levels) + 2),
+                    # Leave headroom above the largest payload for the JSON envelope.
+                    "max_request_bytes": max(8 * 1024 * 1024, max(sizes) * 4),
                 },
-                args.binary,
-            )
-            ports["camoai"] = process.port
-            processes["camoai"] = process
-            pid_for["camoai"] = process.pid
+                "cache": {"enabled": True},
+                "providers": {"mock": {"base_url": f"http://127.0.0.1:{upstream_port}/v1"}},
+                "default_provider": "mock",
+                "fallback_provider": "mock",
+                "responses": "mock",
+                "messages": "mock",
+            }
+            if name == "camoai-passthrough":
+                config["enforcement"] = "passthrough"
+            process = launch_proxy(config, args.binary)
+            ports[name] = process.port
+            processes[name] = process
+            pid_for[name] = process.pid
         if "passthrough" in configured_systems:
             process, port = _start_reference_proxy(upstream_port)
             ports["passthrough"] = port
@@ -405,16 +474,22 @@ def main() -> int:
                     for cache_mode in ("cold", "warm"):
                         combos.append(_run_combo(
                             port, pid, upstream, size, concurrency, cache_mode, args.requests))
+                for qps in rates:
+                    post_chat_completion(port, _payload(size, None))
+                    for cache_mode in ("cold", "warm"):
+                        combos.append(_run_rate_combo(
+                            port, pid, upstream, size, qps, cache_mode, args.requests))
             report_systems[name] = {
                 "probes": probes,
                 "combinations": combos,
             }
         report = {
-            "schema": "camoai-proxy-comparison-v1",
+            "schema": "camoai-proxy-comparison-v2",
             "aggregate_only": True,
             "upstream": {"kind": "shared-local-recording", "requests": upstream.requests},
             "fixed_payload_sizes": sizes,
             "concurrency_levels": levels,
+            "qps_levels": rates,
             "requests_per_combination": args.requests,
             "cache_modes": ["cold", "warm"],
             "systems": report_systems,
@@ -443,19 +518,36 @@ def main() -> int:
         combos = values["combinations"]
         probes = values["probes"]
         by_size = {}
+        closed = [combo for combo in combos if combo.get("load_mode", "concurrency") == "concurrency"]
         for size in sizes:
-            sized = [combo for combo in combos if combo["size_bytes"] == size]
+            sized = [combo for combo in closed if combo["size_bytes"] == size]
             by_size[str(size)] = {
                 "p50_ms_min": min((combo["p50_ms"] or 0.0) for combo in sized),
                 "throughput_per_s_max": max((combo["throughput_per_s"] or 0.0) for combo in sized),
                 "max_sampled_rss_mb_max": max(combo["max_sampled_rss_mb"] for combo in sized),
+                "rate": {
+                    str(qps): {
+                        combo["cache"]: {
+                            "target_qps": qps,
+                            "throughput_per_s": combo["throughput_per_s"],
+                            "p50_ms": combo["p50_ms"],
+                            "p95_ms": combo["p95_ms"],
+                            "p99_ms": combo["p99_ms"],
+                            "errors": combo["errors"],
+                        }
+                        for combo in combos
+                        if combo.get("load_mode") == "rate" and
+                        combo.get("size_bytes") == size and combo.get("target_qps") == qps
+                    }
+                    for qps in rates
+                },
             }
         summary[name] = {
             "leaks_by_size": {size: probe["leaks"] for size, probe in probes.items()},
             "by_size": by_size,
-            "p99_ms_max": max((combo["p99_ms"] or 0.0) for combo in combos),
-            "throughput_per_s_max": max((combo["throughput_per_s"] or 0.0) for combo in combos),
-            "max_sampled_rss_mb_max": max(combo["max_sampled_rss_mb"] for combo in combos),
+            "p99_ms_max": max((combo["p99_ms"] or 0.0) for combo in closed),
+            "throughput_per_s_max": max((combo["throughput_per_s"] or 0.0) for combo in closed),
+            "max_sampled_rss_mb_max": max(combo["max_sampled_rss_mb"] for combo in closed),
             "forwarded_leaks_total": sum(combo["forwarded_leaks"] for combo in combos),
             "structure_violations_total": sum(combo["structure_violations"] for combo in combos),
         }

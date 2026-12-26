@@ -346,16 +346,19 @@ void Observation::configure_notifications(Notifications value) {
     state->notifications = value;
 }
 void Observation::submit(std::string_view payload, const std::string& provider, std::string_view app,
-                         const std::string& project, std::string_view outcome) noexcept {
+                         const std::string& project, std::string_view outcome,
+                         std::string_view model, std::string_view effort) noexcept {
     auto& s = *state;
     ++s.eligible;
     try {
         thread_local std::mt19937 rng(std::random_device{}());
         if (!std::bernoulli_distribution(s.rate)(rng)) return;
         if (payload.size() > queue_bytes || provider.size() > queue_bytes ||
-            app.size() > queue_bytes || project.size() > queue_bytes || outcome.size() > queue_bytes)
+            app.size() > queue_bytes || project.size() > queue_bytes || outcome.size() > queue_bytes ||
+            model.size() > queue_bytes || effort.size() > queue_bytes)
             { ++s.dropped; return; }
-        const auto context_bytes = provider.size() + app.size() + project.size() + outcome.size() + 256;
+        const auto context_bytes = provider.size() + app.size() + project.size() + outcome.size() +
+                                   model.size() + effort.size() + 256;
         if (context_bytes > queue_bytes || payload.size() > queue_bytes - context_bytes)
             { ++s.dropped; return; }
         const auto accounted = payload.size() + context_bytes;
@@ -365,6 +368,8 @@ void Observation::submit(std::string_view payload, const std::string& provider, 
         }
         std::string copy(payload);
         Json context{{"provider",provider},{"application",app},{"project",project},{"outcome",outcome}};
+        if (!model.empty()) context["model"] = std::string(model);
+        if (!effort.empty()) context["effort"] = std::string(effort);
         std::lock_guard lock(s.mutex);
         if (s.outstanding >= s.max_jobs || accounted > queue_bytes - s.bytes) { ++s.dropped; return; }
         if (s.workers.empty()) {

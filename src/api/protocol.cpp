@@ -66,7 +66,111 @@ const Json& choices(const Json& payload) {
     return result;
 }
 
+std::string string_field(const Json& object, const char* key) {
+    if (!object.is_object()) return {};
+    const auto it = object.find(key);
+    if (it == object.end() || !it->is_string()) return {};
+    return it->get<std::string>();
+}
+
+std::string scalar_field(const Json& object, const char* key) {
+    if (!object.is_object()) return {};
+    const auto it = object.find(key);
+    if (it == object.end() || it->is_null()) return {};
+    if (it->is_string()) return it->get<std::string>();
+    if (it->is_number()) return it->dump();
+    return {};
+}
+
 } // namespace
+
+std::string normalize_telemetry_value(std::string_view value, std::size_t limit) {
+    auto space = [](unsigned char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+    };
+    while (!value.empty() && space(static_cast<unsigned char>(value.front()))) value.remove_prefix(1);
+    while (!value.empty() && space(static_cast<unsigned char>(value.back()))) value.remove_suffix(1);
+    if (!limit) return {};
+    std::string out;
+    out.reserve(std::min(value.size(), limit));
+    for (std::size_t i = 0; i < value.size();) {
+        const unsigned char c = static_cast<unsigned char>(value[i]);
+        if (c < 0x20 || c == 0x7f) { ++i; continue; }
+        std::size_t length = 1;
+        if (c >= 0x80) {
+            if ((c & 0xe0) == 0xc0) length = 2;
+            else if ((c & 0xf0) == 0xe0) length = 3;
+            else if ((c & 0xf8) == 0xf0) length = 4;
+            else { ++i; continue; }
+            if (i + length > value.size()) break;
+            bool valid = true;
+            for (std::size_t j = 1; j < length; ++j) {
+                const unsigned char next = static_cast<unsigned char>(value[i + j]);
+                if ((next & 0xc0) != 0x80) { valid = false; break; }
+            }
+            if (!valid) { ++i; continue; }
+        }
+        if (out.size() + length > limit) break;
+        out.append(value.data() + i, length);
+        i += length;
+    }
+    while (!out.empty() && space(static_cast<unsigned char>(out.back()))) out.pop_back();
+    return out;
+}
+
+RequestTelemetry request_telemetry(const Json& body, Api api) {
+    RequestTelemetry result;
+    if (!body.is_object()) return result;
+    auto model = [&] {
+        result.model = normalize_telemetry_value(string_field(body, "model"), limits::max_model_name_bytes);
+    };
+    switch (api) {
+        case Api::chat:
+            model();
+            result.effort = normalize_telemetry_value(string_field(body, "reasoning_effort"), limits::max_effort_bytes);
+            break;
+        case Api::responses: {
+            model();
+            const auto reasoning = body.find("reasoning");
+            if (reasoning != body.end() && reasoning->is_object())
+                result.effort = normalize_telemetry_value(string_field(*reasoning, "effort"), limits::max_effort_bytes);
+            if (result.effort.empty())
+                result.effort = normalize_telemetry_value(string_field(body, "reasoning_effort"), limits::max_effort_bytes);
+            break;
+        }
+        case Api::messages: {
+            model();
+            const auto output = body.find("output_config");
+            if (output != body.end() && output->is_object())
+                result.effort = normalize_telemetry_value(string_field(*output, "effort"), limits::max_effort_bytes);
+            if (result.effort.empty()) {
+                const auto thinking = body.find("thinking");
+                if (thinking != body.end() && thinking->is_object()) {
+                    result.effort = normalize_telemetry_value(string_field(*thinking, "type"), limits::max_effort_bytes);
+                    if (result.effort.empty())
+                        result.effort = normalize_telemetry_value(scalar_field(*thinking, "budget_tokens"), limits::max_effort_bytes);
+                }
+            }
+            break;
+        }
+        case Api::gemini: {
+            // Gemini selects its model from the URL path rather than the body.
+            const auto generation = body.find("generationConfig");
+            if (generation != body.end() && generation->is_object()) {
+                const auto thinking = generation->find("thinkingConfig");
+                if (thinking != generation->end() && thinking->is_object()) {
+                    result.effort = normalize_telemetry_value(string_field(*thinking, "thinkingLevel"), limits::max_effort_bytes);
+                    if (result.effort.empty())
+                        result.effort = normalize_telemetry_value(scalar_field(*thinking, "thinkingBudget"), limits::max_effort_bytes);
+                }
+            }
+            break;
+        }
+        case Api::mcp:
+            break;
+    }
+    return result;
+}
 
 Json parse_json(std::string_view input) {
     return Json::parse(input, [](int depth, Json::parse_event_t, Json&) {
@@ -113,6 +217,8 @@ bool mask_request(Json& request, Masking& masking) {
             require(value.is_number_integer() || value.is_null());
         } else if (key == "n") {
             require(value.is_number_integer() && value >= 1 && value <= choice_limit);
+        } else if (key == "reasoning_effort") {
+            require(value.is_string() || value.is_null());
         } else {
             require(false);
         }

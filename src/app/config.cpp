@@ -88,9 +88,11 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     }
     if (settings.contains("enforcement")) {
         const auto& enforcement = settings.at("enforcement");
-        if (!enforcement.is_string() || (enforcement != "enforce" && enforcement != "shadow"))
-            throw std::runtime_error("Expected enforcement enforce or shadow");
-        config.enforcement = enforcement == "shadow" ? Enforcement::shadow : Enforcement::enforce;
+        if (!enforcement.is_string() ||
+            (enforcement != "enforce" && enforcement != "shadow" && enforcement != "passthrough"))
+            throw std::runtime_error("Expected enforcement enforce, shadow or passthrough");
+        config.enforcement = enforcement == "shadow" ? Enforcement::shadow
+            : enforcement == "passthrough" ? Enforcement::passthrough : Enforcement::enforce;
         settings.erase("enforcement");
     }
     if (settings.contains("sensitive_mode")) {
@@ -340,8 +342,10 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
     if (!config.gateway.credentials.empty())
         config.gateway_auth = std::make_shared<GatewayAuth>(config.gateway);
     const auto& management = config.management;
+    const auto regex_shards = policy.workers->parallel_regex_enabled()
+        ? policy.workers->max_workers_per_request() : 1u;
     policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() && management.audit && management.counts),
-                                          policy.credentials.get());
+                                          policy.credentials.get(), regex_shards);
     std::size_t builtin = 0, custom = 0;
     for (const auto& pattern : policy.patterns) {
         if (pattern.builtin_count) builtin += pattern.builtin_count;
@@ -482,7 +486,8 @@ Json config_preview(const Config& config) {
                 {"interval_seconds", config.management.notifications.interval_seconds}
             }}
         }},
-        {"enforcement", config.enforcement == Enforcement::shadow ? "shadow" : "enforce"},
+        {"enforcement", config.enforcement == Enforcement::shadow ? "shadow"
+            : config.enforcement == Enforcement::passthrough ? "passthrough" : "enforce"},
         {"sensitive_mode", config.sensitive_mode == SensitiveMode::route ? "route" : "mask"},
         {"routes", std::move(routes)}, {"sensitive_routes", std::move(sensitive_routes)},
         {"applications", config.applications.empty() ? Json::array() : [&] {

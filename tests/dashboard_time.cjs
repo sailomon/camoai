@@ -21,33 +21,50 @@ const document = {
   querySelector: name => name === 'section' ? panel : element(name),
   querySelectorAll: () => []
 };
-const {eventDate,normalizePageInput,render,renderCategories,categorySort} = vm.runInNewContext(
-  source + '\n({eventDate,normalizePageInput,categorySort,renderCategories,render:(index,data)=>{tab=index;page=0;for(const k in filterState)delete filterState[k];show(data,0)}})',
+const {eventDate,normalizePageInput,render,renderCategories,categorySort,fmt} = vm.runInNewContext(
+  source + '\n({eventDate,normalizePageInput,categorySort,renderCategories,fmt,render:(index,data)=>{tab=index;page=0;for(const k in filterState)delete filterState[k];show(data,0)}})',
   {document, window: {}}
 );
 function tableParts() {
   const table = panel.children.find(child => child.tag === 'table');
   return {table, head: table.children.find(child => child.tag === 'thead'), body: table.children.find(child => child.tag === 'tbody')};
 }
-for (const [tab,data,label] of [
-  [4,{findings:[{first_seen:1700000000,provider:'internal',category:'email'}],pages:1,total:1},'email'],
-  [0,{events:[{timestamp:1700000000000,provider:'internal',decision:'masked'}],pages:1,total:1},'masked']
+for (const [tab,data,label,model,effort] of [
+  [4,{findings:[{first_seen:1700000000,provider:'internal',category:'email',model:'gpt-4o',effort:'high'}],pages:1,total:1},'email','gpt-4o','high'],
+  [0,{events:[{timestamp:1700000000000,provider:'internal',decision:'masked',model:'claude-3',effort:'max'}],pages:1,total:1},'masked','claude-3','max']
 ]) {
   render(tab,data);
   const {head,body} = tableParts();
-  assert.ok(head.children[0].children.length >= 4);
+  assert.ok(head.children[0].children.length >= 6);
+  if (tab === 4) assert.equal(head.children[0].children.length,7);
   const cells = body.children[0].children;
   assert.equal(cells[0].textContent,new Date(1700000000000).toLocaleTimeString());
   assert.equal(cells[1].textContent,label);
   assert.equal(cells[2].textContent,'internal');
+  assert.equal(cells[3].textContent,model);
+  assert.equal(cells[4].textContent,effort);
+  assert.equal(head.children[0].children[3].children[0].textContent,'Model');
+  assert.equal(head.children[0].children[4].children[0].textContent,'Effort');
   if (tab === 4) {
-    assert.equal(cells[4].children[0].textContent,'Dismiss false positive');
+    assert.equal(cells[6].children[0].textContent,'Dismiss false positive');
     assert.equal(head.children[0].children[1].children.length,2);
     const filterList = head.children[0].children[1].children[1].children[1];
     assert.equal(filterList.children.length,1);
     assert.equal(filterList.children[0].textContent,'No values');
   }
 }
+render(0,{events:[{timestamp:1700000000000,provider:'internal',decision:'allowed'}],pages:1,total:1});
+const bareCells = tableParts().body.children[0].children;
+assert.equal(bareCells[3].textContent,'');
+assert.equal(bareCells[4].textContent,'');
+render(0,{events:[{timestamp:1700000000000,provider:'internal',decision:'masked',model:'gpt-4o',effort:'high'}],facets:{model:['claude-3','gpt-4o'],effort:['high','low']},pages:1,total:1});
+const eventHeaders = tableParts().head.children[0].children;
+assert.equal(eventHeaders[3].children[0].textContent,'Model');
+assert.equal(eventHeaders[4].children[0].textContent,'Effort');
+const modelMenu = eventHeaders[3].children[1].children[1];
+assert.deepEqual(modelMenu.children.map(row => row.children.find(child => child.tag === 'span').textContent),['claude-3','gpt-4o']);
+const effortMenu = eventHeaders[4].children[1].children[1];
+assert.deepEqual(effortMenu.children.map(row => row.children.find(child => child.tag === 'span').textContent),['high','low']);
 const categoryRow = () => tableParts().body.children[0].children;
 render(4,{findings:[{first_seen:1700000000,provider:'internal',category:'email'}],facets:{category:['email','phone']},pages:1,total:1});
 const categoryHeader = tableParts().head.children[0].children[1];
@@ -85,15 +102,25 @@ const stats = {detections: {email: 2, phone: 5, iban: 1}};
 renderCategories(stats);
 const detTable = () => panel.children[1].children[0];
 const detRows = () => detTable().children[1].children.map(row => row.children.map(cell => cell.textContent));
-assert.deepEqual(detRows(), [['phone', '5'], ['email', '2'], ['iban', '1']]);
+assert.deepEqual(detRows(), [['phone', '5', '62.5%'], ['email', '2', '25%'], ['iban', '1', '12.5%']]);
 const detHeaders = () => detTable().children[0].children[0].children;
 assert.equal(detHeaders()[0].children[0].textContent, 'Name');
 assert.equal(detHeaders()[1].children[0].textContent, 'Value ▼');
+assert.equal(detHeaders()[2].children[0].textContent, 'Share');
 detHeaders()[1].children[0].onclick();
-assert.deepEqual(detRows(), [['iban', '1'], ['email', '2'], ['phone', '5']]);
+assert.deepEqual(detRows(), [['iban', '1', '12.5%'], ['email', '2', '25%'], ['phone', '5', '62.5%']]);
 assert.equal(detHeaders()[1].children[0].textContent, 'Value ▲');
 detHeaders()[0].children[0].onclick();
-assert.deepEqual(detRows(), [['email', '2'], ['iban', '1'], ['phone', '5']]);
+assert.deepEqual(detRows(), [['email', '2', '25%'], ['iban', '1', '12.5%'], ['phone', '5', '62.5%']]);
 assert.equal(detHeaders()[0].children[0].textContent, 'Name ▲');
 assert.equal(categorySort.key, 'name');
 assert.equal(categorySort.dir, 'asc');
+assert.equal(fmt(999), '999');
+assert.equal(fmt(1000), '1k');
+assert.equal(fmt(1500), '1,5k');
+assert.equal(fmt(1564), '1,564k');
+assert.equal(fmt(999999), '999,999k');
+assert.equal(fmt(999999.9), '1M');
+assert.equal(fmt(12345678), '12,346M');
+assert.equal(fmt(54103986), '54,104M');
+assert.equal(fmt(11513683), '11,514M');
