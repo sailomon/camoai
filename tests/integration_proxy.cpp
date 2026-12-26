@@ -132,12 +132,14 @@ BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     tcp::socket idle(io);
     // The health probe can race with the idle socket for the single connection
-    // slot. If the probe wins, the idle socket is rejected instead, so keep
-    // retrying until the idle socket is the one holding the slot.
+    // slot. If the probe wins, the idle socket is rejected instead, so give the
+    // accepting worker a head start and keep retrying until the idle socket is
+    // the one holding the slot.
     for (;;) {
         idle = tcp::socket(io);
         idle.connect(endpoint);
         net::write(idle, net::buffer(partial));
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
         while ((status = health()) != 503u && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         if (status == 503u || std::chrono::steady_clock::now() >= deadline) break;
