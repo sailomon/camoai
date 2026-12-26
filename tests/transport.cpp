@@ -77,7 +77,8 @@ BOOST_AUTO_TEST_CASE(upstream_retries_observe_upload_once) {
         }
     });
 
-    camo::Client client(settings());
+    const auto server_settings = settings();
+    camo::Client client(server_settings);
     auto observation = std::make_shared<camo::Observation>(Json{{"detectors", {"internal_ips"}}});
     client.observer = observation;
     client.event.application = "ide";
@@ -155,7 +156,8 @@ BOOST_AUTO_TEST_CASE(upload_is_observed_before_response_handling_throws) {
         }
     });
 
-    camo::Client client(settings());
+    const auto server_settings = settings();
+    camo::Client client(server_settings);
     auto observation = std::make_shared<camo::Observation>(Json{{"detectors", {"internal_ips"}}});
     client.observer = observation;
     client.event.application = "ide";
