@@ -611,6 +611,16 @@ BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
         } while (std::chrono::steady_clock::now() < deadline);
         return events;
     };
+    auto await_shadow_count = [&](std::size_t count) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        Json events;
+        do {
+            events = Json::parse(admin("audit?mode=shadow&limit=100")).at("events");
+            if (events.size() >= count) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } while (std::chrono::steady_clock::now() < deadline);
+        BOOST_REQUIRE_GE(events.size(), count);
+    };
     const auto routed_events = await_events("audit?mode=shadow&would_decision=routed&provider=cloud");
     BOOST_REQUIRE_EQUAL(routed_events.size(), 1u);
     const auto& event = routed_events[0];
@@ -659,6 +669,7 @@ BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
     auto stream_response = receive(stream_client);
     BOOST_REQUIRE_EQUAL(stream_response.result_int(), 200u);
     BOOST_TEST(stream_response.body() == raw_sse);
+    await_shadow_count(3);
     stats = Json::parse(admin("stats"));
     BOOST_CHECK(stats.at("input_tokens") == 8);
     BOOST_CHECK(stats.at("output_tokens") == 10);
@@ -674,6 +685,7 @@ BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
     BOOST_REQUIRE_EQUAL(job_response.result_int(), 200u);
     BOOST_TEST(job_response.body() == job_raw);
     BOOST_CHECK(!job_response.body().contains("job_"));
+    await_shadow_count(4);
     stats = Json::parse(admin("stats"));
     const auto masked_before_poll = stats.at("shadow").at("would_masked").get<std::size_t>();
     const auto act_before_poll = stats.at("shadow").at("would_act").get<std::size_t>();
