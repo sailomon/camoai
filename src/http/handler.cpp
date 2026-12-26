@@ -483,6 +483,9 @@ void handle_request(const std::shared_ptr<Client>& connection,
         if (shadow) {
             context.set_shadow(true);
             context.disable_restore();
+            // Follow-up polls are separate requests; do not re-count the
+            // would-* actions already recorded for the start request.
+            context.counts = {};
         }
         return forward(curl,client,provider,{},context,false,headers);
     }

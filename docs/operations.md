@@ -187,8 +187,12 @@ activity, so restrict access to the key.
 ### Shadow (audit-only) mode
 
 With `"enforcement": "shadow"` the proxy forwards the original request bytes,
-routing and response unchanged, creates no token mappings or background jobs,
-and performs no response restoration. Enforcement rules are still evaluated so
+routing and response unchanged, creates no token mappings or public background
+job tickets, and performs no response restoration. Background Responses jobs are
+tracked in memory only to keep follow-up polls auditable: they consume no job
+capacity and keep the upstream response ID. Shadow tracking entries expire with
+`jobs.ttl_seconds`, are removed when the upstream job reaches a terminal status,
+and are bounded independently of the job capacity. Enforcement rules are still evaluated so
 each shadow record can report `mode: "shadow"`, `would_decision`
 (`blocked` > `routed` > `redacted` > `masked` > `allowed`),
 `would_actions` (`masked`, `redacted`, `blocked`), `would_route`,
@@ -202,7 +206,10 @@ would-mask, would-redact or would-block action), `camoai_shadow_would_masked_tot
 per-action counters count spans or entities, so a single request can contribute
 multiple actions and multiple PII types; `would_act` counts requests, not
 detections. Shadow detections do not update `camoai_masked_secrets_by_type_total`
-or `stats.detections`, which describe real enforcement masking only.
+or `stats.detections`, which describe real enforcement masking only. With
+`include_detection_counts`, shadow audit records still report `detections` as the
+breakdown of would-be detected types and `actions` as the real (zero) masking
+counts; `would_actions` carries what shadow mode would have done.
 
 ### Active rules and processing errors
 

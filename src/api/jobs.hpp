@@ -47,13 +47,7 @@ public:
         std::lock_guard guard(mutex);
         expire();
         if (entries.size() >= capacity) return {};
-        if (!reaper.joinable()) reaper = std::jthread([this](std::stop_token stop){
-            std::unique_lock lock(mutex);
-            while (!stop.stop_requested()) {
-                cv.wait_for(lock,std::chrono::seconds(1));
-                expire();
-            }
-        });
+        ensure_reaper();
         std::array<unsigned,48> pool{};
         std::random_device rng;
         std::string id;
@@ -93,6 +87,10 @@ public:
     // capacity slot, no claim and no response ID rewrite. Entries are indexed
     // by the upstream response ID returned to the client.
     Handle make_shadow(const std::string& scope, const Masking& masking, bool sensitive = false) {
+        std::lock_guard guard(mutex);
+        expire();
+        if (shadow_entries.size() >= shadow_capacity) return {};
+        ensure_reaper();
         std::array<unsigned,48> pool{};
         std::random_device rng;
         std::string id;
@@ -100,7 +98,6 @@ public:
             for (auto& v : pool) v = rng();
             id = "shadow_";
             for (unsigned i=0;i<48;++i) id += characters::lowercase_hex[pool[i] & 15];
-            std::lock_guard guard(mutex);
             if (!shadow_entries.contains(id)) break;
             id.clear();
         }
@@ -117,17 +114,23 @@ public:
             id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != id.npos)
             throw std::invalid_argument("Invalid response identifier");
         const bool terminal = status != "queued" && status != "in_progress";
+        std::lock_guard entryGuard(entry->lock);
         std::lock_guard guard(mutex);
         expire();
         if (now() >= entry->expiry) return;
-        std::lock_guard entryGuard(entry->lock);
         if (!entry->upstream.empty() && entry->upstream != id)
             throw std::invalid_argument("Invalid response identifier");
-        if (const auto it = shadow_entries.find(id); it != shadow_entries.end() && it->second != entry)
+        const auto existing = shadow_entries.find(id);
+        if (existing != shadow_entries.end() && existing->second != entry)
             throw std::invalid_argument("Invalid response identifier");
         entry->upstream = id;
-        if (terminal) shadow_entries.erase(id);
-        else shadow_entries[id] = entry;
+        if (terminal) {
+            shadow_entries.erase(id);
+            return;
+        }
+        if (existing == shadow_entries.end() && shadow_entries.size() >= shadow_capacity) return;
+        ensure_reaper();
+        shadow_entries[id] = entry;
     }
     Handle lookup_shadow(const std::string& id, const std::string& scope) {
         std::lock_guard guard(mutex);
@@ -153,6 +156,16 @@ public:
         return true;
     }
 private:
+    static constexpr std::size_t shadow_capacity = 1024;
+    void ensure_reaper() {
+        if (!reaper.joinable()) reaper = std::jthread([this](std::stop_token stop){
+            std::unique_lock lock(mutex);
+            while (!stop.stop_requested()) {
+                cv.wait_for(lock,std::chrono::seconds(1));
+                expire();
+            }
+        });
+    }
     void expire() {
         const auto instant = now();
         std::erase_if(entries,[instant](auto& p){return p.second->expiry <= instant;});

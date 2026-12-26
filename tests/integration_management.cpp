@@ -664,6 +664,9 @@ BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
     BOOST_REQUIRE_EQUAL(job_response.result_int(), 200u);
     BOOST_TEST(job_response.body() == job_raw);
     BOOST_CHECK(!job_response.body().contains("job_"));
+    stats = Json::parse(admin("stats"));
+    const auto masked_before_poll = stats.at("shadow").at("would_masked").get<std::size_t>();
+    const auto act_before_poll = stats.at("shadow").at("would_act").get<std::size_t>();
     auto job_poll = send({}, "/v1/responses/resp_abc", "", "application/json", http::verb::get);
     auto job_poll_upstream = accept_request();
     BOOST_CHECK(job_poll_upstream.request.method() == http::verb::get);
@@ -673,11 +676,121 @@ BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
     auto job_poll_response = receive(job_poll);
     BOOST_REQUIRE_EQUAL(job_poll_response.result_int(), 200u);
     BOOST_TEST(job_poll_response.body() == job_done);
+    stats = Json::parse(admin("stats"));
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("would_masked").get<std::size_t>(), masked_before_poll);
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("would_act").get<std::size_t>(), act_before_poll);
+    auto poll_events = Json::parse(admin("audit?mode=shadow&limit=1")).at("events");
+    BOOST_REQUIRE_EQUAL(poll_events.size(), 1u);
+    BOOST_CHECK_EQUAL(poll_events[0].at("would_actions").at("masked").get<std::size_t>(), 0u);
+    BOOST_CHECK(!poll_events[0].contains("shadow_errors"));
     auto job_client_two = send(background, "/v1/responses");
     auto job_upstream_two = accept_request();
     BOOST_CHECK(job_upstream_two.request.target() == "/cloud/v1/responses");
     reply(job_upstream_two.socket, job_raw);
     BOOST_CHECK_EQUAL(receive(job_client_two).result_int(), 200u);
+    // Keep-alive request after a shadow background request must not reuse its tracking handle.
+    Request keep_request{http::verb::post, "/v1/chat/completions", 11};
+    keep_request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+    keep_request.set(http::field::authorization, "Bearer ignored");
+    keep_request.set(http::field::content_type, "application/json");
+    keep_request.body() = prompt().dump();
+    keep_request.prepare_payload();
+    http::write(job_client_two, keep_request);
+    auto keep_upstream = accept_request();
+    BOOST_CHECK(keep_upstream.request.target() == "/cloud/v1/chat/completions");
+    const std::string keep_raw = R"({"id":"plain","choices":[]})";
+    reply(keep_upstream.socket, keep_raw);
+    auto keep_response = receive(job_client_two);
+    BOOST_REQUIRE_EQUAL(keep_response.result_int(), 200u);
+    BOOST_TEST(keep_response.body() == keep_raw);
+    stats = Json::parse(admin("stats"));
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("errors").get<std::size_t>(), 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(dashboard_inspect_config_and_pagination, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {
+        {"management", {{"enabled", true}, {"dashboard", true}}},
+        {"patterns", {{"customer", "CUST-[0-9]{6}"},
+                      {"restricted", {{"literal", "Project [A]+"}, {"action", "block"}}}}},
+        {"providers", {{"mock", {{"base_url", root + "/v1"}, {"api_key_env", "FIRST_KEY"}}}}},
+        {"default_provider", "mock"}
+    };
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto request = [&](http::verb method, const std::string& target, const std::string& body = "",
+                       bool auth = true) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request req{method, target, 11};
+        req.set(http::field::host, "localhost");
+        if (auth) req.set(http::field::authorization, "Bearer admin-key");
+        if (method != http::verb::get) {
+            req.set(http::field::content_type, "application/json");
+            req.body() = body;
+        }
+        req.prepare_payload();
+        http::write(socket, req);
+        return receive(socket);
+    };
+    auto get = [&](const std::string& target, bool auth = true) {
+        auto response = request(http::verb::get, target, "", auth);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body());
+    };
+    BOOST_CHECK_EQUAL(request(http::verb::get, "/config", "", false).result_int(), 401u);
+    BOOST_CHECK_EQUAL(request(http::verb::post, "/inspect", "{}", false).result_int(), 401u);
+    const auto preview = request(http::verb::get, "/config");
+    BOOST_REQUIRE_EQUAL(preview.result_int(), 200u);
+    BOOST_CHECK(!preview.body().contains("admin-key"));
+    BOOST_CHECK(!preview.body().contains(first_key));
+    const auto preview_json = Json::parse(preview.body());
+    BOOST_CHECK_EQUAL(preview_json.at("detection").at("patterns"), 2);
+    BOOST_CHECK_EQUAL(preview_json.at("routes").size(), 1u);
+    BOOST_CHECK(preview_json.at("routes")[0].at("api_key_configured") == true);
+    const auto inspect = request(http::verb::post, "/inspect",
+        Json{{"text", "Contact " + secret + " and CUST-123456"}}.dump());
+    BOOST_REQUIRE_EQUAL(inspect.result_int(), 200u);
+    BOOST_CHECK(!inspect.body().contains(secret));
+    BOOST_CHECK(!inspect.body().contains("CUST-123456"));
+    const auto inspected = Json::parse(inspect.body());
+    BOOST_CHECK(inspected.at("blocked") == false);
+    BOOST_CHECK(inspected.at("actions").at("masked") >= 1);
+    BOOST_CHECK(inspected.at("detections").value("email", std::size_t{}) >= 1);
+    BOOST_CHECK(inspected.at("detections").contains("custom"));
+    const auto blocked = request(http::verb::post, "/inspect",
+        Json{{"text", "Project [A]+"}}.dump());
+    BOOST_REQUIRE_EQUAL(blocked.result_int(), 200u);
+    BOOST_CHECK(Json::parse(blocked.body()).at("blocked") == true);
+    BOOST_CHECK(get("/logs").at("events").empty());
+    BOOST_CHECK(get("/audit").at("events").empty());
+    for (int i = 0; i < 2; ++i) {
+        auto socket = send(prompt());
+        Exchange upstream(listener);
+        upstream.complete("safe");
+        BOOST_REQUIRE_EQUAL(receive(socket).result_int(), 200u);
+    }
+    const auto first = get("/audit?limit=1&page=1");
+    BOOST_CHECK_EQUAL(first.at("total"), 2);
+    BOOST_CHECK_EQUAL(first.at("pages"), 2);
+    BOOST_CHECK_EQUAL(first.at("events").size(), 1u);
+    BOOST_CHECK_EQUAL(first.at("has_more"), true);
+    BOOST_CHECK(first.at("events")[0].at("request_id") == "2");
+    BOOST_CHECK(first.at("facets").contains("decision"));
+    BOOST_CHECK(first.at("facets").contains("provider"));
+    const auto second = get("/audit?limit=1&page=2");
+    BOOST_CHECK_EQUAL(second.at("total"), 2);
+    BOOST_CHECK_EQUAL(second.at("events").size(), 1u);
+    BOOST_CHECK_EQUAL(second.at("has_more"), false);
+    BOOST_CHECK(second.at("events")[0].at("request_id") == "1");
+    BOOST_CHECK_EQUAL(get("/audit?limit=1&page=1&decision=redacted").at("total"), 2);
+    BOOST_CHECK(get("/audit?provider=missing").at("events").empty());
+    const auto logs = get("/logs?limit=1&page=2&component=proxy");
+    BOOST_CHECK_EQUAL(logs.at("total"), 2);
+    BOOST_CHECK_EQUAL(logs.at("events").size(), 1u);
+    BOOST_CHECK(logs.at("facets").contains("component"));
+    BOOST_CHECK(logs.at("facets").contains("request_id"));
+    BOOST_CHECK_EQUAL(get("/logs?request_id=2&component=proxy").at("events").size(), 1u);
 }
 
 BOOST_FIXTURE_TEST_CASE(reload_rejects_restart_only_changes, Fixture) {

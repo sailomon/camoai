@@ -405,6 +405,31 @@ BOOST_AUTO_TEST_CASE(job_expiry_boundary) {
     BOOST_CHECK(jobs.reserve("project",camo::Masking{}));
 }
 
+BOOST_AUTO_TEST_CASE(job_shadow_tracking_isolated) {
+    std::atomic_int elapsed{0};
+    camo::Jobs jobs({{"capacity",1},{"ttl_seconds",2}},[&]{
+        return std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(elapsed.load());
+    });
+    auto normal = jobs.reserve("project",camo::Masking{});
+    BOOST_REQUIRE(normal);
+    elapsed = 1000;
+    auto shadow = jobs.make_shadow("project",camo::Masking{});
+    BOOST_REQUIRE(shadow);
+    nlohmann::json pending = {{"id","resp_shadow"},{"status","in_progress"}};
+    jobs.track_shadow(pending,shadow);
+    BOOST_CHECK(pending.at("id") == "resp_shadow");
+    BOOST_CHECK(jobs.lookup_shadow("resp_shadow","project") == shadow);
+    BOOST_CHECK(!jobs.lookup_shadow("resp_shadow","other"));
+    elapsed = 2000;
+    BOOST_CHECK(!jobs.lookup(normal->ticket,"project"));
+    auto second = jobs.reserve("project",camo::Masking{});
+    BOOST_REQUIRE(second);
+    BOOST_CHECK(jobs.lookup_shadow("resp_shadow","project") == shadow);
+    nlohmann::json completed = {{"id","resp_shadow"},{"status","completed"}};
+    jobs.track_shadow(completed,shadow);
+    BOOST_CHECK(!jobs.lookup_shadow("resp_shadow","project"));
+}
+
 static void await_scans(camo::Observation& observer,unsigned count) {
     auto end = std::chrono::steady_clock::now() + std::chrono::seconds(240);
     while (observer.summary().at("scanned_requests_total") != count) {

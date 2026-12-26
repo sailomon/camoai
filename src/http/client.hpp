@@ -79,6 +79,7 @@ public:
         release_job();
         jobs.reset();
         job.reset();
+        shadow_job.reset();
         project.clear();
         gateway_lease.reset();
         version = 11;
