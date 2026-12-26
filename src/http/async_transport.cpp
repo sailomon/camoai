@@ -467,6 +467,8 @@ StreamPool::~StreamPool() {
     std::lock_guard lock(handles_mutex_);
     for (auto* multi : idle_multis_) curl_multi_cleanup(multi);
     idle_multis_.clear();
+    for (auto* easy : idle_easies_) curl_easy_cleanup(easy);
+    idle_easies_.clear();
 }
 
 CURLM* StreamPool::acquire_multi() {
@@ -480,6 +482,10 @@ CURLM* StreamPool::acquire_multi() {
     }
     auto* multi = curl_multi_init();
     if (!multi) throw std::runtime_error("Cannot create upstream handles");
+    // Each leased multi carries one connection cache. Keep a small pool of
+    // upstream connections per multi so sequential streams to the same
+    // provider can reuse them.
+    curl_multi_setopt(multi, CURLMOPT_MAXCONNECTS, 8L);
     return multi;
 }
 
@@ -488,6 +494,25 @@ void StreamPool::release_multi(CURLM* multi) {
     std::lock_guard lock(handles_mutex_);
     if (idle_multis_.size() < 64) idle_multis_.push_back(multi);
     else curl_multi_cleanup(multi);
+}
+
+CURL* StreamPool::acquire_easy() {
+    {
+        std::lock_guard lock(handles_mutex_);
+        if (!idle_easies_.empty()) {
+            auto* easy = idle_easies_.back();
+            idle_easies_.pop_back();
+            return easy;
+        }
+    }
+    return curl_easy_init();
+}
+
+void StreamPool::release_easy(CURL* easy) {
+    if (!easy) return;
+    std::lock_guard lock(handles_mutex_);
+    if (idle_easies_.size() < 64) idle_easies_.push_back(easy);
+    else curl_easy_cleanup(easy);
 }
 
 bool StreamPool::submit(Job job) {
@@ -524,14 +549,17 @@ asio::awaitable<void> forward_stream(Client& client, StreamPool& pool,
     struct Lease {
         StreamPool& pool;
         CURLM* multi = nullptr;
-        ~Lease() { if (multi) pool.release_multi(multi); }
+        CURL* easy = nullptr;
+        ~Lease() {
+            if (easy) pool.release_easy(easy);
+            if (multi) pool.release_multi(multi);
+        }
     } lease{pool};
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(nullptr, curl_easy_cleanup);
     try {
         lease.multi = pool.acquire_multi();
-        easy.reset(curl_easy_init());
-        if (!easy) throw std::runtime_error("Cannot create upstream");
-        CURL* curl = make_easy(easy.get(), state, client.server, *provider, payload, headers);
+        lease.easy = pool.acquire_easy();
+        if (!lease.easy) throw std::runtime_error("Cannot create upstream");
+        CURL* curl = make_easy(lease.easy, state, client.server, *provider, payload, headers);
         state.set_curl(curl);
         const auto start = std::chrono::steady_clock::now();
         const auto result = co_await perform_multi(curl, lease.multi, stop, state);

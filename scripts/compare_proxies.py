@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Add the project root (parent of scripts/) to sys.path so that `scripts._common` is importable.
 sys.path.insert(0, str(ROOT))
 
-from scripts._common import launch_proxy, post_chat_completion, read_listening_port
+from scripts._common import ChatConnection, launch_proxy, post_chat_completion, read_listening_port
 
 REFERENCE_LISTEN_PREFIX = "Reference proxy listening on 127.0.0.1:"
 
@@ -279,7 +279,7 @@ def _probe(port: int, upstream: _Upstream, size: int) -> dict:
 
 
 def _run_combo(port: int, pid: int, upstream: _Upstream, size: int, concurrency: int,
-               cache_mode: str, requests: int) -> dict:
+               cache_mode: str, requests: int, keepalive: bool = False) -> dict:
     with upstream.lock:
         upstream.gold_leaks = 0
         upstream.bad_structure = 0
@@ -291,22 +291,65 @@ def _run_combo(port: int, pid: int, upstream: _Upstream, size: int, concurrency:
 
     latencies: list[float] = []
     errors = 0
+    sessions: list[ChatConnection] = []
+    session_lock = threading.Lock()
 
     def send(index: int) -> tuple[bool, float]:
-        status, _latency, _body = post_chat_completion(port, payloads[index])
-        return status == 200, _latency
+        try:
+            status, latency, _body = post_chat_completion(port, payloads[index])
+            return status == 200, latency
+        except (http.client.HTTPException, OSError):
+            return False, 0.0
+
+    def send_lane(indices: list[int]) -> list[tuple[bool, float]]:
+        connection = ChatConnection(port)
+        with session_lock:
+            sessions.append(connection)
+        results: list[tuple[bool, float]] = []
+        try:
+            for index in indices:
+                try:
+                    status, latency, _body = connection.post(payloads[index])
+                    results.append((status == 200, latency))
+                except (http.client.HTTPException, OSError):
+                    results.append((False, 0.0))
+        finally:
+            connection.close()
+        return results
 
     started = time.perf_counter()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
-        futures = [pool.submit(send, index) for index in range(requests)]
-        for future in concurrent.futures.as_completed(futures):
-            ok, latency = future.result()
-            if ok:
-                latencies.append(latency)
-            else:
-                errors += 1
+    try:
+        if keepalive:
+            # Cap lanes so each connection sends at least two requests whenever
+            # possible; this makes keep-alive reuse observable at every preset.
+            lanes = min(concurrency, max(1, requests // 2))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=lanes) as pool:
+                futures = [
+                    pool.submit(send_lane, list(range(lane, requests, lanes)))
+                    for lane in range(lanes)
+                ]
+                for future in concurrent.futures.as_completed(futures):
+                    for ok, latency in future.result():
+                        if ok:
+                            latencies.append(latency)
+                        else:
+                            errors += 1
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
+                futures = [pool.submit(send, index) for index in range(requests)]
+                for future in concurrent.futures.as_completed(futures):
+                    ok, latency = future.result()
+                    if ok:
+                        latencies.append(latency)
+                    else:
+                        errors += 1
+    finally:
+        for connection in sessions:
+            connection.close()
     wall = time.perf_counter() - started
     cpu_after, rss_after = _cpu_memory(pid)
+    opened = sum(connection.connections_opened for connection in sessions) if keepalive else 0
+    completed = sum(connection.requests_completed for connection in sessions) if keepalive else 0
     with upstream.lock:
         forwarded_leaks = upstream.gold_leaks
         structure_violations = upstream.bad_structure
@@ -316,6 +359,9 @@ def _run_combo(port: int, pid: int, upstream: _Upstream, size: int, concurrency:
         "load_mode": "concurrency",
         "target_qps": None,
         "concurrency": concurrency,
+        "client_connection": "keepalive" if keepalive else "close",
+        "client_connections_opened": opened if keepalive else None,
+        "client_connection_reuses": max(0, completed - opened) if keepalive else None,
         "cache": cache_mode,
         "requests": requests,
         "errors": errors,
@@ -331,7 +377,7 @@ def _run_combo(port: int, pid: int, upstream: _Upstream, size: int, concurrency:
 
 
 def _run_rate_combo(port: int, pid: int, upstream: _Upstream, size: int, qps: float,
-                    cache_mode: str, requests: int) -> dict:
+                    cache_mode: str, requests: int, keepalive: bool = False) -> dict:
     """Open-loop rate-limited run: request starts at fixed 1/qps intervals."""
     with upstream.lock:
         upstream.gold_leaks = 0
@@ -345,25 +391,48 @@ def _run_rate_combo(port: int, pid: int, upstream: _Upstream, size: int, qps: fl
     latencies: list[float] = []
     errors = 0
     started = time.perf_counter()
+    lanes = (min(requests, max(2, int(qps) + 2))
+             if keepalive else max(1, requests))
 
-    def send(index: int, due: float) -> tuple[bool, float]:
-        delay = due - time.perf_counter()
-        if delay > 0:
-            time.sleep(delay)
-        status, latency, _body = post_chat_completion(port, payloads[index])
-        return status == 200, latency
+    def send_lane(indices: list[int]) -> tuple[list[tuple[bool, float]], int, int]:
+        connection = ChatConnection(port) if keepalive else None
+        results: list[tuple[bool, float]] = []
+        try:
+            for index in indices:
+                delay = started + index / qps - time.perf_counter()
+                if delay > 0:
+                    time.sleep(delay)
+                try:
+                    if connection is not None:
+                        status, latency, _body = connection.post(payloads[index])
+                    else:
+                        status, latency, _body = post_chat_completion(port, payloads[index])
+                    results.append((status == 200, latency))
+                except (http.client.HTTPException, OSError):
+                    results.append((False, 0.0))
+        finally:
+            opened = connection.connections_opened if connection is not None else 0
+            completed = connection.requests_completed if connection is not None else 0
+            if connection is not None:
+                connection.close()
+        return results, opened, completed
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, requests)) as pool:
+    opened = 0
+    completed = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=lanes) as pool:
         futures = [
-            pool.submit(send, index, started + index / qps)
-            for index in range(requests)
+            pool.submit(send_lane, list(range(lane, requests, lanes)))
+            for lane in range(lanes)
         ]
         for future in concurrent.futures.as_completed(futures):
-            ok, latency = future.result()
-            if ok:
-                latencies.append(latency)
-            else:
-                errors += 1
+            results, lane_opened, lane_completed = future.result()
+            opened += lane_opened
+            completed += lane_completed
+            for ok, latency in results:
+                if ok:
+                    latencies.append(latency)
+                else:
+                    errors += 1
     wall = time.perf_counter() - started
     cpu_after, rss_after = _cpu_memory(pid)
     with upstream.lock:
@@ -375,6 +444,9 @@ def _run_rate_combo(port: int, pid: int, upstream: _Upstream, size: int, qps: fl
         "load_mode": "rate",
         "target_qps": qps,
         "concurrency": None,
+        "client_connection": "keepalive" if keepalive else "close",
+        "client_connections_opened": opened if keepalive else None,
+        "client_connection_reuses": max(0, completed - opened) if keepalive else None,
         "cache": cache_mode,
         "requests": requests,
         "errors": errors,
@@ -409,6 +481,8 @@ def main() -> int:
                         help="comma-separated open-loop arrival rates in requests/second")
     parser.add_argument("--requests", type=int, default=10,
                         help="requests per size/load/cache combination")
+    parser.add_argument("--keepalive", action="store_true",
+                        help="reuse one client connection per sequential benchmark lane")
     parser.add_argument("--systems", default="camoai,camoai-passthrough,passthrough")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -473,16 +547,25 @@ def main() -> int:
                     post_chat_completion(port, _payload(size, None))
                     for cache_mode in ("cold", "warm"):
                         combos.append(_run_combo(
-                            port, pid, upstream, size, concurrency, cache_mode, args.requests))
+                            port, pid, upstream, size, concurrency, cache_mode,
+                            args.requests, args.keepalive))
                 for qps in rates:
                     post_chat_completion(port, _payload(size, None))
                     for cache_mode in ("cold", "warm"):
                         combos.append(_run_rate_combo(
-                            port, pid, upstream, size, qps, cache_mode, args.requests))
+                            port, pid, upstream, size, qps, cache_mode,
+                            args.requests, args.keepalive))
             report_systems[name] = {
                 "probes": probes,
                 "combinations": combos,
             }
+        if args.keepalive and any(
+            combo.get("client_connection_reuses") == 0
+            for system in report_systems.values()
+            for combo in system["combinations"]
+        ):
+            print("warning: --keepalive had no connection reuse in one or more combinations; "
+                  "increase --requests or lower --concurrency/--qps", file=sys.stderr)
         report = {
             "schema": "camoai-proxy-comparison-v2",
             "aggregate_only": True,
@@ -491,6 +574,7 @@ def main() -> int:
             "concurrency_levels": levels,
             "qps_levels": rates,
             "requests_per_combination": args.requests,
+            "client_connection": "keepalive" if args.keepalive else "close",
             "cache_modes": ["cold", "warm"],
             "systems": report_systems,
         }

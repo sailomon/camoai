@@ -63,7 +63,12 @@ requests only), process CPU and RSS sampled before/after each combination
 (`max_sampled_rss_mb`, not a continuous peak) plus protection quality (outbound
 gold leaks, preserved controls and request structure) together. Each
 size/load/cache combination uses 10 requests by default (`--requests`); results
-are reported per size as well as aggregated.
+are reported per size as well as aggregated. By default each request opens a
+new client connection; pass `--keepalive` to reuse one client connection per
+benchmark worker and isolate the proxy's forward cost from TCP accept and
+worker wake-up. In concurrency mode keep-alive lanes are capped so each lane
+sends at least two requests when `--requests` allows it; reuse counts are
+recorded per combination.
 
 ```sh
 python3 scripts/compare_proxies.py --binary build/camoai \

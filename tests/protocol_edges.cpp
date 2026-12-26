@@ -55,7 +55,9 @@ BOOST_AUTO_TEST_CASE(chat_option_boundaries) {
     for (const auto& overrides : Json::parse(R"([
         {"model":"bad model"},{"messages":[]},{"n":0},{"n":1.5},{"unsupported_option":true},
         {"temperature":false},{"seed":1.25},{"tools":{}},{"parallel_tool_calls":"true"},
-        {"reasoning_effort":true},{"reasoning_effort":1},
+        {"reasoning_effort":true},{"reasoning_effort":1},{"reasoning_effort":""},
+        {"reasoning_effort":"high low"},{"reasoning_effort":"high@example.org"},
+        {"reasoning_effort":"high/"},
         {"stream_options":{}},{"stream":true,"stream_options":[]},
         {"stream":true,"stream_options":{"extra":true}},
         {"stream":true,"stream_options":{"include_usage":1}},
@@ -74,6 +76,22 @@ BOOST_AUTO_TEST_CASE(chat_option_boundaries) {
     auto too_many = chat_request();
     too_many["n"] = camo::choice_limit + 1;
     BOOST_CHECK_THROW(camo::mask_request(too_many, masking), std::invalid_argument);
+    auto long_effort = chat_request();
+    long_effort["reasoning_effort"] = std::string(camo::limits::max_effort_bytes + 1, 'a');
+    BOOST_CHECK_THROW(camo::mask_request(long_effort, masking), std::invalid_argument);
+    {
+        auto trimmed = chat_request();
+        trimmed["reasoning_effort"] = " high ";
+        BOOST_CHECK(!camo::mask_request(trimmed, masking));
+        BOOST_CHECK_EQUAL(trimmed.at("reasoning_effort"), "high");
+    }
+    {
+        auto patterns = camo::load_patterns(Json{{"patterns", {{"deny", {{"literal", "DENY"}, {"action", "block"}}}}}});
+        Masking blocking(patterns);
+        auto sensitive = chat_request();
+        sensitive["reasoning_effort"] = "DENY";
+        BOOST_CHECK_THROW(camo::mask_request(sensitive, blocking), camo::ProtectedField);
+    }
     auto long_name = chat_request();
     long_name["model"] = std::string(camo::limits::max_model_name_bytes + 1, 'a');
     BOOST_CHECK_THROW(camo::mask_request(long_name, masking), std::invalid_argument);

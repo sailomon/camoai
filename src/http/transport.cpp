@@ -28,10 +28,14 @@ namespace http = beast::http;
 class Transfer {
 public:
     Json mcp_id;
-    Transfer(CURL* curl, Client& client, Masking& masking, bool streaming, Api api)
+    Transfer(CURL* curl, Client& client, Masking* masking, bool streaming, Api api, bool passthrough)
         : curl_(curl), client_(client), masking_(masking), streaming_(streaming),
-          api_(api), raw_(masking.shadow()),
-          sse_(masking, [&client](std::string_view frame) { client.chunk(frame); }, api, client.server.max_sse_event_bytes) {
+          api_(api), raw_(passthrough || (masking && masking->shadow())), passthrough_(passthrough) {
+        if (!raw_) {
+            sse_ = std::make_unique<camo::SseResponse>(*masking_,
+                [&client](std::string_view frame) { client.chunk(frame); }, api,
+                client.server.max_sse_event_bytes);
+        }
         if (raw_ && client_.emit) {
             raw_framer_ = std::make_unique<SseFramer>(client_.server.max_sse_event_bytes,
                 [this](std::string_view, std::string_view data) {
@@ -56,8 +60,8 @@ public:
 
     void finish(CURLcode result) {
         if (started_) {
-            client_.event.input_tokens = raw_ ? raw_usage_.input_tokens : sse_.input_tokens;
-            client_.event.output_tokens = raw_ ? raw_usage_.output_tokens : sse_.output_tokens;
+            client_.event.input_tokens = raw_ ? raw_usage_.input_tokens : sse_->input_tokens;
+            client_.event.output_tokens = raw_ ? raw_usage_.output_tokens : sse_->output_tokens;
             if (raw_) {
                 if (result != CURLE_OK && result != CURLE_ABORTED_BY_CALLBACK &&
                     client_.event.error_code.empty())
@@ -65,7 +69,7 @@ public:
                 client_.end_sse();
                 return;
             }
-            if (sse_.done()) return;
+            if (sse_->done()) return;
             if (api_ == Api::gemini && result == CURLE_OK) return client_.end_sse();
             if (client_.event.error_code.empty()) client_.event.error_code = errors::stream_interrupted;
             try {
@@ -106,16 +110,20 @@ public:
             return;
         }
         if (raw_) {
+            if (passthrough_) {
+                client_.reply_body(http::status::ok, std::move(body_), "application/json");
+                return;
+            }
             try {
                 auto inspected = camo::parse_json(body_);
                 camo::capture_usage(inspected, client_.event.input_tokens, client_.event.output_tokens);
                 if (client_.shadow_job) client_.jobs->track_shadow(inspected, client_.shadow_job);
-                if (api_ == Api::mcp) adapters::McpAdapter::protect(inspected, masking_, mcp_id);
+                if (api_ == Api::mcp) adapters::McpAdapter::protect(inspected, *masking_, mcp_id);
             } catch (...) {
-                ++masking_.counts.shadow_errors;
+                ++masking_->counts.shadow_errors;
             }
-            client_.event.counts = masking_.counts;
-            client_.reply_body(http::status::ok, body_, "application/json");
+            client_.event.counts = masking_->counts;
+            client_.reply_body(http::status::ok, std::move(body_), "application/json");
             return;
         }
 
@@ -125,9 +133,9 @@ public:
             camo::capture_usage(response, client_.event.input_tokens, client_.event.output_tokens);
             if (client_.job) client_.jobs->protect(response,client_.job);
             if (api_ == Api::mcp) {
-                adapters::McpAdapter::protect(response,masking_,mcp_id);
-                client_.event.counts = masking_.counts;
-            } else adapters::restore(api_, response, masking_);
+                adapters::McpAdapter::protect(response,*masking_,mcp_id);
+                client_.event.counts = masking_->counts;
+            } else adapters::restore(api_, response, *masking_);
         } catch (const ToolInjection&) {
             return client_.error(errors::injection);
         } catch (const ProtectedField& field) {
@@ -162,14 +170,14 @@ private:
                 client_.begin_sse();
             }
             if (raw_) {
-                raw_usage_.feed(bytes);
+                if (!passthrough_) raw_usage_.feed(bytes);
                 if (raw_framer_) raw_framer_->feed(bytes);
                 else client_.chunk(bytes);
                 return;
             }
-            if (sse_.done()) return;
-            sse_.feed(bytes);
-            if (sse_.done()) client_.end_sse();
+            if (sse_->done()) return;
+            sse_->feed(bytes);
+            if (sse_->done()) client_.end_sse();
         } else {
             if (bytes.size() > client_.server.max_response_bytes - body_.size()) {
                 throw std::length_error("Upstream response exceeds limit");
@@ -180,12 +188,13 @@ private:
 
     CURL* curl_;
     Client& client_;
-    camo::Masking& masking_;
+    camo::Masking* masking_;
     bool streaming_;
     Api api_;
     bool raw_;
+    bool passthrough_ = false;
     bool started_ = false;
-    camo::SseResponse sse_;
+    std::unique_ptr<camo::SseResponse> sse_;
     camo::ShadowUsageParser raw_usage_;
     std::unique_ptr<SseFramer> raw_framer_;
     std::string body_;
@@ -318,15 +327,18 @@ void observe_upstream_upload(Client& client, CURL* curl, const Provider& config,
     submit_upstream_upload(client, config, payload, upload);
 }
 
-void forward(CURL* curl, Client& client, const Provider& config, std::string_view payload,
-             camo::Masking& masking, bool streaming, const ForwardHeaders& headers) {
+namespace {
+
+void forward_impl(CURL* curl, Client& client, const Provider& config, std::string_view payload,
+                  camo::Masking* masking, bool streaming, const ForwardHeaders& headers,
+                  bool passthrough) {
     constexpr int max_attempts = 4;
     UploadObservation upload;
     for (int attempt = 0; ; ++attempt) {
         curl_easy_reset(curl);
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(
             build_forward_headers(config, headers, streaming), curl_slist_free_all);
-        Transfer transfer(curl, client, masking, streaming, config.api);
+        Transfer transfer(curl, client, masking, streaming, config.api, passthrough);
         if (config.api == Api::mcp) {
             transfer.mcp_id = parse_json(payload).value("id",Json());
             if (headers.mcp_protocol_version) {
@@ -372,6 +384,18 @@ void forward(CURL* curl, Client& client, const Provider& config, std::string_vie
         transfer.finish(result);
         return;
     }
+}
+
+} // namespace
+
+void forward(CURL* curl, Client& client, const Provider& config, std::string_view payload,
+             camo::Masking& masking, bool streaming, const ForwardHeaders& headers) {
+    forward_impl(curl, client, config, payload, &masking, streaming, headers, false);
+}
+
+void forward_passthrough(CURL* curl, Client& client, const Provider& config, std::string_view payload,
+                         bool streaming, const ForwardHeaders& headers) {
+    forward_impl(curl, client, config, payload, nullptr, streaming, headers, true);
 }
 
 } // namespace camo

@@ -45,6 +45,7 @@ struct RequestTelemetry {
 
 std::string normalize_telemetry_value(std::string_view value, std::size_t limit);
 RequestTelemetry request_telemetry(const Json& body, Api api);
+void sanitize_telemetry(RequestTelemetry& telemetry, Masking& masking);
 
 Json parse_json(std::string_view input);
 void capture_usage(const Json& payload, std::uint64_t& input, std::uint64_t& output);

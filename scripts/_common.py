@@ -126,32 +126,66 @@ def launch_proxy(config_dict: dict, binary: Path | None = None) -> subprocess.Po
         raise
 
 
-def post_chat_completion(port: int, body) -> tuple[int, float, dict | None]:
-    """POST a body to /v1/chat/completions on the given port.
+class ChatConnection:
+    """Reusable client connection for sequential keep-alive requests."""
 
-    Accepts either a dict (will be JSON-serialized) or pre-serialized bytes.
-    Returns (status_code, latency_ms, parsed_response_dict_or_None).
-    """
-    import time
+    def __init__(self, port: int, timeout: float = 120):
+        self.port = port
+        self.timeout = timeout
+        self.connection: http.client.HTTPConnection | None = None
+        self.connections_opened = 0
+        self.requests_completed = 0
 
-    started = time.perf_counter()
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
-    try:
+    def _connect(self) -> http.client.HTTPConnection:
+        if self.connection is None:
+            self.connection = http.client.HTTPConnection(
+                "127.0.0.1", self.port, timeout=self.timeout)
+            self.connections_opened += 1
+        return self.connection
+
+    def close(self) -> None:
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+
+    def post(self, body) -> tuple[int, float, dict | None]:
         if isinstance(body, dict):
             payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
             headers = DEFAULT_JSON_HEADERS
         else:
             payload = body
             headers = {"Content-Type": "application/json"} if body else {}
-        connection.request("POST", CHAT_ENDPOINT, body=payload, headers=headers)
-        response = connection.getresponse()
-        raw = response.read()
-        elapsed = (time.perf_counter() - started) * 1000
+        started = time.perf_counter()
+        connection = self._connect()
         try:
-            parsed = json.loads(raw.decode("utf-8")) if raw else None
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            parsed = None
-        return response.status, elapsed, parsed if isinstance(parsed, dict) else None
+            connection.request(
+                "POST", CHAT_ENDPOINT, body=payload, headers=headers)
+            response = connection.getresponse()
+            raw = response.read()
+            elapsed = (time.perf_counter() - started) * 1000
+            status = response.status
+            if response.will_close:
+                self.close()
+            self.requests_completed += 1
+            try:
+                parsed = json.loads(raw.decode("utf-8")) if raw else None
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                parsed = None
+            return status, elapsed, parsed if isinstance(parsed, dict) else None
+        except (http.client.HTTPException, OSError):
+            self.close()
+            raise
+
+
+def post_chat_completion(port: int, body) -> tuple[int, float, dict | None]:
+    """POST a body to /v1/chat/completions on the given port.
+
+    Accepts either a dict (will be JSON-serialized) or pre-serialized bytes.
+    Returns (status_code, latency_ms, parsed_response_dict_or_None).
+    """
+    connection = ChatConnection(port)
+    try:
+        return connection.post(body)
     finally:
         connection.close()
 

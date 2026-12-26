@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -32,6 +33,41 @@ namespace {
 
 namespace beast = boost::beast;
 namespace http = beast::http;
+
+// Read a Content-Length body directly into the connection's flat buffer so
+// pass-through and shadow requests can forward a string_view into it without
+// materializing a second string in the HTTP parser.
+boost::beast::error_code read_body_into_buffer(Client& client, std::size_t size) {
+    auto& buffer = client.buffer;
+    client.stream.expires_after(client.server.client_timeout);
+    while (buffer.size() < size) {
+        auto space = buffer.prepare(size - buffer.size());
+        const auto error = client.run_io([&](auto done) {
+            client.stream.async_read_some(space, [&client, done](boost::beast::error_code code, std::size_t bytes) {
+                client.buffer.commit(bytes);
+                done(code, bytes);
+            });
+        });
+        if (error) return error;
+    }
+    return {};
+}
+
+struct ConsumeOnExit {
+    boost::beast::flat_buffer& buffer;
+    std::size_t bytes = 0;
+    ~ConsumeOnExit() { if (bytes) buffer.consume(bytes); }
+};
+
+bool request_wants_stream(std::string_view body) {
+    if (body.find("\"stream\"") == std::string_view::npos &&
+        body.find("\\u") == std::string_view::npos)
+        return false;
+    const auto json = Json::parse(body, nullptr, false);
+    if (json.is_discarded() || !json.is_object()) return false;
+    const auto it = json.find("stream");
+    return it != json.end() && it->is_boolean() && it->get<bool>();
+}
 
 } // namespace
 
@@ -303,6 +339,9 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     std::string encoding(request[http::field::content_encoding]);
     std::ranges::transform(encoding, encoding.begin(), [](unsigned char ch) { return std::tolower(ch); });
+    std::string_view request_body;
+    ConsumeOnExit body_consume{buffer};
+    bool body_read = parser.is_done();
     if (!models && !websocket) {
         if (request.count(http::field::content_type) != 1 ||
             !routing::media_is(request[http::field::content_type], "application/json") ||
@@ -312,9 +351,47 @@ void handle_request(const std::shared_ptr<Client>& connection,
             return;
         }
 
-        const auto read_body = client.run([&](auto done) {
-            http::async_read(client.stream, buffer, parser, done);
-        });
+        const bool chunked = request.count(http::field::transfer_encoding) != 0;
+        boost::beast::error_code read_body;
+        if (chunked) {
+            read_body = client.run([&](auto done) {
+                http::async_read(client.stream, buffer, parser, done);
+            });
+            if (!read_body) request_body = parser.get().body();
+        } else if (request.has_content_length()) {
+            if (request.count(http::field::content_length) != 1) {
+                client.error(errors::invalid_body);
+                return;
+            }
+            auto header = std::string_view(request[http::field::content_length]);
+            const auto first = header.find_first_not_of(" \t");
+            const auto last = header.find_last_not_of(" \t");
+            if (first == std::string_view::npos) {
+                client.error(errors::invalid_body);
+                return;
+            }
+            header = header.substr(first, last - first + 1);
+            std::uint64_t parsed = 0;
+            const auto [end, parse_error] = std::from_chars(header.data(), header.data() + header.size(), parsed);
+            if (parse_error == std::errc::result_out_of_range) {
+                client.error(errors::body_too_large);
+                return;
+            }
+            if (parse_error != std::errc{} || end != header.data() + header.size()) {
+                client.error(errors::invalid_body);
+                return;
+            }
+            if (parsed > client.server.max_request_bytes) {
+                client.error(errors::body_too_large);
+                return;
+            }
+            const auto length = static_cast<std::size_t>(parsed);
+            read_body = read_body_into_buffer(client, length);
+            if (!read_body && length) {
+                request_body = {static_cast<const char*>(buffer.data().data()), length};
+                body_consume.bytes = length;
+            }
+        }
         if (read_body) {
             if (!client.stream.socket().is_open()) {
                 client.event.error_code = errors::client_read_failed;
@@ -327,8 +404,9 @@ void handle_request(const std::shared_ptr<Client>& connection,
             }
             return;
         }
+        body_read = true;
     }
-    if (!websocket) client.keep_alive = allow_keep_alive && parser.is_done();
+    if (!websocket) client.keep_alive = allow_keep_alive && body_read;
     struct RequestSlot {
         Client& owner;
         bool armed = true;
@@ -423,8 +501,10 @@ void handle_request(const std::shared_ptr<Client>& connection,
                 ? std::expected<adapters::PreparedRequest, RequestError>(
                       adapters::PreparedRequest{payload, false, {}, {}})
                 : adapters::prepare(payload,route->second.api,route->second.operation,turn,&telemetry);
-            channel.event.model = route->second.api == Api::gemini && !gemini_model.empty()
-                ? gemini_model : std::move(telemetry.model);
+            if (prepared && route->second.api == Api::gemini && !gemini_model.empty())
+                telemetry.model = gemini_model;
+            sanitize_telemetry(telemetry, turn);
+            channel.event.model = std::move(telemetry.model);
             channel.event.effort = std::move(telemetry.effort);
             channel.event.processing_ms = std::chrono::duration<double,std::milli>(Clock::now()-channel.event.start).count();
             const auto& selected = selected_route(turn);
@@ -499,6 +579,28 @@ void handle_request(const std::shared_ptr<Client>& connection,
         }
         return forward(curl,client,provider,{},context,false,headers);
     }
+    if (passthrough && !models) {
+        std::string decoded;
+        std::string_view body = request_body;
+        if (!encoding.empty() && encoding != "identity") {
+            try {
+                decoded = decompress(body, encoding, client.server.max_request_bytes);
+                body = decoded;
+            } catch (const std::length_error&) {
+                return client.error(errors::body_too_large);
+            } catch (const std::invalid_argument&) {
+                return client.error(errors::invalid_compression);
+            }
+        }
+        client.event.prompt_bytes = body.size();
+        auto selected = route->second;
+        if (!gemini_suffix.empty()) selected.upstream_url += gemini_suffix;
+        client.event.provider = &route->second;
+        client.event.sent_bytes = body.size();
+        forward_passthrough(curl, client, selected, body,
+                            request_wants_stream(body) || gemini_stream, headers);
+        return;
+    }
     std::optional<Masking> masking_opt;
     try {
         masking_opt.emplace(policy, config.pseudonym_key, pseudonym_scope);
@@ -526,12 +628,16 @@ void handle_request(const std::shared_ptr<Client>& connection,
     if (models) {
         auto provider = route->second;
         provider.upstream_url += query;
-        forward(curl, client, provider, {}, masking, false, headers);
+        if (passthrough) {
+            forward_passthrough(curl, client, provider, {}, false, headers);
+        } else {
+            forward(curl, client, provider, {}, masking, false, headers);
+        }
         return;
     }
     const auto start = Clock::now();
     std::string decoded;
-    std::string_view body = request.body();
+    std::string_view body = request_body;
     if (!encoding.empty() && encoding != "identity") {
         try {
             decoded = decompress(body, encoding, client.server.max_request_bytes);
@@ -543,20 +649,12 @@ void handle_request(const std::shared_ptr<Client>& connection,
         }
     }
     client.event.prompt_bytes = body.size();
-    if (passthrough) {
-        masking.set_shadow(true);
-        masking.disable_restore();
-        auto selected = route->second;
-        if (!gemini_suffix.empty()) selected.upstream_url += gemini_suffix;
-        client.event.provider = &route->second;
-        client.event.sent_bytes = body.size();
-        forward(curl, client, selected, std::string(body), masking, false, headers);
-        return;
-    }
     RequestTelemetry telemetry;
     auto prepared = adapters::prepare(body, route->second.api, route->second.operation, masking, &telemetry);
-    client.event.model = route->second.api == Api::gemini && !gemini_model.empty()
-        ? gemini_model : std::move(telemetry.model);
+    if (prepared && route->second.api == Api::gemini && !gemini_model.empty())
+        telemetry.model = gemini_model;
+    sanitize_telemetry(telemetry, masking);
+    client.event.model = std::move(telemetry.model);
     client.event.effort = std::move(telemetry.effort);
     client.event.processing_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     if (!prepared) {
@@ -573,8 +671,14 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     if (raw_sensitive) masking.disable_restore();
     else if (route_sensitive) masking.rescope(prepared->payload, scope_for(selected));
-    std::string routed_payload = shadow ? std::string(body) :
-        raw_sensitive ? std::string(body) : std::move(prepared->payload);
+    std::string prepared_payload;
+    std::string_view routed_payload;
+    if (shadow || raw_sensitive) {
+        routed_payload = body;
+    } else {
+        prepared_payload = std::move(prepared->payload);
+        routed_payload = prepared_payload;
+    }
     client.event.provider = &selected;
     client.event.counts = masking.counts;
     client.event.sent_bytes = routed_payload.size();
@@ -582,7 +686,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         auto gemini = selected;
         gemini.upstream_url += gemini_suffix;
         if (gemini_stream) {
-            if (!launch_stream(std::make_shared<Provider>(std::move(gemini)), std::move(routed_payload),
+            if (!launch_stream(std::make_shared<Provider>(std::move(gemini)), std::string(routed_payload),
                                std::move(masking)))
                 return client.error(errors::overloaded);
             return;
@@ -619,7 +723,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     if (prepared->streaming) {
         if (!launch_stream(std::shared_ptr<const Provider>(config_owner, &selected),
-                           std::move(routed_payload), std::move(masking)))
+                           std::string(routed_payload), std::move(masking)))
             return client.error(errors::overloaded);
         return;
     }

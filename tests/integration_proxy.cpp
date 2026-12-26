@@ -225,14 +225,9 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_hub_trims_large_buffers, Fixture) {
                               {"client_timeout_seconds", 600}}}}, root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     BOOST_REQUIRE_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get, true)).result_int(), 200u);
-    const auto before = proxy.resident_kb();
-    std::vector<tcp::socket> parked;
-    parked.reserve(connections);
-    for (int i = 0; i < connections; ++i) {
-        tcp::socket socket(io);
-        socket.connect(endpoint);
+    const auto post_large = [&](tcp::socket& socket, int index) {
         auto body = prompt();
-        body["messages"][0]["content"] = std::string(body_size, static_cast<char>('a' + i % 26));
+        body["messages"][0]["content"] = std::string(body_size, static_cast<char>('a' + index % 26));
         Request request{http::verb::post, chat, 11};
         request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
         request.set(http::field::authorization, first_key);
@@ -246,6 +241,23 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_hub_trims_large_buffers, Fixture) {
         const auto response = receive(socket);
         BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
         BOOST_REQUIRE(response.keep_alive());
+    };
+    // Warm up lazy worker allocations so the RSS delta below reflects the
+    // parked keep-alive clients rather than one-time startup growth.
+    {
+        tcp::socket warmup(io);
+        warmup.connect(endpoint);
+        post_large(warmup, 0);
+        warmup.close();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const auto before = proxy.resident_kb();
+    std::vector<tcp::socket> parked;
+    parked.reserve(connections);
+    for (int i = 0; i < connections; ++i) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        post_large(socket, i);
         parked.push_back(std::move(socket));
     }
     if (!sanitized) {
@@ -352,6 +364,86 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_timeout, Fixture) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     BOOST_CHECK((error == net::error::eof || error == net::error::connection_reset) && read == 0);
+    proxy.terminate_cleanly();
+}
+BOOST_FIXTURE_TEST_CASE(passthrough_streaming, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"management", {{"enabled", true}}},
+                  {"enforcement", "passthrough"},
+                  {"server", {{"workers", 1}, {"max_connections", 4}, {"max_concurrent_requests", 1},
+                              {"stream_workers", 1}, {"client_timeout_seconds", 2}, {"upstream_timeout_seconds", 5}}}},
+                 root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto body = prompt("mock", true);
+    body["stream_options"] = {{"include_usage", true}};
+    auto client = send(body);
+    test::ReadDeadline client_deadline(client.native_handle());
+    tcp::socket provider = test::accept(listener);
+    test::ReadDeadline provider_deadline(provider.native_handle());
+    beast::flat_buffer upstream_buffer;
+    Request upstream_request;
+    http::read(provider, upstream_buffer, upstream_request);
+    BOOST_CHECK(upstream_request.body().find(secret) != std::string::npos);
+    BOOST_CHECK(upstream_request[http::field::accept] == "text/event-stream");
+    const std::string headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n";
+    net::write(provider, net::buffer(headers + frame("passthrough stream")));
+    beast::flat_buffer client_buffer;
+    http::response_parser<http::string_body> parser;
+    test::ReadDeadline read_deadline(client.native_handle());
+    while (!parser.is_done() &&
+           parser.get().body().find("passthrough stream") == std::string::npos) {
+        http::read_some(client, client_buffer, parser);
+    }
+    BOOST_REQUIRE_EQUAL(parser.get().result_int(), 200u);
+    BOOST_CHECK(parser.get()[http::field::content_type].starts_with("text/event-stream"));
+    BOOST_CHECK(parser.get().body().find("passthrough stream") != std::string::npos);
+    net::write(provider, net::buffer(frame("", "stop") + "data: [DONE]\n\n"));
+    boost::system::error_code ignored;
+    provider.shutdown(tcp::socket::shutdown_both, ignored);
+    provider.close(ignored);
+    http::read(client, client_buffer, parser);
+    BOOST_CHECK(parser.get().body().ends_with("data: [DONE]\n\n"));
+    proxy.terminate_cleanly();
+}
+BOOST_FIXTURE_TEST_CASE(passthrough_gemini_streaming, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"management", {{"enabled", true}}},
+                  {"enforcement", "passthrough"},
+                  {"providers", {{"mock", {{"base_url", root + "/v1beta"}}}}},
+                  {"default_provider", "mock"}, {"fallback_provider", "mock"}, {"gemini", "mock"},
+                  {"server", {{"workers", 1}, {"max_connections", 4}, {"max_concurrent_requests", 1},
+                              {"stream_workers", 1}, {"client_timeout_seconds", 2}, {"upstream_timeout_seconds", 5}}}},
+                 root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    Json body{{"contents", Json::array({{{"parts", Json::array({{{"text", "gemini passthrough"}}})}}})}};
+    const std::string path = "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse";
+    auto client = send(body, path);
+    test::ReadDeadline client_deadline(client.native_handle());
+    tcp::socket provider = test::accept(listener);
+    test::ReadDeadline provider_deadline(provider.native_handle());
+    beast::flat_buffer upstream_buffer;
+    Request upstream_request;
+    http::read(provider, upstream_buffer, upstream_request);
+    BOOST_CHECK(upstream_request.target() == path);
+    BOOST_CHECK(upstream_request[http::field::accept] == "text/event-stream");
+    const std::string headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n";
+    net::write(provider, net::buffer(headers + frame("passthrough gemini stream")));
+    beast::flat_buffer client_buffer;
+    http::response_parser<http::string_body> parser;
+    test::ReadDeadline read_deadline(client.native_handle());
+    while (!parser.is_done() &&
+           parser.get().body().find("passthrough gemini stream") == std::string::npos) {
+        http::read_some(client, client_buffer, parser);
+    }
+    BOOST_REQUIRE_EQUAL(parser.get().result_int(), 200u);
+    BOOST_CHECK(parser.get()[http::field::content_type].starts_with("text/event-stream"));
+    BOOST_CHECK(parser.get().body().find("passthrough gemini stream") != std::string::npos);
+    net::write(provider, net::buffer(frame("", "stop") + "data: [DONE]\n\n"));
+    boost::system::error_code ignored;
+    provider.shutdown(tcp::socket::shutdown_both, ignored);
+    provider.close(ignored);
+    http::read(client, client_buffer, parser);
+    BOOST_CHECK(parser.get().body().ends_with("data: [DONE]\n\n"));
     proxy.terminate_cleanly();
 }
 BOOST_FIXTURE_TEST_CASE(stream_handoff_frees_http_worker, Fixture) {

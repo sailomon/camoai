@@ -37,6 +37,8 @@ public:
     unsigned active() const { return active_.load(); }
     CURLM* acquire_multi();
     void release_multi(CURLM* multi);
+    CURL* acquire_easy();
+    void release_easy(CURL* easy);
     void stop() { stop_.request_stop(); }
 private:
     boost::asio::io_context io_;
@@ -47,6 +49,7 @@ private:
     unsigned limit_;
     std::mutex handles_mutex_;
     std::vector<CURLM*> idle_multis_;
+    std::vector<CURL*> idle_easies_;
 };
 
 boost::asio::awaitable<void> forward_stream(

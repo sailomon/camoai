@@ -172,6 +172,22 @@ RequestTelemetry request_telemetry(const Json& body, Api api) {
     return result;
 }
 
+void sanitize_telemetry(RequestTelemetry& telemetry, Masking& masking) {
+    if (!masking.shadow()) return;
+    auto safe = [&](std::string& value) {
+        if (value.empty()) return;
+        try {
+            const auto errors = masking.counts.shadow_errors;
+            const bool sensitive = masking.contains_secret(value);
+            if (sensitive || masking.counts.shadow_errors != errors) value.clear();
+        } catch (...) {
+            value.clear();
+        }
+    };
+    safe(telemetry.model);
+    safe(telemetry.effort);
+}
+
 Json parse_json(std::string_view input) {
     return Json::parse(input, [](int depth, Json::parse_event_t, Json&) {
         require(depth <= limits::max_json_depth);
@@ -219,6 +235,15 @@ bool mask_request(Json& request, Masking& masking) {
             require(value.is_number_integer() && value >= 1 && value <= choice_limit);
         } else if (key == "reasoning_effort") {
             require(value.is_string() || value.is_null());
+            if (value.is_string()) {
+                const auto& raw = value.get_ref<const std::string&>();
+                require(raw.size() <= limits::max_effort_bytes);
+                auto normalized = normalize_telemetry_value(raw, limits::max_effort_bytes);
+                require(!normalized.empty() &&
+                        normalized.find_first_not_of(characters::provider_name) == std::string::npos);
+                masking.protect_field(normalized, ProtectedField::Kind::identifier);
+                if (!masking.shadow()) value = std::move(normalized);
+            }
         } else {
             require(false);
         }

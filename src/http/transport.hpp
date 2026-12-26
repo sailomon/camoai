@@ -37,5 +37,7 @@ void observe_upstream_upload(Client& client, CURL* curl, const Provider& config,
 
 void forward(CURL* curl, Client& client, const Provider& config, std::string_view payload,
              Masking& masking, bool streaming, const ForwardHeaders& headers);
+void forward_passthrough(CURL* curl, Client& client, const Provider& config, std::string_view payload,
+                         bool streaming, const ForwardHeaders& headers);
 
 } // namespace camo

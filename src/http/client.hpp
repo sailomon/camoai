@@ -167,13 +167,18 @@ public:
     }
 
     template<class Operation>
-    boost::beast::error_code run(Operation operation) {
+    boost::beast::error_code run_io(Operation operation) {
         boost::beast::error_code error;
-        stream.expires_after(server.client_timeout);
         operation([&error](boost::beast::error_code code, std::size_t) { error = code; });
         io_.restart();
         io_.run();
         return error;
+    }
+
+    template<class Operation>
+    boost::beast::error_code run(Operation operation) {
+        stream.expires_after(server.client_timeout);
+        return run_io(std::move(operation));
     }
 
     void reply_body(boost::beast::http::status status, std::string payload, const char* type) {

@@ -44,10 +44,18 @@ namespace beast = boost::beast;
 using tcp = net::ip::tcp;
 using Clock = std::chrono::steady_clock;
 
+bool peer_closed_after_response(int fd) noexcept {
+    char byte{};
+    const auto peek = ::recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    if (peek == 0) return true;
+    return peek < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
+}
+
 class KeepAliveHub {
     struct Idle {
         std::shared_ptr<Client> client;
         Clock::time_point deadline;
+        Clock::time_point trim_deadline;
     };
     static void make_pipe(int fds[2]) {
         if (::pipe(fds) == 0) {
@@ -111,7 +119,11 @@ class KeepAliveHub {
             int timeout = -1;
             if (!snapshot.empty()) {
                 auto earliest = snapshot.front().deadline;
-                for (const auto& entry : snapshot) earliest = std::min(earliest, entry.deadline);
+                for (const auto& entry : snapshot) {
+                    earliest = std::min(earliest, entry.deadline);
+                    if (entry.trim_deadline != Clock::time_point{})
+                        earliest = std::min(earliest, entry.trim_deadline);
+                }
                 const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
                     earliest - Clock::now()).count();
                 timeout = remaining <= 0 ? 0 : static_cast<int>(std::min<long long>(remaining, 1000));
@@ -143,6 +155,11 @@ class KeepAliveHub {
                             continue;
                         }
                         if (peek < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                            if (entry.trim_deadline != Clock::time_point{} &&
+                                entry.trim_deadline <= now) {
+                                entry.client->trim_buffer();
+                                entry.trim_deadline = {};
+                            }
                             remaining.push_back(std::move(entry));
                             continue;
                         }
@@ -152,6 +169,11 @@ class KeepAliveHub {
                     if (entry.deadline <= now) {
                         expired.push_back(std::move(entry.client));
                         continue;
+                    }
+                    if (entry.trim_deadline != Clock::time_point{} &&
+                        entry.trim_deadline <= now) {
+                        entry.client->trim_buffer();
+                        entry.trim_deadline = {};
                     }
                     remaining.push_back(std::move(entry));
                 }
@@ -195,11 +217,16 @@ public:
     bool add(std::shared_ptr<Client> client) {
         const auto timeout = client->server.client_timeout;
         const bool pipelined = client->buffer.size() != 0;
+        const auto now = Clock::now();
+        // Keep a large request buffer warm briefly so a hot keep-alive client
+        // can reuse its capacity, then release it while the socket is parked.
+        const auto trim_deadline = client->buffer.capacity() > 64 * 1024
+            ? now + std::chrono::milliseconds(250) : Clock::time_point{};
         {
             std::lock_guard lock(mutex_);
             if (stopping_.load(std::memory_order_relaxed)) return false;
             if (pipelined) ready_.push_back(std::move(client));
-            else idle_.push_back({std::move(client), Clock::now() + timeout});
+            else idle_.push_back({std::move(client), now + timeout, trim_deadline});
         }
         if (pipelined) wake(worker_write_);
         else wake(notify_write_);
@@ -345,9 +372,9 @@ void serve(Config& config) {
                 if (!client->handed_off) management.record(client->event);
                 if (client->handed_off || client->socket) return false;
                 if (client->keep_alive && client->event.status != 0 &&
-                    client->event.error_code != errors::client_write_failed) {
+                    client->event.error_code != errors::client_write_failed &&
+                    !peer_closed_after_response(client->stream.socket().native_handle())) {
                     client->reset_request();
-                    client->trim_buffer();
                     if (hub.add(client)) return false;
                 }
                 client->reset_for_reuse();
