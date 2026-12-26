@@ -39,7 +39,6 @@ PseudonymKey keyed_digest(const PseudonymKey& key, std::string_view data) {
 }
 
 std::string stable_token(const PseudonymKey& key, std::string_view scope, std::string_view value) {
-    static_assert(token::stable_hex_digits % 2 == 0);
     // Bump the domain version whenever the derivation format changes.
     std::string data = "CamoAI/v3/";
     data.append(std::to_string(scope.size()));

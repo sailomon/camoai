@@ -331,7 +331,6 @@ Patterns build_patterns(const Json& config, bool classify = false,
                         const CredentialSettings* configured = nullptr);
 
 inline std::string random_prefix() {
-    static_assert(token::prefix_hex_digits % 2 == 0);
     std::random_device random;
     std::string prefix = token::prefix;
     for (std::size_t i = 0; i < token::prefix_hex_digits / 2; ++i) {

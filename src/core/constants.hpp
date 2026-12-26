@@ -88,6 +88,11 @@ inline constexpr std::size_t index_hex_digits = 3;   // 4096 distinct values
 inline constexpr std::size_t prefix_hex_digits = 12; // 48-bit per-request prefix
 inline constexpr std::size_t stable_hex_digits = 24; // 96-bit HMAC pseudonym
 inline constexpr char prefix[] = "CAMO_";
+static_assert(index_hex_digits > 0, "token index must have at least one hex digit");
+static_assert(prefix_hex_digits > 0 && prefix_hex_digits % 2 == 0,
+              "token prefix must be a non-empty whole number of bytes");
+static_assert(stable_hex_digits > 0 && stable_hex_digits % 2 == 0,
+              "stable token must be a non-empty whole number of bytes");
 static_assert((std::size_t{1} << (4 * index_hex_digits)) >= limits::max_distinct_secrets,
               "token index must cover every distinct secret");
 } // namespace token
