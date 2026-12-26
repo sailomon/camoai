@@ -19,7 +19,7 @@ CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
 | `upstream_timeout_seconds` | 180 | Entire upstream transfer including connection and streaming. |
 | `client_timeout_seconds` | 15 | Each local header read, body read, or write. |
 | `max_header_bytes` | 16384 | Local request headers, up to 1 MiB. |
-| `max_request_bytes` | 1048576 | Local request body before masking. |
+| `max_request_bytes` | 8388608 | Local request body before masking. |
 | `max_response_bytes` | 8388608 | Buffered upstream JSON before restoration. |
 | `max_sse_event_bytes` | 1048576 | Individual SSE lines and accumulated data per event. |
 

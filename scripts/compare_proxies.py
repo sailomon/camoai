@@ -340,9 +340,11 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
-    parser.add_argument("--sizes", default="512,2048,8192")
+    parser.add_argument("--sizes", default="1024,51200,102400,512000,1048576",
+                        help="comma-separated user content sizes in bytes "
+                             "(defaults span 1 KiB to 1 MiB agent-style prompts)")
     parser.add_argument("--concurrency", default="1,4,16")
-    parser.add_argument("--requests", type=int, default=20,
+    parser.add_argument("--requests", type=int, default=10,
                         help="requests per size/concurrency/cache combination")
     parser.add_argument("--systems", default="camoai,passthrough")
     parser.add_argument("--output", type=Path)
@@ -368,6 +370,8 @@ def main() -> int:
                         "port": 0,
                         "workers": max(4, max(levels) + 2),
                         "max_concurrent_requests": max(2, max(levels) + 2),
+                        # Leave headroom above the largest payload for the JSON envelope.
+                        "max_request_bytes": max(8 * 1024 * 1024, max(sizes) * 4),
                     },
                     "cache": {"enabled": True},
                     "providers": {"mock": {"base_url": f"http://127.0.0.1:{upstream_port}/v1"}},
@@ -438,8 +442,17 @@ def main() -> int:
     for name, values in report["systems"].items():
         combos = values["combinations"]
         probes = values["probes"]
+        by_size = {}
+        for size in sizes:
+            sized = [combo for combo in combos if combo["size_bytes"] == size]
+            by_size[str(size)] = {
+                "p50_ms_min": min((combo["p50_ms"] or 0.0) for combo in sized),
+                "throughput_per_s_max": max((combo["throughput_per_s"] or 0.0) for combo in sized),
+                "max_sampled_rss_mb_max": max(combo["max_sampled_rss_mb"] for combo in sized),
+            }
         summary[name] = {
             "leaks_by_size": {size: probe["leaks"] for size, probe in probes.items()},
+            "by_size": by_size,
             "p99_ms_max": max((combo["p99_ms"] or 0.0) for combo in combos),
             "throughput_per_s_max": max((combo["throughput_per_s"] or 0.0) for combo in combos),
             "max_sampled_rss_mb_max": max(combo["max_sampled_rss_mb"] for combo in combos),

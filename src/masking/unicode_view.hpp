@@ -47,7 +47,7 @@ struct UnicodeView {
 };
 
 inline UnicodeView unicode_view(std::string_view input) {
-    constexpr std::size_t max_view_bytes = 4 * 1024 * 1024;
+    constexpr std::size_t max_view_bytes = 8 * 1024 * 1024;
     const std::size_t expansion_limit =
         input.size() > (max_view_bytes - 1024) / 24 ? max_view_bytes
                                                     : std::min(max_view_bytes, input.size() * 24 + 1024);
