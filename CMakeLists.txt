@@ -211,18 +211,63 @@ if(NOT CAMO_YAML_TARGET)
     set(CAMO_YAML_TARGET camo_yaml)
 endif()
 
-# LTO is portable and opt-in on non-Apple platforms; local macOS builds enable
-# LTO and native-CPU tuning by default. Release/package workflows explicitly
-# disable native tuning so distributed macOS binaries stay portable.
+# LTO is portable and opt-in on non-Apple platforms; macOS builds enable it by
+# default. Native-CPU tuning is enabled by default only for local native macOS
+# builds; cross-compiled, multi-architecture and non-macOS Apple targets keep it
+# off by default and reject an explicit request for it. Release/package
+# workflows explicitly disable native tuning so distributed macOS binaries stay
+# portable.
 # Native-CPU tuning is deliberately limited to native macOS builds: Apple has
 # only arm64/x86_64 families, while Linux/Windows binaries span many CPU
 # generations. It is never applied to FetchContent dependencies or release
-# artifacts and is rejected for cross-compilation.
+# artifacts.
+set(camoai_host_hw_arch "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND APPLE)
+    execute_process(
+        COMMAND sysctl -n sysctl.proc_translated
+        OUTPUT_VARIABLE camoai_proc_translated
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    if(camoai_proc_translated STREQUAL "1" AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "x86_64")
+        set(camoai_host_hw_arch "arm64")
+    endif()
+endif()
+
+set(camoai_native_arch_blocked "")
+if(APPLE)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        set(camoai_native_arch_blocked "target system ${CMAKE_SYSTEM_NAME} is not macOS")
+    elseif(CMAKE_CROSSCOMPILING)
+        set(camoai_native_arch_blocked "cross-compilation is active")
+    elseif(CMAKE_OSX_ARCHITECTURES)
+        list(LENGTH CMAKE_OSX_ARCHITECTURES camoai_osx_arch_count)
+        if(camoai_osx_arch_count GREATER 1)
+            set(camoai_native_arch_blocked "multi-architecture Apple builds are not native")
+        elseif(NOT CMAKE_OSX_ARCHITECTURES STREQUAL camoai_host_hw_arch)
+            set(camoai_native_arch_blocked "the Apple target architecture differs from the host")
+        endif()
+    elseif(CMAKE_CXX_COMPILER_TARGET)
+        string(REGEX REPLACE "-.*" "" camoai_compiler_target_arch "${CMAKE_CXX_COMPILER_TARGET}")
+        if(NOT camoai_compiler_target_arch STREQUAL camoai_host_hw_arch)
+            set(camoai_native_arch_blocked "the compiler target architecture differs from the host")
+        endif()
+    endif()
+    if(camoai_native_arch_blocked STREQUAL "" AND CMAKE_OSX_SYSROOT)
+        string(TOLOWER "${CMAKE_OSX_SYSROOT}" camoai_osx_sysroot_lower)
+        if(NOT camoai_osx_sysroot_lower MATCHES "macosx")
+            set(camoai_native_arch_blocked "the selected Apple SDK is not macOS")
+        endif()
+    endif()
+endif()
+
 if(APPLE)
     set(camoai_lto_default ON)
-    set(camoai_native_arch_default ON)
 else()
     set(camoai_lto_default OFF)
+endif()
+if(APPLE AND NOT camoai_native_arch_blocked)
+    set(camoai_native_arch_default ON)
+else()
     set(camoai_native_arch_default OFF)
 endif()
 option(CAMOAI_ENABLE_LTO "Enable link-time optimization for CamoAI targets" ${camoai_lto_default})
@@ -245,24 +290,12 @@ endif()
 
 set(CAMOAI_NATIVE_ARCH_ENABLED FALSE)
 if(CAMOAI_ENABLE_NATIVE_ARCH)
-    set(camoai_native_arch_blocked "")
-    if(CMAKE_CROSSCOMPILING)
-        set(camoai_native_arch_blocked "cross-compilation is active")
-    elseif(CMAKE_OSX_ARCHITECTURES)
-        list(LENGTH CMAKE_OSX_ARCHITECTURES camoai_osx_arch_count)
-        if(camoai_osx_arch_count GREATER 1)
-            set(camoai_native_arch_blocked "multi-architecture Apple builds are not native")
-        elseif(NOT CMAKE_OSX_ARCHITECTURES STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR)
-            set(camoai_native_arch_blocked "the Apple target architecture differs from the host")
-        endif()
-    endif()
-
-    if(NOT APPLE)
+    if(MSVC)
+        message(WARNING "CAMOAI_ENABLE_NATIVE_ARCH is ignored with MSVC (no -march=native equivalent)")
+    elseif(NOT APPLE)
         message(WARNING
             "CAMOAI_ENABLE_NATIVE_ARCH is only applied to native macOS builds; "
             "ignoring on ${CMAKE_SYSTEM_NAME}")
-    elseif(MSVC)
-        message(WARNING "CAMOAI_ENABLE_NATIVE_ARCH is ignored with MSVC (no -march=native equivalent)")
     elseif(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         message(WARNING "CAMOAI_ENABLE_NATIVE_ARCH is ignored for ${CMAKE_CXX_COMPILER_ID}")
     elseif(camoai_native_arch_blocked)
