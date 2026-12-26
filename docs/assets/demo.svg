@@ -53,8 +53,8 @@
   <text x="54" y="279" class="ui label" fill="#f2cc60">2 · CAMOAI → PROVIDER (masked)</text>
   <rect class="hl hl2" x="185" y="293" width="406" height="23" rx="4"/>
   <rect class="hl hl2" x="185" y="319" width="406" height="23" rx="4"/>
-  <text x="54" y="311" class="mono code">Repeat my email <tspan class="token">CAMO_83ba7cfdc314f7927b66990519ede272_0000_</tspan></text>
-  <text x="54" y="337" class="mono code">and my API key <tspan class="token">CAMO_83ba7cfdc314f7927b66990519ede272_0001_</tspan></text>
+  <text x="54" y="311" class="mono code">Repeat my email <tspan class="token">CAMO_83ba7cfdc314_000_</tspan></text>
+  <text x="54" y="337" class="mono code">and my API key <tspan class="token">CAMO_83ba7cfdc314_001_</tspan></text>
 
   <!-- Connector 2 -->
   <line x1="460" y1="364" x2="460" y2="412" class="connector" marker-end="url(#arrow)"/>

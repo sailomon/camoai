@@ -58,7 +58,7 @@ BOOST_AUTO_TEST_CASE(unicode_detection_views) {
         const auto masked = m.mask(text);
         BOOST_CHECK(masked.starts_with(before + "CAMO_"));
         BOOST_CHECK(masked.ends_with(after));
-        BOOST_CHECK_EQUAL(masked.size(), before.size() + 43 + after.size());
+        BOOST_CHECK_EQUAL(masked.size(), before.size() + 22 + after.size());
         BOOST_CHECK_EQUAL(m.restore(masked), text);
     }
     BOOST_CHECK_THROW(m.mask("ＤＥＮＹ"), camo::PolicyBlocked);
@@ -276,7 +276,7 @@ BOOST_AUTO_TEST_CASE(trusted_entity_boundaries) {
         const auto masked = masking.mask(text);
         BOOST_TEST(masked.starts_with(before + "CAMO_"));
         BOOST_TEST(masked.ends_with(after));
-        BOOST_TEST(masked.size() == before.size() + 43 + after.size());
+        BOOST_TEST(masked.size() == before.size() + 22 + after.size());
         BOOST_TEST(masking.restore(masked) == text);
     };
     check("PER", "Nowak", "Łódź, ", "J. A. Nowak-Król", ", Anna");
@@ -327,7 +327,7 @@ BOOST_AUTO_TEST_CASE(masking) {
     camo::Masking masking(reversible);
     for (const auto& secret : secrets) {
         const auto token = masking.mask(secret);
-        BOOST_CHECK_MESSAGE(token.starts_with("CAMO_") && token.size() == 43, "expected a single complete token");
+        BOOST_CHECK_MESSAGE(token.starts_with("CAMO_") && token.size() == 22, "expected a single complete token");
         BOOST_CHECK_MESSAGE(masking.mask(secret) == token, "token should be reused within the request");
         BOOST_CHECK_MESSAGE(masking.restore(token + token + "!") == secret + secret + "!", "restore repeated tokens");
         BOOST_CHECK_MESSAGE(camo::Masking{}.restore(token) == token, "request mappings must be isolated");

@@ -38,7 +38,7 @@ int main() {
             }
             if (j.value("model","") == "gateway-fixture") {
                 std::smatch token;
-                if (!std::regex_search(req.body(),token,std::regex("CAMO_[a-f0-9]{32}_[0-9a-f]{4}_")) || req.body().contains("person@example.org")) {
+                if (!std::regex_search(req.body(),token,std::regex("CAMO_[a-f0-9]{12}_[0-9a-f]{3}_")) || req.body().contains("person@example.org")) {
                     json_reply(J::object(),h::status::forbidden);
                     continue;
                 }
@@ -50,7 +50,7 @@ int main() {
             bool claude = j.contains("messages");
             std::smatch m;
             const std::string txt = req.body();
-            const std::regex token_re("(CAMO_[a-f0-9]{32}_[0-9a-f]{4}_)");
+            const std::regex token_re("(CAMO_[a-f0-9]{12}_[0-9a-f]{3}_)");
             bool ok = false;
             for (auto it = std::sregex_iterator(txt.begin(), txt.end(), token_re);
                  it != std::sregex_iterator(); ++it) {

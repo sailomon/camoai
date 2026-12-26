@@ -42,7 +42,7 @@ std::string Masking::restore_fragment(std::string_view text, std::string& pendin
     std::string input = std::move(pending);
     pending.clear();
     input.append(text);
-    const auto token_length = prefix_.size() + (key_ ? key_->size() * 2 : token::index_hex_digits) + 1;
+    const auto token_length = prefix_.size() + (key_ ? token::stable_hex_digits : token::index_hex_digits) + 1;
     const std::string_view view = input;
     std::string output;
     output.reserve(input.size());

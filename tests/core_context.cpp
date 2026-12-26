@@ -24,7 +24,7 @@ BOOST_AUTO_TEST_CASE(european_postal_addresses) {
         camo::Masking masking;
         const auto text = "Address: " + address + ".";
         const auto masked = masking.mask(text);
-        BOOST_CHECK_MESSAGE(masked.starts_with("Address: CAMO_") && masked.ends_with("_0000_.") &&
+        BOOST_CHECK_MESSAGE(masked.starts_with("Address: CAMO_") && masked.ends_with("_000_.") &&
                             masked.rfind(' ') == 8, masked);
         BOOST_CHECK_EQUAL(masking.restore(masked), text);
     }

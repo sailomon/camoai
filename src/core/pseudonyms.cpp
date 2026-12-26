@@ -39,15 +39,18 @@ PseudonymKey keyed_digest(const PseudonymKey& key, std::string_view data) {
 }
 
 std::string stable_token(const PseudonymKey& key, std::string_view scope, std::string_view value) {
+    static_assert(token::stable_hex_digits % 2 == 0);
     // Bump the domain version whenever the derivation format changes.
-    std::string data = "CamoAI/v2/";
+    std::string data = "CamoAI/v3/";
     data.append(std::to_string(scope.size()));
     data.push_back(':');
     data.append(scope);
     data.append(value);
     const auto digest = keyed_digest(key, data);
+    static_assert(token::stable_hex_digits <= sizeof(digest) * 2);
     std::string result = token::prefix;
-    for (const auto byte : digest) {
+    for (std::size_t i = 0; i < token::stable_hex_digits / 2; ++i) {
+        const auto byte = digest[i];
         result += characters::lowercase_hex[byte >> 4];
         result += characters::lowercase_hex[byte & 15];
     }

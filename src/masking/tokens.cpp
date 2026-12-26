@@ -57,14 +57,14 @@ bool Masking::is_mapped_token(std::string_view text) const {
     if (text.empty()) return false;
     if (text == "[REDACTED]") return true;
     if (prefix_.empty()) return false;
-    const auto token_length = prefix_.size() + (key_ ? key_->size() * 2 : token::index_hex_digits) + 1;
+    const auto token_length = prefix_.size() + (key_ ? token::stable_hex_digits : token::index_hex_digits) + 1;
     return text.size() == token_length && lookup(text).has_value();
 }
 
 void Masking::rescope(std::string& payload, std::string scope) {
     scope_ = std::move(scope);
     if (!key_ || tokens_.empty()) return;
-    const auto token_length = prefix_.size() + key_->size() * 2 + 1;
+    const auto token_length = prefix_.size() + token::stable_hex_digits + 1;
     std::unordered_map<std::string, std::string, StringHash, std::equal_to<>> replacements;
     std::unordered_map<std::string, std::string, StringHash, std::equal_to<>> updated;
     replacements.reserve(tokens_.size());

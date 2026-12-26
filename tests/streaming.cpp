@@ -129,9 +129,9 @@ BOOST_AUTO_TEST_CASE(interleaved_chat_choices_restore_independently) {
         Json choice{{"index", index}, {"delta", {{"content", text}}}, {"finish_reason", final ? Json("stop") : Json(nullptr)}};
         stream.feed("data: " + Json{{"choices", Json::array({choice})}}.dump() + "\n\n");
     };
-    for (std::size_t i = 0; i < 7; ++i) {
-        chunk(0, left_token.substr(i * 7, 7));
-        chunk(1, right_token.substr(i * 7, 7));
+    for (std::size_t i = 0; i < left_token.size(); i += 7) {
+        chunk(0, left_token.substr(i, 7));
+        chunk(1, right_token.substr(i, 7));
     }
     chunk(0, "", true);
     chunk(1, "", true);

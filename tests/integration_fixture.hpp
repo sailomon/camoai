@@ -72,10 +72,10 @@ struct Exchange {
         BOOST_CHECK(request.count("x-api-key") == 0);
         const auto text = body.at("messages")[0].at("content").get<std::string>();
         std::smatch match;
-        BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_[a-f0-9]{32}_0000_")));
+        BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_[a-f0-9]{12}_000_")));
         const auto id = match.str();
         BOOST_TEST(text == "Contact " + id + ", again " + id);
-        BOOST_CHECK(body.at("messages")[1].at("content") == id.substr(0, id.size()-5) + "0001_ AKIA0000000000000000");
+        BOOST_CHECK(body.at("messages")[1].at("content") == id.substr(0, id.size()-4) + "001_ AKIA0000000000000000");
         return id;
     }
 

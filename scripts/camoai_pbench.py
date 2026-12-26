@@ -119,7 +119,7 @@ class _Provider(http.server.BaseHTTPRequestHandler):
 
 
 _TOKEN_PATTERN = re.compile(
-    r"CAMO_[0-9a-f]{32}_[0-9a-f]{4}_|CAMO_[0-9a-f]{64}_|CAMO_[A-Za-z0-9]+_|\[REDACTED\]"
+    r"CAMO_[0-9a-f]{12}_[0-9a-f]{3}_|CAMO_[0-9a-f]{24}_|CAMO_[A-Za-z0-9]+_|\[REDACTED\]"
 )
 
 

@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT))
 from scripts._common import read_listening_port
 
 DEFAULT_BINARY = ROOT / "build" / "camoai"
-TOKEN_RE = re.compile(r"CAMO_[0-9a-f]{32}_[0-9a-f]{4}_")
+TOKEN_RE = re.compile(r"CAMO_[0-9a-f]{12}_[0-9a-f]{3}_")
 EMAIL = "agent.user@example.org"
 SMTP = "SyntheticAgentSmtp123"
 TOOL_SECRET = "SyntheticToolResultSecret123"

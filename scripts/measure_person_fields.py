@@ -41,10 +41,10 @@ def score(binary, config, field, values):
         preview = result['preview']
         if i >= 4:
             false_alarms += preview != value
-            extra_chars += len(value) - len(re.sub(r'CAMO_[0-9a-f]{32}_\d+_', '', preview))
+            extra_chars += len(value) - len(re.sub(r'CAMO_[0-9a-f]{12}_[0-9a-f]{3}_', '', preview))
             continue
         assert preview.startswith(prefix), 'Unexpected field overmask'
-        remaining = re.sub(r'CAMO_[0-9a-f]{32}_\d+_', '', preview[len(prefix):])
+        remaining = re.sub(r'CAMO_[0-9a-f]{12}_[0-9a-f]{3}_', '', preview[len(prefix):])
         if not remaining.strip():
             full += 1
         elif remaining == value:

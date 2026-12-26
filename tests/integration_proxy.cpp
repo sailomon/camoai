@@ -395,7 +395,7 @@ BOOST_FIXTURE_TEST_CASE(sensitive_routing, Fixture) {
     auto token_of = [](const Json& body) {
         const auto text = body.at("messages")[0].at("content").get<std::string>();
         std::smatch match;
-        BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_[a-f0-9]{32}_0000_")));
+        BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_[a-f0-9]{12}_000_")));
         return match.str();
     };
     auto pii = send(prompt());
@@ -733,7 +733,7 @@ BOOST_FIXTURE_TEST_CASE(sensitive_alias_route, Fixture) {
     BOOST_CHECK(local.request[http::field::authorization].empty());
     const auto text = local.body.at("messages")[0].at("content").get<std::string>();
     std::smatch match;
-    BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_[a-f0-9]{32}_0000_")));
+    BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_[a-f0-9]{12}_000_")));
     const auto id = match.str();
     BOOST_TEST(text == "Contact " + id + ", again " + id);
     local.reply(Json{{"choices", Json::array({{{"message", {{"role", "assistant"}, {"content", "Result: " + id}}}}})}}.dump());
@@ -769,7 +769,7 @@ BOOST_FIXTURE_TEST_CASE(sensitive_provider_rules, Fixture) {
     auto token_of = [](const Json& body) {
         const auto text = body.at("messages")[0].at("content").get<std::string>();
         std::smatch match;
-        BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_[a-f0-9]{32}_0000_")));
+        BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_[a-f0-9]{12}_000_")));
         return match.str();
     };
     Json sensitive{{"model", "mock"}, {"messages", Json::array({

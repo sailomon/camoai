@@ -331,13 +331,13 @@ Patterns build_patterns(const Json& config, bool classify = false,
                         const CredentialSettings* configured = nullptr);
 
 inline std::string random_prefix() {
+    static_assert(token::prefix_hex_digits % 2 == 0);
     std::random_device random;
     std::string prefix = token::prefix;
-    for (int i = 0; i < token::random_words; ++i) {
-        const auto value = static_cast<std::uint32_t>(random());
-        for (int shift = 28; shift >= 0; shift -= 4) {
-            prefix += characters::lowercase_hex[(value >> shift) & 0xF];
-        }
+    for (std::size_t i = 0; i < token::prefix_hex_digits / 2; ++i) {
+        const auto byte = static_cast<unsigned char>(random() & 0xFF);
+        prefix += characters::lowercase_hex[byte >> 4];
+        prefix += characters::lowercase_hex[byte & 0xF];
     }
     prefix += '_';
     return prefix;

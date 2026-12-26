@@ -143,7 +143,7 @@ struct Observation::State {
         auto body = Json::parse(job.payload);
         std::vector<Hit> found;
         truncated = false;
-        static const RE2 token("CAMO_(?:[a-f0-9]{32}_[0-9a-f]{4}|[a-f0-9]{64})_");
+        static const RE2 token("CAMO_(?:[a-f0-9]{12}_[0-9a-f]{3}|[a-f0-9]{24})_");
         auto has_match_from = [&](std::string_view text, std::string_view first) {
             if (text.empty()) return false;
             auto [probe, inserted] = combined_detectors.try_emplace(std::string(first));

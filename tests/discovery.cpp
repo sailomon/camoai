@@ -599,7 +599,7 @@ BOOST_AUTO_TEST_CASE(observation_stops_scanning_after_hit_limit) {
 
 BOOST_AUTO_TEST_CASE(observation_preserves_secrets_resembling_mapping_tokens) {
     camo::Observation o({{"detectors", {"unknown_credentials"}}});
-    o.submit(R"({"input":"token=CAMO_0123456789abcdef_beef CAMO_0123456789abcdef0123456789abcdef_0000_"})",
+    o.submit(R"({"input":"token=CAMO_0123456789abcdef_beef CAMO_0123456789ab_000_ CAMO_0123456789abcdef01234567_"})",
              "test", "ide", "tokens", "forwarded");
     await_scans(o, 1);
     BOOST_CHECK_EQUAL(o.summary().at("failures_total"), 0);

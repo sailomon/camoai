@@ -84,9 +84,12 @@ inline constexpr std::string_view lowercase_hex = "0123456789abcdef";
 } // namespace characters
 
 namespace token {
-inline constexpr std::size_t index_hex_digits = 4;
-inline constexpr int random_words = 4;
+inline constexpr std::size_t index_hex_digits = 3;   // 4096 distinct values
+inline constexpr std::size_t prefix_hex_digits = 12; // 48-bit per-request prefix
+inline constexpr std::size_t stable_hex_digits = 24; // 96-bit HMAC pseudonym
 inline constexpr char prefix[] = "CAMO_";
+static_assert((std::size_t{1} << (4 * index_hex_digits)) >= limits::max_distinct_secrets,
+              "token index must cover every distinct secret");
 } // namespace token
 
 } // namespace camo

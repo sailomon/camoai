@@ -23,6 +23,14 @@ At configuration load, a lexical scanner recognizes common namespace, class, str
 
 This scanner does not resolve scopes or overloads. Shared names may also match public APIs. Macros, templates, raw literals, Unicode identifiers and complex declarations may produce misses or extra matches. List missing identifiers explicitly and verify representative patches with [offline scan](offline.md). Reload after changing the selected files. Each rule accepts up to 8 MiB of input and 4096 unique identifiers. Invalid files or an empty index reject the configuration.
 
+## Mask token format
+
+Reversible masked values use compact tokens: `CAMO_<12 hex>_<3 hex>_` for
+per-request mappings (22 bytes) or `CAMO_<24 hex>_` for stable pseudonyms
+(30 bytes). Shorter placeholders reduce token overhead while retaining a
+48-bit per-request prefix and a 96-bit HMAC pseudonym. Permanent redactions
+and shadow placeholders are not reversible.
+
 ## Stable pseudonyms
 
 Add this top-level setting to use deterministic pseudonyms across requests.
