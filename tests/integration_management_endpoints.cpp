@@ -97,6 +97,19 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     BOOST_CHECK(json("/logs?request_id=1").at("events").empty());
     BOOST_CHECK(json("/audit?decision=failed").at("events").size() == 1);
     BOOST_CHECK(json("/stats").at("failed") == 1);
+    BOOST_CHECK(json("/stats").at("uptime_seconds").get<long long>() >= 0);
+    const auto audit_first = json("/audit?limit=1&page=1&since=0");
+    const auto audit_page = json("/audit?limit=1&page=2&since=0");
+    BOOST_CHECK(audit_first.at("total") >= 2);
+    BOOST_CHECK_EQUAL(audit_first.at("pages"), audit_first.at("total"));
+    BOOST_CHECK_EQUAL(audit_first.at("events").size(), 1u);
+    BOOST_CHECK_EQUAL(audit_first.at("has_more"), true);
+    BOOST_CHECK_EQUAL(audit_page.at("total"), audit_first.at("total"));
+    BOOST_CHECK_EQUAL(audit_page.at("events").size(), 1u);
+    BOOST_CHECK(audit_page.at("events")[0].at("request_id") != audit_first.at("events")[0].at("request_id"));
+    BOOST_CHECK(audit_page.at("facets").contains("provider"));
+    BOOST_CHECK_EQUAL(json("/audit?limit=1&page=1&decision=redacted").at("total"),
+                      json("/audit?decision=redacted").at("events").size());
 }
 
 BOOST_AUTO_TEST_CASE(reject_invalid_management_settings) {

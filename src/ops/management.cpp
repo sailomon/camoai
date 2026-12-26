@@ -39,6 +39,19 @@ constexpr std::size_t dropped_gap_limit = 4096;
 
 } // namespace
 
+Json detection_breakdown(const DetectionCounts& counts) {
+    std::size_t classified = 0;
+    Json detections = Json::object();
+    for (const auto& [name, count] : counts.types) {
+        if (name != "project_secret" && name != "entropy") classified += count;
+        detections[name] = count;
+    }
+    const auto remaining = counts.regex > classified ? counts.regex - classified : std::size_t{};
+    detections["custom"] = detections.value("custom", std::size_t{}) + remaining;
+    detections["ner"] = detections.value("ner", std::size_t{}) + counts.ner;
+    return detections;
+}
+
 Management::Dropped Management::summarize(const Json& data) {
     Dropped dropped;
     dropped.timestamp = data.at("timestamp").get<std::uint64_t>();
@@ -153,6 +166,7 @@ void Management::expire(Clock::time_point now) {
             }
             history->dropped_entries.push_back(summarize(data));
             entries.pop_front();
+            history->facet_valid = false;
         }
     }
 }
@@ -228,14 +242,11 @@ void Management::record(const RequestEvent& e) {
     would_routed_ += would_routed ? 1 : 0;
     shadow_errors_ += e.counts.shadow_errors;
     if (!e.shadow) {
-        std::size_t classified = 0;
-        for (const auto& [name, count] : e.counts.types) {
-            if (name != "project_secret" && name != "entropy") classified += count;
-            masked_types_[name] += count;
+        const auto breakdown = detection_breakdown(e.counts);
+        for (const auto& [name, value] : breakdown.items()) {
+            const auto count = value.get<std::size_t>();
+            if (count) masked_types_[name] += count;
         }
-        const auto remaining = e.counts.regex > classified ? e.counts.regex - classified : std::size_t{};
-        if (remaining) masked_types_["custom"] += remaining;
-        if (e.counts.ner) masked_types_["ner"] += e.counts.ner;
     }
     if (output.enabled() && (failed || !settings_.warnings_only)) {
         auto metadata = base;
@@ -249,6 +260,7 @@ void Management::record(const RequestEvent& e) {
     auto append = [&](History& history, Json data) {
         data.update(base);
         history.entries.push_back({Clock::now(), completed_, std::make_shared<const Json>(std::move(data))});
+        history.facet_valid = false;
     };
     if (settings_.logs && (failed || !settings_.warnings_only)) {
         append(logs_, {{"level", failed ? "warn" : "info"}, {"component", "proxy"},
@@ -266,15 +278,7 @@ void Management::record(const RequestEvent& e) {
                                c.redacted ? "redacted" : c.masked ? "masked" : "allowed"},
                   {"cache_hits", c.hits}, {"cache_misses", c.misses}, {"cache_waits", c.waits}};
         if (settings_.counts) {
-            std::size_t classified = 0;
-            for (const auto& [name, count] : c.types) {
-                if (name != "project_secret" && name != "entropy") classified += count;
-            }
-            const auto remaining = c.regex > classified ? c.regex - classified : std::size_t{};
-            Json detections = c.types;
-            detections["custom"] = detections.value("custom", std::size_t{}) + remaining;
-            detections["ner"] = detections.value("ner", std::size_t{}) + c.ner;
-            data["detections"] = std::move(detections);
+            data["detections"] = detection_breakdown(c);
             data["actions"] = {{"masked", c.masked}, {"redacted", c.redacted}};
         }
         if (settings_.timings) {
@@ -353,7 +357,9 @@ Json Management::stats(unsigned active) {
               static_cast<double>(token_baseline_) * 100.0
         : 0.0;
     const double impact_pct = std::round(impact * 100.0) / 100.0;
-    return {{"log_dropped",output.dropped.load()}, {"log_errors",output.errors.load()}, {"reloads",reloads.load()}, {"reload_failures",reload_failures.load()}, {"active", active}, {"completed", completed_}, {"failed", failed_}, {"blocked", blocked_},
+    const auto uptime = std::chrono::duration_cast<std::chrono::seconds>(
+        now > started_ ? now - started_ : Clock::duration::zero()).count();
+    return {{"uptime_seconds", uptime}, {"log_dropped",output.dropped.load()}, {"log_errors",output.errors.load()}, {"reloads",reloads.load()}, {"reload_failures",reload_failures.load()}, {"active", active}, {"completed", completed_}, {"failed", failed_}, {"blocked", blocked_},
             {"token_impact_pct", impact_pct}, {"token_baseline_tokens", token_baseline_},
             {"token_sent_tokens", token_sent_}, {"token_impact_reports", token_impact_reports_},
             {"streams", streams_}, {"logs", logs_.entries.size()}, {"audit", audit_.entries.size()},
@@ -386,28 +392,40 @@ EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t>
         if (data.at("timestamp") < query.since) return false;
         return json_filter::matches(data, query.filters);
     };
-    std::vector<std::pair<std::uint64_t, std::shared_ptr<const Json>>> matched;
     const bool with_facets = !query.stream && !cursor;
+    const bool facets_cached = with_facets && history.facet_valid && history.facet_since == query.since;
+    if (facets_cached) page.facets = history.facet_cache;
+    const auto requested = query.page ? static_cast<std::uint64_t>(query.page - 1) * query.limit : 0;
+    std::vector<std::pair<std::uint64_t, std::shared_ptr<const Json>>> selected;
+    selected.reserve(query.limit);
+    std::uint64_t matched_count = 0;
     for (auto it = history.entries.rbegin(); it != history.entries.rend(); ++it) {
-        if (with_facets && it->data->at("timestamp") >= query.since)
+        if (with_facets && !facets_cached && it->data->at("timestamp") >= query.since)
             collect_facets(*it->data, page.facets);
         if (cursor && it->sequence <= *cursor) break;
         if (query.before && it->sequence >= query.before) continue;
         if (!matches(*it->data)) continue;
-        matched.emplace_back(it->sequence, it->data);
+        const auto index = matched_count++;
+        if (query.page) {
+            if (index >= requested && selected.size() < query.limit)
+                selected.emplace_back(it->sequence, it->data);
+        } else if (selected.size() < query.limit) {
+            selected.emplace_back(it->sequence, it->data);
+        }
     }
-    page.total = matched.size();
-    std::size_t offset = 0;
-    if (query.page) {
-        const auto requested = static_cast<std::uint64_t>(query.page - 1) * query.limit;
-        offset = requested > matched.size() ? matched.size() : static_cast<std::size_t>(requested);
+    if (with_facets && !facets_cached) {
+        history.facet_cache = page.facets;
+        history.facet_since = query.since;
+        history.facet_valid = true;
     }
-    const auto end = std::min(matched.size(), offset + query.limit);
-    for (auto index = offset; index < end; ++index) {
-        page.events.push_back(matched[index].second);
-        page.oldest = matched[index].first;
+    page.total = matched_count;
+    for (auto& [sequence, data] : selected) {
+        page.events.push_back(std::move(data));
+        page.oldest = sequence;
     }
-    page.has_more = end < matched.size();
+    page.has_more = query.page
+        ? matched_count > requested && matched_count - requested > query.limit
+        : matched_count > query.limit;
     if (!query.page && page.has_more) {
         if (query.before) page.has_more = true;
         else page.gap = true;

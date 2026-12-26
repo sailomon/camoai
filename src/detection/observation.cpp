@@ -70,6 +70,9 @@ struct Observation::State {
     std::function<Clock::time_point()> clock = Clock::now;
     struct Expiry { std::string id; Clock::time_point deadline; };
     std::map<uint64_t,Expiry> oldest;
+    bool view_valid = false;
+    Json facet_cache = Json::object();
+    std::vector<std::pair<uint64_t,const Json*>> ordered;
     std::map<std::string,uint64_t> totals;
     size_t capacity, max_jobs, bytes = 0;
     long long retention;
@@ -132,12 +135,26 @@ struct Observation::State {
             for (auto& worker : workers) if (worker.joinable()) worker.join();
         }
     }
+    void invalidate_view() { view_valid = false; }
     void expire() {
         const auto instant = clock();
         while (!oldest.empty() && oldest.begin()->second.deadline <= instant) {
             records.erase(oldest.begin()->second.id);
             oldest.erase(oldest.begin());
+            view_valid = false;
         }
+    }
+    void rebuild_view() {
+        facet_cache = Json::object();
+        ordered.clear();
+        ordered.reserve(records.size());
+        for (auto& [id, item] : records) {
+            if (item.at("dismissed") == true) continue;
+            collect_facets(item, facet_cache);
+            ordered.emplace_back(item.at("cursor").get<uint64_t>(), &item);
+        }
+        std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        view_valid = true;
     }
     std::vector<Hit> scan(const Job& job, bool& truncated) {
         auto body = Json::parse(job.payload);
@@ -285,6 +302,7 @@ struct Observation::State {
                 if (item.contains("cursor")) oldest.erase(item.at("cursor").get<uint64_t>());
                 item["last_seen"] = now(); item["cursor"] = ++sequence;
                 oldest.emplace(sequence,Expiry{hit.id, clock() + seconds(retention)});
+                view_valid = false;
             }
         }
     }
@@ -413,41 +431,29 @@ Json Observation::page(std::string_view query, bool stream) {
     auto& s = *state;
     std::lock_guard lock(s.mutex);
     s.expire();
-    Json facets = Json::object();
-    std::vector<std::pair<uint64_t,const Json*>> base;
-    for (auto& [id,item] : s.records) {
-        if (item.at("dismissed") == true) continue;
-        collect_facets(item, facets);
-        if (!json_filter::matches(item, filters)) continue;
-        base.emplace_back(item.at("cursor").get<uint64_t>(), &item);
-    }
-    std::sort(base.begin(), base.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    const uint64_t total = base.size();
+    if (!s.view_valid) s.rebuild_view();
+    uint64_t total = 0;
     Json items = Json::array();
     bool has_more = false;
-    if (page) {
-        const auto requested = static_cast<uint64_t>(page - 1) * limit;
-        const std::size_t offset = requested > base.size() ? base.size() : static_cast<std::size_t>(requested);
-        const auto end = std::min(base.size(), offset + static_cast<std::size_t>(limit));
-        for (auto index = offset; index < end; ++index) {
-            items.push_back(*base[index].second);
-            after = base[index].first;
-        }
-        has_more = end < base.size();
-    } else {
-        std::vector<std::pair<uint64_t,const Json*>> selected;
-        for (const auto& entry : base) if (entry.first > after) selected.push_back(entry);
-        for (const auto& entry : selected) {
-            if (items.size() == limit) {
-                has_more = true;
-                break;
-            }
-            items.push_back(*entry.second);
-            after = entry.first;
+    const auto requested = page ? static_cast<uint64_t>(page - 1) * limit : 0;
+    for (const auto& [cursor, item] : s.ordered) {
+        if (!json_filter::matches(*item, filters)) continue;
+        const auto index = total++;
+        if (page) {
+            if (index < requested) continue;
+            if (items.size() == limit) continue;
+            items.push_back(*item);
+            after = cursor;
+        } else {
+            if (cursor <= after) continue;
+            if (items.size() == limit) { has_more = true; continue; }
+            items.push_back(*item);
+            after = cursor;
         }
     }
+    if (page) has_more = total > requested && total - requested > limit;
     return {{"findings",items},{"cursor",after},{"has_more",has_more},{"total",total},
-            {"pages",(total + limit - 1) / limit},{"facets",std::move(facets)}};
+            {"pages",(total + limit - 1) / limit},{"facets",s.facet_cache}};
 }
 Json Observation::detail(std::string_view id, bool dismiss) {
     auto& s = *state;
@@ -455,14 +461,18 @@ Json Observation::detail(std::string_view id, bool dismiss) {
     s.expire();
     auto it = s.records.find(std::string(id));
     if (it == s.records.end()) return nullptr;
-    if (dismiss) it->second["dismissed"] = true;
+    if (dismiss && it->second.at("dismissed") != true) {
+        it->second["dismissed"] = true;
+        s.invalidate_view();
+    }
     return it->second;
 }
 void Observation::clear() {
     auto& s = *state;
     std::lock_guard lock(s.mutex);
     ++s.generation; s.jobs.clear(); s.completed.clear(); s.bytes = 0; s.outstanding = 0;
-    s.records.clear(); s.oldest.clear(); s.next_sequence = 0; s.next_commit = 0;
+    s.records.clear(); s.oldest.clear(); s.ordered.clear(); s.facet_cache = Json::object();
+    s.view_valid = false; s.next_sequence = 0; s.next_commit = 0;
 }
 Json Observation::recommendations() {
     auto& s = *state;

@@ -17,6 +17,8 @@ namespace camo {
 
 using Clock = std::chrono::steady_clock;
 
+Json detection_breakdown(const DetectionCounts& counts);
+
 struct RequestEvent {
     Clock::time_point start = Clock::now();
     const Provider* provider = nullptr;
@@ -105,11 +107,15 @@ private:
         std::uint64_t dropped = 0;
         std::uint64_t dropped_timestamp = 0;
         bool dropped_overflow = false;
+        bool facet_valid = false;
+        std::uint64_t facet_since = 0;
+        Json facet_cache = Json::object();
     };
     static Dropped summarize(const Json& data);
     static bool matches_query(const Dropped& dropped, const EventQuery& query);
     void expire(Clock::time_point now);
     ManagementSettings settings_;
+    Clock::time_point started_{Clock::now()};
     std::mutex mutex_;
     std::condition_variable changed_;
     History logs_, audit_;

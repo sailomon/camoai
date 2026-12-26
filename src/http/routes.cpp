@@ -110,17 +110,8 @@ bool handle_inspect(const std::shared_ptr<Client>& client, const Config& config,
             masked = parse_json(prepared->payload);
         }
         const auto& counts = masking.counts;
-        std::size_t classified = 0;
-        Json detections = Json::object();
-        for (const auto& [name, count] : counts.types) {
-            if (name != "project_secret" && name != "entropy") classified += count;
-            detections[name] = count;
-        }
-        const auto remaining = counts.regex > classified ? counts.regex - classified : std::size_t{};
-        detections["custom"] = detections.value("custom", std::size_t{}) + remaining;
-        detections["ner"] = detections.value("ner", std::size_t{}) + counts.ner;
         client->reply(http::status::ok, {{"masked", std::move(masked)},
-                                         {"detections", std::move(detections)},
+                                         {"detections", detection_breakdown(counts)},
                                          {"actions", {{"masked", counts.masked}, {"redacted", counts.redacted}}},
                                          {"blocked", false}});
     } catch (const PolicyBlocked&) {
