@@ -601,9 +601,19 @@ BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
     auto response = receive(client);
     BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
     BOOST_TEST(response.body() == raw_response);
-    auto routed = Json::parse(admin("audit?mode=shadow&would_decision=routed&provider=cloud"));
-    BOOST_REQUIRE_EQUAL(routed.at("events").size(), 1u);
-    const auto& event = routed.at("events")[0];
+    auto await_events = [&](const std::string& query) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        Json events;
+        do {
+            events = Json::parse(admin(query)).at("events");
+            if (!events.empty()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } while (std::chrono::steady_clock::now() < deadline);
+        return events;
+    };
+    const auto routed_events = await_events("audit?mode=shadow&would_decision=routed&provider=cloud");
+    BOOST_REQUIRE_EQUAL(routed_events.size(), 1u);
+    const auto& event = routed_events[0];
     BOOST_CHECK(event.at("mode") == "shadow");
     BOOST_CHECK(event.at("decision") == "allowed");
     BOOST_CHECK(event.at("would_decision") == "routed");
@@ -632,7 +642,7 @@ BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
     auto blocked_response = receive(blocked_client);
     BOOST_REQUIRE_EQUAL(blocked_response.result_int(), 200u);
     BOOST_TEST(blocked_response.body() == blocked_raw);
-    auto blocked_events = Json::parse(admin("audit?mode=shadow&would_decision=blocked")).at("events");
+    auto blocked_events = await_events("audit?mode=shadow&would_decision=blocked");
     BOOST_REQUIRE_EQUAL(blocked_events.size(), 1u);
     BOOST_CHECK(blocked_events[0].at("would_actions").at("blocked") >= 1);
     BOOST_CHECK(blocked_events[0].at("decision") == "allowed");
