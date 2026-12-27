@@ -803,6 +803,45 @@ BOOST_FIXTURE_TEST_CASE(dashboard_inspect_config_and_pagination, Fixture) {
         Json{{"text", "Project [A]+"}}.dump());
     BOOST_REQUIRE_EQUAL(blocked.result_int(), 200u);
     BOOST_CHECK(Json::parse(blocked.body()).at("blocked") == true);
+    BOOST_CHECK_EQUAL(request(http::verb::get, "/inspect").result_int(), 405u);
+    const auto inspect_chat = request(http::verb::post, "/inspect",
+        Json{{"model", "mock"}, {"messages", {{{"role", "user"}, {"content", "mail " + secret}}}}}.dump());
+    BOOST_REQUIRE_EQUAL(inspect_chat.result_int(), 200u);
+    BOOST_CHECK(!inspect_chat.body().contains(secret));
+    BOOST_CHECK(Json::parse(inspect_chat.body()).at("masked").at("messages").is_array());
+    const auto inspect_messages = request(http::verb::post, "/inspect",
+        Json{{"protocol", "messages"}, {"model", "mock"}, {"max_tokens", 16},
+             {"messages", {{{"role", "user"}, {"content", "mail " + secret}}}}}.dump());
+    BOOST_REQUIRE_EQUAL(inspect_messages.result_int(), 200u);
+    BOOST_CHECK(!inspect_messages.body().contains("protocol"));
+    const auto inspect_responses = request(http::verb::post, "/inspect",
+        Json{{"protocol", "responses"}, {"model", "mock"}, {"input", "mail " + secret}}.dump());
+    BOOST_REQUIRE_EQUAL(inspect_responses.result_int(), 200u);
+    BOOST_CHECK(!inspect_responses.body().contains(secret));
+    const auto inspect_gemini = request(http::verb::post, "/inspect",
+        Json{{"protocol", "gemini"}, {"contents", Json::array({{{"parts", {{{"text", "mail " + secret}}}}}})}}.dump());
+    BOOST_REQUIRE_EQUAL(inspect_gemini.result_int(), 200u);
+    BOOST_CHECK(!inspect_gemini.body().contains(secret));
+    const auto inspect_protocol_blocked = request(http::verb::post, "/inspect",
+        Json{{"model", "mock"}, {"messages", {{{"role", "user"}, {"content", "Project [A]+"}}}}}.dump());
+    BOOST_REQUIRE_EQUAL(inspect_protocol_blocked.result_int(), 200u);
+    BOOST_CHECK(Json::parse(inspect_protocol_blocked.body()).at("blocked") == true);
+    BOOST_CHECK_EQUAL(request(http::verb::post, "/inspect",
+        Json{{"protocol", "unknown"}, {"model", "mock"}}.dump()).result_int(), 400u);
+    BOOST_CHECK_EQUAL(request(http::verb::post, "/inspect", "[]").result_int(), 400u);
+    BOOST_CHECK_EQUAL(request(http::verb::post, "/inspect", "{").result_int(), 400u);
+    {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request req{http::verb::post, "/inspect", 11};
+        req.set(http::field::host, "localhost");
+        req.set(http::field::authorization, "Bearer admin-key");
+        req.set(http::field::content_type, "text/plain");
+        req.body() = "{}";
+        req.prepare_payload();
+        http::write(socket, req);
+        BOOST_CHECK_EQUAL(receive(socket).result_int(), 415u);
+    }
     BOOST_CHECK(get("/logs").at("events").empty());
     BOOST_CHECK(get("/audit").at("events").empty());
     for (int i = 0; i < 2; ++i) {

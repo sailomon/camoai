@@ -477,7 +477,7 @@ if(BUILD_TESTING)
     endforeach()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scan.txt" "person@example.org")
     check_cli(offline 1)
-    add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/core_credentials.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/adapters.cpp tests/streaming.cpp tests/ops.cpp src/ops/management.cpp)
+    add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/simd_kernels.cpp tests/core_utilities.cpp tests/masking_protocol_edges.cpp tests/mcp_edges.cpp tests/async_log.cpp tests/config_parse.cpp src/app/config.cpp src/app/config_parse.cpp tests/core_credentials.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/adapters.cpp tests/streaming.cpp tests/ops.cpp src/ops/management.cpp)
     target_compile_definitions(camo_core_tests PRIVATE CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     if(CAMOAI_ONNXRUNTIME_ROOT)
         target_include_directories(camo_core_tests SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
@@ -494,7 +494,7 @@ if(BUILD_TESTING)
     else()
         message(STATUS "Real OCR media test disabled: tesseract not found")
     endif()
-    target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework re2::re2)
+    target_link_libraries(camo_core_tests PRIVATE camo_core Boost::unit_test_framework re2::re2 CURL::libcurl)
     add_executable(camo_transport_tests tests/transport.cpp src/http/transport.cpp src/http/routing.cpp src/api/responses_socket.cpp)
     target_link_libraries(camo_transport_tests PRIVATE camo_core Boost::unit_test_framework CURL::libcurl Threads::Threads)
     add_test(NAME core_transport_retry_observation COMMAND camo_transport_tests)
@@ -556,13 +556,26 @@ if(BUILD_TESTING)
         structured_person_candidates structured_delimited_skips_non_header_delimiters
         record_id_recovery trusted_entity_boundaries filesystem_path_masking
         mac_address_masking bic_swift_masking vin_masking imei_masking iccid_masking
-        crypto_wallet_masking continuation_context_rejects_near_zero_probability)
+        crypto_wallet_masking continuation_context_rejects_near_zero_probability
+        simd_byte_kernels_parity simd_unicode_view_flags)
     if(CAMOAI_ONNXRUNTIME_ROOT)
         add_core_group(ner_internals ner_extend_span_respects_digit_boundaries window_cache_accounts_container_overhead)
     endif()
     add_core_group(masking_engine
         masking guard_and_fast_scanner_regressions literal_matcher_dense_ids_parity
-        detection_overlap_resolution_is_deterministic)
+        detection_overlap_resolution_is_deterministic protocol_check_tool_blocks_shapes
+        masking_tokens_lookup_rescope_and_limits)
+    add_core_group(core_utilities
+        ner_policy_types_and_detector_defaults json_filter_lookup_and_value_matching
+        notifications_copy_move_limiter_and_emit)
+    add_core_group(mcp_edges
+        mcp_media_inspection_and_protection mcp_prepare_request_and_result_edges)
+    add_core_group(async_log
+        async_log_disabled_console_queue_and_errors
+        async_log_file_append_rotation_and_recovery)
+    add_core_group(config_parse
+        config_parse_validation_helpers config_parse_providers_gateway_and_issues
+        config_from_env_sections_overrides_and_errors)
     add_core_group(credentials
         credential_context_detection credentials_redacted_by_default_with_explicit_overrides
         secret_format_fixture prose_pii_fixture multilingual_local_pii_fixture
@@ -872,7 +885,11 @@ if(BUILD_TESTING)
         set_tests_properties(${name} PROPERTIES TIMEOUT ${http_timeout}
             FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     endfunction()
-    set(http_suites providers gateway stable websocket websocket_shutdown)
+    set(http_suites providers gateway stable websocket websocket_shutdown
+        sensitive_routing sensitive_route_mode sensitive_route_mode_protocols
+        sensitive_redacted_routing sensitive_redacted_route_mode sensitive_alias_route
+        sensitive_provider_rules sensitive_pseudonym_scope sensitive_compressed_route_mode
+        audit_records_model_and_effort)
     set(CAMOAI_TEST_NER_DIR "" CACHE PATH "Optional Xenova/bert-base-NER test fixture")
     if(CAMOAI_ONNXRUNTIME_ROOT AND CAMOAI_TEST_NER_DIR)
         target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_TEST_NER_DIR="${CAMOAI_TEST_NER_DIR}")
@@ -938,7 +955,7 @@ if(BUILD_TESTING)
     add_integration_group(integration_sensitive_jobs sensitive_background_jobs sensitive_background_jobs_route_mode)
     add_integration_group(integration_discovery_projects discovery_projects_and_mcp)
     add_integration_group(integration_discovery_stream discovery_only_stream)
-    add_integration_group(integration_dashboard local_dashboard management_endpoints)
+    add_integration_group(integration_dashboard local_dashboard dashboard_inspect_config_and_pagination management_endpoints)
     add_integration_group(integration_management_profiles profiles_and_tool_guard)
     add_integration_group(integration_management_profile_reload management_reload_in_flight)
     add_integration_group(integration_management_reload_failure management_reload_failure)
@@ -973,6 +990,9 @@ option(CAMOAI_COVERAGE "Instrument CamoAI sources for LLVM coverage" OFF)
 if(CAMOAI_COVERAGE)
     foreach(target IN ITEMS camo_core camoai)
         target_compile_options(${target} PRIVATE -fprofile-instr-generate -fcoverage-mapping -O0)
+        # Highway includes byte_kernels.cpp once per SIMD target; LLVM coverage
+        # mappings collide across those copies, so instrument only the baseline.
+        target_compile_definitions(${target} PRIVATE HWY_COMPILE_ONLY_STATIC)
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
             # ELF continuous profiling needs the bias variable used by %c.
             target_compile_options(${target} PRIVATE -mllvm -runtime-counter-relocation)

@@ -1,0 +1,661 @@
+// SPDX-FileCopyrightText: 2026 sailomon
+// SPDX-License-Identifier: Apache-2.0
+
+#include "app/config.hpp"
+#include "app/config_parse.hpp"
+
+#include <boost/test/unit_test.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+using Json = nlohmann::json;
+
+struct EnvGuard {
+    struct Saved {
+        std::string name;
+        std::optional<std::string> value;
+    };
+    std::vector<Saved> saved;
+    ~EnvGuard() {
+        for (const auto& item : saved) {
+            if (item.value) ::setenv(item.name.c_str(), item.value->c_str(), 1);
+            else ::unsetenv(item.name.c_str());
+        }
+    }
+    void save(const std::string& name) {
+        if (std::find_if(saved.begin(), saved.end(), [&](const Saved& s) { return s.name == name; }) != saved.end())
+            return;
+        const char* value = std::getenv(name.c_str());
+        saved.push_back({name, value ? std::optional<std::string>(value) : std::nullopt});
+    }
+    void set(const std::string& name, const std::string& value) {
+        save(name);
+        ::setenv(name.c_str(), value.c_str(), 1);
+    }
+    void unset(const std::string& name) {
+        save(name);
+        ::unsetenv(name.c_str());
+    }
+};
+
+struct TempDir {
+    std::filesystem::path path;
+    TempDir() {
+        static std::atomic<unsigned> counter{0};
+        path = std::filesystem::temp_directory_path() /
+               ("camoai_config_test_" + std::to_string(::getpid()) + "_" + std::to_string(++counter));
+        std::filesystem::create_directories(path);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+    std::string file(const std::string& name, const Json& content) {
+        const auto target = path / name;
+        std::ofstream out(target);
+        out << content.dump();
+        return target.string();
+    }
+    std::string raw(const std::string& name, std::string_view content) {
+        const auto target = path / name;
+        std::ofstream out(target);
+        out << content;
+        return target.string();
+    }
+};
+
+std::string config_issue(const Json& settings) {
+    std::string combined;
+    for (const auto& issue : camo::config_parse::collect_issues(settings)) {
+        if (!combined.empty()) combined += '\n';
+        combined += issue;
+    }
+    return combined;
+}
+
+void write_private_file(const std::string& path, std::string_view content) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << content;
+    out.close();
+    ::chmod(path.c_str(), 0600);
+}
+
+std::string config_failure(const std::function<void()>& action) {
+    try {
+        action();
+    } catch (const camo::ConfigErrors& error) {
+        return error.what();
+    }
+    BOOST_FAIL("expected ConfigErrors");
+    return {};
+}
+
+} // namespace
+
+BOOST_AUTO_TEST_CASE(config_parse_validation_helpers) {
+    EnvGuard env;
+    env.save("CAMOAI_ADMIN_KEY");
+    env.set("CAMOAI_COV_VALID", "value");
+    env.unset("CAMOAI_COV_MISSING");
+    BOOST_CHECK_EQUAL(camo::config_parse::env_value("CAMOAI_COV_VALID"), "value");
+    BOOST_CHECK_EQUAL(camo::config_parse::env_value("CAMOAI_COV_MISSING", "fallback"), "fallback");
+
+    TempDir temp;
+    const auto good = temp.file("good.json", Json{{"a", 1}});
+    BOOST_CHECK(camo::config_parse::load_settings_file(good.c_str()).contains("a"));
+    const auto duplicate = temp.raw("duplicate.json", R"({"a":1,"a":2})");
+    BOOST_CHECK_EXCEPTION(camo::config_parse::load_settings_file(duplicate.c_str()),
+                          std::invalid_argument, [](const auto& e) {
+                              return std::string(e.what()) == "Duplicate configuration key";
+                          });
+    const auto scalar = temp.raw("scalar.json", "[1,2,3]");
+    BOOST_CHECK_THROW(camo::config_parse::load_settings_file(scalar.c_str()), std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::load_settings_file((temp.path / "missing.json").c_str()),
+                      std::runtime_error);
+
+    BOOST_CHECK_THROW(camo::config_parse::parse_server(Json::array()), std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::parse_server(Json{{"port", -1}}), std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::parse_server(Json{{"port", 70000}}), std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::parse_server(Json{{"bogus", 1}}), std::runtime_error);
+    auto server = camo::config_parse::parse_server(Json{
+        {"port", 0u}, {"workers", 2u}, {"max_connections", 4u}, {"stream_workers", 1u},
+        {"max_concurrent_requests", 2u}, {"upstream_timeout_seconds", 10u},
+        {"connect_timeout_seconds", 5u}, {"client_timeout_seconds", 30u},
+        {"max_header_bytes", 4096u}, {"max_request_bytes", 8192u},
+        {"max_response_bytes", 8192u}, {"max_sse_event_bytes", 8192u}});
+    BOOST_CHECK_EQUAL(server.port, 0);
+    BOOST_CHECK_EQUAL(server.workers, 2u);
+
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(Json::array()), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"buffer_size", 0}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"dashboard", true}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"log_file", "relative.log"}}),
+                      std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"log_file", std::string("/tmp/a\0b", 8)}}),
+                      std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(
+                          Json{{"log_file", (temp.path / "no_dir" / "events").string()}}), std::invalid_argument);
+    const auto public_log = (temp.path / "public.log").string();
+    write_private_file(public_log, "x");
+    ::chmod(public_log.c_str(), 0644);
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"log_file", public_log}}),
+                      std::invalid_argument);
+    const auto private_log = (temp.path / "private.log").string();
+    write_private_file(private_log, "x");
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"level", "debug"}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(
+                          Json{{"enabled", true}, {"api_key_env", "bad-name"}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(
+                          Json{{"enabled", true}, {"api_key_env", "CAMOAI_COV_MISSING"}}), std::invalid_argument);
+    env.set("CAMOAI_COV_BADKEY", "bad key!");
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(
+                          Json{{"enabled", true}, {"api_key_env", "CAMOAI_COV_BADKEY"}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"unknown", true}}), std::invalid_argument);
+    env.set("CAMOAI_ADMIN_KEY", "admintoken123");
+    auto management = camo::config_parse::parse_management(Json{
+        {"enabled", true}, {"dashboard", true}, {"buffer_size", 100u}, {"retention_minutes", 10u},
+        {"max_streams", 2u}, {"log_queue", 10u}, {"log_bytes", 2048u}, {"log_retention", 2u},
+        {"log_console", true}, {"log_file", private_log}, {"logs", false}, {"audit", false},
+        {"include_timings", false}, {"include_detection_counts", false}, {"level", "warn"}});
+    BOOST_CHECK_EQUAL(management.bearer, "Bearer admintoken123");
+    BOOST_CHECK(management.warnings_only);
+    BOOST_CHECK(!management.logs);
+
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(Json::array()), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(Json{{"unknown_fields", "bad"}}),
+                      std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(Json{{"profile", "custom"}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(Json{{"media", "allow"}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(Json{{"unknown", true}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(Json{{"ocr", Json::array()}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"ocr", {{"command", "ocr"}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"ocr", {{"command", Json::array()}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"ocr", {{"command", Json::array({1})}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"ocr", {{"command", Json::array({"ocr"})}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"ocr", {{"command", Json::array({"ocr", "{input}"})}, {"timeout_ms", 50}}}}),
+                      std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"ocr", {{"command", Json::array({"ocr", "{input}"})}, {"max_output_bytes", 0}}}}),
+                      std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"ocr", {{"command", Json::array({"ocr", "{input}"})}, {"extra", 1}}}}),
+                      std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"ocr", {{"timeout_ms", 500}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"repeated_mentions", "yes"}}), std::invalid_argument);
+    auto privacy = camo::config_parse::parse_privacy(Json{
+        {"unknown_fields", "reject"}, {"profile", "maximum"}, {"media", "strip"},
+        {"repeated_mentions", true},
+        {"ocr", {{"command", {"ocr", "{input}"}}, {"timeout_ms", 500}, {"max_output_bytes", 1000}}}});
+    BOOST_CHECK(privacy.unknown_fields == camo::PrivacySettings::UnknownFields::reject);
+    BOOST_CHECK(privacy.media == camo::PrivacySettings::Media::strip);
+    BOOST_CHECK_EQUAL(privacy.ocr_timeout_ms, 500u);
+    privacy = camo::config_parse::parse_privacy(Json{
+        {"unknown_fields", "inspect"}, {"profile", "balanced"}, {"media", "reject"}});
+    BOOST_CHECK(privacy.media == camo::PrivacySettings::Media::reject);
+    privacy = camo::config_parse::parse_privacy(Json{
+        {"unknown_fields", "inspect"}, {"profile", "strict"}, {"media", "inspect"}});
+    BOOST_CHECK(privacy.media == camo::PrivacySettings::Media::inspect);
+}
+
+BOOST_AUTO_TEST_CASE(config_parse_providers_gateway_and_issues) {
+    EnvGuard env;
+    env.set("CAMOAI_COV_GW_KEY", "gatewaytoken");
+    env.set("CAMOAI_COV_GW_PREV", "previoustoken");
+    env.set("CAMOAI_COV_GW_DUP", "gatewaytoken");
+    env.set("CAMOAI_COV_PROVIDER_KEY", "providertoken");
+
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(Json::array()), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(Json{{"extra", 1}}), std::invalid_argument);
+    BOOST_CHECK(camo::config_parse::parse_gateway(Json{{"credentials", Json::object()}}).credentials.empty());
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(Json{{"credentials", Json::array()}}),
+                      std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", Json::object()}, {"extra", 1}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"bad-name!", Json::object()}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", 1}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", Json::object()}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "bad-name"}}}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_MISSING_GW"}}}}}}),
+                      std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"previous_api_key_env", "CAMOAI_COV_GW_DUP"},
+                                                     {"api_key_env", "CAMOAI_COV_GW_KEY"}}}}}}),
+                      std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                                     {"projects", "proj"}}}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                                     {"projects", Json::array()}}}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                                     {"projects", Json::array({1})}}}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                                     {"projects", {"bad name"}}}}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                                     {"projects", {"p", "p"}}}}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                                     {"requests_per_minute", 0}}}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                                     {"max_concurrent_requests", 0}}}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(
+                          Json{{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                                     {"bogus", 1}}}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_gateway(Json{{"credentials", {
+                          {"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"}}},
+                          {"b", {{"api_key_env", "CAMOAI_COV_GW_DUP"}}}}}}), std::invalid_argument);
+    auto gateway = camo::config_parse::parse_gateway(Json{{"credentials", {
+        {"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"}, {"previous_api_key_env", "CAMOAI_COV_GW_PREV"},
+               {"projects", {"proj"}}, {"applications", {"app"}},
+               {"requests_per_minute", 5u}, {"max_concurrent_requests", 2u}}}}}});
+    BOOST_CHECK_EQUAL(gateway.credentials.at("a").api_key, "gatewaytoken");
+    BOOST_CHECK_EQUAL(gateway.credentials.at("a").requests_per_minute, 5u);
+    BOOST_CHECK_EQUAL(gateway.credentials.at("a").applications.size(), 1u);
+
+    BOOST_CHECK_THROW(camo::config_parse::make_provider(std::string("https://a\0b", 11), ""),
+                      std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::make_provider("not a url", ""), std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::make_provider("https://example.com/?x=1", ""),
+                      std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::make_provider("https://example.com/#frag", ""),
+                      std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::make_provider("http://example.com", ""),
+                      std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::make_provider("https://example.com", "bad key"),
+                      std::runtime_error);
+    auto loopback = camo::config_parse::make_provider("http://127.0.0.1:9000///", "key");
+    BOOST_CHECK_EQUAL(loopback.upstream_url, "http://127.0.0.1:9000");
+    auto https = camo::config_parse::make_provider("https://example.com/v1/", "");
+    BOOST_CHECK_EQUAL(https.base_url, "https://example.com/v1");
+
+    BOOST_CHECK_THROW(camo::config_parse::parse_provider(Json::array()), std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::parse_provider(Json{{"base_url", 1}}), std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::parse_provider(
+                          Json{{"base_url", "https://example.com"}, {"extra", 1}}), std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::parse_provider(
+                          Json{{"base_url", "https://example.com"}, {"api_key_env", "bad-name"}}),
+                      std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::parse_provider(
+                          Json{{"base_url", "https://example.com"}, {"api_key_env", "CAMOAI_COV_MISSING_P"}}),
+                      std::runtime_error);
+    BOOST_CHECK_THROW(camo::config_parse::parse_provider(
+                          Json{{"base_url", "https://example.com"}, {"auth", "bogus"}}), std::runtime_error);
+    auto provider = camo::config_parse::parse_provider(
+        Json{{"base_url", "https://example.com"}, {"api_key_env", "CAMOAI_COV_PROVIDER_KEY"},
+             {"auth", "x-api-key"}});
+    BOOST_CHECK_EQUAL(provider.api_key, "providertoken");
+    BOOST_CHECK_EQUAL(provider.auth, "x-api-key");
+    provider = camo::config_parse::parse_provider(
+        Json{{"base_url", "http://127.0.0.1:8000"}, {"auth", "bearer"}});
+    BOOST_CHECK_EQUAL(provider.auth, "bearer");
+    provider = camo::config_parse::parse_provider(Json{{"base_url", "https://example.com"}});
+    BOOST_CHECK_EQUAL(provider.auth, "auto");
+
+    BOOST_CHECK(!config_issue(Json::array()).empty());
+    BOOST_CHECK(config_issue(Json{{"bogus", 1}}).find("Unknown configuration field") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"server", "bad"}}).find("server:") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"management", "bad"}}).find("management:") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"management", {{"dashboard", "yes"}}}})
+                    .find("Invalid setting value type") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"privacy", "bad"}}).find("privacy:") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"gateway", "bad"}}).find("gateway:") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"credentials", 5}}).find("credentials:") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"json_context", 5}}).find("json_context:") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"providers", Json::object()}})
+                    .find("Expected named providers") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"providers", {{"bad name", Json{{"base_url", "https://e.com"}}}}}})
+                    .find("Invalid provider name") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"providers", {{"p", Json{{"base_url", "http://example.com"}}}}},
+                                  {"default_provider", "p"}})
+                    .find("providers.p:") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"providers", {{"p", Json{{"base_url", "https://e.com"}}}}},
+                                  {"default_provider", 5}})
+                    .find("default_provider must be a string") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"providers", {{"p", Json{{"base_url", "https://e.com"}}}}},
+                                  {"default_provider", "missing"}})
+                    .find("Set default_provider") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"default_provider", 5}})
+                    .find("default_provider must be a string") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"default_provider", "p"}})
+                    .find("default_provider requires providers") != std::string::npos);
+    for (const char* alias : {"fallback_provider", "responses", "messages", "gemini"}) {
+        BOOST_CHECK(config_issue(Json{{alias, 5}}).find(std::string(alias) + " must be a string") !=
+                    std::string::npos);
+        BOOST_CHECK(config_issue(Json{{alias, "p"}}).find(std::string(alias) + " requires providers") !=
+                    std::string::npos);
+        BOOST_CHECK(config_issue(Json{{"providers", {{"p", {{"base_url", "https://e.com"}}}}},
+                                      {alias, "missing"}})
+                        .find(std::string("Set ") + alias) != std::string::npos);
+    }
+    BOOST_CHECK(config_issue(Json{{"sensitive_provider", 5}})
+                    .find("sensitive_provider must be a string") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"sensitive_provider", "p"}})
+                    .find("sensitive_provider requires providers") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"providers", {{"p", {{"base_url", "https://e.com"}}}}},
+                                  {"sensitive_provider", "missing"}})
+                    .find("Set sensitive_provider") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"sensitive_mode", "bad"}})
+                    .find("sensitive_mode must be mask or route") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"sensitive_mode", "route"}})
+                    .find("sensitive_mode requires sensitive_provider") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"enforcement", "bad"}})
+                    .find("enforcement:") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"codex_models", Json::object()}})
+                    .find("Expected an array") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"codex_models", Json::array({Json{{"slug", 1}}, Json::object()})}})
+                    .find("Each Codex model needs a slug") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"gateway", {{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                                                           {"projects", {"proj"}},
+                                                                           {"applications", {"app"}}}}}}}}})
+                    .find("Unknown gateway project scope") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"allowlist", {{"custom", {{"missing", {"x"}}}}}}})
+                    .find("Unknown allowlisted custom rule") != std::string::npos);
+    const Json valid = {
+        {"providers", {{"p", {{"base_url", "https://example.com"}}}}},
+        {"default_provider", "p"},
+        {"fallback_provider", "p"}, {"responses", "p"}, {"messages", "p"}, {"gemini", "p"},
+        {"sensitive_provider", "p"}, {"sensitive_mode", "mask"},
+        {"enforcement", "enforce"}, {"codex_models", Json::array({Json{{"slug", "m"}}})},
+        {"patterns", {{"customer", "CUST-[0-9]+"}}},
+        {"allowlist", {{"custom", {{"customer", {"CUST-000000"}}}}}},
+        {"project_rules", {{"proj", {{"rule", {{"literal", "Alpha"}}}}}}},
+        {"application_rules", {{"app", {{"rule", {{"literal", "Beta"}}}}}}},
+        {"gateway", {{"credentials", {{"a", {{"api_key_env", "CAMOAI_COV_GW_KEY"},
+                                             {"projects", {"proj"}}, {"applications", {"app"}}}}}}}}
+    };
+    BOOST_CHECK(config_issue(valid).empty());
+}
+
+BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
+    EnvGuard env;
+    for (const char* name : {"CAMOAI_CONFIG", "CAMOAI_PORT", "CAMOAI_HOST", "CAMOAI_UPSTREAM",
+                             "CAMOAI_API_KEY", "OPENAI_API_KEY", "CAMOAI_ADMIN_KEY",
+                             "CAMOAI_COV_GW", "CAMOAI_COV_PSEUDO", "CAMOAI_COV_P2"}) {
+        env.save(name);
+    }
+    TempDir temp;
+    const auto log_file = (temp.path / "events").string();
+    write_private_file(log_file, "");
+    env.set("CAMOAI_ADMIN_KEY", "admintoken");
+    env.set("CAMOAI_COV_GW", "gatewaytoken");
+    env.set("CAMOAI_COV_PSEUDO", std::string(64, 'a'));
+    env.set("CAMOAI_COV_P2", "providertwo");
+
+    Json full = {
+        {"server", {{"port", 1234}, {"workers", 2}, {"max_connections", 8},
+                    {"stream_workers", 1}, {"max_concurrent_requests", 2},
+                    {"upstream_timeout_seconds", 10}, {"connect_timeout_seconds", 5},
+                    {"client_timeout_seconds", 30}, {"max_header_bytes", 4096},
+                    {"max_request_bytes", 8192}, {"max_response_bytes", 8192},
+                    {"max_sse_event_bytes", 8192}}},
+        {"management", {{"enabled", true}, {"dashboard", true}, {"buffer_size", 100},
+                        {"retention_minutes", 10}, {"max_streams", 2}, {"log_queue", 10},
+                        {"log_bytes", 2048}, {"log_retention", 2}, {"log_console", false},
+                        {"log_file", log_file}, {"logs", false}, {"audit", false},
+                        {"include_timings", false}, {"include_detection_counts", false},
+                        {"level", "warn"}}},
+        {"gateway", {{"credentials", {{"gw", {{"api_key_env", "CAMOAI_COV_GW"},
+                                             {"projects", {"proj"}},
+                                             {"applications", {"app"}},
+                                             {"requests_per_minute", 5},
+                                             {"max_concurrent_requests", 2}}}}}}},
+        {"codex_models", Json::array({Json{{"slug", "m1"}}})},
+        {"providers", {
+            {"p1", {{"base_url", "https://example.com/v1"}}},
+            {"p2", {{"base_url", "https://two.example.com"}, {"api_key_env", "CAMOAI_COV_P2"},
+                    {"auth", "x-api-key"}}}}},
+        {"default_provider", "p1"},
+        {"sensitive_provider", "p2"},
+        {"sensitive_mode", "route"},
+        {"enforcement", "shadow"},
+        {"responses", "p1"}, {"messages", "p2"}, {"gemini", "p2"},
+        {"pseudonyms", {{"key_env", "CAMOAI_COV_PSEUDO"}}},
+        {"restore", {{"text", false}, {"arguments", true}, {"tools", {{"t", true}}},
+                     {"fields", {{"t", {{"f", false}}}}}}},
+        {"privacy", {{"unknown_fields", "reject"}, {"profile", "strict"}, {"media", "strip"},
+                     {"repeated_mentions", true},
+                     {"ocr", {{"command", {"ocr", "{input}"}}, {"timeout_ms", 500},
+                              {"max_output_bytes", 1000}}}}},
+        {"credentials", {{"fields", {"api_key"}}}},
+        {"json_context", {{"enabled", true}}},
+        {"discovery", {{"enabled", true}}},
+        {"tool_guard", {{"enabled", true}, {"patterns", {"secret"}}}},
+        {"parallelism", Json::object()},
+        {"cache", Json::object()},
+        {"project_rules", {{"proj", {{"rule", {{"literal", "Alpha"}}}}}}},
+        {"provider_rules", {{"p1", {{"rule", {{"literal", "Beta"}}}}},
+                            {"p2", {{"rule", {{"literal", "Gamma"}}}}}}},
+        {"application_rules", {{"app", {{"rule", {{"literal", "Delta"}}}}}}},
+        {"mcp_servers", {{"m1", {{"base_url", "http://127.0.0.1:1234"}}}}},
+        {"jobs", {{"enabled", true}, {"ttl_seconds", 10}, {"capacity", 5}}},
+        {"notifications", {{"enabled", true}, {"target", "syslog"}, {"interval_seconds", 30}}},
+        {"encoded", {{"enabled", true}, {"max_depth", 2}, {"max_decoded_bytes", 1000}}},
+        {"patterns", {{"customer", "CUST-[0-9]+"}}},
+        {"allowlist", {{"custom", {{"customer", {"CUST-000000"}}}}}}
+    };
+    env.set("CAMOAI_CONFIG", temp.file("full.json", full));
+    auto config = camo::config_from_env();
+    BOOST_CHECK_EQUAL(config.server.port, 1234);
+    BOOST_CHECK(config.routes.contains("/v1/chat/completions"));
+    BOOST_CHECK(config.routes.contains("/v1/responses"));
+    BOOST_CHECK(config.routes.contains("/v1/responses/compact"));
+    BOOST_CHECK(config.routes.contains("/v1/messages"));
+    BOOST_CHECK(config.routes.contains("/v1beta/models"));
+    BOOST_CHECK(config.routes.contains("/mcp/m1"));
+    BOOST_CHECK(config.sensitive_routes.contains("/v1/chat/completions"));
+    BOOST_CHECK(config.routes.at("/v1/chat/completions").rules.size() == 1u);
+    BOOST_CHECK(config.sensitive_routes.at("/v1/responses").rules.size() == 1u);
+    BOOST_CHECK(config.jobs != nullptr);
+    BOOST_CHECK(config.observation != nullptr);
+    BOOST_CHECK(config.gateway_auth != nullptr);
+    BOOST_CHECK(config.management.warnings_only);
+    BOOST_CHECK(config.pseudonym_key.has_value());
+    BOOST_CHECK(config.enforcement == camo::Enforcement::shadow);
+    BOOST_CHECK(config.sensitive_mode == camo::SensitiveMode::route);
+    BOOST_CHECK_EQUAL(config.applications.at("app").size(), 1u);
+    BOOST_CHECK_EQUAL(config.projects.at("proj").size(), 1u);
+    {
+        camo::Masking masking(config.detection);
+        BOOST_CHECK(masking.decode_depth == 2u);
+    }
+
+    auto preview = camo::config_preview(config);
+    BOOST_CHECK_EQUAL(preview.at("enforcement"), "shadow");
+    BOOST_CHECK_EQUAL(preview.at("sensitive_mode"), "route");
+    BOOST_CHECK(preview.at("pseudonyms").at("key_configured").get<bool>());
+    BOOST_CHECK_EQUAL(preview.at("applications").size(), 1u);
+    BOOST_CHECK_EQUAL(preview.at("projects").size(), 1u);
+    BOOST_CHECK_EQUAL(preview.at("detection").at("privacy").at("media"), "strip");
+    BOOST_CHECK_EQUAL(preview.at("detection").at("privacy").at("unknown_fields"), "reject");
+    BOOST_CHECK_EQUAL(preview.at("gateway").at("credentials").size(), 1u);
+    bool saw_compact = false;
+    bool saw_models = false;
+    bool saw_mcp = false;
+    bool saw_gemini = false;
+    for (const auto& route : preview.at("routes")) {
+        if (route.at("operation") == "compact") saw_compact = true;
+        if (route.at("operation") == "models") saw_models = true;
+        if (route.at("api") == "mcp") saw_mcp = true;
+        if (route.at("api") == "gemini") saw_gemini = true;
+    }
+    BOOST_CHECK(saw_compact);
+    BOOST_CHECK(saw_models);
+    BOOST_CHECK(saw_mcp);
+    BOOST_CHECK(saw_gemini);
+
+    Json fallback = {
+        {"providers", {{"p1", {{"base_url", "https://example.com"}}}}},
+        {"default_provider", "p1"},
+        {"fallback_provider", "p1"},
+        {"sensitive_provider", "p1"},
+        {"enforcement", "passthrough"}
+    };
+    env.set("CAMOAI_CONFIG", temp.file("fallback.json", fallback));
+    auto fallback_config = camo::config_from_env();
+    BOOST_CHECK(fallback_config.routes.contains("/v1/responses"));
+    BOOST_CHECK(fallback_config.routes.contains("/v1/messages"));
+    BOOST_CHECK(fallback_config.sensitive_routes.at("/v1/messages").rules.empty());
+    auto fallback_preview = camo::config_preview(fallback_config);
+    BOOST_CHECK_EQUAL(fallback_preview.at("enforcement"), "passthrough");
+    BOOST_CHECK_EQUAL(fallback_preview.at("sensitive_mode"), "mask");
+    BOOST_CHECK(fallback_preview.at("applications").is_array());
+    BOOST_CHECK(fallback_preview.at("projects").is_array());
+
+    env.unset("CAMOAI_CONFIG");
+    env.set("CAMOAI_UPSTREAM", "http://127.0.0.1:9000/");
+    env.set("CAMOAI_API_KEY", "envtoken");
+    env.set("CAMOAI_PORT", "8080");
+    env.set("CAMOAI_HOST", "127.0.0.2");
+    auto minimal = camo::config_from_env(nullptr, true);
+    BOOST_CHECK_EQUAL(minimal.server.port, 8080);
+    BOOST_CHECK_EQUAL(minimal.server.listen_address, "127.0.0.2");
+    BOOST_CHECK_EQUAL(minimal.routes.at("/v1/chat/completions").upstream_url,
+                      "http://127.0.0.1:9000/chat/completions");
+    auto minimal_preview = camo::config_preview(minimal);
+    BOOST_CHECK_EQUAL(minimal_preview.at("enforcement"), "enforce");
+    BOOST_CHECK_EQUAL(minimal_preview.at("detection").at("privacy").at("media"), "inspect");
+    BOOST_CHECK_EQUAL(minimal_preview.at("detection").at("privacy").at("unknown_fields"), "inspect");
+
+    auto changes = camo::restart_required_changes(config.server, config.management,
+                                                  config.parallelism, config.pseudonym_key, config);
+    BOOST_CHECK(changes.empty());
+    auto changed_server = config.server;
+    changed_server.port = 1;
+    auto server_changes = camo::restart_required_changes(changed_server, config.management,
+                                                         config.parallelism, config.pseudonym_key, config);
+    BOOST_CHECK_EQUAL(server_changes.size(), 1u);
+    BOOST_CHECK_EQUAL(server_changes.front(), "server");
+    auto changed_management = config.management;
+    changed_management.logs = !changed_management.logs;
+    auto management_changes = camo::restart_required_changes(config.server, changed_management,
+                                                             config.parallelism, config.pseudonym_key, config);
+    BOOST_CHECK_EQUAL(management_changes.front(), "management");
+    auto parallelism_changes = camo::restart_required_changes(config.server, config.management,
+                                                              Json{{"changed", true}},
+                                                              config.pseudonym_key, config);
+    BOOST_CHECK_EQUAL(parallelism_changes.front(), "parallelism");
+    auto pseudonym_changes = camo::restart_required_changes(config.server, config.management,
+                                                            config.parallelism, std::nullopt, config);
+    BOOST_CHECK_EQUAL(pseudonym_changes.front(), "pseudonyms");
+
+    env.set("CAMOAI_PORT", "abc");
+    BOOST_CHECK(config_failure([] { (void)camo::config_from_env(); })
+                    .find("CAMOAI_PORT") != std::string::npos);
+    env.set("CAMOAI_PORT", "70000");
+    BOOST_CHECK(config_failure([] { (void)camo::config_from_env(); })
+                    .find("CAMOAI_PORT") != std::string::npos);
+    env.set("CAMOAI_PORT", "80x");
+    BOOST_CHECK(config_failure([] { (void)camo::config_from_env(); })
+                    .find("CAMOAI_PORT") != std::string::npos);
+    env.unset("CAMOAI_PORT");
+    env.set("CAMOAI_HOST", "999.1.1.1");
+    BOOST_CHECK(config_failure([] { (void)camo::config_from_env(); })
+                    .find("CAMOAI_HOST") != std::string::npos);
+    env.unset("CAMOAI_HOST");
+
+    auto defaults_config = camo::config_from_env();
+    BOOST_CHECK(defaults_config.routes.contains("/v1/chat/completions"));
+    env.set("CAMOAI_CONFIG", (temp.path / "missing.json").string());
+    BOOST_CHECK_THROW(camo::config_from_env(), std::runtime_error);
+    env.set("CAMOAI_CONFIG", temp.raw("dup.json", R"({"server":{}, "server":{}})"));
+    BOOST_CHECK_THROW(camo::config_from_env(), std::invalid_argument);
+    env.set("CAMOAI_CONFIG", temp.raw("scalar.json", "[]"));
+    BOOST_CHECK_THROW(camo::config_from_env(), std::runtime_error);
+
+    auto check_error = [&](const Json& settings, const std::string& expected) {
+        env.set("CAMOAI_CONFIG", temp.file("error.json", settings));
+        const auto message = config_failure([] { (void)camo::config_from_env(); });
+        BOOST_CHECK_MESSAGE(message.find(expected) != std::string::npos,
+                            "expected '" + expected + "' in '" + message + "'");
+    };
+    const Json provider = {{"providers", {{"p", {{"base_url", "https://example.com"}}}}},
+                           {"default_provider", "p"}};
+    auto with_provider = [&](Json extra) {
+        Json value = provider;
+        value.update(extra);
+        return value;
+    };
+    check_error({{"secrets", 5}}, "Invalid secret source or discovery configuration");
+    check_error(with_provider({{"provider_rules", {{"unknown", {{"r", {{"literal", "x"}}}}}}}}),
+                "Unknown provider rule scope");
+    check_error({{"restore", 5}}, "Expected restore object");
+    check_error({{"restore", {{"tools", 5}}}}, "Invalid restore map");
+    check_error({{"restore", {{"tools", {{"", true}}}}}}, "Empty tool name");
+    check_error({{"restore", {{"fields", {{"t", 5}}}}}}, "Invalid field map");
+    check_error({{"restore", {{"tools", {{"t", "bad"}}}}}}, "Invalid configuration value type");
+    check_error({{"restore", {{"unknown", true}}}}, "Unknown restore setting");
+    check_error({{"pseudonyms", 5}}, "Expected pseudonyms.key_env");
+    check_error({{"pseudonyms", {{"other", 1}}}}, "Expected pseudonyms.key_env");
+    check_error({{"pseudonyms", {{"key_env", "bad-name"}}}}, "Invalid pseudonyms.key_env");
+    check_error({{"pseudonyms", {{"key_env", 5}}}}, "Invalid configuration value type");
+    env.set("CAMOAI_COV_PSEUDO", "short");
+    check_error({{"pseudonyms", {{"key_env", "CAMOAI_COV_PSEUDO"}}}},
+                "Expected a 64-digit hex pseudonym key");
+    env.set("CAMOAI_COV_PSEUDO", std::string(64, 'z'));
+    check_error({{"pseudonyms", {{"key_env", "CAMOAI_COV_PSEUDO"}}}}, "Invalid hex pseudonym key");
+    check_error({{"mcp_servers", 5}}, "Expected MCP server map");
+    check_error({{"mcp_servers", {{"bad name", {{"base_url", "https://example.com"}}}}}},
+                "Invalid MCP name");
+    check_error({{"providers", {{"mcp_m1", {{"base_url", "https://example.com"}}}}},
+                 {"default_provider", "mcp_m1"},
+                 {"mcp_servers", {{"m1", {{"base_url", "https://example.com"}}}}}},
+                "MCP provider name collision");
+    Json jobs_config = with_provider({{"jobs", {{"enabled", true}}}});
+    check_error(jobs_config, "Jobs require Responses routing");
+    check_error(with_provider({{"notifications", {{"extra", true}}}}),
+                "Invalid notifications configuration");
+    check_error(with_provider({{"notifications", {{"target", "file"}}}}),
+                "Invalid notifications configuration");
+    check_error(with_provider({{"notifications", {{"interval_seconds", 0}}}}),
+                "Invalid notifications configuration");
+    check_error({{"discovery", {{"enabled", true}}}}, "Discovery requires management authentication");
+    check_error({{"encoded", 5}}, "Invalid configuration value type");
+    check_error({{"encoded", {{"max_depth", 0}}}}, "Invalid decoding limits");
+    check_error({{"encoded", {{"enabled", false}, {"extra", true}}}}, "Unknown encoded option");
+    check_error({{"project_rules", 5}}, "Expected a rule map");
+    check_error({{"project_rules", {{"bad name", {{"r", {{"literal", "x"}}}}}}}},
+                "Invalid rule scope");
+    check_error({{"project_rules", {{"proj", Json::object()}}}},
+                "Expected additional named rules");
+    env.set("CAMOAI_COV_GW", "admintoken");
+    check_error(with_provider({{"management", {{"enabled", true}}},
+                               {"gateway", {{"credentials", {{"gw", {{"api_key_env", "CAMOAI_COV_GW"}}}}}}}}),
+                "Gateway credential must differ from management key");
+    env.set("CAMOAI_COV_GW", "othertoken");
+    env.set("CAMOAI_COV_GW_PREV", "admintoken");
+    check_error(with_provider({{"management", {{"enabled", true}}},
+                               {"gateway", {{"credentials", {{"gw", {{"api_key_env", "CAMOAI_COV_GW"},
+                                                                     {"previous_api_key_env", "CAMOAI_COV_GW_PREV"}}}}}}}}),
+                "Gateway credential must differ from management key");
+}

@@ -119,3 +119,81 @@ run_init(bad_config --config --yes)
 if(NOT bad_config_status EQUAL 2 OR NOT bad_config_errors MATCHES "Expected --config PATH")
     message(FATAL_ERROR "Expected --config to reject option-like value: ${bad_config} ${bad_config_errors}")
 endif()
+run_init(bad_port --port 0 --yes)
+if(NOT bad_port_status EQUAL 2 OR NOT bad_port_errors MATCHES "Port must be between 1 and 65535")
+    message(FATAL_ERROR "Expected invalid --port value to be rejected: ${bad_port} ${bad_port_errors}")
+endif()
+run_init(missing_port --port)
+if(NOT missing_port_status EQUAL 2 OR NOT missing_port_errors MATCHES "Expected --port PORT")
+    message(FATAL_ERROR "Expected --port to reject missing value: ${missing_port} ${missing_port_errors}")
+endif()
+run_init(again_text --config "${config}" --yes)
+if(NOT again_text_status EQUAL 2 OR NOT again_text_errors MATCHES "already exists")
+    message(FATAL_ERROR "Expected existing config text error: ${again_text} ${again_text_errors}")
+endif()
+run_init(home --config "~/camo-home.json" --port 9095 --yes --json)
+if(NOT home_status EQUAL 0)
+    message(FATAL_ERROR "Expected ~ expansion to succeed: ${home} ${home_errors}")
+endif()
+string(JSON home_path GET "${home}" config_path)
+if(NOT home_path MATCHES "${root}/home/camo-home\\.json" OR NOT EXISTS "${root}/home/camo-home.json")
+    message(FATAL_ERROR "Expected HOME expansion for ${home_path}")
+endif()
+
+set(all_config "${root}/all.json")
+file(WRITE "${root}/all_input" "a\n9292\n${all_config}\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PATH=${root}/bin" "HOME=${root}/home"
+        "${PROXY}" init
+    INPUT_FILE "${root}/all_input" RESULT_VARIABLE all_status
+    OUTPUT_VARIABLE all_output ERROR_VARIABLE all_errors TIMEOUT 60)
+if(NOT all_status EQUAL 0 OR NOT all_output MATCHES "Codex CLI" OR
+   NOT all_output MATCHES "Cline:" OR NOT all_output MATCHES "Cursor:" OR
+   NOT all_output MATCHES "Ollama:" OR
+   NOT all_output MATCHES "OPENAI_BASE_URL=http://127\\.0\\.0\\.1:9292/v1")
+    message(FATAL_ERROR "Interactive all-tools init failed: ${all_status} ${all_output} ${all_errors}")
+endif()
+
+set(range_config "${root}/range.json")
+file(WRITE "${root}/range_input" "9\n1-3\n9293\n${range_config}\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PATH=${root}/bin" "HOME=${root}/home"
+        "${PROXY}" init
+    INPUT_FILE "${root}/range_input" RESULT_VARIABLE range_status
+    OUTPUT_VARIABLE range_output ERROR_VARIABLE range_errors TIMEOUT 60)
+if(NOT range_status EQUAL 0 OR NOT range_output MATCHES "Enter numbers from 1 to" OR
+   NOT range_output MATCHES "Codex CLI" OR NOT range_output MATCHES "Cursor:")
+    message(FATAL_ERROR "Interactive range selection failed: ${range_status} ${range_output} ${range_errors}")
+endif()
+
+set(port_config "${root}/port.json")
+file(WRITE "${root}/port_input" "1\n0\n70000\n9294\n${port_config}\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PATH=${root}/bin" "HOME=${root}/home"
+        "${PROXY}" init
+    INPUT_FILE "${root}/port_input" RESULT_VARIABLE port_status
+    OUTPUT_VARIABLE port_output ERROR_VARIABLE port_errors TIMEOUT 60)
+if(NOT port_status EQUAL 0 OR NOT port_output MATCHES "Port must be between 1 and 65535\\.")
+    message(FATAL_ERROR "Interactive port validation failed: ${port_status} ${port_output} ${port_errors}")
+endif()
+
+file(WRITE "${root}/blocker" "not a directory")
+run_init(no_dir --config "${root}/blocker/sub/config.json" --port 9295 --yes --json)
+if(NOT no_dir_status EQUAL 2 OR NOT no_dir MATCHES "Cannot create configuration directory")
+    message(FATAL_ERROR "Expected directory creation failure: ${no_dir} ${no_dir_errors}")
+endif()
+run_init(no_dir_text --config "${root}/blocker/sub/config.json" --port 9295 --yes)
+if(NOT no_dir_text_status EQUAL 2 OR NOT no_dir_text_errors MATCHES "cannot create configuration directory")
+    message(FATAL_ERROR "Expected directory creation text failure: ${no_dir_text} ${no_dir_text_errors}")
+endif()
+
+file(MAKE_DIRECTORY "${root}/target_dir")
+run_init(no_rename --config "${root}/target_dir" --port 9296 --yes --force --json)
+if(NOT no_rename_status EQUAL 2 OR NOT no_rename MATCHES "Cannot write configuration file")
+    message(FATAL_ERROR "Expected rename failure: ${no_rename} ${no_rename_errors}")
+endif()
+file(MAKE_DIRECTORY "${root}/readonly")
+file(CHMOD "${root}/readonly" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+file(CHMOD "${root}/readonly" PERMISSIONS OWNER_READ OWNER_EXECUTE)
+run_init(no_write --config "${root}/readonly/config.json" --port 9297 --yes)
+if(NOT no_write_status EQUAL 2 OR NOT no_write_errors MATCHES "cannot write configuration file")
+    message(FATAL_ERROR "Expected write failure: ${no_write} ${no_write_errors}")
+endif()
+file(CHMOD "${root}/readonly" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
