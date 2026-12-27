@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 600" width="920" height="600" role="img" aria-labelledby="demo-title demo-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 650" width="920" height="650" role="img" aria-labelledby="demo-title demo-desc">
   <title id="demo-title">CamoAI prompt round-trip</title>
-  <desc id="demo-desc">A prompt containing an email address and an API key is sent to CamoAI. The provider receives temporary tokens instead of the original values, and the client receives the original values restored in the response.</desc>
+  <desc id="demo-desc">A prompt containing an email address, phone number, API key, IP address, payment card and IBAN is sent to CamoAI. The provider receives temporary tokens instead of the original values, and the client receives the original values restored in the response.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b949e"/>
     </marker>
     <style>
-      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-variant-ligatures: none; }
       .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
       .label { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; }
       .code { font-size: 14px; fill: #c9d1d9; }
@@ -28,8 +28,8 @@
     </style>
   </defs>
 
-  <rect width="920" height="600" rx="18" fill="#0d1117"/>
-  <rect x="0.75" y="0.75" width="918.5" height="598.5" rx="17.25" fill="none" stroke="#30363d"/>
+  <rect width="920" height="650" rx="18" fill="#0d1117"/>
+  <rect x="0.75" y="0.75" width="918.5" height="648.5" rx="17.25" fill="none" stroke="#30363d"/>
 
   <text x="34" y="43" class="ui" font-size="17" font-weight="700" fill="#f0f6fc">CamoAI · prompt round-trip</text>
   <rect x="735" y="22" width="151" height="28" rx="14" fill="#1f6feb" fill-opacity="0.18" stroke="#388bfd" stroke-opacity="0.5"/>
@@ -37,36 +37,87 @@
   <text x="34" y="68" class="ui" font-size="13" fill="#8b949e">Secrets never reach the provider — the client still receives the original values.</text>
 
   <!-- Step 1: client request -->
-  <rect x="34" y="94" width="852" height="106" rx="12" fill="#161b22" stroke="#30363d"/>
+  <rect x="34" y="94" width="852" height="134" rx="12" fill="#161b22" stroke="#30363d"/>
   <text x="54" y="121" class="ui label" fill="#79c0ff">1 · CLIENT → CAMOAI</text>
-  <rect class="hl hl1" x="185" y="135" width="134" height="23" rx="4"/>
-  <rect class="hl hl1" x="185" y="161" width="187" height="23" rx="4"/>
-  <text x="54" y="153" class="mono code">Repeat my email ala@example.org</text>
-  <text x="54" y="179" class="mono code">and my API key sk-proj-abc123…def456</text>
+
+  <rect class="hl hl1" x="127" y="135" width="132" height="23" rx="4"/>
+  <rect class="hl hl1" x="445" y="135" width="132" height="23" rx="4"/>
+  <rect class="hl hl1" x="127" y="161" width="224" height="23" rx="4"/>
+  <rect class="hl hl1" x="445" y="161" width="107" height="23" rx="4"/>
+  <rect class="hl hl1" x="127" y="187" width="166" height="23" rx="4"/>
+  <rect class="hl hl1" x="445" y="187" width="317" height="23" rx="4"/>
+
+  <text x="54" y="153" class="mono code">Email:</text>
+  <text x="54" y="179" class="mono code">API key:</text>
+  <text x="54" y="205" class="mono code">Card:</text>
+  <text x="390" y="153" class="mono code">Phone:</text>
+  <text x="390" y="179" class="mono code">IP:</text>
+  <text x="390" y="205" class="mono code">IBAN:</text>
+
+  <text x="129.6" y="153" class="mono code" textLength="126" lengthAdjust="spacing">ala@example.org</text>
+  <text x="448.8" y="153" class="mono code" textLength="126" lengthAdjust="spacing">+48 501 234 567</text>
+  <text x="129.6" y="179" class="mono code" textLength="218.4" lengthAdjust="spacing">sk-proj-abc123def456ghi789</text>
+  <text x="448.8" y="179" class="mono code" textLength="100.8" lengthAdjust="spacing">203.0.113.42</text>
+  <text x="129.6" y="205" class="mono code" textLength="159.6" lengthAdjust="spacing">4111 1111 1111 1111</text>
+  <text x="448.8" y="205" class="mono code" textLength="310.8" lengthAdjust="spacing">PL61 1090 1014 0000 0712 1981 2874</text>
 
   <!-- Connector 1 -->
-  <line x1="460" y1="200" x2="460" y2="246" class="connector" marker-end="url(#arrow)"/>
-  <text x="478" y="228" class="ui" font-size="11" fill="#8b949e">masked on the way out</text>
+  <line x1="460" y1="234" x2="460" y2="274" class="connector" marker-end="url(#arrow)"/>
+  <text x="478" y="258" class="ui" font-size="11" fill="#8b949e">masked on the way out</text>
 
   <!-- Step 2: provider request -->
-  <rect x="34" y="252" width="852" height="112" rx="12" fill="#161b22" stroke="#30363d"/>
-  <text x="54" y="279" class="ui label" fill="#f2cc60">2 · CAMOAI → PROVIDER (masked)</text>
-  <rect class="hl hl2" x="185" y="293" width="406" height="23" rx="4"/>
-  <rect class="hl hl2" x="185" y="319" width="406" height="23" rx="4"/>
-  <text x="54" y="311" class="mono code">Repeat my email <tspan class="token">CAMO_83ba7cfdc314_000_</tspan></text>
-  <text x="54" y="337" class="mono code">and my API key <tspan class="token">CAMO_83ba7cfdc314_001_</tspan></text>
+  <rect x="34" y="280" width="852" height="140" rx="12" fill="#161b22" stroke="#30363d"/>
+  <text x="54" y="307" class="ui label" fill="#f2cc60">2 · CAMOAI → PROVIDER (masked)</text>
+
+  <rect class="hl hl2" x="127" y="321" width="190.8" height="23" rx="4"/>
+  <rect class="hl hl2" x="445" y="321" width="190.8" height="23" rx="4"/>
+  <rect class="hl hl2" x="127" y="347" width="190.8" height="23" rx="4"/>
+  <rect class="hl hl2" x="445" y="347" width="190.8" height="23" rx="4"/>
+  <rect class="hl hl2" x="127" y="373" width="190.8" height="23" rx="4"/>
+  <rect class="hl hl2" x="445" y="373" width="190.8" height="23" rx="4"/>
+
+  <text x="54" y="339" class="mono code">Email:</text>
+  <text x="54" y="365" class="mono code">API key:</text>
+  <text x="54" y="391" class="mono code">Card:</text>
+  <text x="390" y="339" class="mono code">Phone:</text>
+  <text x="390" y="365" class="mono code">IP:</text>
+  <text x="390" y="391" class="mono code">IBAN:</text>
+
+  <text x="129.6" y="339" class="mono code" textLength="184.8" lengthAdjust="spacing"><tspan class="token">CAMO_83ba7cfdc314_000_</tspan></text>
+  <text x="448.8" y="339" class="mono code" textLength="184.8" lengthAdjust="spacing"><tspan class="token">CAMO_83ba7cfdc314_001_</tspan></text>
+  <text x="129.6" y="365" class="mono code" textLength="184.8" lengthAdjust="spacing"><tspan class="token">CAMO_83ba7cfdc314_002_</tspan></text>
+  <text x="448.8" y="365" class="mono code" textLength="184.8" lengthAdjust="spacing"><tspan class="token">CAMO_83ba7cfdc314_003_</tspan></text>
+  <text x="129.6" y="391" class="mono code" textLength="184.8" lengthAdjust="spacing"><tspan class="token">CAMO_83ba7cfdc314_004_</tspan></text>
+  <text x="448.8" y="391" class="mono code" textLength="184.8" lengthAdjust="spacing"><tspan class="token">CAMO_83ba7cfdc314_005_</tspan></text>
 
   <!-- Connector 2 -->
-  <line x1="460" y1="364" x2="460" y2="412" class="connector" marker-end="url(#arrow)"/>
-  <text x="478" y="392" class="ui" font-size="11" fill="#8b949e">tokens restored in JSON or SSE</text>
+  <line x1="460" y1="420" x2="460" y2="460" class="connector" marker-end="url(#arrow)"/>
+  <text x="478" y="444" class="ui" font-size="11" fill="#8b949e">tokens restored in JSON or SSE</text>
 
   <!-- Step 3: restored response -->
-  <rect x="34" y="418" width="852" height="106" rx="12" fill="#161b22" stroke="#30363d"/>
-  <text x="54" y="445" class="ui label" fill="#3fb950">3 · CLIENT ← CAMOAI (restored)</text>
-  <rect class="hl hl3" x="185" y="459" width="134" height="23" rx="4"/>
-  <rect class="hl hl3" x="185" y="485" width="187" height="23" rx="4"/>
-  <text x="54" y="477" class="mono code">Repeat my email ala@example.org</text>
-  <text x="54" y="503" class="mono code">and my API key sk-proj-abc123…def456</text>
+  <rect x="34" y="466" width="852" height="134" rx="12" fill="#161b22" stroke="#30363d"/>
+  <text x="54" y="493" class="ui label" fill="#3fb950">3 · CLIENT ← CAMOAI (restored)</text>
 
-  <text x="34" y="566" class="ui" font-size="12" fill="#6e7681">Each request gets fresh random tokens; the token map stays in memory and is discarded after the response.</text>
+  <rect class="hl hl3" x="127" y="507" width="132" height="23" rx="4"/>
+  <rect class="hl hl3" x="445" y="507" width="132" height="23" rx="4"/>
+  <rect class="hl hl3" x="127" y="533" width="224" height="23" rx="4"/>
+  <rect class="hl hl3" x="445" y="533" width="107" height="23" rx="4"/>
+  <rect class="hl hl3" x="127" y="559" width="166" height="23" rx="4"/>
+  <rect class="hl hl3" x="445" y="559" width="317" height="23" rx="4"/>
+
+  <text x="54" y="525" class="mono code">Email:</text>
+  <text x="54" y="551" class="mono code">API key:</text>
+  <text x="54" y="577" class="mono code">Card:</text>
+  <text x="390" y="525" class="mono code">Phone:</text>
+  <text x="390" y="551" class="mono code">IP:</text>
+  <text x="390" y="577" class="mono code">IBAN:</text>
+
+  <text x="129.6" y="525" class="mono code" textLength="126" lengthAdjust="spacing">ala@example.org</text>
+  <text x="448.8" y="525" class="mono code" textLength="126" lengthAdjust="spacing">+48 501 234 567</text>
+  <text x="129.6" y="551" class="mono code" textLength="218.4" lengthAdjust="spacing">sk-proj-abc123def456ghi789</text>
+  <text x="448.8" y="551" class="mono code" textLength="100.8" lengthAdjust="spacing">203.0.113.42</text>
+  <text x="129.6" y="577" class="mono code" textLength="159.6" lengthAdjust="spacing">4111 1111 1111 1111</text>
+  <text x="448.8" y="577" class="mono code" textLength="310.8" lengthAdjust="spacing">PL61 1090 1014 0000 0712 1981 2874</text>
+
+  <text x="34" y="626" class="ui" font-size="12" fill="#6e7681">Each request gets fresh random tokens; the token map stays in memory and is discarded after the response.</text>
 </svg>
