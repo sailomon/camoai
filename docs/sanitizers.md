@@ -40,4 +40,8 @@ requests.
 
 On macOS, when `leaks` is available, the regular uninstrumented suite also checks the core test process and the offline scanner at exit. Run those checks separately with `ctest --test-dir build -L memory --output-on-failure`. These checks do not inspect spawned proxy processes. On supported Linux toolchains, ASan can run LeakSanitizer at exit.
 
+macOS CoreFoundation can report a one-time preferences initialization leak (`__CFTSDGetTable`/`_CFPrefsSearchListSource`) at process exit in custom fuzz harnesses, with no project frames on the stack. Treat it as a system-library allocation and suppress that symbol when running LSan on affected macOS hosts, for example via `LSAN_OPTIONS=suppressions=lsan-suppress.txt` containing `leak:__CFTSDGetTable` and `leak:_CFPrefsSearchListSource`; keep suppressions for project code out of the file. Reproduce by running the affected harness with ASan/LSan enabled and inspect the full allocation stack before adding any suppression.
+
+To reproduce the config schema CLI error handling path without a binary, run `python3 scripts/config_schema.py check /nonexistent/camoai`; it should exit 2 with a clear `cannot execute camoai binary` message on stderr and no Python traceback.
+
 The [configuration reference](configuration.md) lists runtime settings. Production builds default to `CAMOAI_SANITIZER=none`.

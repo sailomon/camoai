@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -582,8 +583,14 @@ bool valid_calendar_date(int year, int month, int day) {
 }
 
 int parse_digits(std::string_view value) {
+    constexpr int maximum = std::numeric_limits<int>::max();
     int result = 0;
-    for (auto c : value) result = result * 10 + (c - '0');
+    for (auto c : value) {
+        if (c < '0' || c > '9') return -1;
+        const int digit = c - '0';
+        if (result > (maximum - digit) / 10) return -1;
+        result = result * 10 + digit;
+    }
     return result;
 }
 

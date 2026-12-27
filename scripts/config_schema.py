@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -225,6 +226,38 @@ def semantic_errors(config):
             for word in words:
                 if isinstance(word, str) and len(word.encode("utf-8")) > 256:
                     errors.append("ner.exceptions word exceeds 256 UTF-8 bytes")
+    providers = config.get("providers")
+    if isinstance(providers, dict):
+        for key in ("default_provider", "sensitive_provider", "fallback_provider",
+                    "responses", "messages", "gemini"):
+            value = config.get(key)
+            if isinstance(value, str) and value not in providers:
+                errors.append(f"providers: Set {key} to a configured name")
+    gateway = config.get("gateway")
+    credentials = gateway.get("credentials") if isinstance(gateway, dict) else None
+    if isinstance(credentials, dict):
+        projects = config.get("project_rules") if isinstance(config.get("project_rules"), dict) else {}
+        applications = config.get("application_rules") if isinstance(config.get("application_rules"), dict) else {}
+        for credential in credentials.values():
+            if not isinstance(credential, dict):
+                continue
+            scoped_projects = credential.get("projects")
+            if isinstance(scoped_projects, list):
+                for project in scoped_projects:
+                    if isinstance(project, str) and project not in projects:
+                        errors.append("Unknown gateway project scope: " + project)
+            scoped_applications = credential.get("applications")
+            if isinstance(scoped_applications, list):
+                for application in scoped_applications:
+                    if isinstance(application, str) and application not in applications:
+                        errors.append("Unknown gateway application scope: " + application)
+    allowlist = config.get("allowlist")
+    custom_allow = allowlist.get("custom") if isinstance(allowlist, dict) else None
+    if isinstance(custom_allow, dict):
+        patterns = config.get("patterns") if isinstance(config.get("patterns"), dict) else {}
+        for name in custom_allow:
+            if name not in patterns:
+                errors.append("Unknown allowlisted custom rule")
     return errors
 
 
@@ -232,10 +265,13 @@ def runtime_validate(proxy, config, env):
     with tempfile.TemporaryDirectory() as directory:
         path = pathlib.Path(directory) / "config.json"
         path.write_text(json.dumps(config))
-        result = subprocess.run(
-            [proxy, "config", "validate", "--config", str(path), "--json"],
-            capture_output=True, text=True, env=env, timeout=120,
-        )
+        try:
+            result = subprocess.run(
+                [proxy, "config", "validate", "--config", str(path), "--json"],
+                capture_output=True, text=True, env=env, timeout=120,
+            )
+        except OSError as error:
+            raise RuntimeError(f"cannot execute camoai binary {proxy}: {error}") from error
         try:
             payload = json.loads(result.stdout)
         except json.JSONDecodeError:
@@ -286,11 +322,17 @@ INVALID_KEY_GROUPS = {
     "patterns": "invalid_encoding_runtime",
     "restore": "invalid_encoding_runtime",
     "providers": "invalid_providers",
+    "default_provider": "invalid_providers",
+    "fallback_provider": "invalid_providers",
+    "responses": "invalid_providers",
+    "messages": "invalid_providers",
+    "gemini": "invalid_providers",
     "pseudonyms": "invalid_providers",
     "secrets": "invalid_providers",
     "mcp_servers": "invalid_providers",
     "sensitive_provider": "invalid_providers",
     "sensitive_mode": "invalid_providers",
+    "allowlist": "invalid_encoding_runtime",
     "gateway": "invalid_gateway",
 }
 
@@ -312,6 +354,9 @@ VALID_KEY_GROUPS = {
 
 
 def check(proxy, groups=None):
+    if shutil.which(proxy) is None:
+        print(f"config_schema: cannot execute camoai binary: {proxy}", file=sys.stderr)
+        return 2
     selected = set(groups) if groups else None
 
     def enabled(name):
@@ -408,6 +453,12 @@ def check(proxy, groups=None):
         {"providers": {"a": {"base_url": "https://example.org"}}, "default_provider": "a", "sensitive_provider": 123},
         {"providers": {"a": {"base_url": "https://example.org"}}, "default_provider": "a", "sensitive_mode": "route"},
         {"providers": {"a": {"base_url": "https://example.org"}}, "default_provider": "a", "sensitive_provider": "a", "sensitive_mode": "raw"},
+        {"default_provider": "cloud"},
+        {"providers": {"cloud": {"base_url": "https://example.org/v1"}}},
+        {"messages": "cloud"},
+        {"providers": {"cloud": {"base_url": "https://example.org/v1"}}, "default_provider": "cloud", "messages": "https://example.org"},
+        {"providers": {"cloud": {"base_url": "https://example.org/v1"}}, "default_provider": "cloud", "fallback_provider": "missing"},
+        {"providers": {"cloud": {"base_url": "https://example.org/v1"}}, "default_provider": "cloud", "responses": 123},
         {"sensitive_mode": "route"},
         {"providers": {"p": {"base_url": "http://example.org"}}, "default_provider": "p"},
         {"mcp_servers": {"p": {"base_url": "http://example.org"}}},
@@ -436,6 +487,9 @@ def check(proxy, groups=None):
         {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "requests_per_minute": 100001}}}},
         {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "max_concurrent_requests": 0}}}},
         {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "max_concurrent_requests": 1025}}}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "projects": ["demo"]}}}, "project_rules": {}},
+        {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY", "applications": ["desktop-app"]}}}, "application_rules": {}},
+        {"allowlist": {"custom": {"missing": ["value"]}}},
     ]
     invalid_by_group = {name: [] for name in SCHEMA_GROUPS if name.startswith("invalid_")}
     for case in invalid:
@@ -481,6 +535,9 @@ def check(proxy, groups=None):
         {"providers": {"cloud": {"base_url": "https://example.org/v1"},
                        "local": {"base_url": "http://127.0.0.1:11434/v1"}},
          "default_provider": "cloud", "sensitive_provider": "local", "sensitive_mode": "route"},
+        {"providers": {"cloud": {"base_url": "https://example.org/v1"}},
+         "default_provider": "cloud", "fallback_provider": "cloud",
+         "responses": "cloud", "messages": "cloud", "gemini": "cloud"},
         {"gateway": {}},
         {"gateway": {"credentials": {}}},
         {"gateway": {"credentials": {"laptop": {"api_key_env": "CAMOAI_INSTALL_KEY"}}}},

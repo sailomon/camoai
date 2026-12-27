@@ -7,7 +7,7 @@ Constraints respected: **no changes to `src/` or existing tests**, harnesses/bui
 
 ## Summary
 
-- **1 UB finding in an internal validator**: signed integer overflow in `parse_digits` (`src/masking/validators.cpp:586`), triggered directly by `validate_date_of_birth` (`src/masking/validators_text.cpp:81`) from the harness. **Not demonstrated reachable from production input**: all production callers are length-bounded (the built-in DOB regex allows at most 4 digits per part; the fast scanner caps digit runs at 2/4; other callers slice fixed widths). Treat as validator-hardening UB, not a confirmed product-reachable bug.
+- **1 UB finding in an internal validator**: signed integer overflow in `parse_digits` (`src/masking/validators.cpp:586`), triggered directly by `validate_date_of_birth` (`src/masking/validators_text.cpp:81`) from the harness. **Not demonstrated reachable from production input**: all production callers are length-bounded (the built-in DOB regex allows at most 4 digits per part; the fast scanner caps digit runs at 2/4; other callers check length or slice fixed widths). Treat as validator-hardening UB, not a confirmed product-reachable bug.
 - **3 candidate crashes triaged as harness bugs, not product bugs**: `fuzz_management` dangling `string_view` in the harness, `fuzz_structured` checking `value_start` against the wrong buffer, and `fuzz_literal_matcher` aborting on its own 20,000-match test cap (max possible matches at 4096-byte input × 8 patterns is 32,768).
 - **0 new crashes/findings** across the remaining libFuzzer campaigns (`masking`, `api` protocol/streaming, `detection`, `core`, `http` transport/routing, `ops/management`, `ner` tokenizer/record-id/structured recovery, `cache`, `discovery`, `observation`, `compression`, validators beyond the known suppressed overflow, config JSON, media parser) after fixing the harness issues.
 - Static checks: `dashboard.js` passes `node --check`; all 9 example JSON files validate against `schema/config.schema.json`; all 31 Python scripts pass `py_compile`.
@@ -34,8 +34,8 @@ Constraints respected: **no changes to `src/` or existing tests**, harnesses/bui
 - **Type**: Undefined behavior — signed `int` overflow (`result * 10 + digit` on an unbounded digit run).
 - **Sanitizer report**:
   `validators.cpp:586:42: runtime error: signed integer overflow: 333333303 * 10 cannot be represented in type 'int'`
-- **Triggering input (harness-level)**: the harness calls `validate_date_of_birth` directly on arbitrary text; an unbounded all-digit field (>9 digits) overflows. **Production reachability is not demonstrated**: the built-in `date_of_birth_expression()` (`src/masking/validators_text.cpp:200-215`) bounds each part to 1/2/4 digits, `scan_date_of_birth` (`src/masking/scanners/date_of_birth.cpp:103-159`) bounds digit runs to 2/4, and the remaining `parse_digits` callers are length-bounded (`validators_text.cpp:49,145,159`, `validators.cpp:949-953`). Two distinct fuzzer artifacts were produced:
-  - Minimal-ish 33-byte artifact: `$S/fuzz/artifacts/fuzz_validators-crash-b183d99ca1d1771dfbbdf47879d0498a37373c21`
+- **Triggering input (harness-level)**: the harness calls `validate_date_of_birth` directly on arbitrary text; an all-digit field that parses beyond `INT_MAX` (e.g. a 10+ digit overflowing component) overflows. **Production reachability is not demonstrated**: the built-in `date_of_birth_expression()` (`src/masking/validators_text.cpp:200-215`) bounds each part to 1/2/4 digits, `fast_scanner_date_of_birth` (`src/masking/scanners/date_of_birth.cpp:16`; digit bounds in `parse_date` lines 103-159) bounds digit runs to 2/4, and the remaining `parse_digits` callers are length-bounded (`validators_text.cpp:49,145,159`, `validators.cpp:949-953`). Two distinct fuzzer artifacts were produced:
+  - 33-byte artifact: `$S/fuzz/artifacts/fuzz_validators-crash-b183d99ca1d1771dfbbdf47879d0498a37373c21`
     Bytes: `3333333033000000005/00000005/5433`
   - 204-byte artifact: `$S/fuzz/artifacts/fuzz_validators-crash-c519564ed66d87dc5d1aa4d5068a353eb9ae2d47`
 - **Reproduction** (harness source `$S/fuzz/harness/fuzz_validators.cpp`, binary `$S/fuzz/build/fuzz_validators`):
@@ -47,7 +47,7 @@ Constraints respected: **no changes to `src/` or existing tests**, harnesses/bui
     "$S/fuzz/artifacts/fuzz_validators-crash-b183d99ca1d1771dfbbdf47879d0498a37373c21"
   # exit 77, runtime error at validators.cpp:586 (parse_digits)
   ```
-- **Impact**: Signed overflow is UB; the compiler is free to optimize or assume it cannot happen. On this build/architecture the observed behaviour is wraparound, which could make validators accept/reject based on wrapped values if an unbounded caller were ever introduced. No production caller was found that passes an unbounded digit field. Under UBSan the process aborts. Not directly memory corruption.
+- **Impact**: Signed overflow is UB; the compiler is free to optimize or assume it cannot happen, so code must not rely on wraparound. Under UBSan the process aborts. No production caller was found that passes an unbounded digit field. Not directly memory corruption.
 - **Suggested fix direction (not applied per task constraints)**: reject or cap digit-string length before parsing (e.g. parts longer than 4 digits in the date path), or parse with a bounded overflow-checked helper (`std::from_chars` / range check), and add a regression test feeding an overflowing digit run (e.g. a 10+ digit part).
 
 ## Triaged Candidates (Not Product Bugs)
@@ -77,13 +77,12 @@ Constraints respected: **no changes to `src/` or existing tests**, harnesses/bui
 |---|---|
 | `camo_fuzz_masking` (repo `tests/fuzz_masking.cpp`) | `api/protocol.cpp+hpp`, `api/native.cpp`, `api/mcp.hpp`, `masking/masking.cpp`, `masking/encoded.cpp` |
 | `camo_fuzz_stream` (repo `tests/fuzz_stream.cpp`) | `api/protocol.cpp`, `api/streaming.cpp+hpp` (SSE framing / `SseResponse`), `api/native.cpp` |
-| `fuzz_mask_text` | `masking/masking.cpp`, `builtin_patterns.cpp`, `pattern_scanners.cpp`, `repeated_mentions.cpp`, `restore.cpp`, `tokens.cpp`, `encoded.cpp`, `guard_index.cpp`, `masking/scanners/*.cpp`, `validators.cpp` (record-id validation path in `pattern_scanners.cpp`), `byte_kernels.cpp` |
+| `fuzz_mask_text` | `masking/masking.cpp`, `builtin_patterns.cpp`, `pattern_scanners.cpp`, `repeated_mentions.cpp`, `restore.cpp`, `tokens.cpp`, `encoded.cpp`, `guard_index.cpp`, `masking/scanners/*.cpp`, `validators.cpp`, `validators_text.cpp` (built-in pattern validators via `default_patterns()`; bounded spans), `byte_kernels.cpp` |
 | `fuzz_validators` | `validators.cpp`, `validators_text.cpp`, `byte_kernels.cpp+hpp`, `masking/internal.hpp`, `bic_wordlist.inc` |
-| `fuzz_config_json` | `masking/pattern_config.cpp`, `credentials.cpp`, `json_context.cpp`, `media.cpp`, `masking.hpp` config loading |
+| `fuzz_config_json` | `masking/pattern_config.cpp`, `credentials.cpp`, `json_context.cpp`, `media.cpp`, `masking.hpp` config loading; `detection/source_symbols.hpp` via custom `"source"` rules (`builtin_patterns.cpp:309`, seeded input) |
 | `fuzz_media` | `masking/media.cpp+hpp`, `media_binary.cpp`, `media_codec.cpp`, `media_internal.hpp` |
 | `fuzz_compression` | `api/compression.cpp+hpp` |
 | `fuzz_core_misc` | `core/credential_fingerprint.hpp`, `core/json_filter.hpp`, `core/json_policy.hpp`, `core/pseudonyms.cpp+hpp`, `core/query.hpp` |
-| `fuzz_config_json` (source rules) | `detection/source_symbols.hpp` via `builtin_patterns.cpp:309` custom `"source"` rules through `load_patterns` |
 | `fuzz_literal_matcher` | `detection/literal_matcher.hpp` (Aho-Corasick differential vs naive `find`) |
 | `fuzz_credential_scanner` | `detection/credential_matcher.hpp` |
 | `fuzz_cache` | `detection/detection_cache.cpp+hpp` |
@@ -183,7 +182,7 @@ Mode legend: **LF** = libFuzzer harness (sanitized), **diff** = differential/pro
 | `src/detection/literal_matcher.hpp` | LF + diff | `fuzz_literal_matcher` (vs naive `std::string_view::find`, dense/sparse; match-cap harness bug fixed) |
 | `src/detection/observation.cpp` | LF | `fuzz_observation` |
 | `src/detection/observation.hpp` | LF | `fuzz_observation` |
-| `src/detection/source_symbols.hpp` | LF | `fuzz_config_json` (custom `"source"` rule path via `load_patterns` → `builtin_patterns.cpp:309`) |
+| `src/detection/source_symbols.hpp` | LF | `fuzz_config_json` (custom `"source"` rule path via `extra_patterns`/`load_patterns` → `builtin_patterns.cpp:309`; seeded input) |
 | `src/detection/work_sharing.cpp` | static | Worker-pool concurrency |
 | `src/detection/work_sharing.hpp` | static | Header |
 | `src/http/async_transport.cpp` | static | Asio coroutine upstream transport |
@@ -233,8 +232,8 @@ Mode legend: **LF** = libFuzzer harness (sanitized), **diff** = differential/pro
 | `src/masking/scanners/ssn.cpp` | LF | `fuzz_mask_text` |
 | `src/masking/tokens.cpp` | LF | `fuzz_mask_text` |
 | `src/masking/unicode_view.hpp` | LF | `fuzz_mask_text` |
-| `src/masking/validators.cpp` | LF | `fuzz_validators` — **Finding 1 (signed overflow)**; `fuzz_mask_text` exercises `validate_record_id` only |
-| `src/masking/validators_text.cpp` | LF | `fuzz_validators` — **Finding 1 caller (harness-direct only; production regex bounds parts to 4 digits)** |
+| `src/masking/validators.cpp` | LF | `fuzz_validators` — **Finding 1 (signed overflow)**; `fuzz_mask_text` exercises built-in validators via `default_patterns()` (`builtin_patterns.cpp:97-128`, bounded spans) |
+| `src/masking/validators_text.cpp` | LF | `fuzz_validators` — **Finding 1 caller (harness-direct only; production regex bounds parts to 4 digits)**; `fuzz_mask_text` exercises built-in `date_of_birth`, `postal_address` and `record_id` validators |
 | `src/ner/bert_detect.cpp` | static | ONNX model inference pipeline; subcomponents (`structured_recovery`, `record_id_recovery`) fuzzed separately |
 | `src/ner/bert_detector.cpp` | static | Requires ONNX/CoreML model + runtime |
 | `src/ner/bert_detector.hpp` | static | Header |
@@ -282,3 +281,65 @@ Mode legend: **LF** = libFuzzer harness (sanitized), **diff** = differential/pro
 - OCR binary invocation and media binary decoders were fuzzed only through in-process data payloads; external OCR command execution was not enabled.
 - Dashboard JS was syntax-checked and statically audited; no browser/DOM runtime fuzzing was performed.
 - Python scripts were syntax-checked and statically scanned, not fuzzed at runtime.
+
+## Second Series (2026-12-27, ~1000s per campaign)
+
+Built from current `main` (`0f1c930`); harnesses/logs/artifacts remain in `$S/fuzz/`.
+No changes to `src/` or existing tests.
+
+### Phase A — HTTP/API ingress (all clean, exit=0, no artifacts)
+
+| Harness | Targets | Execs | Cov |
+|---|---|---:|---:|
+| `fuzz_http_request` | raw Beast request-line/header/body parser | 22,268,351 | 807 |
+| `fuzz_http_handler` | `http/handler.cpp`, routes, request dispatch | 1,680,732 | 11,241 |
+| `fuzz_http_upstream` | upstream adapter/gateway/transport edge cases | 1,071,925 | 11,418 |
+| `fuzz_adapters` | API adapters, SSE/WebSocket framing | 2,193,801 | 20,037 |
+
+### Phase B — NER/model parsing (all clean, exit=0, no artifacts)
+
+| Harness | Targets | Execs | Cov |
+|---|---|---:|---:|
+| `fuzz_ner_helpers` | model_loader, entity/context/evidence helpers (ONNX paths compiled with stub ORT header) | 7,271,790 | 7,354 |
+| `fuzz_bert_text` | BERT text helpers | 25,999,018 | 160 |
+| `fuzz_window_cache` | LRU window cache | 11,851,079 | 498 |
+
+### Phase C — Masking/media depth (all clean, exit=0, no artifacts)
+
+| Harness | Execs | Cov | Notes |
+|---|---:|---:|---|
+| `fuzz_custom_rules` | 7,343 | 14,702 | custom regex/source rule execution |
+| `fuzz_ocr` | 56,044 | 465 | fake OCR binary; empty-argv SEGV triaged harness-only (binary invoked with argv[0] normally) |
+| `fuzz_media` | 1,286,293 | 15,619 | deeper PDF/ZIP/data-URL payloads |
+
+### Phase D — Concurrency, config, UI, scripts, LSan
+
+- **TSAN `tsan_stress`**: 1000s, 364,855,604 batches, 921,689 expected caught task exceptions, exit=0, no `ThreadSanitizer` warnings (`WorkSharing`, `Jobs`, `DetectionCache`, `Observation`, `AsyncLog`, `Notifications`).
+- **TSAN `tsan_log_stress`**: 600s, 58,538,833 submits, exit=0, no races (AsyncLog rotation/failure/churn + concurrent `close()`, Notifications limiter).
+- **`fuzz_config_env`**: 33,367 execs, cov 11,530, exit=0, no findings (`config_from_env` env matrix).
+- **Dashboard DOM fuzzing** (`fuzz_dashboard.cjs`, headless stub DOM): 500,000 iterations, 0 unsafe `innerHTML`; 53,192 exceptions all from direct helper calls with deliberately malformed args (not render paths); `buildCharts`/`facetList`/`eventDate`/`renderCards` throw on non-iterable/null inputs passed directly, no crash/XSS.
+- **Schema/runtime differential** (`fuzz_schema_diff.py`, 500 iterations): 40 both_valid, 441 both_invalid, 13 env_skip (NER runtime absent), 0 runtime_only, 0 crashes; 6 `schema_ok_runtime_reject` mismatches (see below).
+- **CLI malformed JSON matrix** (`config validate --config`): 18 cases (empty, truncated, array/scalar/null, NUL, dup keys, NaN, deep nesting, invalid UTF-8, huge string) — all returned exit 2 + `{"error":"Invalid arguments, configuration or input"}`, no crash.
+- **`scripts/config_schema.py` CLI matrix**: 10 cases; only `check /nonexistent/camoai` produced a Python Traceback (exit 1) — cosmetic, no crash of valid paths.
+- **LSan pass** (25s each, 12 harnesses): 11 clean; `fuzz_http_handler` reported a single 1128-byte leak in CoreFoundation `_CFPrefsSearchListSource`/`NSDictionary` with no project frames — triaged as macOS system prefs init leak. libFuzzer's internal `fuzz::StartRssThread`/`FuzzerDriver` leaks suppressed via `$S/fuzz/lsan-suppress.txt` (`LSAN_OPTIONS=suppressions=...`).
+
+#### Schema vs runtime validation mismatches (not crashes)
+
+`config validate` rejects configs that pass `schema/config.schema.json` (all exit 2, structured error):
+
+| Error | Cause / sample |
+|---|---|
+| `management: Missing or invalid management key` | schema allows `management.enabled` without `api_key_env`/key |
+| `Unknown gateway project scope: demo` | schema does not enumerate valid project scopes |
+| `Unknown CAMOAI_CONFIG field: default_provider` | schema allows provider/gateway keys unknown to runtime config loader |
+| `Unknown CAMOAI_CONFIG field: messages` | schema allows unknown top-level block keys |
+| `Unknown allowlisted custom rule` | schema does not cross-check list of allowed rules |
+
+These are schema-vs-runtime validation gaps, not memory-safety bugs; recorded here for triage.
+
+## Resolution notes (working tree, not committed)
+
+- **Finding 1 (signed overflow in `parse_digits`)**: fixed with checked digit parsing and `INT_MAX` bounds in `src/masking/validators.cpp`; regression coverage added in `tests/core_masking.cpp`.
+- **Finding 2 (schema/runtime mismatches)**: schema `dependentRequired` now requires `providers` for `default_provider`/`fallback_provider`/`responses`/`messages`/`gemini` and requires `default_provider` for configured providers; `collect_issues` and `semantic_errors` now reject unconfigured provider aliases, unknown gateway project/application scopes, and allowlisted custom rules missing from `patterns`. Mismatch 0 (`management.enabled=true` with an unset env var) remains environment-dependent because schema validation cannot know whether the referenced env var is set. Regression tests added in `scripts/config_schema.py`, `tests/config_validation.cmake`, and the schema CLI group tests.
+- **Finding 3 (LSan CoreFoundation leak)**: not product-fixable; the 1128-byte stack contains only CoreFoundation/`CFPrefsSearchListSource`/`NSDictionary` system frames and no project frames. Triage notes and suppression examples are in `docs/sanitizers.md`; the local scratch suppression file also suppresses `__CFTSDGetTable` and `_CFPrefsSearchListSource`.
+- **Finding 4 (`config_schema.py check /nonexistent/camoai` Traceback)**: now checks binary availability up front and exits 2 with a clear stderr message; `runtime_validate` also wraps `OSError` in a clear error. Regression test added in `tests/test_config_schema.py` and registered as `config_schema_cli`.

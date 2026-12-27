@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -379,8 +380,9 @@ std::vector<std::string> collect_issues(const Json& settings) {
         attempt("management", [&] { (void)parse_management(settings.at("management")); });
     if (settings.contains("privacy"))
         attempt("privacy", [&] { (void)parse_privacy(settings.at("privacy")); });
+    std::optional<GatewaySettings> gateway;
     if (settings.contains("gateway"))
-        attempt("gateway", [&] { (void)parse_gateway(settings.at("gateway")); });
+        attempt("gateway", [&] { gateway = parse_gateway(settings.at("gateway")); });
     if (settings.contains("credentials"))
         attempt("credentials", [&] { (void)load_credentials(settings); });
     if (settings.contains("json_context"))
@@ -404,6 +406,22 @@ std::vector<std::string> collect_issues(const Json& settings) {
             else if (!configured.contains(primary.get<std::string>()))
                 issues.emplace_back("providers: Set default_provider to a configured name");
         }
+    }
+    if (!providers && settings.contains("default_provider")) {
+        if (!settings.at("default_provider").is_string())
+            issues.emplace_back("providers: default_provider must be a string");
+        else
+            issues.emplace_back("providers: default_provider requires providers");
+    }
+    for (const char* alias : {"fallback_provider", "responses", "messages", "gemini"}) {
+        if (!settings.contains(alias)) continue;
+        const auto& value = settings.at(alias);
+        if (!value.is_string())
+            issues.emplace_back(std::string("providers: ") + alias + " must be a string");
+        else if (!providers)
+            issues.emplace_back(std::string("providers: ") + alias + " requires providers");
+        else if (!providers->contains(value.get<std::string>()))
+            issues.emplace_back(std::string("providers: Set ") + alias + " to a configured name");
     }
     if (settings.contains("sensitive_provider")) {
         const auto& sensitive = settings.at("sensitive_provider");
@@ -433,6 +451,35 @@ std::vector<std::string> collect_issues(const Json& settings) {
         else for (const auto& model : models) {
             if (!model.is_object() || !model.contains("slug") || !model.at("slug").is_string())
                 issues.emplace_back("codex_models: Each Codex model needs a slug");
+        }
+    }
+    auto scope_names = [&](const char* key) {
+        std::set<std::string> names;
+        if (!settings.contains(key) || !settings.at(key).is_object()) return names;
+        for (const auto& [name, rules] : settings.at(key).items()) names.insert(name);
+        return names;
+    };
+    if (gateway) {
+        const auto projects = scope_names("project_rules");
+        const auto applications = scope_names("application_rules");
+        for (const auto& [name, credential] : gateway->credentials) {
+            for (const auto& project : credential.projects)
+                if (!projects.contains(project))
+                    issues.emplace_back("Unknown gateway project scope: " + project);
+            for (const auto& application : credential.applications)
+                if (!applications.contains(application))
+                    issues.emplace_back("Unknown gateway application scope: " + application);
+        }
+    }
+    if (settings.contains("allowlist")) {
+        const auto& allowlist = settings.at("allowlist");
+        if (allowlist.is_object() && allowlist.contains("custom") && allowlist.at("custom").is_object()) {
+            const Json* patterns = settings.contains("patterns") && settings.at("patterns").is_object()
+                ? &settings.at("patterns") : nullptr;
+            for (const auto& [name, values] : allowlist.at("custom").items()) {
+                if (!patterns || !patterns->contains(name))
+                    issues.emplace_back("Unknown allowlisted custom rule");
+            }
         }
     }
     return issues;

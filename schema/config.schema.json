@@ -5,7 +5,7 @@
   "description": "Versioned runtime configuration schema for CamoAI 0.1.0.",
   "type": "object",
   "additionalProperties": false,
-  "dependentRequired": {"sensitive_provider": ["providers"], "sensitive_mode": ["sensitive_provider"]},
+  "dependentRequired": {"providers": ["default_provider"], "default_provider": ["providers"], "sensitive_provider": ["providers"], "sensitive_mode": ["sensitive_provider"], "fallback_provider": ["providers"], "responses": ["providers"], "messages": ["providers"], "gemini": ["providers"]},
   "properties": {
     "server": {
       "type": "object",

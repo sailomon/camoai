@@ -2080,6 +2080,19 @@ BOOST_AUTO_TEST_CASE(shadow_has_detection_counts_would_actions) {
     BOOST_CHECK_EQUAL(masking.counts.would_blocked, 1u);
 }
 
+BOOST_AUTO_TEST_CASE(validator_digit_parsing_is_overflow_safe) {
+    const std::string huge(500, '9');
+    BOOST_CHECK_EQUAL(camo::detail::parse_digits("42"), 42);
+    BOOST_CHECK_EQUAL(camo::detail::parse_digits("2147483647"), 2147483647);
+    BOOST_CHECK_EQUAL(camo::detail::parse_digits("2147483648"), -1);
+    BOOST_CHECK_EQUAL(camo::detail::parse_digits(huge), -1);
+    BOOST_CHECK_EQUAL(camo::detail::parse_digits("12a"), -1);
+    const auto trailing = std::string("31.12.") + huge;
+    BOOST_CHECK(!camo::detail::validate_date_of_birth(trailing, 0, trailing.size()));
+    const auto leading = huge + ".12.2020";
+    BOOST_CHECK(!camo::detail::validate_date_of_birth(leading, 0, leading.size()));
+}
+
 #ifdef CAMOAI_WITH_ONNX
 BOOST_AUTO_TEST_CASE(ner_extend_span_respects_digit_boundaries) {
     using camo::detail::BertDetector;
