@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 570" width="900" height="570" role="img" aria-labelledby="perf-title perf-desc">
   <title id="perf-title">CamoAI proxy latency on a 500 KiB prompt: p50 and p99 cold and warm</title>
-  <desc id="perf-desc">Bar chart of CamoAI end-to-end latency on a 500 KiB prompt: best p50 5.08 ms cold and 2.3 ms warm, max p99 17.74 ms cold and 9.44 ms warm across closed-loop concurrency on an Apple MacBook M3 Pro.</desc>
+  <desc id="perf-desc">Bar chart of CamoAI end-to-end latency on a 500 KiB prompt: best p50 5.31 ms cold and 2.51 ms warm, max p99 18.13 ms cold and 10.25 ms warm (median of three runs) across closed-loop concurrency on an Apple MacBook M3 Pro.</desc>
   <defs>
     <style>
       .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
@@ -12,7 +12,7 @@
   <rect x="0.75" y="0.75" width="898.5" height="568.5" rx="17.25" fill="none" stroke="#30363d"/>
 
   <text x="34" y="45" class="ui" font-size="18" font-weight="700" fill="#f0f6fc">CamoAI proxy latency on a 500 KiB prompt</text>
-  <text x="34" y="69" class="ui" font-size="13" fill="#8b949e">Best p50 and max p99 over closed-loop concurrency, Apple MacBook M3 Pro — lower is better</text>
+  <text x="34" y="69" class="ui" font-size="13" fill="#8b949e">Median of 3 runs: best p50 and max p99 over closed-loop concurrency, Apple MacBook M3 Pro — lower is better</text>
 
   <!-- Legend -->
   <rect x="664" y="31" width="12" height="12" rx="3" fill="#58a6ff"/>
@@ -23,48 +23,54 @@
   <!-- Grid -->
   <g stroke="#21262d" stroke-width="1">
     <line x1="130.0" y1="145" x2="130.0" y2="400"/>
-    <line x1="210.0" y1="145" x2="210.0" y2="400"/>
-    <line x1="290.0" y1="145" x2="290.0" y2="400"/>
-    <line x1="370.0" y1="145" x2="370.0" y2="400"/>
-    <line x1="450.0" y1="145" x2="450.0" y2="400"/>
-    <line x1="530.0" y1="145" x2="530.0" y2="400"/>
-    <line x1="610.0" y1="145" x2="610.0" y2="400"/>
-    <line x1="690.0" y1="145" x2="690.0" y2="400"/>
-    <line x1="770.0" y1="145" x2="770.0" y2="400"/>
+    <line x1="202.0" y1="145" x2="202.0" y2="400"/>
+    <line x1="274.0" y1="145" x2="274.0" y2="400"/>
+    <line x1="346.0" y1="145" x2="346.0" y2="400"/>
+    <line x1="418.0" y1="145" x2="418.0" y2="400"/>
+    <line x1="490.0" y1="145" x2="490.0" y2="400"/>
+    <line x1="562.0" y1="145" x2="562.0" y2="400"/>
+    <line x1="634.0" y1="145" x2="634.0" y2="400"/>
+    <line x1="706.0" y1="145" x2="706.0" y2="400"/>
+    <line x1="778.0" y1="145" x2="778.0" y2="400"/>
     <line x1="850.0" y1="145" x2="850.0" y2="400"/>
   </g>
   <g class="mono" font-size="10" fill="#6e7681" text-anchor="middle">
     <text x="130.0" y="418">0</text>
-    <text x="210.0" y="418">2</text>
-    <text x="290.0" y="418">4</text>
-    <text x="370.0" y="418">6</text>
-    <text x="450.0" y="418">8</text>
-    <text x="530.0" y="418">10</text>
-    <text x="610.0" y="418">12</text>
-    <text x="690.0" y="418">14</text>
-    <text x="770.0" y="418">16</text>
-    <text x="850.0" y="418">18 ms</text>
+    <text x="202.0" y="418">2</text>
+    <text x="274.0" y="418">4</text>
+    <text x="346.0" y="418">6</text>
+    <text x="418.0" y="418">8</text>
+    <text x="490.0" y="418">10</text>
+    <text x="562.0" y="418">12</text>
+    <text x="634.0" y="418">14</text>
+    <text x="706.0" y="418">16</text>
+    <text x="778.0" y="418">18</text>
+    <text x="850.0" y="418">20 ms</text>
   </g>
 
   <text x="310.0" y="444" class="ui" font-size="13" fill="#c9d1d9" text-anchor="middle">p50 (best)</text>
-  <rect x="130" y="190" width="203.24" height="38" rx="4" fill="#58a6ff"><title>p50 (best) cold: 5.08 ms</title></rect>
-  <text x="341.2" y="213.0" class="mono" font-size="12" fill="#c9d1d9" text-anchor="start">5.08 ms</text>
-  <rect x="130" y="238" width="92.00" height="38" rx="4" fill="#3fb950"><title>p50 (best) warm: 2.3 ms</title></rect>
-  <text x="230.0" y="261.0" class="mono" font-size="12" fill="#c9d1d9" text-anchor="start">2.3 ms</text>
+  <text x="122" y="213.0" class="mono" font-size="11" font-weight="700" fill="#c9d1d9" text-anchor="end">p50</text>
+  <rect x="130" y="190" width="191.16" height="38" rx="4" fill="#58a6ff"><title>p50 (best) cold: 5.31 ms</title></rect>
+  <text x="329.2" y="213.0" class="mono" font-size="12" fill="#c9d1d9" text-anchor="start">5.31 ms</text>
+  <text x="122" y="261.0" class="mono" font-size="11" font-weight="700" fill="#c9d1d9" text-anchor="end">p50</text>
+  <rect x="130" y="238" width="90.36" height="38" rx="4" fill="#3fb950"><title>p50 (best) warm: 2.51 ms</title></rect>
+  <text x="228.4" y="261.0" class="mono" font-size="12" fill="#c9d1d9" text-anchor="start">2.51 ms</text>
   <text x="670.0" y="444" class="ui" font-size="13" fill="#c9d1d9" text-anchor="middle">p99 (max)</text>
-  <rect x="130" y="286" width="709.68" height="38" rx="4" fill="#58a6ff"><title>p99 (max) cold: 17.74 ms</title></rect>
-  <text x="831.7" y="309.0" class="mono" font-size="12" fill="#0d1117" text-anchor="end">17.74 ms</text>
-  <rect x="130" y="334" width="377.76" height="38" rx="4" fill="#3fb950"><title>p99 (max) warm: 9.44 ms</title></rect>
-  <text x="515.8" y="357.0" class="mono" font-size="12" fill="#c9d1d9" text-anchor="start">9.44 ms</text>
+  <text x="122" y="309.0" class="mono" font-size="11" font-weight="700" fill="#c9d1d9" text-anchor="end">p99</text>
+  <rect x="130" y="286" width="652.68" height="38" rx="4" fill="#58a6ff"><title>p99 (max) cold: 18.13 ms</title></rect>
+  <text x="774.7" y="309.0" class="mono" font-size="12" fill="#0d1117" text-anchor="end">18.13 ms</text>
+  <text x="122" y="357.0" class="mono" font-size="11" font-weight="700" fill="#c9d1d9" text-anchor="end">p99</text>
+  <rect x="130" y="334" width="369.00" height="38" rx="4" fill="#3fb950"><title>p99 (max) warm: 10.25 ms</title></rect>
+  <text x="507.0" y="357.0" class="mono" font-size="12" fill="#c9d1d9" text-anchor="start">10.25 ms</text>
 
   <!-- Summary cards -->
   <rect x="34" y="474" width="260" height="64" rx="9" fill="#161b22" stroke="#30363d"/>
   <text x="50" y="497" class="ui" font-size="12" fill="#8b949e">cold (unique payload)</text>
-  <text x="50" y="521" class="mono" font-size="14" fill="#58a6ff">p50 5.08 ms · p99 17.74 ms</text>
+  <text x="50" y="521" class="mono" font-size="14" fill="#58a6ff">p50 5.31 ms · p99 18.13 ms</text>
   <rect x="310" y="474" width="260" height="64" rx="9" fill="#161b22" stroke="#30363d"/>
   <text x="326" y="497" class="ui" font-size="12" fill="#8b949e">warm (cache hit)</text>
-  <text x="326" y="521" class="mono" font-size="14" fill="#3fb950">p50 2.3 ms · p99 9.44 ms</text>
+  <text x="326" y="521" class="mono" font-size="14" fill="#3fb950">p50 2.51 ms · p99 10.25 ms</text>
   <rect x="586" y="474" width="280" height="64" rx="9" fill="#161b22" stroke="#30363d"/>
   <text x="602" y="497" class="ui" font-size="12" fill="#8b949e">500 KiB synthetic agent prompt</text>
-  <text x="602" y="521" class="mono" font-size="13" fill="#c9d1d9">all 32 built-in detectors</text>
+  <text x="602" y="521" class="mono" font-size="13" fill="#c9d1d9">all 44 built-in detectors</text>
 </svg>

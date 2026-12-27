@@ -18,11 +18,11 @@ Server-Sent Events (SSE) responses — in a single native executable.
 
 ## Why CamoAI
 
-- **Low overhead at real prompt sizes.** With all 32 built-in detectors, the
-  full HTTP proxy runs at **0.63 ms p50 on 1 KiB, 14.59 ms cold / 2.30 ms warm
-  on 500 KiB, and 26.48 ms cold / 3.13 ms warm on 1 MiB** at closed-loop
-  concurrency 1 (Apple MacBook M3 Pro). Pass-through runs at **0.94 ms,
-  2.07 ms and 3.37 ms** cold p50 on the same sizes.
+- **Low overhead at real prompt sizes.** With all 44 built-in detectors (NER models not loaded), the
+  full HTTP proxy runs at **0.75 ms p50 on 1 KiB, 15.77 ms cold / 2.51 ms warm
+  on 500 KiB, and 10.08 ms cold / 3.75 ms warm on 1 MiB** at closed-loop
+  concurrency 1 (median of three runs on an Apple MacBook M3 Pro). At the same
+  concurrency, pass-through runs at **0.80 ms, 1.78 ms and 3.12 ms** cold p50.
 - **Correct round-trip, even in streams.** Every request gets fresh random
   tokens; repeated values share one token, and restoration works in JSON,
   fragmented SSE events and tool calls. `[REDACTED]` is permanent.
@@ -48,28 +48,30 @@ pass-through mode and the local Python pass-through reference proxy used by the
 repository's
 [proxy comparison benchmark](docs/agent-benchmarks.md#compare-proxies-on-identical-hardware).
 Cold runs use a unique payload per request; warm runs repeat an identical
-payload so CamoAI's detection cache can hit.
+payload so CamoAI's detection cache can hit. Values are medians of three
+sequential runs; in closed-loop runs warm was consistently faster than cold for
+CamoAI.
 
 | System | Outbound leaks | Best p50 (cold / warm) | Max p99 (cold / warm) | Max sampled RSS |
 |---|---:|---:|---:|---:|
-| CamoAI (masks / redacts) | 0 / 5 | 0.63 / 0.46 ms | 29.20 / 14.97 ms | 56.4 MB |
-| CamoAI pass-through (no scanning) | 5 / 5 | 0.82 / 0.69 ms | 18.07 / 16.86 ms | 30.8 MB |
-| Python pass-through reference (no scanning) | 5 / 5 | 0.76 / 0.86 ms | 22.44 / 22.43 ms | 34.7 MB |
+| CamoAI (masks / redacts) | 0 / 5 | 0.75 / 0.53 ms | 32.00 / 18.70 ms | 60.2 MB |
+| CamoAI pass-through (no scanning) | 5 / 5 | 0.77 / 0.55 ms | 15.41 / 16.22 ms | 31.5 MB |
+| Python pass-through reference (no scanning) | 5 / 5 | 0.80 / 0.65 ms | 20.26 / 23.62 ms | 34.1 MB |
 
-At the 500 KiB agent-prompt size, CamoAI pass-through is **2.07 ms p50 (cold) /
-1.90 ms (warm)**, comparable to the Python reference at **2.55 / 2.41 ms**;
-full CamoAI is **5.08 / 2.30 ms** (best over concurrency). At 1 MiB, CamoAI
-pass-through is **3.37 / 3.25 ms** versus **3.37 / 2.98 ms** for Python, while
-full CamoAI is **8.45 / 3.13 ms**.
+At the 500 KiB agent-prompt size, CamoAI pass-through is **1.78 ms p50 (cold) /
+1.58 ms (warm)**, comparable to the Python reference at **2.22 / 1.72 ms**;
+full CamoAI is **5.31 / 2.51 ms** (best over concurrency). At 1 MiB, CamoAI
+pass-through is **3.12 / 3.02 ms** versus **3.38 / 3.17 ms** for Python, while
+full CamoAI is **10.08 / 3.75 ms**.
 
 Both pass-through modes are baselines without privacy detection, not
 privacy-product competitors. Cache hits reduce CamoAI's detector and
 single-stream latency. Aggregates here span all sizes; the
 [per-size and 1–2 QPS breakdown](docs/agent-benchmarks.md#compare-proxies-on-identical-hardware)
 shows that scanning cost grows with prompt size: at 1 MiB and 1–2 QPS CamoAI's
-p50 is about 8–13 ms cold (10–12 ms warm) versus 6.5–8.5 ms for the Python
-reference, with CamoAI pass-through at about 6–7.5 ms. These are the only proxy
-comparison numbers currently measured in this repository.
+p50 is about 6.7–8.4 ms cold (9.0–9.4 ms warm) versus 4.7–6.0 ms for the Python
+reference, with CamoAI pass-through at about 3.6–4.8 ms. These are the only
+proxy comparison numbers currently measured in this repository.
 
 See [offline scans, config validation, secret discovery and restoration](docs/offline.md), [memory and concurrency tests](docs/sanitizers.md) and the [documentation and configuration guides](docs/README.md).
 

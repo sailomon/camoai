@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Privacy policy](privacy.md) · [Specialist model comparison](specialist-model.md)
 
-This profile covers every built-in detector (44 categories) and the full local HTTP proxy on
+This profile covers every built-in detector (44 categories; optional NER models are separate and not included) and the full local HTTP proxy on
 the fixed synthetic input [`tests/fixtures/performance_input.txt`](../tests/fixtures/performance_input.txt)
 (1,924 UTF-8 bytes containing every supported PII/credential/date/address category,
 including MAC address, BIC/SWIFT, VIN, IMEI, ICCID, filesystem paths and crypto wallets).
@@ -46,60 +46,60 @@ into the report.
 
 | Detector | p50 (µs) | p95 (µs) | p99 (µs) | Throughput (req/s) |
 |---|---:|---:|---:|---:|
-| `private_key` | 77.125 | 79.625 | 87.458 | 12,927 |
-| `email` | 77.125 | 84.417 | 90.500 | 12,774 |
-| `openai` | 77.583 | 82.666 | 85.500 | 12,702 |
-| `aws` | 75.917 | 85.959 | 95.666 | 12,852 |
-| `github` | 82.417 | 89.083 | 96.042 | 11,973 |
-| `gitlab` | 75.875 | 85.916 | 90.083 | 12,953 |
-| `azure` | 78.500 | 86.209 | 101.708 | 12,612 |
-| `google` | 83.917 | 87.042 | 91.875 | 11,851 |
-| `stripe` | 76.417 | 79.542 | 82.334 | 13,019 |
-| `connection_string` | 84.791 | 91.875 | 106.875 | 11,598 |
-| `api_key` | 84.833 | 87.708 | 89.167 | 11,746 |
-| `cookie_header` | 84.125 | 87.292 | 88.542 | 11,831 |
-| `github_pat` | 75.333 | 83.666 | 85.000 | 13,138 |
-| `slack` | 74.875 | 78.875 | 87.625 | 13,183 |
-| `jwt` | 77.209 | 80.250 | 82.083 | 12,890 |
-| `phone` | 75.666 | 78.583 | 80.000 | 13,177 |
-| `ipv4` | 75.875 | 79.000 | 87.833 | 13,040 |
-| `ipv6` | 79.583 | 82.875 | 84.292 | 12,528 |
-| `mac_address` | 81.834 | 110.083 | 115.083 | 11,838 |
-| `payment_card` | 78.042 | 82.083 | 90.791 | 12,646 |
-| `iban` | 78.041 | 80.959 | 83.416 | 12,768 |
-| `bic_swift` | 84.291 | 87.709 | 90.084 | 11,776 |
-| `vin` | 80.584 | 86.542 | 94.708 | 12,168 |
-| `imei` | 79.208 | 82.916 | 89.667 | 12,505 |
-| `iccid` | 79.833 | 83.084 | 85.542 | 12,429 |
-| `passport` | 76.458 | 79.125 | 80.459 | 13,004 |
-| `tax_id` | 75.000 | 77.584 | 79.375 | 13,287 |
-| `account_number` | 75.833 | 83.084 | 88.291 | 13,054 |
-| `ein` | 76.583 | 79.125 | 83.625 | 13,022 |
-| `customer_id` | 73.709 | 76.750 | 78.667 | 13,484 |
-| `pesel` | 75.250 | 79.417 | 86.167 | 13,046 |
-| `nip` | 76.542 | 80.333 | 85.083 | 12,924 |
-| `regon` | 74.292 | 76.875 | 78.625 | 13,392 |
-| `ssn` | 75.458 | 78.500 | 83.209 | 13,177 |
-| `finnish_id` | 76.584 | 79.583 | 81.167 | 12,999 |
-| `bearer` | 78.375 | 81.459 | 84.375 | 12,685 |
-| `prose_secret` | 84.417 | 87.916 | 89.334 | 11,796 |
-| `payment_code` | 84.083 | 113.583 | 141.208 | 10,799 |
-| `postal_address` | 86.125 | 89.584 | 92.291 | 11,555 |
-| `date_of_birth` | 82.000 | 85.750 | 91.625 | 12,124 |
-| `record_id` | 101.125 | 113.375 | 120.875 | 9,683 |
-| `credential` | 80.375 | 85.667 | 94.208 | 12,289 |
-| `filesystem_path` | 107.417 | 111.250 | 116.334 | 9,264 |
-| `crypto_wallet` | 87.917 | 91.875 | 99.792 | 11,246 |
+| `private_key` | 76.250 | 84.250 | 89.833 | 13,032 |
+| `email` | 79.375 | 88.458 | 93.292 | 12,408 |
+| `openai` | 77.458 | 85.958 | 90.750 | 12,670 |
+| `aws` | 75.667 | 83.917 | 87.792 | 13,063 |
+| `github` | 83.208 | 92.833 | 100.792 | 11,910 |
+| `gitlab` | 77.542 | 86.250 | 92.083 | 12,741 |
+| `azure` | 77.750 | 87.792 | 92.458 | 12,519 |
+| `google` | 83.250 | 93.750 | 99.750 | 11,695 |
+| `stripe` | 81.500 | 94.000 | 108.042 | 12,054 |
+| `connection_string` | 87.583 | 98.042 | 109.125 | 11,164 |
+| `api_key` | 87.625 | 94.500 | 99.000 | 11,367 |
+| `cookie_header` | 87.167 | 95.166 | 103.375 | 11,356 |
+| `github_pat` | 76.667 | 79.542 | 86.959 | 12,949 |
+| `slack` | 76.334 | 81.000 | 89.041 | 12,999 |
+| `jwt` | 80.000 | 90.459 | 98.875 | 12,263 |
+| `phone` | 74.625 | 83.417 | 95.625 | 13,150 |
+| `ipv4` | 76.916 | 84.417 | 91.958 | 12,815 |
+| `ipv6` | 81.250 | 89.083 | 96.041 | 12,106 |
+| `mac_address` | 86.917 | 94.542 | 102.125 | 11,350 |
+| `payment_card` | 78.792 | 88.375 | 98.417 | 12,408 |
+| `iban` | 79.417 | 88.000 | 93.917 | 12,373 |
+| `bic_swift` | 87.708 | 97.000 | 110.958 | 11,214 |
+| `vin` | 81.333 | 92.500 | 95.000 | 11,976 |
+| `imei` | 80.709 | 88.750 | 94.834 | 12,216 |
+| `iccid` | 82.041 | 92.458 | 99.125 | 12,017 |
+| `passport` | 76.458 | 85.541 | 93.958 | 12,774 |
+| `tax_id` | 76.250 | 83.833 | 92.833 | 12,884 |
+| `account_number` | 77.333 | 86.667 | 91.875 | 12,669 |
+| `ein` | 76.500 | 87.667 | 89.709 | 12,671 |
+| `customer_id` | 76.792 | 87.375 | 92.750 | 12,724 |
+| `pesel` | 75.334 | 84.500 | 91.375 | 13,040 |
+| `nip` | 74.708 | 83.625 | 87.625 | 13,151 |
+| `regon` | 75.208 | 86.375 | 94.042 | 13,106 |
+| `ssn` | 76.750 | 84.458 | 89.583 | 13,008 |
+| `finnish_id` | 77.667 | 87.500 | 91.958 | 12,628 |
+| `bearer` | 78.458 | 89.792 | 94.334 | 12,505 |
+| `prose_secret` | 84.416 | 95.208 | 99.625 | 11,544 |
+| `payment_code` | 84.250 | 93.458 | 99.916 | 11,687 |
+| `postal_address` | 88.833 | 98.916 | 104.667 | 11,081 |
+| `date_of_birth` | 83.625 | 93.625 | 97.458 | 11,736 |
+| `record_id` | 102.542 | 115.542 | 121.625 | 9,642 |
+| `credential` | 80.500 | 90.208 | 94.792 | 12,193 |
+| `filesystem_path` | 113.750 | 124.209 | 129.000 | 8,757 |
+| `crypto_wallet` | 90.583 | 103.416 | 110.458 | 10,795 |
 
 All 44 built-in detectors are in the profiler's `BUILTINS` list. Each measurement
 constructs a fresh `Masking` context per iteration for a fixed 1.92 KB input,
 so the p50 floor is dominated by shared per-request setup rather than the
 individual scanner. The slowest detectors are `filesystem_path`, `record_id`,
 `crypto_wallet` and `postal_address`, whose broader pattern/prefilter work
-scans the full input; all per-detector p50s are below 110 µs.
+scans the full input; all per-detector p50s are below 115 µs.
 
-Cold process p50 (including process start and config load) ranged from 43.8 ms
-to 67.3 ms across detectors (median 49.9 ms).
+Cold process p50 (including process start and config load) ranged from 46.0 ms
+to 67.0 ms across detectors (median 51.4 ms).
 
 ## Detection cache (warm, cache enabled)
 
@@ -116,12 +116,12 @@ fragments within one process, not prompt text or pseudonyms.
 
 | Metric | Current measurement |
 |---|---:|
-| Cold startup p50 | 101.2 ms |
-| Cold first request p50 | 15.2 ms |
-| Warm p50 | 0.923 ms |
-| Warm p95 | 1.017 ms |
-| Warm p99 | 2.266 ms |
-| Warm throughput | 1,089 req/s |
+| Cold startup p50 | 71.6 ms |
+| Cold first request p50 | 15.5 ms |
+| Warm p50 | 1.015 ms |
+| Warm p95 | 1.396 ms |
+| Warm p99 | 1.664 ms |
+| Warm throughput | 951 req/s |
 
 The full proxy measurement includes HTTP parsing, JSON request/response
 handling, the local recording provider and the complete default detector set, so
