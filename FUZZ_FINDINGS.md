@@ -337,9 +337,9 @@ No changes to `src/` or existing tests.
 
 These are schema-vs-runtime validation gaps, not memory-safety bugs; recorded here for triage.
 
-## Resolution notes (working tree, not committed)
+## Resolution notes (committed)
 
 - **Finding 1 (signed overflow in `parse_digits`)**: fixed with checked digit parsing and `INT_MAX` bounds in `src/masking/validators.cpp`; regression coverage added in `tests/core_masking.cpp`.
 - **Finding 2 (schema/runtime mismatches)**: schema `dependentRequired` now requires `providers` for `default_provider`/`fallback_provider`/`responses`/`messages`/`gemini` and requires `default_provider` for configured providers; `collect_issues` and `semantic_errors` now reject unconfigured provider aliases, unknown gateway project/application scopes, and allowlisted custom rules missing from `patterns`. Mismatch 0 (`management.enabled=true` with an unset env var) remains environment-dependent because schema validation cannot know whether the referenced env var is set. Regression tests added in `scripts/config_schema.py`, `tests/config_validation.cmake`, and the schema CLI group tests.
 - **Finding 3 (LSan CoreFoundation leak)**: not product-fixable; the 1128-byte stack contains only CoreFoundation/`CFPrefsSearchListSource`/`NSDictionary` system frames and no project frames. Triage notes and suppression examples are in `docs/sanitizers.md`; the local scratch suppression file also suppresses `__CFTSDGetTable` and `_CFPrefsSearchListSource`.
-- **Finding 4 (`config_schema.py check /nonexistent/camoai` Traceback)**: now checks binary availability up front and exits 2 with a clear stderr message; `runtime_validate` also wraps `OSError` in a clear error. Regression test added in `tests/test_config_schema.py` and registered as `config_schema_cli`.
+- **Finding 4 (`config_schema.py check /nonexistent/camoai` Traceback)**: now checks binary availability up front and exits 2 with a clear stderr message; `runtime_validate` wraps `OSError` in a clear error, and `check` converts runtime execution failures into the same clean exit 2. Regression tests added in `tests/test_config_schema.py` and registered as `config_schema_cli`.

@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -29,6 +30,19 @@ class ConfigSchemaCli(unittest.TestCase):
         output = stderr.getvalue()
         self.assertEqual(code, 2)
         self.assertIn("cannot execute camoai binary: /nonexistent/camoai", output)
+        self.assertNotIn("Traceback", output)
+
+    def test_check_corrupt_binary_fails_cleanly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "camoai"
+            binary.write_text("not a binary")
+            binary.chmod(0o755)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = config_schema.check(str(binary))
+        output = stderr.getvalue()
+        self.assertEqual(code, 2)
+        self.assertIn(f"cannot execute camoai binary: {binary}", output)
         self.assertNotIn("Traceback", output)
 
     def test_runtime_validate_missing_binary_reports_error(self):

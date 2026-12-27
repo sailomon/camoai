@@ -271,7 +271,7 @@ def runtime_validate(proxy, config, env):
                 capture_output=True, text=True, env=env, timeout=120,
             )
         except OSError as error:
-            raise RuntimeError(f"cannot execute camoai binary {proxy}: {error}") from error
+            raise RuntimeError(f"cannot execute camoai binary: {proxy} ({error})") from error
         try:
             payload = json.loads(result.stdout)
         except json.JSONDecodeError:
@@ -379,6 +379,13 @@ def check(proxy, groups=None):
         "CAMOAI_INSTALL_PREVIOUS_KEY": "synthetic-install-previous",
     })
 
+    def runtime_result(config):
+        try:
+            return runtime_validate(proxy, config, env)
+        except RuntimeError as error:
+            print(f"config_schema: {error}", file=sys.stderr)
+            return None
+
     if enabled("docs"):
         expected_docs = docs(schema)
         if not DOCS_PATH.exists() or DOCS_PATH.read_text() != expected_docs:
@@ -396,7 +403,10 @@ def check(proxy, groups=None):
                 return 1
             if not enabled(group):
                 continue
-            code, payload = runtime_validate(proxy, data, env)
+            result = runtime_result(data)
+            if result is None:
+                return 2
+            code, payload = result
             if code != 0 or not payload.get("valid"):
                 print(f"example {path.name} failed runtime validation: {code} {payload}", file=sys.stderr)
                 return 1
@@ -504,7 +514,10 @@ def check(proxy, groups=None):
             continue
         for case in cases:
             schema_ok = validator.is_valid(case) and not semantic_errors(case)
-            code, payload = runtime_validate(proxy, case, env)
+            result = runtime_result(case)
+            if result is None:
+                return 2
+            code, payload = result
             if schema_ok or code == 0:
                 print(f"schema/runtime accepted invalid case {case}: schema={schema_ok} runtime={code} {payload}", file=sys.stderr)
                 return 1
@@ -564,7 +577,10 @@ def check(proxy, groups=None):
             if not validator.is_valid(case) or semantic_errors(case):
                 print(f"schema rejected valid case {case}", file=sys.stderr)
                 return 1
-            code, payload = runtime_validate(proxy, case, env)
+            result = runtime_result(case)
+            if result is None:
+                return 2
+            code, payload = result
             if code != 0 or not payload.get("valid"):
                 print(f"runtime rejected valid case {case}: {code} {payload}", file=sys.stderr)
                 return 1
