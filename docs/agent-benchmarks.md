@@ -55,7 +55,7 @@ local recording upstream: CamoAI in enforcing mode, the same CamoAI binary with
 and response unchanged), and a local Python stdlib pass-through reference
 proxy. It fixes payload sizes (`1024`, `51200`, `102400`, `512000`, `1048576`
 bytes by default — 1 KiB to 1 MiB, spanning realistic agent prompts), closed-loop
-concurrency levels (`1`, `4`, `16`) and open-loop arrival rates (`1`, `2`
+concurrency levels (`1`, `4`, `8`) and open-loop arrival rates (`1`, `2`
 requests/second, request starts scheduled at fixed `1/qps` intervals), records
 both cold unique-payload and warm repeated-payload detection-cache runs, and
 reports throughput (successful requests only), p50/p95/p99 latency (successful
@@ -83,51 +83,51 @@ workers (`parallelism.parallel_regex` defaults to true) for this run.
 
 | System | Outbound leaks (all sizes) | Best p50 (cold / warm) | Max throughput (cold / warm) | Max p99 (cold / warm) | Max sampled RSS |
 |---|---:|---:|---:|---:|---:|
-| CamoAI | 0 / 5 | 0.70 / 0.63 ms | 3,628 / 3,403 req/s | 54.4 / 30.2 ms | 88.0 MB |
-| CamoAI pass-through | 5 / 5 | 0.60 / 0.58 ms | 3,003 / 3,269 req/s | 16.9 / 16.6 ms | 36.7 MB |
-| Python reference | 5 / 5 | 0.89 / 0.81 ms | 2,199 / 1,878 req/s | 32.2 / 32.3 ms | 37.2 MB |
+| CamoAI | 0 / 5 | 0.63 / 0.46 ms | 3,648 / 3,351 req/s | 29.20 / 14.97 ms | 56.4 MB |
+| CamoAI pass-through | 5 / 5 | 0.82 / 0.69 ms | 3,342 / 2,654 req/s | 18.07 / 16.86 ms | 30.8 MB |
+| Python reference | 5 / 5 | 0.76 / 0.86 ms | 2,415 / 1,922 req/s | 22.44 / 22.43 ms | 34.7 MB |
 
 Per-size closed-loop results (best p50 over concurrency, max throughput and
 p99, max sampled RSS; 0 failed requests for all systems):
 
 | Prompt size | System | p50 cold / warm | Throughput cold / warm | Max p99 cold / warm | Max sampled RSS |
 |---|---|---:|---:|---:|---:|
-| 1 KiB | CamoAI | 0.70 / 0.63 ms | 3,628 / 3,403 req/s | 2.34 / 2.15 ms | 24.6 MB |
-| 1 KiB | CamoAI pass-through | 0.60 / 0.58 ms | 3,003 / 3,269 req/s | 2.54 / 2.58 ms | 21.5 MB |
-| 1 KiB | Python reference | 0.98 / 0.81 ms | 2,199 / 1,878 req/s | 3.34 / 31.26 ms | 25.0 MB |
-| 50 KiB | CamoAI | 1.85 / 1.16 ms | 1,807 / 1,924 req/s | 4.89 / 4.27 ms | 27.2 MB |
-| 50 KiB | CamoAI pass-through | 0.64 / 0.59 ms | 2,483 / 2,055 req/s | 2.99 / 4.19 ms | 21.7 MB |
-| 50 KiB | Python reference | 1.00 / 0.97 ms | 1,573 / 1,775 req/s | 32.21 / 32.27 ms | 25.2 MB |
-| 100 KiB | CamoAI | 2.18 / 1.17 ms | 1,959 / 1,768 req/s | 4.63 / 4.33 ms | 29.0 MB |
-| 100 KiB | CamoAI pass-through | 1.14 / 0.76 ms | 1,838 / 2,126 req/s | 3.84 / 3.52 ms | 22.3 MB |
-| 100 KiB | Python reference | 0.89 / 0.98 ms | 1,935 / 1,800 req/s | 3.78 / 31.55 ms | 25.9 MB |
-| 500 KiB | CamoAI | 7.83 / 4.14 ms | 673 / 657 req/s | 20.79 / 14.77 ms | 52.2 MB |
-| 500 KiB | CamoAI pass-through | 1.92 / 2.11 ms | 1,017 / 943 req/s | 9.03 / 10.08 ms | 27.9 MB |
-| 500 KiB | Python reference | 1.96 / 1.48 ms | 822 / 795 req/s | 10.81 / 11.79 ms | 30.1 MB |
-| 1 MiB | CamoAI | 12.68 / 7.84 ms | 375 / 323 req/s | 54.45 / 29.02 ms | 87.8 MB |
-| 1 MiB | CamoAI pass-through | 3.13 / 3.00 ms | 552 / 572 req/s | 16.91 / 16.60 ms | 36.7 MB |
-| 1 MiB | Python reference | 2.51 / 2.46 ms | 486 / 504 req/s | 19.07 / 18.95 ms | 37.2 MB |
+| 1 KiB | CamoAI | 0.63 / 0.46 ms | 3,648 / 3,351 req/s | 1.84 / 2.10 ms | 24.0 MB |
+| 1 KiB | CamoAI pass-through | 0.94 / 0.69 ms | 3,342 / 2,654 req/s | 1.93 / 2.21 ms | 20.8 MB |
+| 1 KiB | Python reference | 0.76 / 0.86 ms | 2,415 / 1,922 req/s | 2.96 / 3.55 ms | 24.9 MB |
+| 50 KiB | CamoAI | 1.45 / 0.83 ms | 2,084 / 2,199 req/s | 4.05 / 3.62 ms | 25.0 MB |
+| 50 KiB | CamoAI pass-through | 1.10 / 0.78 ms | 2,355 / 2,324 req/s | 2.75 / 2.78 ms | 21.0 MB |
+| 50 KiB | Python reference | 1.50 / 1.04 ms | 2,412 / 1,582 req/s | 3.31 / 4.75 ms | 25.1 MB |
+| 100 KiB | CamoAI | 2.33 / 0.95 ms | 1,695 / 1,710 req/s | 6.51 / 4.09 ms | 26.6 MB |
+| 100 KiB | CamoAI pass-through | 0.82 / 0.71 ms | 2,554 / 2,617 req/s | 2.82 / 2.68 ms | 21.2 MB |
+| 100 KiB | Python reference | 1.15 / 0.94 ms | 1,834 / 1,657 req/s | 4.06 / 4.32 ms | 25.8 MB |
+| 500 KiB | CamoAI | 5.08 / 2.30 ms | 673 / 798 req/s | 17.74 / 9.44 ms | 43.4 MB |
+| 500 KiB | CamoAI pass-through | 2.07 / 1.90 ms | 827 / 702 req/s | 9.60 / 11.31 ms | 24.2 MB |
+| 500 KiB | Python reference | 2.55 / 2.41 ms | 878 / 601 req/s | 9.36 / 12.66 ms | 29.6 MB |
+| 1 MiB | CamoAI | 8.45 / 3.13 ms | 526 / 495 req/s | 29.20 / 14.97 ms | 56.4 MB |
+| 1 MiB | CamoAI pass-through | 3.37 / 3.25 ms | 435 / 458 req/s | 18.07 / 16.86 ms | 30.8 MB |
+| 1 MiB | Python reference | 3.37 / 2.98 ms | 353 / 372 req/s | 22.44 / 22.43 ms | 34.7 MB |
 
 Open-loop 1 and 2 QPS results (p50 and p95 cold / warm; achieved request rate
 about 1.11 and 2.22 req/s, 0 failed requests):
 
 | Prompt size | System | 1 QPS p50 | 1 QPS p95 | 2 QPS p50 | 2 QPS p95 |
 |---|---|---:|---:|---:|---:|
-| 1 KiB | CamoAI | 0.98 / 2.72 ms | 2.07 / 4.03 ms | 2.06 / 2.58 ms | 4.30 / 19.20 ms |
-| 1 KiB | CamoAI pass-through | 1.09 / 1.22 ms | 1.42 / 2.21 ms | 1.53 / 1.54 ms | 2.52 / 4.98 ms |
-| 1 KiB | Python reference | 2.56 / 3.05 ms | 3.16 / 5.37 ms | 3.18 / 3.21 ms | 4.96 / 5.52 ms |
-| 50 KiB | CamoAI | 3.05 / 1.24 ms | 10.31 / 11.90 ms | 1.84 / 1.33 ms | 4.65 / 3.69 ms |
-| 50 KiB | CamoAI pass-through | 2.23 / 2.04 ms | 2.73 / 3.70 ms | 2.07 / 2.42 ms | 3.56 / 3.41 ms |
-| 50 KiB | Python reference | 3.46 / 2.92 ms | 5.84 / 5.34 ms | 2.36 / 3.21 ms | 5.52 / 4.32 ms |
-| 100 KiB | CamoAI | 1.63 / 1.96 ms | 3.54 / 19.33 ms | 3.02 / 4.19 ms | 6.11 / 6.93 ms |
-| 100 KiB | CamoAI pass-through | 3.01 / 2.27 ms | 3.53 / 3.57 ms | 2.34 / 1.77 ms | 3.99 / 3.34 ms |
-| 100 KiB | Python reference | 2.76 / 3.02 ms | 10.66 / 5.72 ms | 3.56 / 3.71 ms | 5.82 / 5.12 ms |
-| 500 KiB | CamoAI | 10.86 / 7.48 ms | 15.14 / 13.07 ms | 6.40 / 6.35 ms | 9.66 / 13.82 ms |
-| 500 KiB | CamoAI pass-through | 2.98 / 2.64 ms | 6.70 / 6.55 ms | 2.68 / 3.80 ms | 4.91 / 5.57 ms |
-| 500 KiB | Python reference | 4.18 / 4.44 ms | 5.59 / 8.36 ms | 4.26 / 4.32 ms | 6.43 / 7.60 ms |
-| 1 MiB | CamoAI | 20.73 / 16.56 ms | 27.30 / 30.16 ms | 15.41 / 9.39 ms | 25.95 / 20.47 ms |
-| 1 MiB | CamoAI pass-through | 6.46 / 5.05 ms | 8.60 / 6.75 ms | 5.74 / 4.93 ms | 7.58 / 7.24 ms |
-| 1 MiB | Python reference | 5.64 / 6.85 ms | 7.94 / 9.21 ms | 6.09 / 6.92 ms | 9.96 / 14.31 ms |
+| 1 KiB | CamoAI | 2.13 / 2.55 ms | 2.83 / 13.01 ms | 1.83 / 2.50 ms | 3.20 / 3.11 ms |
+| 1 KiB | CamoAI pass-through | 3.16 / 3.21 ms | 6.07 / 4.03 ms | 2.90 / 2.96 ms | 3.89 / 3.87 ms |
+| 1 KiB | Python reference | 3.96 / 3.92 ms | 5.99 / 5.96 ms | 4.77 / 3.89 ms | 6.22 / 5.90 ms |
+| 50 KiB | CamoAI | 2.68 / 2.03 ms | 4.64 / 3.40 ms | 1.73 / 2.73 ms | 4.30 / 3.91 ms |
+| 50 KiB | CamoAI pass-through | 3.73 / 3.84 ms | 4.47 / 4.79 ms | 2.90 / 2.12 ms | 4.25 / 3.68 ms |
+| 50 KiB | Python reference | 4.02 / 2.87 ms | 6.71 / 6.53 ms | 4.97 / 4.98 ms | 6.75 / 6.83 ms |
+| 100 KiB | CamoAI | 3.69 / 3.44 ms | 6.35 / 4.46 ms | 4.05 / 2.75 ms | 4.86 / 3.86 ms |
+| 100 KiB | CamoAI pass-through | 2.37 / 2.58 ms | 4.14 / 4.12 ms | 3.49 / 4.50 ms | 4.63 / 5.35 ms |
+| 100 KiB | Python reference | 5.56 / 3.38 ms | 6.96 / 4.74 ms | 3.92 / 4.37 ms | 6.63 / 5.96 ms |
+| 500 KiB | CamoAI | 6.01 / 8.81 ms | 13.24 / 11.34 ms | 4.67 / 5.26 ms | 8.00 / 8.19 ms |
+| 500 KiB | CamoAI pass-through | 5.55 / 5.21 ms | 7.28 / 6.99 ms | 5.43 / 4.85 ms | 8.26 / 6.90 ms |
+| 500 KiB | Python reference | 6.71 / 6.71 ms | 8.71 / 8.61 ms | 5.08 / 7.07 ms | 7.21 / 8.46 ms |
+| 1 MiB | CamoAI | 8.14 / 10.54 ms | 12.74 / 14.69 ms | 12.86 / 12.14 ms | 15.19 / 13.92 ms |
+| 1 MiB | CamoAI pass-through | 6.11 / 7.37 ms | 8.46 / 9.39 ms | 7.12 / 6.40 ms | 9.15 / 10.35 ms |
+| 1 MiB | Python reference | 6.50 / 8.52 ms | 9.94 / 10.48 ms | 8.48 / 7.94 ms | 10.51 / 10.10 ms |
 
 Values are hardware- and config-specific, and run-to-run variation is visible
 with 10 requests per combination. The benchmark raises CamoAI's
@@ -135,9 +135,9 @@ with 10 requests per combination. The benchmark raises CamoAI's
 warm repeated-payload cache is most visible in detector latency and
 single-stream p50; max throughput at high concurrency is dominated by HTTP and
 process overhead. At the 1–2 QPS single-workstation rates, CamoAI's scanning
-cost is most visible on long prompts: 1 MiB p50 is about 15–21 ms cold
-(9–17 ms warm) versus 5.6–6.9 ms for the Python reference, while CamoAI
-pass-through is about 5–6.5 ms. Both pass-through baselines forward the
+cost is most visible on long prompts: 1 MiB p50 is about 8–13 ms cold
+(10–12 ms warm) versus 6.5–8.5 ms for the Python reference, while CamoAI
+pass-through is about 6–7.5 ms. Both pass-through baselines forward the
 synthetic gold values unchanged, while CamoAI protected every value and
 preserved the control text and request shape in all sizes.
 

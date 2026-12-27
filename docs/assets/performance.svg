@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 676" width="900" height="676" role="img" aria-labelledby="perf-title perf-desc">
-  <title id="perf-title">CamoAI detector latency: baseline, optimized and cache</title>
-  <desc id="perf-desc">Bar chart comparing p50 detection latency per built-in detector in microseconds on a 1.46 KB prompt: baseline, optimized, and cache-hit cases. All 32 optimized detectors are below 16 microseconds, and cache hits are 2 microseconds or less; the full HTTP proxy runs at 0.43 ms p50, 0.65 ms p95 and 0.73 ms p99 on an Apple MacBook M3 Pro.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 570" width="900" height="570" role="img" aria-labelledby="perf-title perf-desc">
+  <title id="perf-title">CamoAI proxy latency on a 500 KiB prompt: p50 and p99 cold and warm</title>
+  <desc id="perf-desc">Bar chart of CamoAI end-to-end latency on a 500 KiB prompt: best p50 5.08 ms cold and 2.3 ms warm, max p99 17.74 ms cold and 9.44 ms warm across closed-loop concurrency on an Apple MacBook M3 Pro.</desc>
   <defs>
     <style>
       .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
@@ -8,187 +8,63 @@
     </style>
   </defs>
 
-  <rect width="900" height="676" rx="18" fill="#0d1117"/>
-  <rect x="0.75" y="0.75" width="898.5" height="674.5" rx="17.25" fill="none" stroke="#30363d"/>
+  <rect width="900" height="570" rx="18" fill="#0d1117"/>
+  <rect x="0.75" y="0.75" width="898.5" height="568.5" rx="17.25" fill="none" stroke="#30363d"/>
 
-  <text x="34" y="45" class="ui" font-size="18" font-weight="700" fill="#f0f6fc">Detector latency on a 1.46 KB prompt</text>
-  <text x="34" y="69" class="ui" font-size="13" fill="#8b949e">p50 per detector, Apple MacBook M3 Pro — lower is better</text>
+  <text x="34" y="45" class="ui" font-size="18" font-weight="700" fill="#f0f6fc">CamoAI proxy latency on a 500 KiB prompt</text>
+  <text x="34" y="69" class="ui" font-size="13" fill="#8b949e">Best p50 and max p99 over closed-loop concurrency, Apple MacBook M3 Pro — lower is better</text>
 
   <!-- Legend -->
-  <rect x="608" y="31" width="12" height="12" rx="3" fill="#6e7681"/>
-  <text x="626" y="42" class="ui" font-size="12" fill="#c9d1d9">baseline</text>
-  <rect x="694" y="31" width="12" height="12" rx="3" fill="#58a6ff"/>
-  <text x="712" y="42" class="ui" font-size="12" fill="#c9d1d9">optimized</text>
-  <rect x="784" y="31" width="12" height="12" rx="3" fill="#3fb950"/>
-  <text x="802" y="42" class="ui" font-size="12" fill="#c9d1d9">cache</text>
+  <rect x="664" y="31" width="12" height="12" rx="3" fill="#58a6ff"/>
+  <text x="682" y="42" class="ui" font-size="12" fill="#c9d1d9">cold (unique payload)</text>
+  <rect x="664" y="51" width="12" height="12" rx="3" fill="#3fb950"/>
+  <text x="682" y="62" class="ui" font-size="12" fill="#c9d1d9">warm (detection cache hit)</text>
 
-  <!-- Column 1 -->
+  <!-- Grid -->
   <g stroke="#21262d" stroke-width="1">
-    <line x1="138.0" y1="100" x2="138.0" y2="552"/>
-    <line x1="201.2" y1="100" x2="201.2" y2="552"/>
-    <line x1="264.4" y1="100" x2="264.4" y2="552"/>
-    <line x1="327.5" y1="100" x2="327.5" y2="552"/>
-    <line x1="390.7" y1="100" x2="390.7" y2="552"/>
+    <line x1="130.0" y1="145" x2="130.0" y2="400"/>
+    <line x1="210.0" y1="145" x2="210.0" y2="400"/>
+    <line x1="290.0" y1="145" x2="290.0" y2="400"/>
+    <line x1="370.0" y1="145" x2="370.0" y2="400"/>
+    <line x1="450.0" y1="145" x2="450.0" y2="400"/>
+    <line x1="530.0" y1="145" x2="530.0" y2="400"/>
+    <line x1="610.0" y1="145" x2="610.0" y2="400"/>
+    <line x1="690.0" y1="145" x2="690.0" y2="400"/>
+    <line x1="770.0" y1="145" x2="770.0" y2="400"/>
+    <line x1="850.0" y1="145" x2="850.0" y2="400"/>
   </g>
   <g class="mono" font-size="10" fill="#6e7681" text-anchor="middle">
-    <text x="138.0" y="570">0</text>
-    <text x="201.2" y="570">5</text>
-    <text x="264.4" y="570">10</text>
-    <text x="327.5" y="570">15</text>
-    <text x="390.7" y="570">20 µs</text>
+    <text x="130.0" y="418">0</text>
+    <text x="210.0" y="418">2</text>
+    <text x="290.0" y="418">4</text>
+    <text x="370.0" y="418">6</text>
+    <text x="450.0" y="418">8</text>
+    <text x="530.0" y="418">10</text>
+    <text x="610.0" y="418">12</text>
+    <text x="690.0" y="418">14</text>
+    <text x="770.0" y="418">16</text>
+    <text x="850.0" y="418">18 ms</text>
   </g>
-  <text x="128.0" y="115.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">credential</text>
-  <rect x="138.0" y="100.0" width="264.10" height="6" rx="2" fill="#6e7681"><title>credential baseline: 20.9 µs p50</title></rect>
-  <rect x="138.0" y="108.0" width="194.60" height="6" rx="2" fill="#58a6ff"><title>credential optimized: 15.4 µs p50</title></rect>
-  <rect x="138.0" y="116.0" width="12.64" height="6" rx="2" fill="#3fb950"><title>credential cache: 1 µs p50</title></rect>
-  <text x="128.0" y="143.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">date_of_birth</text>
-  <rect x="138.0" y="128.0" width="178.17" height="6" rx="2" fill="#6e7681"><title>date_of_birth baseline: 14.1 µs p50</title></rect>
-  <rect x="138.0" y="136.0" width="107.41" height="6" rx="2" fill="#58a6ff"><title>date_of_birth optimized: 8.5 µs p50</title></rect>
-  <rect x="138.0" y="144.0" width="22.11" height="6" rx="2" fill="#3fb950"><title>date_of_birth cache: 1.75 µs p50</title></rect>
-  <text x="128.0" y="171.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">record_id*</text>
-  <rect x="138.0" y="164.0" width="84.76" height="6" rx="2" fill="#58a6ff"><title>record_id optimized: 6.708 µs p50</title></rect>
-  <rect x="138.0" y="172.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>record_id cache: 0.833 µs p50</title></rect>
-  <text x="128.0" y="199.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">postal_address</text>
-  <rect x="138.0" y="184.0" width="139.00" height="6" rx="2" fill="#6e7681"><title>postal_address baseline: 11 µs p50</title></rect>
-  <rect x="138.0" y="192.0" width="69.50" height="6" rx="2" fill="#58a6ff"><title>postal_address optimized: 5.5 µs p50</title></rect>
-  <rect x="138.0" y="200.0" width="25.27" height="6" rx="2" fill="#3fb950"><title>postal_address cache: 2 µs p50</title></rect>
-  <text x="128.0" y="227.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">email</text>
-  <rect x="138.0" y="212.0" width="132.68" height="6" rx="2" fill="#6e7681"><title>email baseline: 10.5 µs p50</title></rect>
-  <rect x="138.0" y="220.0" width="61.92" height="6" rx="2" fill="#58a6ff"><title>email optimized: 4.9 µs p50</title></rect>
-  <rect x="138.0" y="228.0" width="23.16" height="6" rx="2" fill="#3fb950"><title>email cache: 1.833 µs p50</title></rect>
-  <text x="128.0" y="255.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">phone</text>
-  <rect x="138.0" y="240.0" width="122.57" height="6" rx="2" fill="#6e7681"><title>phone baseline: 9.7 µs p50</title></rect>
-  <rect x="138.0" y="248.0" width="51.81" height="6" rx="2" fill="#58a6ff"><title>phone optimized: 4.1 µs p50</title></rect>
-  <rect x="138.0" y="256.0" width="19.49" height="6" rx="2" fill="#3fb950"><title>phone cache: 1.542 µs p50</title></rect>
-  <text x="128.0" y="283.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">iban</text>
-  <rect x="138.0" y="268.0" width="118.78" height="6" rx="2" fill="#6e7681"><title>iban baseline: 9.4 µs p50</title></rect>
-  <rect x="138.0" y="276.0" width="50.55" height="6" rx="2" fill="#58a6ff"><title>iban optimized: 4 µs p50</title></rect>
-  <rect x="138.0" y="284.0" width="17.38" height="6" rx="2" fill="#3fb950"><title>iban cache: 1.375 µs p50</title></rect>
-  <text x="128.0" y="311.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">nip</text>
-  <rect x="138.0" y="296.0" width="120.05" height="6" rx="2" fill="#6e7681"><title>nip baseline: 9.5 µs p50</title></rect>
-  <rect x="138.0" y="304.0" width="49.28" height="6" rx="2" fill="#58a6ff"><title>nip optimized: 3.9 µs p50</title></rect>
-  <rect x="138.0" y="312.0" width="17.91" height="6" rx="2" fill="#3fb950"><title>nip cache: 1.417 µs p50</title></rect>
-  <text x="128.0" y="339.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">payment_code</text>
-  <rect x="138.0" y="324.0" width="116.25" height="6" rx="2" fill="#6e7681"><title>payment_code baseline: 9.2 µs p50</title></rect>
-  <rect x="138.0" y="332.0" width="49.28" height="6" rx="2" fill="#58a6ff"><title>payment_code optimized: 3.9 µs p50</title></rect>
-  <rect x="138.0" y="340.0" width="12.11" height="6" rx="2" fill="#3fb950"><title>payment_code cache: 0.958 µs p50</title></rect>
-  <text x="128.0" y="367.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">ipv4</text>
-  <rect x="138.0" y="352.0" width="118.78" height="6" rx="2" fill="#6e7681"><title>ipv4 baseline: 9.4 µs p50</title></rect>
-  <rect x="138.0" y="360.0" width="48.02" height="6" rx="2" fill="#58a6ff"><title>ipv4 optimized: 3.8 µs p50</title></rect>
-  <rect x="138.0" y="368.0" width="17.38" height="6" rx="2" fill="#3fb950"><title>ipv4 cache: 1.375 µs p50</title></rect>
-  <text x="128.0" y="395.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">ipv6</text>
-  <rect x="138.0" y="380.0" width="183.23" height="6" rx="2" fill="#6e7681"><title>ipv6 baseline: 14.5 µs p50</title></rect>
-  <rect x="138.0" y="388.0" width="48.02" height="6" rx="2" fill="#58a6ff"><title>ipv6 optimized: 3.8 µs p50</title></rect>
-  <rect x="138.0" y="396.0" width="16.86" height="6" rx="2" fill="#3fb950"><title>ipv6 cache: 1.334 µs p50</title></rect>
-  <text x="128.0" y="423.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">payment_card</text>
-  <rect x="138.0" y="408.0" width="116.25" height="6" rx="2" fill="#6e7681"><title>payment_card baseline: 9.2 µs p50</title></rect>
-  <rect x="138.0" y="416.0" width="48.02" height="6" rx="2" fill="#58a6ff"><title>payment_card optimized: 3.8 µs p50</title></rect>
-  <rect x="138.0" y="424.0" width="17.38" height="6" rx="2" fill="#3fb950"><title>payment_card cache: 1.375 µs p50</title></rect>
-  <text x="128.0" y="451.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">pesel</text>
-  <rect x="138.0" y="436.0" width="116.25" height="6" rx="2" fill="#6e7681"><title>pesel baseline: 9.2 µs p50</title></rect>
-  <rect x="138.0" y="444.0" width="48.02" height="6" rx="2" fill="#58a6ff"><title>pesel optimized: 3.8 µs p50</title></rect>
-  <rect x="138.0" y="452.0" width="17.38" height="6" rx="2" fill="#3fb950"><title>pesel cache: 1.375 µs p50</title></rect>
-  <text x="128.0" y="479.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">regon</text>
-  <rect x="138.0" y="464.0" width="116.25" height="6" rx="2" fill="#6e7681"><title>regon baseline: 9.2 µs p50</title></rect>
-  <rect x="138.0" y="472.0" width="46.75" height="6" rx="2" fill="#58a6ff"><title>regon optimized: 3.7 µs p50</title></rect>
-  <rect x="138.0" y="480.0" width="16.86" height="6" rx="2" fill="#3fb950"><title>regon cache: 1.334 µs p50</title></rect>
-  <text x="128.0" y="507.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">cookie_header</text>
-  <rect x="138.0" y="492.0" width="113.73" height="6" rx="2" fill="#6e7681"><title>cookie_header baseline: 9 µs p50</title></rect>
-  <rect x="138.0" y="500.0" width="45.49" height="6" rx="2" fill="#58a6ff"><title>cookie_header optimized: 3.6 µs p50</title></rect>
-  <rect x="138.0" y="508.0" width="11.06" height="6" rx="2" fill="#3fb950"><title>cookie_header cache: 0.875 µs p50</title></rect>
-  <text x="128.0" y="535.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">prose_secret</text>
-  <rect x="138.0" y="520.0" width="113.73" height="6" rx="2" fill="#6e7681"><title>prose_secret baseline: 9 µs p50</title></rect>
-  <rect x="138.0" y="528.0" width="44.23" height="6" rx="2" fill="#58a6ff"><title>prose_secret optimized: 3.5 µs p50</title></rect>
-  <rect x="138.0" y="536.0" width="11.06" height="6" rx="2" fill="#3fb950"><title>prose_secret cache: 0.875 µs p50</title></rect>
-  <!-- Column 2 -->
-  <g stroke="#21262d" stroke-width="1">
-    <line x1="566.0" y1="100" x2="566.0" y2="552"/>
-    <line x1="629.2" y1="100" x2="629.2" y2="552"/>
-    <line x1="692.4" y1="100" x2="692.4" y2="552"/>
-    <line x1="755.5" y1="100" x2="755.5" y2="552"/>
-    <line x1="818.7" y1="100" x2="818.7" y2="552"/>
-  </g>
-  <g class="mono" font-size="10" fill="#6e7681" text-anchor="middle">
-    <text x="566.0" y="570">0</text>
-    <text x="629.2" y="570">5</text>
-    <text x="692.4" y="570">10</text>
-    <text x="755.5" y="570">15</text>
-    <text x="818.7" y="570">20 µs</text>
-  </g>
-  <text x="556.0" y="115.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">api_key</text>
-  <rect x="566.0" y="100.0" width="111.20" height="6" rx="2" fill="#6e7681"><title>api_key baseline: 8.8 µs p50</title></rect>
-  <rect x="566.0" y="108.0" width="42.96" height="6" rx="2" fill="#58a6ff"><title>api_key optimized: 3.4 µs p50</title></rect>
-  <rect x="566.0" y="116.0" width="11.06" height="6" rx="2" fill="#3fb950"><title>api_key cache: 0.875 µs p50</title></rect>
-  <text x="556.0" y="143.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">bearer</text>
-  <rect x="566.0" y="128.0" width="111.20" height="6" rx="2" fill="#6e7681"><title>bearer baseline: 8.8 µs p50</title></rect>
-  <rect x="566.0" y="136.0" width="42.96" height="6" rx="2" fill="#58a6ff"><title>bearer optimized: 3.4 µs p50</title></rect>
-  <rect x="566.0" y="144.0" width="11.06" height="6" rx="2" fill="#3fb950"><title>bearer cache: 0.875 µs p50</title></rect>
-  <text x="556.0" y="171.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">connection_string</text>
-  <rect x="566.0" y="156.0" width="109.94" height="6" rx="2" fill="#6e7681"><title>connection_string baseline: 8.7 µs p50</title></rect>
-  <rect x="566.0" y="164.0" width="41.70" height="6" rx="2" fill="#58a6ff"><title>connection_string optimized: 3.3 µs p50</title></rect>
-  <rect x="566.0" y="172.0" width="11.06" height="6" rx="2" fill="#3fb950"><title>connection_string cache: 0.875 µs p50</title></rect>
-  <text x="556.0" y="199.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">google</text>
-  <rect x="566.0" y="184.0" width="108.67" height="6" rx="2" fill="#6e7681"><title>google baseline: 8.6 µs p50</title></rect>
-  <rect x="566.0" y="192.0" width="39.17" height="6" rx="2" fill="#58a6ff"><title>google optimized: 3.1 µs p50</title></rect>
-  <rect x="566.0" y="200.0" width="11.06" height="6" rx="2" fill="#3fb950"><title>google cache: 0.875 µs p50</title></rect>
-  <text x="556.0" y="227.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">aws</text>
-  <rect x="566.0" y="212.0" width="106.15" height="6" rx="2" fill="#6e7681"><title>aws baseline: 8.4 µs p50</title></rect>
-  <rect x="566.0" y="220.0" width="37.91" height="6" rx="2" fill="#58a6ff"><title>aws optimized: 3 µs p50</title></rect>
-  <rect x="566.0" y="228.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>aws cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="255.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">azure</text>
-  <rect x="566.0" y="240.0" width="106.15" height="6" rx="2" fill="#6e7681"><title>azure baseline: 8.4 µs p50</title></rect>
-  <rect x="566.0" y="248.0" width="37.91" height="6" rx="2" fill="#58a6ff"><title>azure optimized: 3 µs p50</title></rect>
-  <rect x="566.0" y="256.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>azure cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="283.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">github</text>
-  <rect x="566.0" y="268.0" width="106.15" height="6" rx="2" fill="#6e7681"><title>github baseline: 8.4 µs p50</title></rect>
-  <rect x="566.0" y="276.0" width="37.91" height="6" rx="2" fill="#58a6ff"><title>github optimized: 3 µs p50</title></rect>
-  <rect x="566.0" y="284.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>github cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="311.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">gitlab</text>
-  <rect x="566.0" y="296.0" width="106.15" height="6" rx="2" fill="#6e7681"><title>gitlab baseline: 8.4 µs p50</title></rect>
-  <rect x="566.0" y="304.0" width="37.91" height="6" rx="2" fill="#58a6ff"><title>gitlab optimized: 3 µs p50</title></rect>
-  <rect x="566.0" y="312.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>gitlab cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="339.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">jwt</text>
-  <rect x="566.0" y="324.0" width="106.15" height="6" rx="2" fill="#6e7681"><title>jwt baseline: 8.4 µs p50</title></rect>
-  <rect x="566.0" y="332.0" width="37.91" height="6" rx="2" fill="#58a6ff"><title>jwt optimized: 3 µs p50</title></rect>
-  <rect x="566.0" y="340.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>jwt cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="367.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">openai</text>
-  <rect x="566.0" y="352.0" width="106.15" height="6" rx="2" fill="#6e7681"><title>openai baseline: 8.4 µs p50</title></rect>
-  <rect x="566.0" y="360.0" width="37.91" height="6" rx="2" fill="#58a6ff"><title>openai optimized: 3 µs p50</title></rect>
-  <rect x="566.0" y="368.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>openai cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="395.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">ssn</text>
-  <rect x="566.0" y="380.0" width="107.41" height="6" rx="2" fill="#6e7681"><title>ssn baseline: 8.5 µs p50</title></rect>
-  <rect x="566.0" y="388.0" width="37.91" height="6" rx="2" fill="#58a6ff"><title>ssn optimized: 3 µs p50</title></rect>
-  <rect x="566.0" y="396.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>ssn cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="423.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">stripe</text>
-  <rect x="566.0" y="408.0" width="106.15" height="6" rx="2" fill="#6e7681"><title>stripe baseline: 8.4 µs p50</title></rect>
-  <rect x="566.0" y="416.0" width="37.91" height="6" rx="2" fill="#58a6ff"><title>stripe optimized: 3 µs p50</title></rect>
-  <rect x="566.0" y="424.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>stripe cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="451.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">github_pat</text>
-  <rect x="566.0" y="436.0" width="109.94" height="6" rx="2" fill="#6e7681"><title>github_pat baseline: 8.7 µs p50</title></rect>
-  <rect x="566.0" y="444.0" width="36.65" height="6" rx="2" fill="#58a6ff"><title>github_pat optimized: 2.9 µs p50</title></rect>
-  <rect x="566.0" y="452.0" width="10.54" height="6" rx="2" fill="#3fb950"><title>github_pat cache: 0.834 µs p50</title></rect>
-  <text x="556.0" y="479.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">slack</text>
-  <rect x="566.0" y="464.0" width="106.15" height="6" rx="2" fill="#6e7681"><title>slack baseline: 8.4 µs p50</title></rect>
-  <rect x="566.0" y="472.0" width="36.65" height="6" rx="2" fill="#58a6ff"><title>slack optimized: 2.9 µs p50</title></rect>
-  <rect x="566.0" y="480.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>slack cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="507.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">finnish_id*</text>
-  <rect x="566.0" y="500.0" width="34.23" height="6" rx="2" fill="#58a6ff"><title>finnish_id optimized: 2.709 µs p50</title></rect>
-  <rect x="566.0" y="508.0" width="10.53" height="6" rx="2" fill="#3fb950"><title>finnish_id cache: 0.833 µs p50</title></rect>
-  <text x="556.0" y="535.0" class="mono" font-size="10.5" fill="#c9d1d9" text-anchor="end">private_key</text>
-  <rect x="566.0" y="520.0" width="73.29" height="6" rx="2" fill="#6e7681"><title>private_key baseline: 5.8 µs p50</title></rect>
-  <rect x="566.0" y="528.0" width="3.79" height="6" rx="2" fill="#58a6ff"><title>private_key optimized: 0.3 µs p50</title></rect>
-  <rect x="566.0" y="536.0" width="10.54" height="6" rx="2" fill="#3fb950"><title>private_key cache: 0.834 µs p50</title></rect>
 
-  <text x="34" y="590" class="ui" font-size="11" fill="#6e7681">* added after the baseline commit; no baseline measurement. Cache: repeated identical input, detection cache hit.</text>
+  <text x="310.0" y="444" class="ui" font-size="13" fill="#c9d1d9" text-anchor="middle">p50 (best)</text>
+  <rect x="130" y="190" width="203.24" height="38" rx="4" fill="#58a6ff"><title>p50 (best) cold: 5.08 ms</title></rect>
+  <text x="341.2" y="213.0" class="mono" font-size="12" fill="#c9d1d9" text-anchor="start">5.08 ms</text>
+  <rect x="130" y="238" width="92.00" height="38" rx="4" fill="#3fb950"><title>p50 (best) warm: 2.3 ms</title></rect>
+  <text x="230.0" y="261.0" class="mono" font-size="12" fill="#c9d1d9" text-anchor="start">2.3 ms</text>
+  <text x="670.0" y="444" class="ui" font-size="13" fill="#c9d1d9" text-anchor="middle">p99 (max)</text>
+  <rect x="130" y="286" width="709.68" height="38" rx="4" fill="#58a6ff"><title>p99 (max) cold: 17.74 ms</title></rect>
+  <text x="831.7" y="309.0" class="mono" font-size="12" fill="#0d1117" text-anchor="end">17.74 ms</text>
+  <rect x="130" y="334" width="377.76" height="38" rx="4" fill="#3fb950"><title>p99 (max) warm: 9.44 ms</title></rect>
+  <text x="515.8" y="357.0" class="mono" font-size="12" fill="#c9d1d9" text-anchor="start">9.44 ms</text>
 
   <!-- Summary cards -->
-  <rect x="34" y="606" width="300" height="50" rx="9" fill="#161b22" stroke="#30363d"/>
-  <text x="50" y="627" class="ui" font-size="13" fill="#c9d1d9"><tspan class="mono" fill="#3fb950" font-weight="700">0.43 / 0.65 / 0.73 ms</tspan></text>
-  <text x="50" y="645" class="ui" font-size="11" fill="#8b949e">full proxy p50 / p95 / p99 (cache off)</text>
-  <rect x="346" y="606" width="210" height="50" rx="9" fill="#161b22" stroke="#30363d"/>
-  <text x="362" y="627" class="ui" font-size="13" fill="#1f883d"><tspan class="mono" fill="#3fb950" font-weight="700">2,366 req/s</tspan></text>
-  <text x="362" y="645" class="ui" font-size="11" fill="#8b949e">warm throughput (cache off)</text>
-  <rect x="568" y="606" width="298" height="50" rx="9" fill="#161b22" stroke="#30363d"/>
-  <text x="584" y="627" class="ui" font-size="13" fill="#c9d1d9"><tspan class="mono" fill="#3fb950" font-weight="700">≤ 2.0 µs</tspan></text>
-  <text x="584" y="645" class="ui" font-size="11" fill="#8b949e">every detector p50 with cache hit</text>
+  <rect x="34" y="474" width="260" height="64" rx="9" fill="#161b22" stroke="#30363d"/>
+  <text x="50" y="497" class="ui" font-size="12" fill="#8b949e">cold (unique payload)</text>
+  <text x="50" y="521" class="mono" font-size="14" fill="#58a6ff">p50 5.08 ms · p99 17.74 ms</text>
+  <rect x="310" y="474" width="260" height="64" rx="9" fill="#161b22" stroke="#30363d"/>
+  <text x="326" y="497" class="ui" font-size="12" fill="#8b949e">warm (cache hit)</text>
+  <text x="326" y="521" class="mono" font-size="14" fill="#3fb950">p50 2.3 ms · p99 9.44 ms</text>
+  <rect x="586" y="474" width="280" height="64" rx="9" fill="#161b22" stroke="#30363d"/>
+  <text x="602" y="497" class="ui" font-size="12" fill="#8b949e">500 KiB synthetic agent prompt</text>
+  <text x="602" y="521" class="mono" font-size="13" fill="#c9d1d9">all 32 built-in detectors</text>
 </svg>

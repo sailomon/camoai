@@ -476,7 +476,7 @@ def main() -> int:
     parser.add_argument("--sizes", default="1024,51200,102400,512000,1048576",
                         help="comma-separated user content sizes in bytes "
                              "(defaults span 1 KiB to 1 MiB agent-style prompts)")
-    parser.add_argument("--concurrency", default="1,4,16")
+    parser.add_argument("--concurrency", default="1,4,8")
     parser.add_argument("--qps", default="1,2",
                         help="comma-separated open-loop arrival rates in requests/second")
     parser.add_argument("--requests", type=int, default=10,
