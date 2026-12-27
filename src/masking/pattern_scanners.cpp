@@ -801,37 +801,22 @@ GuardPtr builtin_prefilter(std::string_view name) {
             }
             return true;
         };
-        for (std::size_t i = 0; i < text.size(); ++i) {
-            if (!hex(text[i])) continue;
+        for (std::size_t i = 0; i < text.size();) {
+            i = find_ascii_hex(text, i);
+            if (i == std::string_view::npos) return false;
             if (shape(i, ':', 2, 6) || shape(i, '-', 2, 6) || shape(i, '.', 4, 3)) return true;
+            ++i;
         }
         return false;
     });
     if (name == "bic_swift") return guard([](std::string_view text, std::string_view) {
-        if (text.size() < 8) return false;
-        std::size_t run = 0;
-        for (unsigned char c : text) {
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-                if (++run >= 6) return true;
-            } else {
-                run = 0;
-            }
-        }
-        return false;
+        return text.size() >= 8 && has_ascii_alpha_run(text, 6);
     });
     if (name == "payment_card") return guard([](std::string_view text, std::string_view) {
         return count_ascii_digits(text) >= 13;
     });
     if (name == "vin") return guard([](std::string_view text, std::string_view) {
-        std::size_t run = 0;
-        for (unsigned char c : text) {
-            if (std::isalnum(c) != 0) {
-                if (++run >= 17) return true;
-            } else {
-                run = 0;
-            }
-        }
-        return false;
+        return has_ascii_alnum_run(text, 17);
     });
     if (name == "imei") return guard([](std::string_view text, std::string_view) {
         return has_digit_run(text, 15);
@@ -870,14 +855,20 @@ GuardPtr builtin_prefilter(std::string_view name) {
         return guard([matcher](std::string_view text, std::string_view lowered) {
             if (!has_ascii_digit(text) || !has_ascii_alpha(text)) return false;
             if (has_postal_code_shape(text)) return true;
-            for (std::size_t i = 0; i + 6 < text.size(); ++i) {
-                if (i && std::isdigit(static_cast<unsigned char>(text[i - 1]))) continue;
+            for (std::size_t i = 0; i + 6 < text.size();) {
+                i = find_ascii_digit(text, i);
+                if (i == std::string_view::npos || i + 6 >= text.size()) break;
+                if (i && std::isdigit(static_cast<unsigned char>(text[i - 1]))) {
+                    ++i;
+                    continue;
+                }
                 std::size_t digits = 0;
                 while (i + digits < text.size() &&
                        std::isdigit(static_cast<unsigned char>(text[i + digits]))) ++digits;
                 if (digits == 5 && std::isspace(static_cast<unsigned char>(text[i + 5])) &&
                     (std::isalpha(static_cast<unsigned char>(text[i + 6])) != 0 ||
                      static_cast<unsigned char>(text[i + 6]) >= 0x80)) return true;
+                ++i;
             }
             bool found = false;
             matcher->scan(lowered, [&](std::size_t start, std::size_t end) {
@@ -906,7 +897,9 @@ GuardPtr builtin_prefilter(std::string_view name) {
                    (c >= 'J' && c <= 'N') || (c >= 'P' && c <= 'Z') ||
                    (c >= 'a' && c <= 'k') || (c >= 'm' && c <= 'z');
         };
-        for (std::size_t i = 0; i < text.size(); ++i) {
+        for (std::size_t i = 0; i < text.size();) {
+            i = find_ascii_any(text, i, "0bB13T");
+            if (i == std::string_view::npos) return false;
             if (text[i] == '0' && i + 1 < text.size() && text[i + 1] == 'x') return true;
             if (text[i] == 'b' && i + 2 < text.size() &&
                 text[i + 1] == 'c' && text[i + 2] == '1') return true;
@@ -918,8 +911,10 @@ GuardPtr builtin_prefilter(std::string_view name) {
                 while (end < text.size() && base58(static_cast<unsigned char>(text[end]))) ++end;
                 const auto length = end - i;
                 if ((text[i] != 'T' && length >= 25) || (text[i] == 'T' && length >= 34)) return true;
-                i = end - 1;
+                i = end;
+                continue;
             }
+            ++i;
         }
         return false;
     });

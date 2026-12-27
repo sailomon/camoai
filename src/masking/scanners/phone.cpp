@@ -19,6 +19,8 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_phone() {
                    c == '.' || c == '-';
         };
         for (std::size_t i = 0; i < n;) {
+            i = find_ascii_any(text, i, "+0");
+            if (i == std::string_view::npos) break;
             if (text[i] == '+' && i + 1 < n &&
                 std::isdigit(static_cast<unsigned char>(text[i + 1])) != 0) {
                 std::size_t q = i + 2;

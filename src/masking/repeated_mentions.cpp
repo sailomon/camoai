@@ -87,8 +87,7 @@ void Masking::remember_entities(std::string_view text, const std::vector<Detecti
         const auto value = text.substr(span.start, span.end - span.start);
         if (value.size() < 2 || value.size() > max_entity_bytes) continue;
         if (value.find_first_of("\r\n\t") != std::string_view::npos) continue;
-        if (std::none_of(value.begin(), value.end(), [](unsigned char c) { return std::isalpha(c) != 0 || c >= 0x80; }))
-            continue;
+        if (!has_alpha_or_non_ascii(value)) continue;
         auto found = std::find_if(remembered_.begin(), remembered_.end(),
             [&](const RememberedEntity& entry) { return entry.text == value; });
         if (found != remembered_.end()) {

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "masking/byte_kernels.hpp"
 #include "ner/ner.hpp"
 
 #include <unicode/normalizer2.h>
@@ -52,10 +53,16 @@ inline UnicodeView unicode_view(std::string_view input) {
         input.size() > (max_view_bytes - 1024) / 24 ? max_view_bytes
                                                     : std::min(max_view_bytes, input.size() * 24 + 1024);
     bool ascii = true, split = false;
-    for (std::size_t i = 0; i < input.size(); ++i) {
-        if (static_cast<unsigned char>(input[i]) >= 128) { ascii = false; break; }
-        if (input[i] == ' ' && i && i + 1 < input.size() &&
-            input[i-1] >= '0' && input[i-1] <= '9' && input[i+1] >= '0' && input[i+1] <= '9') split = true;
+    if (input.size() >= simd::kMinBytes) {
+        const auto flags = simd::unicode_view_flags(input);
+        ascii = !flags.has_non_ascii;
+        split = flags.split_digit_run;
+    } else {
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            if (static_cast<unsigned char>(input[i]) >= 128) { ascii = false; break; }
+            if (input[i] == ' ' && i && i + 1 < input.size() &&
+                input[i-1] >= '0' && input[i-1] <= '9' && input[i+1] >= '0' && input[i+1] <= '9') split = true;
+        }
     }
     if (ascii && !split) return {};
     if (ascii && input.size() > max_view_bytes) throw PolicyBlocked{};

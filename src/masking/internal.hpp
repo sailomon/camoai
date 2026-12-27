@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/constants.hpp"
+#include "masking/byte_kernels.hpp"
 #include "masking/masking.hpp"
 
 #include <re2/re2.h>
@@ -121,13 +122,33 @@ inline std::string normalize_field_name(std::string_view value) {
 
 inline std::string ascii_lower(std::string_view value) {
     std::string result(value);
+    if (result.size() < simd::kMinBytes) {
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            const auto c = static_cast<unsigned char>(result[i]);
+            if (c >= 'a' && c <= 'z') continue;
+            if (c >= 'A' && c <= 'Z') {
+                result[i] = static_cast<char>(c - 'A' + 'a');
+                continue;
+            }
+            if (c < 0x80) continue;
+            if (i + 1 < result.size()) {
+                const auto second = static_cast<unsigned char>(result[i + 1]);
+                if ((c == 0xC4 && (second == 0x84 || second == 0x86 || second == 0x98)) ||
+                    (c == 0xC5 && (second == 0x81 || second == 0x83 || second == 0x9A ||
+                                   second == 0xB9 || second == 0xBB)) ||
+                    ((c == 0xC3 && (second == 0x91 || second == 0x93)))) {
+                    const char mapped = c == 0xC3 ? static_cast<char>(second + 0x20)
+                                                  : static_cast<char>(second + 1);
+                    result[i + 1] = mapped;
+                    ++i;
+                }
+            }
+        }
+        return result;
+    }
+    if (!simd::ascii_lower_inplace(result.data(), result.size())) return result;
     for (std::size_t i = 0; i < result.size(); ++i) {
         const auto c = static_cast<unsigned char>(result[i]);
-        if (c >= 'a' && c <= 'z') continue;
-        if (c >= 'A' && c <= 'Z') {
-            result[i] = static_cast<char>(c - 'A' + 'a');
-            continue;
-        }
         if (c < 0x80) continue;
         if (i + 1 < result.size()) {
             const auto second = static_cast<unsigned char>(result[i + 1]);
@@ -146,30 +167,42 @@ inline std::string ascii_lower(std::string_view value) {
 }
 
 inline bool has_ascii_digit(std::string_view text) {
+    if (text.size() >= simd::kMinBytes) return simd::has_ascii_digit(text);
     for (unsigned char c : text) if (std::isdigit(c) != 0) return true;
     return false;
 }
 
 inline bool has_ascii_alpha(std::string_view text) {
+    if (text.size() >= simd::kMinBytes) return simd::has_ascii_alpha(text);
     for (unsigned char c : text)
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
     return false;
 }
 
 inline bool has_ascii_hex(std::string_view text) {
+    if (text.size() >= simd::kMinBytes) return simd::has_ascii_hex(text);
     for (unsigned char c : text)
         if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))
             return true;
     return false;
 }
 
+inline bool has_alpha_or_non_ascii(std::string_view text) {
+    if (text.size() >= simd::kMinBytes) return simd::has_alpha_or_non_ascii(text);
+    for (unsigned char c : text)
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80) return true;
+    return false;
+}
+
 inline std::size_t count_ascii_digits(std::string_view text) {
+    if (text.size() >= simd::kMinBytes) return simd::count_ascii_digits(text);
     std::size_t count = 0;
     for (unsigned char c : text) count += std::isdigit(c) != 0;
     return count;
 }
 
 inline bool has_digit_run(std::string_view text, std::size_t minimum) {
+    if (text.size() >= simd::kMinBytes) return simd::has_digit_run(text, minimum);
     std::size_t run = 0;
     for (unsigned char c : text) {
         if (std::isdigit(c) != 0) {
@@ -179,6 +212,68 @@ inline bool has_digit_run(std::string_view text, std::size_t minimum) {
         }
     }
     return false;
+}
+
+inline bool has_ascii_alpha_run(std::string_view text, std::size_t minimum) {
+    if (text.size() >= simd::kMinBytes) return simd::has_ascii_alpha_run(text, minimum);
+    std::size_t run = 0;
+    for (unsigned char c : text) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            if (++run >= minimum) return true;
+        } else {
+            run = 0;
+        }
+    }
+    return false;
+}
+
+inline bool has_ascii_alnum_run(std::string_view text, std::size_t minimum) {
+    if (text.size() >= simd::kMinBytes) return simd::has_ascii_alnum_run(text, minimum);
+    std::size_t run = 0;
+    for (unsigned char c : text) {
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            if (++run >= minimum) return true;
+        } else {
+            run = 0;
+        }
+    }
+    return false;
+}
+
+inline std::size_t find_ascii_digit(std::string_view text, std::size_t from) {
+    if (from >= text.size()) return std::string_view::npos;
+    const auto first = static_cast<unsigned char>(text[from]);
+    if (first >= '0' && first <= '9') return from;
+    if (text.size() >= simd::kMinBytes) return simd::find_ascii_digit(text, from + 1);
+    for (std::size_t i = from + 1; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c >= '0' && c <= '9') return i;
+    }
+    return std::string_view::npos;
+}
+
+inline std::size_t find_ascii_hex(std::string_view text, std::size_t from) {
+    if (from >= text.size()) return std::string_view::npos;
+    const auto first = static_cast<unsigned char>(text[from]);
+    if ((first >= '0' && first <= '9') || (first >= 'a' && first <= 'f') ||
+        (first >= 'A' && first <= 'F')) return from;
+    if (text.size() >= simd::kMinBytes) return simd::find_ascii_hex(text, from + 1);
+    for (std::size_t i = from + 1; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))
+            return i;
+    }
+    return std::string_view::npos;
+}
+
+inline std::size_t find_ascii_any(std::string_view text, std::size_t from,
+                                  std::string_view bytes) {
+    if (from >= text.size() || bytes.empty()) return std::string_view::npos;
+    if (bytes.find(text[from]) != std::string_view::npos) return from;
+    if (text.size() >= simd::kMinBytes) return simd::find_ascii_any(text, from + 1, bytes);
+    for (std::size_t i = from + 1; i < text.size(); ++i)
+        if (bytes.find(text[i]) != std::string_view::npos) return i;
+    return std::string_view::npos;
 }
 
 inline bool has_postal_code_shape(std::string_view text) {

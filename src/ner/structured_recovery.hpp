@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "masking/byte_kernels.hpp"
 #include "ner/ner.hpp"
 
 #include <re2/re2.h>
@@ -42,6 +43,10 @@ inline std::string_view trim_spaces(std::string_view value) {
 template<class String>
 inline std::string ascii_lower(String value) {
     std::string result(value.begin(), value.end());
+    if (result.size() >= simd::kMinBytes) {
+        (void)simd::ascii_lower_inplace(result.data(), result.size());
+        return result;
+    }
     for (auto& c : result)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     return result;
@@ -200,6 +205,7 @@ inline bool is_person_field_key(std::string_view key) {
 }
 
 inline bool valid_value_chars(std::string_view value) {
+    if (value.size() >= simd::kMinBytes) return simd::valid_person_value_chars(value);
     for (unsigned char c : value) {
         if (c >= 0x80) continue;
         if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||

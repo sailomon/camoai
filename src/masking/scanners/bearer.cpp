@@ -20,6 +20,8 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_bearer() {
                    c == '-';
         };
         for (std::size_t i = 0; i < n;) {
+            i = find_ascii_any(text, i, "bB");
+            if (i == std::string_view::npos) break;
             const auto c = static_cast<unsigned char>(text[i]);
             if ((c == 'b' || c == 'B') && i + 6 <= n &&
                 (i == 0 || !fast_word(static_cast<unsigned char>(text[i - 1])))) {

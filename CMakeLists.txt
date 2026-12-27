@@ -193,6 +193,20 @@ if(NOT TARGET re2::re2)
     camo_mark_system_includes(re2::re2)
 endif()
 
+# Use a system/vcpkg/Conan Highway package when available; otherwise bundle a
+# pinned release. Only hwy::hwy is linked; tests, examples and contrib are off.
+find_package(hwy CONFIG QUIET)
+if(NOT TARGET hwy::hwy)
+    set(HWY_ENABLE_CONTRIB OFF CACHE BOOL "" FORCE)
+    set(HWY_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(HWY_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+    set(HWY_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(hwy GIT_REPOSITORY https://github.com/google/highway.git
+        GIT_TAG 1.4.0)
+    FetchContent_MakeAvailable(hwy)
+    camo_mark_system_includes(hwy::hwy)
+endif()
+
 find_package(yaml CONFIG QUIET)
 find_package(libyaml CONFIG QUIET)
 set(CAMO_YAML_TARGET "")
@@ -310,6 +324,7 @@ endif()
 
 set(CAMO_MASKING_SOURCES
     src/masking/masking.cpp
+    src/masking/byte_kernels.cpp
     src/masking/tokens.cpp
     src/masking/pattern_config.cpp
     src/masking/restore.cpp
@@ -377,7 +392,7 @@ find_package(ICU 60 REQUIRED COMPONENTS uc)
 target_link_libraries(camo_core PUBLIC ICU::uc)
 target_include_directories(camo_core PUBLIC src)
 target_link_libraries(camo_core PRIVATE ZLIB::ZLIB ${CAMO_ZSTD_TARGET})
-target_link_libraries(camo_core PUBLIC nlohmann_json::nlohmann_json Boost::headers PRIVATE re2::re2 Threads::Threads)
+target_link_libraries(camo_core PUBLIC nlohmann_json::nlohmann_json Boost::headers PRIVATE re2::re2 hwy::hwy Threads::Threads)
 
 if(NOT APPLE)
     find_package(OpenSSL REQUIRED COMPONENTS Crypto)
