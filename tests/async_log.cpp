@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "core/async_log.hpp"
+#include "core/json.hpp"
 
 #include <boost/test/unit_test.hpp>
-#include <nlohmann/json.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -20,7 +20,7 @@
 
 namespace {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 struct TempDir {
     std::filesystem::path path;

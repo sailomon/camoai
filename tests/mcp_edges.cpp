@@ -3,17 +3,17 @@
 
 #include "api/mcp.hpp"
 #include "core/constants.hpp"
+#include "core/json.hpp"
 #include "masking/masking.hpp"
 
 #include <boost/test/unit_test.hpp>
-#include <nlohmann/json.hpp>
 
 #include <stdexcept>
 #include <string>
 
 namespace {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 camo::Masking guarded_masking() {
     camo::DetectionPolicy policy{camo::default_patterns()};
@@ -123,7 +123,7 @@ BOOST_AUTO_TEST_CASE(mcp_prepare_request_and_result_edges) {
                               {"params", Json::object()}};
     BOOST_CHECK_THROW(camo::prepare_mcp(call_missing_name, masking), Json::exception);
     // Empty tool names are currently accepted: the `p.at("name").empty()` check after
-    // `is_string()` is dead code for nlohmann::json strings, so this case is not pinned
+    // `is_string()` is dead code for JSON strings, so this case is not pinned
     // as expected behavior pending a decision on the parser contract.
     Json call_bad_arguments = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
                                {"params", {{"name", "read"}, {"arguments", "text"}}}};

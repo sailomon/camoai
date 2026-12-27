@@ -3,17 +3,17 @@
 
 #include "api/protocol.hpp"
 #include "core/constants.hpp"
+#include "core/json.hpp"
 #include "masking/masking.hpp"
 
 #include <boost/test/unit_test.hpp>
-#include <nlohmann/json.hpp>
 
 #include <stdexcept>
 #include <string>
 
 namespace {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 camo::Masking guarded_masking() {
     camo::DetectionPolicy policy{camo::default_patterns()};

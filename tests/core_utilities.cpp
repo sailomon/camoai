@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
+#include "core/json.hpp"
 #include "core/json_filter.hpp"
 #include "core/notifications.hpp"
 #include "ner/ner.hpp"
 
 #include <boost/test/unit_test.hpp>
-#include <nlohmann/json.hpp>
 
 #include <chrono>
 #include <map>
@@ -16,7 +16,7 @@
 
 namespace {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 struct DefaultDetector final : camo::EntityDetector {
     void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {

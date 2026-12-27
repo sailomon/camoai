@@ -3,9 +3,9 @@
 
 #include "app/config.hpp"
 #include "app/config_parse.hpp"
+#include "core/json.hpp"
 
 #include <boost/test/unit_test.hpp>
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -23,7 +23,7 @@
 
 namespace {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 struct EnvGuard {
     struct Saved {
