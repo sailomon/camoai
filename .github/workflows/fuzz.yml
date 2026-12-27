@@ -51,6 +51,7 @@ jobs:
             ${{ runner.os }}-fuzz-deps-
       - name: Configure
         env:
+          CC: clang-19
           CXX: clang++-19
         run: cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON -DCAMOAI_FUZZING=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build harnesses

@@ -35,7 +35,14 @@ if(CAMOAI_FUZZING)
     if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         message(FATAL_ERROR "Fuzzing requires LLVM Clang (on macOS use Homebrew LLVM clang++)")
     endif()
-    add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer)
+    # -fsanitize=fuzzer-no-link is Clang-only; C dependencies (e.g. yyjson) may
+    # be compiled with the system C compiler (GCC), which only gets the other
+    # sanitizers.
+    add_compile_options(
+        "$<$<COMPILE_LANGUAGE:CXX>:-fsanitize=fuzzer-no-link>"
+        -fsanitize=address,undefined
+        -fno-omit-frame-pointer
+    )
     add_link_options(-fsanitize=address,undefined)
 endif()
 
