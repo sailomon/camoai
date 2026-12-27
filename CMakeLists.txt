@@ -617,7 +617,7 @@ if(BUILD_TESTING)
         async_log_file_append_rotation_and_recovery)
     add_core_group(config_parse
         config_parse_validation_helpers config_parse_providers_gateway_and_issues
-        config_from_env_sections_overrides_and_errors)
+        config_from_env_sections_overrides_and_errors config_pseudonym_defaults_and_key_files)
     add_core_group(credentials
         credential_context_detection credentials_redacted_by_default_with_explicit_overrides
         secret_format_fixture prose_pii_fixture multilingual_local_pii_fixture
