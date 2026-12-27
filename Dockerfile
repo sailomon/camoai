@@ -19,7 +19,6 @@ RUN apt-get update \
         libyaml-dev \
         libzstd-dev \
         make \
-        nlohmann-json3-dev \
         zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 

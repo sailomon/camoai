@@ -144,12 +144,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             cmake g++-14 libboost-dev libcurl4-openssl-dev libssl-dev \
-            libyaml-dev libicu-dev libzstd-dev nlohmann-json3-dev zlib1g-dev \
+            libyaml-dev libicu-dev libzstd-dev zlib1g-dev \
             patchelf
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install cmake boost zstd libyaml icu4c nlohmann-json
+          brew install cmake boost zstd libyaml icu4c
           echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
       - name: Cache FetchContent dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

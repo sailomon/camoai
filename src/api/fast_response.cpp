@@ -1021,6 +1021,7 @@ bool SseResponse::process_chat_event_fast(std::string_view data) {
 
 bool prepare_chat_request_fast(std::string_view input, Masking& masking,
                                std::string& payload, std::string& model) {
+    if (!nesting_within_limit(input)) return false;
     yyjson_doc* doc = yyjson_read(input.data(), input.size(), YYJSON_READ_NOFLAG);
     if (!doc) return false;
     struct DocGuard {

@@ -45,7 +45,7 @@ C++23 compiler and standard library with `std::expected`, Boost 1.83+ and its
 test framework, libcurl 7.63+, zlib, zstd 1.4+, libyaml, Git, and ICU for local
 NER. Python 3 with `jsonschema` is needed for the schema and benchmark tests.
 CMake uses compatible system, vcpkg or Conan packages when available and fetches
-pinned revisions of RE2, Abseil and nlohmann/json only when no usable package is
+pinned revisions of RE2, Abseil and yyjson only when no usable package is
 installed. The [vcpkg.json](vcpkg.json) manifest and
 [conanfile.txt](conanfile.txt) recipe declare every required dependency; see the
 [build instructions](README.md#build) for commands.
@@ -59,7 +59,7 @@ brew install cmake boost zstd libyaml icu4c tesseract
 On Debian or Ubuntu with CMake 3.24+ available:
 
 ```sh
-sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema tesseract-ocr tesseract-ocr-eng
+sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema tesseract-ocr tesseract-ocr-eng
 ```
 
 `tesseract` is optional at runtime (only needed when `privacy.ocr` is

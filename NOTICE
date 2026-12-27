@@ -23,7 +23,7 @@ Third-party components
 | Apple CommonCrypto | macOS builds only; Apple SDK system library, not redistributed | Apple SDK terms | — |
 | Abseil | commit 76bb24329e8bf5f39704eb10d21b9a80befa7c81 (FetchContent) | Apache-2.0 | https://github.com/abseil/abseil-cpp/blob/76bb24329e8bf5f39704eb10d21b9a80befa7c81/LICENSE |
 | RE2 | commit b654eab8f96ef2264105343d56d45d0bf1134231 (FetchContent) | BSD-3-Clause | https://github.com/google/re2/blob/b654eab8f96ef2264105343d56d45d0bf1134231/LICENSE |
-| nlohmann/json | system >= 3.11 when found; otherwise commit 65ee68451d8eb2b5f3a30b410476ab83deb3289b (FetchContent) | MIT | https://github.com/nlohmann/json/blob/65ee68451d8eb2b5f3a30b410476ab83deb3289b/LICENSE.MIT |
+| yyjson | system when found; otherwise 0.13.0 (FetchContent) | MIT | https://github.com/ibireme/yyjson/blob/0.13.0/LICENSE |
 | ONNX Runtime (optional local NER) | 1.22.0 recommended; provided by the user via CAMOAI_ONNXRUNTIME_ROOT, not bundled | MIT | https://github.com/microsoft/onnxruntime/blob/v1.22.0/LICENSE |
 
 CMake, C++ compilers, Python, Node.js and other build or test tools are not

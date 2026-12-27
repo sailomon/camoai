@@ -11,8 +11,8 @@
     "curl",
     "icu",
     "libyaml",
-    "nlohmann-json",
     "re2",
+    "yyjson",
     "zstd",
     "zlib",
     { "name": "openssl", "platform": "linux" }

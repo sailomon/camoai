@@ -412,6 +412,20 @@ BOOST_AUTO_TEST_CASE(fast_response_fallbacks_preserve_state_and_errors) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(fast_response_rejects_excessive_raw_nesting_before_parsing) {
+    const std::string deep =
+        std::string(5000, '[') + "0" + std::string(5000, ']');
+    BOOST_CHECK(!Json::accept(deep));
+    BOOST_CHECK(Json::parse(deep, nullptr, false).is_discarded());
+    BOOST_CHECK_THROW(Json::parse(deep), Json::exception);
+    Masking masking;
+    std::string payload = "sentinel";
+    std::string model = "sentinel";
+    BOOST_CHECK(!camo::prepare_chat_request_fast(deep, masking, payload, model));
+    BOOST_CHECK_EQUAL(payload, "sentinel");
+    BOOST_CHECK_EQUAL(model, "sentinel");
+}
+
 BOOST_AUTO_TEST_CASE(fast_response_enforces_restored_byte_limit) {
     // Invalid JSON tool arguments are restored as an encoded fragment, which
     // accounts for JSON escaping before spending the restoration budget. The

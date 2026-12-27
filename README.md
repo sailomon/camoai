@@ -224,8 +224,8 @@ You need CMake 3.24+, GCC 14+ or Clang 19+ with a C++23 standard library
 that provides `std::expected`, Boost 1.83+, libcurl 7.63+, zlib, zstd 1.4+,
 libyaml and Git. CMake checks for `std::expected` during configuration.
 CMake uses compatible system, vcpkg or Conan packages when found. During
-initial configuration it fetches pinned versions of RE2 and Abseil when they are
-not installed, and nlohmann/json when no compatible installation is available.
+initial configuration it fetches pinned versions of RE2, Abseil and yyjson when
+they are not installed.
 
 On macOS with Xcode Command Line Tools installed, run
 
@@ -236,7 +236,7 @@ brew install cmake boost zstd libyaml icu4c tesseract
 On Debian or Ubuntu with CMake 3.24+ available, run
 
 ```sh
-sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev nlohmann-json3-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema tesseract-ocr tesseract-ocr-eng
+sudo apt install build-essential cmake git libboost-dev libboost-test-dev libssl-dev libcurl4-openssl-dev zlib1g-dev libzstd-dev libyaml-dev libicu-dev python3 python3-jsonschema tesseract-ocr tesseract-ocr-eng
 ```
 
 `tesseract` is optional at runtime (only needed when `privacy.ocr` is

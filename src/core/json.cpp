@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <istream>
 #include <limits>
 #include <memory>
@@ -332,8 +333,47 @@ struct ParseContext {
     }
 };
 
+// yyjson parses recursively, so reject pathologically nested documents before
+// handing them to the reader. Production JSON parsing additionally enforces
+// limits::max_json_depth through the parser callback.
+constexpr std::size_t kMaxParseNesting = 1024;
+
+bool nesting_within_limit(std::string_view body) {
+    std::size_t depth = 0;
+    const char* data = body.data();
+    const auto size = body.size();
+    for (std::size_t pos = 0; pos < size;) {
+        const char c = data[pos];
+        if (c == '"') {
+            ++pos;
+            while (pos < size) {
+                const auto* found =
+                    static_cast<const char*>(std::memchr(data + pos, '"', size - pos));
+                if (!found) return true;
+                const auto quote = static_cast<std::size_t>(found - data);
+                std::size_t slashes = 0;
+                for (auto i = quote; i > pos && data[i - 1] == '\\'; --i) ++slashes;
+                pos = quote + 1;
+                if ((slashes & 1u) == 0u) break;
+            }
+            continue;
+        }
+        if (c == '{' || c == '[') {
+            if (++depth > kMaxParseNesting) return false;
+        } else if ((c == '}' || c == ']') && depth > 0) {
+            --depth;
+        }
+        ++pos;
+    }
+    return true;
+}
+
 Json parse_impl(std::string_view input, const Json::parser_callback_t& callback,
                 bool allow_exceptions) {
+    if (!nesting_within_limit(input)) {
+        if (allow_exceptions) throw Json::parse_error("depth limit exceeded");
+        return Json::discarded_value();
+    }
     yyjson_read_err error{};
     char* data = const_cast<char*>(input.data());
     char empty = '\0';
@@ -450,6 +490,7 @@ Json Json::parse(std::istream& input, parser_callback_t callback, bool allow_exc
 }
 
 bool Json::accept(std::string_view input) {
+    if (!nesting_within_limit(input)) return false;
     char* data = const_cast<char*>(input.data());
     char empty = '\0';
     if (!data) data = &empty;
