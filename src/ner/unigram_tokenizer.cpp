@@ -5,6 +5,7 @@
 
 #ifdef CAMOAI_WITH_ONNX
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
