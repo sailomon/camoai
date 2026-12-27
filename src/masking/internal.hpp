@@ -168,7 +168,7 @@ inline std::string ascii_lower(std::string_view value) {
 
 inline bool has_ascii_digit(std::string_view text) {
     if (text.size() >= simd::kMinBytes) return simd::has_ascii_digit(text);
-    for (unsigned char c : text) if (std::isdigit(c) != 0) return true;
+    for (unsigned char c : text) if (c >= '0' && c <= '9') return true;
     return false;
 }
 
@@ -197,7 +197,7 @@ inline bool has_alpha_or_non_ascii(std::string_view text) {
 inline std::size_t count_ascii_digits(std::string_view text) {
     if (text.size() >= simd::kMinBytes) return simd::count_ascii_digits(text);
     std::size_t count = 0;
-    for (unsigned char c : text) count += std::isdigit(c) != 0;
+    for (unsigned char c : text) count += c >= '0' && c <= '9';
     return count;
 }
 
@@ -205,7 +205,7 @@ inline bool has_digit_run(std::string_view text, std::size_t minimum) {
     if (text.size() >= simd::kMinBytes) return simd::has_digit_run(text, minimum);
     std::size_t run = 0;
     for (unsigned char c : text) {
-        if (std::isdigit(c) != 0) {
+        if (c >= '0' && c <= '9') {
             if (++run >= minimum) return true;
         } else {
             run = 0;
