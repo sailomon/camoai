@@ -6,6 +6,7 @@
 #include "api/adapters.hpp"
 #include "core/errors.hpp"
 #include "detection/observation.hpp"
+#include "api/fast_response.hpp"
 #include "api/protocol.hpp"
 #include "http/routing.hpp"
 
@@ -125,6 +126,27 @@ public:
             client_.event.counts = masking_->counts;
             client_.reply_body(http::status::ok, std::move(body_), "application/json");
             return;
+        }
+
+        if (api_ == Api::chat && !client_.job && !client_.shadow_job) {
+            std::string restored;
+            try {
+                if (restore_chat_response_fast(body_, *masking_, client_.event.input_tokens,
+                                               client_.event.output_tokens,
+                                               restored) == FastResponseResult::handled) {
+                    client_.reply_body(http::status::ok, std::move(restored), "application/json");
+                    return;
+                }
+            } catch (const ToolInjection&) {
+                return client_.error(errors::injection);
+            } catch (const ProtectedField& field) {
+                return client_.error(errors::field(field.kind));
+            } catch (const PolicyBlocked&) {
+                return client_.error(errors::mcp_policy);
+            } catch (const std::exception&) {
+                client_.error(errors::invalid_upstream_response);
+                return;
+            }
         }
 
         Json response;

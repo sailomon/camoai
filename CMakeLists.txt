@@ -106,6 +106,22 @@ if(NOT TARGET CURL::libcurl)
 endif()
 find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)
+if(APPLE AND TARGET ZLIB::ZLIB)
+    # FindZLIB resolves headers inside the macOS SDK. Imported include
+    # directories are system includes, and the SDK usr/include must not be
+    # placed ahead of libc++ (see the CURL note above).
+    get_target_property(camo_zlib_includes ZLIB::ZLIB INTERFACE_INCLUDE_DIRECTORIES)
+    if(camo_zlib_includes)
+        set(camo_zlib_filtered)
+        foreach(camo_inc IN LISTS camo_zlib_includes)
+            if(NOT camo_inc MATCHES "/MacOSX[^/]*\\.sdk/usr/include$")
+                list(APPEND camo_zlib_filtered "${camo_inc}")
+            endif()
+        endforeach()
+        set_target_properties(ZLIB::ZLIB PROPERTIES
+            INTERFACE_INCLUDE_DIRECTORIES "${camo_zlib_filtered}")
+    endif()
+endif()
 find_package(zstd CONFIG QUIET)
 set(CAMO_ZSTD_TARGET "")
 foreach(candidate IN ITEMS zstd::libzstd_shared zstd::libzstd_static zstd::zstd zstd::libzstd)
@@ -209,6 +225,28 @@ if(NOT TARGET hwy::hwy)
     endif()
     camo_mark_system_includes(hwy::hwy)
 endif()
+
+# Use a system/vcpkg/Conan yyjson package when available; otherwise bundle a
+# pinned release. The response fast path uses its strict RFC 8259 reader and
+# requires UTF-8 validation, so only the library target is needed.
+find_package(yyjson CONFIG QUIET)
+if(NOT TARGET yyjson::yyjson AND NOT TARGET yyjson)
+    set(YYJSON_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(YYJSON_BUILD_FUZZER OFF CACHE BOOL "" FORCE)
+    set(YYJSON_BUILD_MISC OFF CACHE BOOL "" FORCE)
+    set(YYJSON_BUILD_DOC OFF CACHE BOOL "" FORCE)
+    set(YYJSON_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(yyjson GIT_REPOSITORY https://github.com/ibireme/yyjson.git
+        GIT_TAG 0.13.0)
+    FetchContent_MakeAvailable(yyjson)
+endif()
+if(TARGET yyjson AND NOT TARGET yyjson::yyjson)
+    add_library(yyjson::yyjson ALIAS yyjson)
+endif()
+if(NOT TARGET yyjson::yyjson)
+    message(FATAL_ERROR "yyjson target not found")
+endif()
+camo_mark_system_includes(yyjson::yyjson)
 
 find_package(yaml CONFIG QUIET)
 find_package(libyaml CONFIG QUIET)
@@ -380,7 +418,7 @@ set(CAMO_MEDIA_SOURCES
     src/masking/media_codec.cpp
     src/masking/media_binary.cpp
     src/masking/media_ocr.cpp)
-add_library(camo_core STATIC src/api/adapters.cpp src/masking/encoded.cpp ${CAMO_MEDIA_SOURCES} src/detection/observation.cpp src/detection/discovery.cpp src/api/compression.cpp ${CAMO_MASKING_SOURCES} src/api/protocol.cpp src/api/native.cpp src/api/streaming.cpp ${CAMO_NER_SOURCES} src/core/pseudonyms.cpp
+add_library(camo_core STATIC src/api/adapters.cpp src/masking/encoded.cpp ${CAMO_MEDIA_SOURCES} src/detection/observation.cpp src/detection/discovery.cpp src/api/compression.cpp ${CAMO_MASKING_SOURCES} src/api/protocol.cpp src/api/fast_response.cpp src/api/native.cpp src/api/streaming.cpp ${CAMO_NER_SOURCES} src/core/pseudonyms.cpp
     src/detection/detection_cache.cpp src/detection/work_sharing.cpp)
 target_link_libraries(camo_core PRIVATE ${CAMO_YAML_TARGET})
 target_compile_features(camo_core PUBLIC cxx_std_23)
@@ -395,7 +433,7 @@ find_package(ICU 60 REQUIRED COMPONENTS uc)
 target_link_libraries(camo_core PUBLIC ICU::uc)
 target_include_directories(camo_core PUBLIC src)
 target_link_libraries(camo_core PRIVATE ZLIB::ZLIB ${CAMO_ZSTD_TARGET})
-target_link_libraries(camo_core PUBLIC nlohmann_json::nlohmann_json Boost::headers PRIVATE re2::re2 hwy::hwy Threads::Threads)
+target_link_libraries(camo_core PUBLIC nlohmann_json::nlohmann_json Boost::headers PRIVATE re2::re2 hwy::hwy yyjson::yyjson Threads::Threads)
 
 if(NOT APPLE)
     find_package(OpenSSL REQUIRED COMPONENTS Crypto)
@@ -477,7 +515,7 @@ if(BUILD_TESTING)
     endforeach()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scan.txt" "person@example.org")
     check_cli(offline 1)
-    add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/simd_kernels.cpp tests/core_utilities.cpp tests/masking_protocol_edges.cpp tests/mcp_edges.cpp tests/async_log.cpp tests/config_parse.cpp src/app/config.cpp src/app/config_parse.cpp tests/core_credentials.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/adapters.cpp tests/streaming.cpp tests/ops.cpp src/ops/management.cpp)
+    add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/simd_kernels.cpp tests/core_utilities.cpp tests/masking_protocol_edges.cpp tests/mcp_edges.cpp tests/async_log.cpp tests/config_parse.cpp src/app/config.cpp src/app/config_parse.cpp tests/core_credentials.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/fast_response.cpp tests/adapters.cpp tests/streaming.cpp tests/ops.cpp src/ops/management.cpp)
     target_compile_definitions(camo_core_tests PRIVATE CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     if(CAMOAI_ONNXRUNTIME_ROOT)
         target_include_directories(camo_core_tests SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
@@ -621,6 +659,12 @@ if(BUILD_TESTING)
         native_pending_fragments_are_isolated_by_output
         native_stream_limits_unresolved_fragments
         messages_flush_only_at_matching_stop_or_terminal)
+    add_core_group(fast_response
+        fast_response_restores_escaped_unicode_and_control_strings
+        fast_response_tool_arguments_valid_and_invalid_json
+        fast_response_usage_capture_matches_legacy
+        fast_response_fallbacks_preserve_state_and_errors
+        fast_response_enforces_restored_byte_limit)
     add_core_group(adapters adapter_dispatch_and_text_scan)
     add_core_group(streaming
         byte_budget_leases_and_reset framer_accepts_arbitrary_chunks
