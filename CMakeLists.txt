@@ -204,6 +204,9 @@ if(NOT TARGET hwy::hwy)
     FetchContent_Declare(hwy GIT_REPOSITORY https://github.com/google/highway.git
         GIT_TAG 1.4.0)
     FetchContent_MakeAvailable(hwy)
+    if(TARGET hwy AND NOT TARGET hwy::hwy)
+        add_library(hwy::hwy ALIAS hwy)
+    endif()
     camo_mark_system_includes(hwy::hwy)
 endif()
 
