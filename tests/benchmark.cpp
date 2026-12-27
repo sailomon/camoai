@@ -115,6 +115,13 @@ int main(int argc, char** argv) {
                     warmup = 2;
                 }
             }
+#elif defined(CAMOAI_BENCH_COVERAGE)
+            // Coverage builds compile camo_core at -O0 with instrumentation; keep
+            // the benchmark suite bounded while still gathering percentiles.
+            if (!with_model) {
+                iterations = 100;
+                warmup = 10;
+            }
 #elif !defined(NDEBUG)
             // Debug builds are not used for published timings; cap their runtime.
             if (!with_model) {
