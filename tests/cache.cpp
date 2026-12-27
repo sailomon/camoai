@@ -23,6 +23,25 @@ bool has_metric(const DetectionCache& cache, const std::string& sample) {
     return cache.metrics().find("camoai_cache_" + sample + "\n") != std::string::npos;
 }
 
+// Masking instances intentionally randomize the 12-hex-digit token prefix per
+// instance; canonicalize it so separate instances can be compared structurally.
+std::string canonicalize_token_prefixes(std::string text) {
+    constexpr std::string_view marker = "CAMO_";
+    constexpr std::size_t hex_digits = 12;
+    for (std::size_t pos = 0; (pos = text.find(marker, pos)) != std::string::npos;
+         pos += marker.size() + hex_digits + 1) {
+        const auto start = pos + marker.size();
+        if (start + hex_digits >= text.size() || text[start + hex_digits] != '_') continue;
+        bool hex = true;
+        for (std::size_t i = 0; i < hex_digits; ++i) {
+            const char c = text[start + i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { hex = false; break; }
+        }
+        if (hex) text.replace(start, hex_digits, "000000000000");
+    }
+    return text;
+}
+
 BOOST_AUTO_TEST_CASE(lru_expiry_and_negative_entries) {
     auto now = DetectionCache::Clock::now();
     DetectionCache cache(small_cache, [&] { return now; });
@@ -240,7 +259,8 @@ BOOST_AUTO_TEST_CASE(sharded_builtins_match_serial_detection) {
                 camo::Masking actual(split);
                 const auto expected_text = expected.mask(input);
                 const auto actual_text = actual.mask(input);
-                BOOST_TEST(actual_text == expected_text);
+                BOOST_TEST(canonicalize_token_prefixes(actual_text) ==
+                           canonicalize_token_prefixes(expected_text));
                 BOOST_TEST(actual.restore(actual_text) == expected.restore(expected_text));
                 BOOST_TEST(actual.counts.masked == expected.counts.masked);
                 BOOST_TEST(actual.counts.redacted == expected.counts.redacted);
