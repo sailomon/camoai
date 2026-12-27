@@ -43,7 +43,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler) {
     return config_from_env(std::move(scheduler), false);
 }
 
-Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bool persist_key) {
     Json settings = Json::object();
     const auto path = env("CAMOAI_CONFIG");
     if (!path.empty()) settings = config_parse::load_settings_file(path.c_str());
@@ -183,17 +183,39 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify) {
         provider.upstream_url += "/chat/completions";
         config.routes.emplace(endpoint, std::move(provider));
     }
+    bool pseudonyms_enabled = true;
+    std::optional<std::string> key_env;
+    std::optional<std::string> key_file;
     if (settings.contains("pseudonyms")) {
         const auto& policy = settings.at("pseudonyms");
-        if (!policy.is_object() || policy.size() != 1 || !policy.contains("key_env")) {
-            throw std::invalid_argument("Expected pseudonyms.key_env");
+        if (!policy.is_object()) throw std::invalid_argument("Expected pseudonyms object");
+        for (const auto& [name, value] : policy.items()) {
+            if (name != "enabled" && name != "key_env" && name != "key_file") {
+                throw std::invalid_argument("Unknown pseudonyms setting");
+            }
         }
-        const auto variable = policy.at("key_env").get<std::string>();
-        if (variable.empty() || variable.find_first_not_of(characters::environment_variable) != std::string::npos) {
+        pseudonyms_enabled = policy.value("enabled", true);
+        if (policy.contains("key_env")) key_env = policy.at("key_env").get<std::string>();
+        if (policy.contains("key_file")) key_file = policy.at("key_file").get<std::string>();
+        settings.erase("pseudonyms");
+    }
+    if (!pseudonyms_enabled) {
+        if (key_env || key_file) {
+            throw std::invalid_argument("pseudonyms.enabled=false cannot be combined with key_env or key_file");
+        }
+    } else if (key_env && key_file) {
+        throw std::invalid_argument("Set only one of pseudonyms.key_env or pseudonyms.key_file");
+    } else if (key_env) {
+        if (key_env->empty() || key_env->find_first_not_of(characters::environment_variable) != std::string::npos) {
             throw std::invalid_argument("Invalid pseudonyms.key_env");
         }
-        config.pseudonym_key = parse_pseudonym_key(env(variable.c_str()));
-        settings.erase("pseudonyms");
+        config.pseudonym_key = parse_pseudonym_key(env(key_env->c_str()));
+    } else {
+        const auto path = key_file.value_or(default_pseudonym_key_path());
+        if (path.empty() || path.front() != '/' || path.find('\0') != std::string::npos) {
+            throw std::invalid_argument("Expected absolute pseudonyms.key_file path");
+        }
+        config.pseudonym_key = load_pseudonym_key_file(path, persist_key);
     }
     auto& policy = config.detection;
     auto restore = settings.value("restore", Json::object());

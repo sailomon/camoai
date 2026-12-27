@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
+#include <filesystem>
 #include <fstream>
 #include <spawn.h>
 #include <string>
@@ -51,6 +52,7 @@ public:
 
 class ProxyProcess {
     std::string path_ = "/tmp/camoai-test-XXXXXX";
+    std::string state_ = "/tmp/camoai-state-XXXXXX";
     pid_t pid_ = -1;
     int output_ = -1;
 
@@ -59,6 +61,7 @@ public:
         const int file = mkstemp(path_.data());
         BOOST_REQUIRE(file >= 0);
         close(file);
+        BOOST_REQUIRE(mkdtemp(state_.data()) != nullptr);
     }
 
     ProxyProcess(const ProxyProcess&) = delete;
@@ -71,6 +74,8 @@ public:
         }
         if (output_ >= 0) close(output_);
         std::remove(path_.c_str());
+        std::error_code error;
+        std::filesystem::remove_all(state_, error);
     }
 
     void launch(const camo::Json& config, const std::string& root = {}) {
@@ -85,6 +90,7 @@ public:
         char* args[] = {executable.data(), nullptr};
         std::vector<std::string> variables = {
             "CAMOAI_PORT=0", "CAMOAI_ADMIN_KEY=admin-key", std::string("CAMOAI_CONFIG=") + path_,
+            std::string("XDG_STATE_HOME=") + state_,
             "CAMOAI_UPSTREAM=" + root + "/v1/",
             "TEST_PSEUDONYM_KEY=" + std::string(64, 'a'),
             "FIRST_KEY=synthetic-upstream-key", "SECOND_KEY=second-key",

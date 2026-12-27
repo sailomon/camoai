@@ -179,8 +179,8 @@ live WebSocket connections. Background Responses jobs are bound to the
 credential that created them; another credential receives 404 for the ticket.
 Audit events record a keyed fingerprint of the credential name as
 `gateway_credential`, never the plaintext name or token. The fingerprint uses
-the configured `pseudonyms.key_env` key, or an ephemeral per-process key when
-stable pseudonyms are not configured.
+the configured or auto-generated pseudonym key, or an ephemeral per-process
+key when `pseudonyms.enabled=false`.
 
 A local installation points its own provider `api_key_env` at its installation
 token and sends it to CamoAI; the corporate configuration validates that token

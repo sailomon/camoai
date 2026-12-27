@@ -16,7 +16,7 @@ trap 'kill "$mockpid" ${proxypid:-} 2>/dev/null || true; rm -rf "$tmp"' EXIT
 for i in {1..100}; do test -s "$tmp/mock.log" && break; sleep 0.1; done
 port=$(head -1 "$tmp/mock.log")
 echo '{"patterns":{"deny":{"literal":"CAMO_DENY","action":"block"}},"management":{"enabled":true},"server":{"port":0},"providers":{"mock":{"base_url":"http://127.0.0.1:'"$port"'/v1"}},"default_provider":"mock","fallback_provider":"mock","gemini":"mock"}' > "$tmp/proxy.json"
-env -i CAMOAI_ADMIN_KEY=fixture CAMOAI_CONFIG="$tmp/proxy.json" "$proxy" > "$tmp/proxy.log" &
+env -i CAMOAI_ADMIN_KEY=fixture CAMOAI_CONFIG="$tmp/proxy.json" XDG_STATE_HOME="$tmp/state" "$proxy" > "$tmp/proxy.log" &
 proxypid=$!
 for i in {1..100}; do test -s "$tmp/proxy.log" && break; sleep 0.1; done
 base=$(awk '{print $NF}' "$tmp/proxy.log")

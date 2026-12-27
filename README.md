@@ -381,8 +381,8 @@ in exactly one of `Authorization: Bearer`, `x-api-key` or `x-goog-api-key`;
 missing, duplicate or conflicting credentials return 401, denied scopes 403,
 rate limits 429 and saturated concurrency 503. Audit events include a keyed
 fingerprint of the credential name as `gateway_credential`, never the plaintext
-name or token; fingerprints are keyed by `pseudonyms.key_env` when configured,
-otherwise by an ephemeral per-process key.
+name or token; fingerprints are keyed by the configured or auto-generated
+pseudonym key, or by an ephemeral per-process key when `pseudonyms.enabled=false`.
 
 To rotate without a restart, start the corporate process with both token
 variables, switch and reload the credential names via SIGHUP, update

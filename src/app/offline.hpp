@@ -37,7 +37,7 @@ inline int offline(int argc, char** argv) {
         bool allow = false;
         try {
             if (argc != 2) throw std::invalid_argument("Unexpected hook argument");
-            auto cfg = config_from_env();
+            auto cfg = config_from_env({}, false, false);
             const auto bytes = detail::read_limited(std::cin, 4 * 1024 * 1024);
             if (!bytes) throw std::invalid_argument("Invalid hook input");
             auto event = Json::parse(*bytes);
@@ -73,7 +73,7 @@ inline int offline(int argc, char** argv) {
         }
         if (config && (!*config || setenv("CAMOAI_CONFIG", config, 1))) usage();
         if (!validate && stdin_input == bool(file)) usage();
-        auto cfg = config_from_env({}, true);
+        auto cfg = config_from_env({}, true, false);
         if (validate) {
             std::vector<std::string> warnings;
             if (cfg.server.max_concurrent_requests == cfg.server.workers)

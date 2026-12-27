@@ -13,8 +13,11 @@ not installed; see [privacy policy](privacy.md#local-named-entity-recognition)
 if you need them and extend the runtime stage or mount them read-only.
 
 The image runs as the unprivileged `camoai` user (UID/GID `10001`) and provides
-writable configuration and log directories at `/etc/camoai` and
-`/var/log/camoai` (mode `0750`, owned by `camoai`).
+writable configuration, state and log directories at `/etc/camoai`,
+`/var/lib/camoai` and `/var/log/camoai` (mode `0750`, owned by `camoai`).
+`/var/lib/camoai` stores the auto-generated stable pseudonym key, so mount a
+volume there when running with a read-only root filesystem or recreating
+containers to keep placeholders stable across restarts.
 
 ## Build locally
 
@@ -94,6 +97,21 @@ Pass provider keys through environment variables or a secret manager, not
 through the image or a committed configuration file. Restart the container
 after changing environment variables.
 
+The first startup creates `/var/lib/camoai/pseudonym.key` with mode `0600` so
+stable pseudonyms survive restarts. Persist that directory with a named volume
+or bind mount, or pin the key with `pseudonyms.key_file` or
+`pseudonyms.key_env` in the configuration. With `--read-only`, mount a writable
+volume at `/var/lib/camoai` unless the key is supplied through `key_env`.
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e OPENAI_API_KEY=sk-... \
+  -v camoai-state:/var/lib/camoai \
+  --read-only \
+  --tmpfs /tmp \
+  camoai:local
+```
+
 ## Docker Compose
 
 [`compose.yaml`](../compose.yaml) is an optional local example. It builds the
@@ -106,8 +124,10 @@ OPENAI_API_KEY=sk-... docker compose up --build
 
 Compose forwards `OPENAI_API_KEY`, `CAMOAI_API_KEY` and `CAMOAI_UPSTREAM` from
 the host environment when set; `CAMOAI_API_KEY` takes precedence when both
-provider keys are set. For a mounted policy file and writable logs, uncomment
-the corresponding `volumes` and `CAMOAI_CONFIG` entries in `compose.yaml`. Use
+provider keys are set. The example persists `/var/lib/camoai` in the
+`camoai-state` volume so the generated pseudonym key survives container
+recreation. For a mounted policy file and writable logs, uncomment the
+corresponding `volumes` and `CAMOAI_CONFIG` entries in `compose.yaml`. Use
 `docker compose config` to check the rendered configuration.
 
 ## Published image

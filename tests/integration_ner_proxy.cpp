@@ -57,7 +57,7 @@ BOOST_FIXTURE_TEST_CASE(ner, Fixture) {
     auto repeat = send(body);
     Exchange cached(listener);
     const auto masked = cached.body.at("messages")[0]["content"].get<std::string>();
-    BOOST_TEST(masked != text);
+    BOOST_CHECK_EQUAL(masked, text);
     BOOST_CHECK(masked.find("Wolfgang") == std::string::npos);
     cached.complete(masked);
     BOOST_CHECK(receive(repeat).body().find("Wolfgang") != std::string::npos);

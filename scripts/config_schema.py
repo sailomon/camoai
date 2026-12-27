@@ -201,6 +201,13 @@ def semantic_errors(config):
             sources.extend(value)
     if len(sources) > 32:
         errors.append("secrets env and files allow at most 32 sources")
+    pseudonyms = config.get("pseudonyms") if isinstance(config.get("pseudonyms"), dict) else {}
+    has_key_env = "key_env" in pseudonyms
+    has_key_file = "key_file" in pseudonyms
+    if pseudonyms.get("enabled", True) is False and (has_key_env or has_key_file):
+        errors.append("pseudonyms.enabled=false cannot be combined with key_env or key_file")
+    if has_key_env and has_key_file:
+        errors.append("Set only one of pseudonyms.key_env or pseudonyms.key_file")
     discovery = config.get("discovery") if isinstance(config.get("discovery"), dict) else {}
     candidates = discovery.get("candidate_patterns") if isinstance(discovery.get("candidate_patterns"), dict) else {}
     for name, pattern in candidates.items():
@@ -455,6 +462,9 @@ def check(proxy, groups=None):
         {"entropy": {"min_length": 300}},
         {"providers": {"p": {"base_url": "https://example.org", "api_key_env": "BAD-VAR"}}, "default_provider": "p"},
         {"pseudonyms": {"key_env": "BAD-VAR"}},
+        {"pseudonyms": {"key_file": "relative.key"}},
+        {"pseudonyms": {"key_env": "CAMOAI_INSTALL_KEY", "key_file": "/tmp/pseudonym.key"}},
+        {"pseudonyms": {"enabled": False, "key_env": "CAMOAI_INSTALL_KEY"}},
         {"secrets": {"env": ["BAD-VAR"]}},
         {"management": {"enabled": True, "api_key_env": "BAD-VAR"}},
         {"mcp_servers": {"p": {"base_url": "http://127.0.0.1:9000/mcp", "api_key_env": "BAD-VAR"}}},

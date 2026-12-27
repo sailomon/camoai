@@ -53,7 +53,7 @@ RUN apt-get update \
     && groupadd --gid 10001 camoai \
     && useradd --uid 10001 --gid camoai --no-create-home --no-log-init \
         --home-dir /nonexistent --shell /usr/sbin/nologin camoai \
-    && install -d -o camoai -g camoai -m 0750 /etc/camoai /var/log/camoai
+    && install -d -o camoai -g camoai -m 0750 /etc/camoai /var/lib/camoai /var/log/camoai
 
 COPY --from=builder /opt/camoai/bin/camoai /usr/local/bin/camoai
 COPY LICENSE NOTICE /usr/share/doc/camoai/

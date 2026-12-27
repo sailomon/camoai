@@ -26,11 +26,11 @@ int main(int argc, char** argv) try {
         patterns.emplace_back().expression = std::make_shared<re2::RE2>("秘密");
         patterns.back().action = camo::PatternAction::redact;
     } else if (argc == 1) {
-        if (std::getenv("CAMOAI_CONFIG")) policy = camo::config_from_env({}, true).detection;
+        if (std::getenv("CAMOAI_CONFIG")) policy = camo::config_from_env({}, true, false).detection;
         else patterns = camo::default_patterns();
     } else if (argc == 3 && std::string_view(argv[1]) == "--ablate") {
         const std::string_view off(argv[2]);
-        policy = camo::config_from_env({}, true).detection;
+        policy = camo::config_from_env({}, true, false).detection;
         policy.cache.reset();
         if (off == "regex" || off == "context") {
             const auto removed = std::erase_if(patterns, [&](const auto& pattern) {

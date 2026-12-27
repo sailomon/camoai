@@ -118,6 +118,6 @@ std::vector<std::string> restart_required_changes(const ServerSettings& requeste
 Json config_preview(const Config& config);
 
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {});
-Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify);
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bool persist_key = true);
 
 } // namespace camo

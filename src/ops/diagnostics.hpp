@@ -62,7 +62,7 @@ inline int diagnostics(int argc,char** argv) {
             } else invalid();
         }
         ConfigEnvironmentGuard config_environment(path);
-        auto cfg = config_from_env();
+        auto cfg = config_from_env({}, false, false);
         utsname platform{};
         if (uname(&platform)) invalid();
         Json report = {{"system",platform.sysname},{"architecture",platform.machine},{"configuration_valid",true},

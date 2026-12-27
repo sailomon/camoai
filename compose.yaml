@@ -12,7 +12,8 @@ services:
       - OPENAI_API_KEY
       # Uncomment to load a policy file mounted below:
       # - CAMOAI_CONFIG=/etc/camoai/config.json
-    # volumes:
+    volumes:
+      - camoai-state:/var/lib/camoai
     #   - ./examples/camoai.example.json:/etc/camoai/config.json:ro
     #   - ./logs:/var/log/camoai
     read_only: true
@@ -23,3 +24,6 @@ services:
     cap_drop:
       - ALL
     restart: unless-stopped
+
+volumes:
+  camoai-state:

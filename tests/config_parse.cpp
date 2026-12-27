@@ -4,6 +4,7 @@
 #include "app/config.hpp"
 #include "app/config_parse.hpp"
 #include "core/json.hpp"
+#include "core/pseudonyms.hpp"
 
 #include <boost/test/unit_test.hpp>
 
@@ -401,10 +402,11 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
     EnvGuard env;
     for (const char* name : {"CAMOAI_CONFIG", "CAMOAI_PORT", "CAMOAI_HOST", "CAMOAI_UPSTREAM",
                              "CAMOAI_API_KEY", "OPENAI_API_KEY", "CAMOAI_ADMIN_KEY",
-                             "CAMOAI_COV_GW", "CAMOAI_COV_PSEUDO", "CAMOAI_COV_P2"}) {
+                             "CAMOAI_COV_GW", "CAMOAI_COV_PSEUDO", "CAMOAI_COV_P2", "XDG_STATE_HOME"}) {
         env.save(name);
     }
     TempDir temp;
+    env.set("XDG_STATE_HOME", (temp.path / "state").string());
     const auto log_file = (temp.path / "events").string();
     write_private_file(log_file, "");
     env.set("CAMOAI_ADMIN_KEY", "admintoken");
@@ -615,10 +617,18 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
     check_error({{"restore", {{"fields", {{"t", 5}}}}}}, "Invalid field map");
     check_error({{"restore", {{"tools", {{"t", "bad"}}}}}}, "Invalid configuration value type");
     check_error({{"restore", {{"unknown", true}}}}, "Unknown restore setting");
-    check_error({{"pseudonyms", 5}}, "Expected pseudonyms.key_env");
-    check_error({{"pseudonyms", {{"other", 1}}}}, "Expected pseudonyms.key_env");
+    check_error({{"pseudonyms", 5}}, "Expected pseudonyms object");
+    check_error({{"pseudonyms", {{"other", 1}}}}, "Unknown pseudonyms setting");
     check_error({{"pseudonyms", {{"key_env", "bad-name"}}}}, "Invalid pseudonyms.key_env");
     check_error({{"pseudonyms", {{"key_env", 5}}}}, "Invalid configuration value type");
+    check_error({{"pseudonyms", {{"key_file", "relative.key"}}}},
+                "Expected absolute pseudonyms.key_file path");
+    check_error({{"pseudonyms", {{"key_env", "CAMOAI_COV_PSEUDO"}, {"key_file", "/tmp/x"}}}},
+                "Set only one of pseudonyms.key_env or pseudonyms.key_file");
+    check_error({{"pseudonyms", {{"enabled", false}, {"key_env", "CAMOAI_COV_PSEUDO"}}}},
+                "pseudonyms.enabled=false cannot be combined");
+    check_error({{"pseudonyms", {{"enabled", false}, {"key_file", "/tmp/x"}}}},
+                "pseudonyms.enabled=false cannot be combined");
     env.set("CAMOAI_COV_PSEUDO", "short");
     check_error({{"pseudonyms", {{"key_env", "CAMOAI_COV_PSEUDO"}}}},
                 "Expected a 64-digit hex pseudonym key");
@@ -658,4 +668,108 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
                                {"gateway", {{"credentials", {{"gw", {{"api_key_env", "CAMOAI_COV_GW"},
                                                                      {"previous_api_key_env", "CAMOAI_COV_GW_PREV"}}}}}}}}),
                 "Gateway credential must differ from management key");
+}
+
+BOOST_AUTO_TEST_CASE(config_pseudonym_defaults_and_key_files) {
+    EnvGuard env;
+    for (const char* name : {"CAMOAI_CONFIG", "XDG_STATE_HOME", "HOME"}) env.save(name);
+    TempDir temp;
+    env.set("XDG_STATE_HOME", (temp.path / "xdg").string());
+    env.set("HOME", (temp.path / "home").string());
+    BOOST_CHECK_EQUAL(camo::default_pseudonym_key_path(), (temp.path / "xdg" / "camoai" / "pseudonym.key").string());
+    env.unset("XDG_STATE_HOME");
+    BOOST_CHECK_EQUAL(camo::default_pseudonym_key_path(),
+                      (temp.path / "home" / ".local" / "state" / "camoai" / "pseudonym.key").string());
+    env.set("HOME", "/nonexistent");
+    BOOST_CHECK_EQUAL(camo::default_pseudonym_key_path(), "/var/lib/camoai/pseudonym.key");
+    env.unset("HOME");
+    BOOST_CHECK_EQUAL(camo::default_pseudonym_key_path(), "/var/lib/camoai/pseudonym.key");
+    env.set("HOME", (temp.path / "home").string());
+    const auto state = temp.path / "state";
+    env.set("XDG_STATE_HOME", state.string());
+    const auto provider = Json{{"providers", {{"p", {{"base_url", "https://example.com"}}}}},
+                               {"default_provider", "p"}};
+
+    env.set("CAMOAI_CONFIG", temp.file("default.json", provider));
+    auto first = camo::config_from_env();
+    BOOST_REQUIRE(first.pseudonym_key.has_value());
+    const auto default_key = state / "camoai" / "pseudonym.key";
+    BOOST_CHECK(std::filesystem::exists(default_key));
+    struct stat metadata {};
+    BOOST_REQUIRE_EQUAL(::stat(default_key.c_str(), &metadata), 0);
+    BOOST_CHECK_EQUAL(metadata.st_mode & 0777, 0600);
+    BOOST_REQUIRE_EQUAL(::stat(default_key.parent_path().c_str(), &metadata), 0);
+    BOOST_CHECK_EQUAL(metadata.st_mode & 0777, 0700);
+    std::string key_text;
+    {
+        std::ifstream in(default_key);
+        in >> key_text;
+    }
+    BOOST_CHECK_EQUAL(key_text.size(), 64u);
+    BOOST_CHECK(key_text.find_first_not_of("0123456789abcdef") == std::string::npos);
+    auto second = camo::config_from_env();
+    BOOST_CHECK(second.pseudonym_key == first.pseudonym_key);
+
+    const auto no_persist_state = temp.path / "nopersist";
+    env.set("XDG_STATE_HOME", no_persist_state.string());
+    auto ephemeral = camo::config_from_env({}, false, false);
+    BOOST_CHECK(ephemeral.pseudonym_key.has_value());
+    BOOST_CHECK(!std::filesystem::exists(no_persist_state / "camoai" / "pseudonym.key"));
+    BOOST_CHECK(!std::filesystem::exists(no_persist_state));
+
+    const auto explicit_path = temp.path / "keys" / "nested.key";
+    Json explicit_config = provider;
+    explicit_config["pseudonyms"] = {{"key_file", explicit_path.string()}};
+    env.set("CAMOAI_CONFIG", temp.file("explicit.json", explicit_config));
+    auto explicit_first = camo::config_from_env();
+    BOOST_REQUIRE_EQUAL(::stat(explicit_path.c_str(), &metadata), 0);
+    BOOST_CHECK_EQUAL(metadata.st_mode & 0777, 0600);
+    auto explicit_second = camo::config_from_env();
+    BOOST_CHECK(explicit_first.pseudonym_key == explicit_second.pseudonym_key);
+
+    const auto known_path = temp.path / "known.key";
+    write_private_file(known_path.string(), "  " + std::string(64, 'a') + "\n");
+    Json known_config = provider;
+    known_config["pseudonyms"] = {{"key_file", known_path.string()}};
+    env.set("CAMOAI_CONFIG", temp.file("known.json", known_config));
+    auto known = camo::config_from_env();
+    BOOST_CHECK(known.pseudonym_key == camo::parse_pseudonym_key(std::string(64, 'a')));
+
+    const auto short_path = temp.path / "short.key";
+    write_private_file(short_path.string(), "short\n");
+    Json short_config = provider;
+    short_config["pseudonyms"] = {{"key_file", short_path.string()}};
+    env.set("CAMOAI_CONFIG", temp.file("short.json", short_config));
+    auto short_error = config_failure([] { (void)camo::config_from_env(); });
+    BOOST_CHECK(short_error.find(short_path.string()) != std::string::npos);
+    BOOST_CHECK(short_error.find("Expected a 64-digit hex pseudonym key") != std::string::npos);
+
+    const auto invalid_hex_path = temp.path / "invalid.key";
+    write_private_file(invalid_hex_path.string(), std::string(64, 'z'));
+    short_config["pseudonyms"]["key_file"] = invalid_hex_path.string();
+    env.set("CAMOAI_CONFIG", temp.file("invalid_hex.json", short_config));
+    auto hex_error = config_failure([] { (void)camo::config_from_env(); });
+    BOOST_CHECK(hex_error.find(invalid_hex_path.string()) != std::string::npos);
+    BOOST_CHECK(hex_error.find("Invalid hex pseudonym key") != std::string::npos);
+
+    const auto link_path = temp.path / "link.key";
+    std::filesystem::create_symlink(known_path, link_path);
+    short_config["pseudonyms"]["key_file"] = link_path.string();
+    env.set("CAMOAI_CONFIG", temp.file("symlink.json", short_config));
+    auto symlink_error = config_failure([] { (void)camo::config_from_env(); });
+    BOOST_CHECK(symlink_error.find(link_path.string()) != std::string::npos);
+
+    const auto directory_path = temp.path / "keydir";
+    std::filesystem::create_directory(directory_path);
+    short_config["pseudonyms"]["key_file"] = directory_path.string();
+    env.set("CAMOAI_CONFIG", temp.file("directory.json", short_config));
+    auto directory_error = config_failure([] { (void)camo::config_from_env(); });
+    BOOST_CHECK(directory_error.find("not a regular file") != std::string::npos);
+
+    Json disabled_config = provider;
+    disabled_config["pseudonyms"] = {{"enabled", false}};
+    env.set("CAMOAI_CONFIG", temp.file("disabled.json", disabled_config));
+    auto disabled = camo::config_from_env();
+    BOOST_CHECK(!disabled.pseudonym_key.has_value());
+    BOOST_CHECK(!camo::config_preview(disabled).at("pseudonyms").at("key_configured").get<bool>());
 }

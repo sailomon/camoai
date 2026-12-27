@@ -33,7 +33,17 @@ and shadow placeholders are not reversible.
 
 ## Stable pseudonyms
 
-Add this top-level setting to use deterministic pseudonyms across requests.
+Stable HMAC pseudonyms are enabled by default so placeholders stay consistent
+across requests and prompt caches can hit. Without a `pseudonyms` section,
+CamoAI creates a random 64-digit hex key on first startup at
+`${XDG_STATE_HOME:-$HOME/.local/state}/camoai/pseudonym.key`, falling back to
+`/var/lib/camoai/pseudonym.key` when no usable home or XDG state directory is
+available. The key file is created with mode `0600` in a private `0700`
+directory and reused across restarts. Offline commands such as `config
+validate`, `doctor` and `scan` load the key without creating a file. In
+containers, keep `/var/lib/camoai` on a persistent volume.
+
+To pin the key explicitly, set either `key_env` or `key_file`:
 
 ```json
 {
@@ -41,12 +51,33 @@ Add this top-level setting to use deterministic pseudonyms across requests.
 }
 ```
 
-Generate a dedicated key once with `openssl rand -hex 32` and supply the same
-64 hex digits through the named environment variable on each restart. A missing
-or malformed key stops startup. Changing this section requires a restart. The
-default without this section is a fresh random prefix for every request.
-Gateway credential fingerprints use the same key with a separate HMAC input
-prefix.
+```json
+{
+  "pseudonyms": { "key_file": "/var/lib/camoai/pseudonym.key" }
+}
+```
+
+`key_file` must be an absolute path. A missing file is generated with mode
+`0600`; an existing file must be a regular non-symlink file containing 64 hex
+digits, optionally with surrounding whitespace. Generate a dedicated key once
+with `openssl rand -hex 32` and supply the same 64 hex digits through the named
+environment variable on each restart. A missing or malformed `key_env` or
+malformed key file stops startup. Do not set both `key_env` and `key_file`.
+Changing any `pseudonyms` setting requires a restart.
+
+To restore the old behavior of fresh random tokens on every request, disable
+stable pseudonyms:
+
+```json
+{
+  "pseudonyms": { "enabled": false }
+}
+```
+
+`enabled=false` cannot be combined with `key_env` or `key_file`. Gateway
+credential fingerprints use the configured or auto-generated key with a
+separate HMAC input prefix, or an ephemeral per-process key when pseudonyms are
+disabled.
 
 The HMAC-SHA256 input includes the provider name and base URL, then the exact
 matched bytes. Changing the key, provider or CamoAI derivation version changes
