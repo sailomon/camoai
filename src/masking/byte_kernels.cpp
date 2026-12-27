@@ -182,6 +182,7 @@ bool HasDigitRunKernel(const char* data, std::size_t size, std::size_t minimum) 
 }
 
 bool HasAsciiAlphaRunKernel(const char* data, std::size_t size, std::size_t minimum) {
+    if (minimum == 0) return HasAsciiAlphaKernel(data, size);
     const ByteTag d;
     const auto n = Lanes(d);
     const uint64_t full = n == 64 ? ~uint64_t{0} : ((uint64_t{1} << n) - 1);
@@ -222,6 +223,7 @@ bool HasAsciiAlphaRunKernel(const char* data, std::size_t size, std::size_t mini
 }
 
 bool HasAsciiAlnumRunKernel(const char* data, std::size_t size, std::size_t minimum) {
+    if (minimum == 0) return HasAsciiAlphaKernel(data, size) || HasAsciiDigitKernel(data, size);
     const ByteTag d;
     const auto n = Lanes(d);
     const uint64_t full = n == 64 ? ~uint64_t{0} : ((uint64_t{1} << n) - 1);

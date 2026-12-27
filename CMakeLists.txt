@@ -635,11 +635,11 @@ if(BUILD_TESTING)
     target_include_directories(camo_exact_proxy PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     add_dependencies(camo_exact_proxy camoai_dashboard_assets)
     target_compile_definitions(camo_exact_proxy PRIVATE CAMOAI_TEST_PROXY_SPANS CAMOAI_VERSION="${PROJECT_VERSION}")
-    target_link_libraries(camo_exact_proxy PRIVATE camo_core CURL::libcurl re2::re2 Threads::Threads)
+    target_link_libraries(camo_exact_proxy PRIVATE camo_core CURL::libcurl re2::re2 hwy::hwy Threads::Threads)
 
     add_executable(camo_exact_spans tests/exact_spans.cpp ${CAMO_MASKING_SOURCES} src/app/config.cpp src/app/config_parse.cpp)
     target_compile_definitions(camo_exact_spans PRIVATE CAMOAI_TEST_SPANS)
-    target_link_libraries(camo_exact_spans PRIVATE camo_core CURL::libcurl re2::re2 Threads::Threads)
+    target_link_libraries(camo_exact_spans PRIVATE camo_core CURL::libcurl re2::re2 hwy::hwy Threads::Threads)
 
     add_executable(camo_property_tests tests/properties.cpp)
     target_link_libraries(camo_property_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
