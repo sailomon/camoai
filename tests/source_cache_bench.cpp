@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <unistd.h>
 #include <utility>
 
@@ -25,7 +25,7 @@ int main() {
     setenv("CAMO_SOURCE_BENCH_ENV", "benchmark_env_secret", 1);
     constexpr int iterations = 500;
     auto measure = [&](bool cached) {
-        auto options = nlohmann::json::parse(
+        auto options = camo::Json::parse(
             cached ? R"({"secrets":{"files":["secrets.env"],"env":["CAMO_SOURCE_BENCH_ENV"],"refresh_seconds":60}})"
                    : R"({"secrets":{"files":["secrets.env"],"env":["CAMO_SOURCE_BENCH_ENV"],"refresh_seconds":0}})");
         camo::DetectionPolicy policy{camo::default_patterns()};
@@ -39,7 +39,7 @@ int main() {
     const auto [immediate_us, immediate_count] = measure(false);
     const auto [cached_us, cached_count] = measure(true);
     unsetenv("CAMO_SOURCE_BENCH_ENV");
-    std::cout << nlohmann::json{{"iterations", iterations},
+    std::cout << camo::Json{{"iterations", iterations},
         {"immediate_us", immediate_us}, {"cached_us", cached_us},
         {"secrets", immediate_count / iterations}}.dump() << '\n';
     return immediate_count == 0 || cached_count == 0;

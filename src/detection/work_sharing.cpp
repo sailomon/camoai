@@ -6,7 +6,8 @@
 
 #include <algorithm>
 #include <climits>
-#include <nlohmann/json.hpp>
+#include <exception>
+#include "core/json.hpp"
 
 namespace camo {
 
@@ -18,7 +19,7 @@ struct WorkSharing::Batch {
     std::exception_ptr failure;
 };
 
-WorkSharing::WorkSharing(const nlohmann::json& options, unsigned workers) {
+WorkSharing::WorkSharing(const camo::Json& options, unsigned workers) {
     if (!options.is_object() || !workers) throw std::invalid_argument("Invalid parallelism settings");
     auto settings = options;
     auto read = [&](const char* name, auto fallback) {

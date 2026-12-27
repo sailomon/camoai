@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -21,7 +21,7 @@
 
 namespace camo::init_detail {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 struct Tool {
     std::string id;

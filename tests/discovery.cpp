@@ -119,7 +119,7 @@ BOOST_AUTO_TEST_CASE(notification_expiry) {
 }
 
 BOOST_AUTO_TEST_CASE(source_references_and_patch_restoration) {
-    using Json = nlohmann::json;
+    using Json = camo::Json;
     char root[] = "/tmp/camo-source-XXXXXX";
     BOOST_REQUIRE(mkdtemp(root));
     auto header = std::string(root) + "/api.hpp";
@@ -169,7 +169,7 @@ BOOST_AUTO_TEST_CASE(source_references_and_patch_restoration) {
 }
 
 BOOST_AUTO_TEST_CASE(log_rotation_retains_newest_archives) {
-    using Json = nlohmann::json;
+    using Json = camo::Json;
     char root[] = "/tmp/camo-rotation-XXXXXX";
     BOOST_REQUIRE(mkdtemp(root));
     camo::ManagementSettings settings;
@@ -208,7 +208,7 @@ BOOST_AUTO_TEST_CASE(rotation_failure_preserves_active_file) {
     for (int id:{1,2}) sink.submit({{"id",id},{"padding",std::string(600,'x')}});
     await_write_error(sink);
     std::ifstream input(settings.log_file);
-    BOOST_CHECK(nlohmann::json::parse(input).at("id") == 1);
+    BOOST_CHECK(camo::Json::parse(input).at("id") == 1);
     std::filesystem::remove_all(dir);
 }
 
@@ -230,7 +230,7 @@ BOOST_AUTO_TEST_CASE(log_permissions_change_while_running) {
     }
     std::ifstream input(path);
     std::remove(path);
-    BOOST_CHECK(nlohmann::json::parse(input).at("id") == 2);
+    BOOST_CHECK(camo::Json::parse(input).at("id") == 2);
 }
 
 BOOST_AUTO_TEST_CASE(log_destination_disappears) {
@@ -255,7 +255,7 @@ BOOST_AUTO_TEST_CASE(full_log_queue_drops_new_events) {
     {
         camo::AsyncLog full(settings,[&](std::string_view line){
             if (delivered.empty()) { entered.set_value(); gate.wait(); }
-            delivered.push_back(nlohmann::json::parse(line).at("id").get<int>());
+            delivered.push_back(camo::Json::parse(line).at("id").get<int>());
             return true;
         });
         full.submit({{"id",1}});
@@ -281,7 +281,7 @@ BOOST_AUTO_TEST_CASE(submit_after_close_is_dropped) {
     settings.log_console = true;
     std::vector<int> delivered;
     camo::AsyncLog log(settings, [&](std::string_view line) {
-        delivered.push_back(nlohmann::json::parse(line).at("id").get<int>());
+        delivered.push_back(camo::Json::parse(line).at("id").get<int>());
         return true;
     });
     log.submit({{"id", 1}});
@@ -350,7 +350,7 @@ BOOST_AUTO_TEST_CASE(notification_limit_is_process_wide) {
 }
 
 BOOST_AUTO_TEST_CASE(encoded_object_keys) {
-    using Json = nlohmann::json;
+    using Json = camo::Json;
     camo::Masking m;
     m.decode_budget = 8192;
     m.decode_depth = 3;
@@ -367,7 +367,7 @@ BOOST_AUTO_TEST_CASE(encoded_object_keys) {
 }
 
 BOOST_AUTO_TEST_CASE(encoded_and_split_input) {
-    using Json = nlohmann::json;
+    using Json = camo::Json;
     camo::Masking m;
     m.decode_budget = 8192;
     m.decode_depth = 3;
@@ -397,7 +397,7 @@ BOOST_AUTO_TEST_CASE(job_expiry_boundary) {
     elapsed = 1999;
     BOOST_CHECK(jobs.lookup(job->ticket,"project") == job);
     auto in_flight = jobs.lookup(job->ticket,"project");
-    nlohmann::json result = {{"id","resp_123"},{"status","completed"}};
+    camo::Json result = {{"id","resp_123"},{"status","completed"}};
     elapsed = 2000;
     BOOST_CHECK_THROW(jobs.protect(result,in_flight),std::invalid_argument);
     BOOST_CHECK(result.at("id")=="resp_123");
@@ -415,7 +415,7 @@ BOOST_AUTO_TEST_CASE(job_shadow_tracking_isolated) {
     elapsed = 1000;
     auto shadow = jobs.make_shadow("project",camo::Masking{});
     BOOST_REQUIRE(shadow);
-    nlohmann::json pending = {{"id","resp_shadow"},{"status","in_progress"}};
+    camo::Json pending = {{"id","resp_shadow"},{"status","in_progress"}};
     jobs.track_shadow(pending,shadow);
     BOOST_CHECK(pending.at("id") == "resp_shadow");
     BOOST_CHECK(jobs.lookup_shadow("resp_shadow","project") == shadow);
@@ -425,7 +425,7 @@ BOOST_AUTO_TEST_CASE(job_shadow_tracking_isolated) {
     auto second = jobs.reserve("project",camo::Masking{});
     BOOST_REQUIRE(second);
     BOOST_CHECK(jobs.lookup_shadow("resp_shadow","project") == shadow);
-    nlohmann::json completed = {{"id","resp_shadow"},{"status","completed"}};
+    camo::Json completed = {{"id","resp_shadow"},{"status","completed"}};
     jobs.track_shadow(completed,shadow);
     BOOST_CHECK(!jobs.lookup_shadow("resp_shadow","project"));
 }
@@ -459,7 +459,7 @@ BOOST_AUTO_TEST_CASE(discovery_findings_record_model_and_effort) {
     camo::Observation o({{"detectors", {"internal_ips"}}});
     o.submit(R"({"input":"10.2.3.4"})", "test", "ide", "repo", "forwarded", "gpt-4o", "high");
     await_scans(o, 1);
-    nlohmann::json page;
+    camo::Json page;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     do {
         page = o.page("model=gpt-4o&effort=high");
@@ -469,8 +469,8 @@ BOOST_AUTO_TEST_CASE(discovery_findings_record_model_and_effort) {
     BOOST_REQUIRE_EQUAL(page.at("findings").size(), 1u);
     BOOST_CHECK_EQUAL(page.at("findings").at(0).at("model"), "gpt-4o");
     BOOST_CHECK_EQUAL(page.at("findings").at(0).at("effort"), "high");
-    BOOST_CHECK(page.at("facets").at("model") == nlohmann::json::array({"gpt-4o"}));
-    BOOST_CHECK(page.at("facets").at("effort") == nlohmann::json::array({"high"}));
+    BOOST_CHECK(page.at("facets").at("model") == camo::Json::array({"gpt-4o"}));
+    BOOST_CHECK(page.at("facets").at("effort") == camo::Json::array({"high"}));
     BOOST_CHECK(o.page("model=claude-3").at("findings").empty());
 }
 
@@ -495,12 +495,12 @@ BOOST_AUTO_TEST_CASE(discovery_expiration_between_pages) {
 }
 
 BOOST_AUTO_TEST_CASE(discovery_worker_options_and_order) {
-    BOOST_CHECK_THROW(camo::Observation(nlohmann::json{{"workers", 0}}), std::invalid_argument);
-    BOOST_CHECK_THROW(camo::Observation(nlohmann::json{{"workers", 9}}), std::invalid_argument);
-    camo::Observation o(nlohmann::json{{"workers", 2}, {"detectors", {"internal_ips"}}});
+    BOOST_CHECK_THROW(camo::Observation(camo::Json{{"workers", 0}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::Observation(camo::Json{{"workers", 9}}), std::invalid_argument);
+    camo::Observation o(camo::Json{{"workers", 2}, {"detectors", {"internal_ips"}}});
     std::string large(1024 * 1024, 'a');
     large += " 10.2.3.4";
-    o.submit(nlohmann::json{{"input", large}}.dump(), "test", "ide", "slow", "forwarded");
+    o.submit(camo::Json{{"input", large}}.dump(), "test", "ide", "slow", "forwarded");
     for (int i = 0; i < 20; ++i)
         o.submit(R"({"input":"10.2.3.4"})", "test", "ide", "order-" + std::to_string(i), "forwarded");
     await_scans(o, 21);
@@ -526,8 +526,8 @@ BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
         }
     };
     camo::Observation deep({{"detectors", {"internal_ips"}}});
-    nlohmann::json nested = "10.2.3.4";
-    for (int i = 0; i < 100; ++i) nested = nlohmann::json::array({nested});
+    camo::Json nested = "10.2.3.4";
+    for (int i = 0; i < 100; ++i) nested = camo::Json::array({nested});
     deep.submit(nested.dump(), "test", "ide", "deep", "forwarded");
     settle(deep);
     BOOST_CHECK_EQUAL(deep.summary().at("failures_total"), 0);
@@ -719,7 +719,7 @@ BOOST_AUTO_TEST_CASE(discovery_lifecycle) {
 }
 BOOST_AUTO_TEST_CASE(candidate_preview_and_instance_isolation) {
     auto sample = [] {
-        camo::Observation o(nlohmann::json::parse(R"({"detectors":[],"candidate_patterns":{"order":"ORD-[0-9]{6}"}})"));
+        camo::Observation o(camo::Json::parse(R"({"detectors":[],"candidate_patterns":{"order":"ORD-[0-9]{6}"}})"));
         o.submit(R"({"input":"ORD-123456"})","test","ide","a","forwarded");
         await_scans(o,1);
         auto item = o.page("").at("findings").at(0);
@@ -734,7 +734,7 @@ BOOST_AUTO_TEST_CASE(candidate_preview_and_instance_isolation) {
 }
 
 #include <fstream>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <unistd.h>
 
 BOOST_AUTO_TEST_CASE(project_secret_rotation) {
@@ -746,9 +746,9 @@ BOOST_AUTO_TEST_CASE(project_secret_rotation) {
     std::ofstream(dir / "settings.json") << R"({"nested":[{"password":"json_value"}]})";
     std::ofstream(dir / "app.yaml") << "service:\n  password: yaml_value\n";
     setenv("CAMO_DISCOVERY_TEST", "variable_value", 1);
-    auto options = nlohmann::json::parse(R"({"secrets":{"files":[".env","settings.json","app.yaml"],"env":["CAMO_DISCOVERY_TEST"]}})");
+    auto options = camo::Json::parse(R"({"secrets":{"files":[".env","settings.json","app.yaml"],"env":["CAMO_DISCOVERY_TEST"]}})");
     camo::DetectionPolicy policy{camo::default_patterns()};
-    policy.cache = std::make_shared<camo::DetectionCache>(nlohmann::json::object());
+    policy.cache = std::make_shared<camo::DetectionCache>(camo::Json::object());
     camo::configure_discovery(options, dir, policy);
     camo::Masking before(policy);
     std::string input = "short first_value json_value yaml_value variable_value other_value";
@@ -796,7 +796,7 @@ BOOST_AUTO_TEST_CASE(literal_matcher_matches_many_overlapping_secrets) {
         std::ofstream output(file);
         output << env;
     }
-    auto options = nlohmann::json::parse(R"({"secrets":{"files":[],"min_length":2}})");
+    auto options = camo::Json::parse(R"({"secrets":{"files":[],"min_length":2}})");
     options["secrets"]["files"].push_back(file);
     camo::DetectionPolicy policy{camo::default_patterns()};
     camo::configure_discovery(options, {}, policy);
@@ -820,7 +820,7 @@ BOOST_AUTO_TEST_CASE(secret_source_cache_rotation_failure_and_deletion) {
     struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
     const auto file = dir / "secrets.json";
     std::ofstream(file) << R"({"password":"old_value"})";
-    auto options = nlohmann::json::parse(R"({"secrets":{"files":["secrets.json"],"refresh_seconds":60}})");
+    auto options = camo::Json::parse(R"({"secrets":{"files":["secrets.json"],"refresh_seconds":60}})");
     camo::DetectionPolicy policy{camo::default_patterns()};
     camo::configure_discovery(options, dir, policy);
     {
@@ -856,9 +856,9 @@ BOOST_AUTO_TEST_CASE(secret_source_refresh_does_not_block_existing_snapshot) {
     auto dir = fs::temp_directory_path() / ("camo-source-refresh-" + std::to_string(getpid()));
     BOOST_REQUIRE(fs::create_directory(dir));
     struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
-    nlohmann::json files = nlohmann::json::array({"a.yaml", "b.yaml", "c.yaml", "d.yaml"});
+    camo::Json files = camo::Json::array({"a.yaml", "b.yaml", "c.yaml", "d.yaml"});
     for (const auto& name : files) std::ofstream(dir / name.get<std::string>()) << "password: old_value\n";
-    auto options = nlohmann::json{{"secrets", {{"files", files}, {"refresh_seconds", 60}}}};
+    auto options = camo::Json{{"secrets", {{"files", files}, {"refresh_seconds", 60}}}};
     camo::DetectionPolicy policy{camo::default_patterns()};
     camo::configure_discovery(options, dir, policy);
     {
@@ -900,7 +900,7 @@ BOOST_AUTO_TEST_CASE(secret_source_refresh_does_not_block_existing_snapshot) {
 BOOST_AUTO_TEST_CASE(secret_source_rejects_oversized_env_value) {
     std::string huge(1024 * 1024 + 1, 'x');
     setenv("CAMO_DISCOVERY_HUGE", huge.c_str(), 1);
-    auto options = nlohmann::json::parse(R"({"secrets":{"env":["CAMO_DISCOVERY_HUGE"]}})");
+    auto options = camo::Json::parse(R"({"secrets":{"env":["CAMO_DISCOVERY_HUGE"]}})");
     camo::DetectionPolicy policy{camo::default_patterns()};
     BOOST_CHECK_THROW(camo::configure_discovery(options, {}, policy), std::invalid_argument);
     unsetenv("CAMO_DISCOVERY_HUGE");
@@ -918,7 +918,7 @@ BOOST_AUTO_TEST_CASE(secret_source_truncates_at_distinct_secret_limit) {
             output << "K" << i << "=SEC" << std::to_string(100000 + i).substr(1) << "\n";
     };
     write(camo::limits::max_distinct_secrets);
-    auto options = nlohmann::json{{"secrets", {{"files", {"secrets.env"}}, {"refresh_seconds", 0}}}};
+    auto options = camo::Json{{"secrets", {{"files", {"secrets.env"}}, {"refresh_seconds", 0}}}};
     camo::DetectionPolicy policy{camo::default_patterns()};
     camo::configure_discovery(options, dir, policy);
     {
@@ -950,7 +950,7 @@ BOOST_AUTO_TEST_CASE(secret_source_env_refresh_and_immediate_mode) {
     using namespace std::chrono_literals;
     setenv("CAMO_SOURCE_CACHE_ENV", "first_env_value", 1);
     {
-        auto options = nlohmann::json::parse(R"({"secrets":{"env":["CAMO_SOURCE_CACHE_ENV"],"refresh_seconds":1}})");
+        auto options = camo::Json::parse(R"({"secrets":{"env":["CAMO_SOURCE_CACHE_ENV"],"refresh_seconds":1}})");
         camo::DetectionPolicy policy{camo::default_patterns()};
         camo::configure_discovery(options, {}, policy);
         BOOST_TEST(camo::Masking(policy).contains_secret("first_env_value"));
@@ -965,7 +965,7 @@ BOOST_AUTO_TEST_CASE(secret_source_env_refresh_and_immediate_mode) {
     }
     setenv("CAMO_SOURCE_CACHE_ENV", "third_env_value", 1);
     {
-        auto options = nlohmann::json::parse(R"({"secrets":{"env":["CAMO_SOURCE_CACHE_ENV"],"refresh_seconds":0}})");
+        auto options = camo::Json::parse(R"({"secrets":{"env":["CAMO_SOURCE_CACHE_ENV"],"refresh_seconds":0}})");
         camo::DetectionPolicy policy{camo::default_patterns()};
         camo::configure_discovery(options, {}, policy);
         BOOST_TEST(camo::Masking(policy).contains_secret("third_env_value"));
@@ -985,14 +985,14 @@ BOOST_AUTO_TEST_CASE(source_file_read_reaches_eof_without_reported_size) {
                         static_cast<ssize_t>(content.size()));
     close(descriptors[1]);
     const auto path = "/dev/fd/" + std::to_string(descriptors[0]);
-    auto rules = camo::extra_patterns({{"internal", {{"source", {{"files", nlohmann::json::array({path})}}}}}});
+    auto rules = camo::extra_patterns({{"internal", {{"source", {{"files", camo::Json::array({path})}}}}}});
     close(descriptors[0]);
     camo::Masking masking(rules);
     BOOST_CHECK(!masking.mask("VisibleSymbol").contains("VisibleSymbol"));
 }
 
 BOOST_AUTO_TEST_CASE(source_macro_at_end_of_file) {
-    using Json = nlohmann::json;
+    using Json = camo::Json;
     char root[] = "/tmp/camo-source-eof-XXXXXX";
     BOOST_REQUIRE(mkdtemp(root));
     auto header = std::string(root) + "/macro.hpp";
@@ -1011,7 +1011,7 @@ BOOST_AUTO_TEST_CASE(source_macro_at_end_of_file) {
 }
 
 BOOST_AUTO_TEST_CASE(source_trailing_qualified_namespace_terminator) {
-    using Json = nlohmann::json;
+    using Json = camo::Json;
     char root[] = "/tmp/camo-source-trailing-scope-XXXXXX";
     BOOST_REQUIRE(mkdtemp(root));
     auto header = std::string(root) + "/trailing.hpp";

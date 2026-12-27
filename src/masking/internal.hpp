@@ -8,7 +8,7 @@
 #include "masking/masking.hpp"
 
 #include <re2/re2.h>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -26,7 +26,7 @@
 
 namespace camo::detail {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 inline std::shared_ptr<const re2::RE2> compile(const std::string& name, const std::string& pattern) {
     RE2::Options options;

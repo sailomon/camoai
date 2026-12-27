@@ -5,9 +5,9 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <iostream>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <regex>
-using J = nlohmann::json;
+using J = camo::Json;
 using tcp = boost::asio::ip::tcp;
 namespace h = boost::beast::http;
 int main() {

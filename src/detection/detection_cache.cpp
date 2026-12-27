@@ -9,7 +9,7 @@
 #include <list>
 #include <map>
 #include <mutex>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <random>
 #include <sstream>
 
@@ -40,7 +40,7 @@ struct DetectionCache::Shard {
 
 DetectionCache::~DetectionCache() = default;
 
-DetectionCache::DetectionCache(const nlohmann::json& options, std::function<Clock::time_point()> now)
+DetectionCache::DetectionCache(const camo::Json& options, std::function<Clock::time_point()> now)
     : now_(std::move(now)) {
     if (!options.is_object()) throw std::invalid_argument("Expected a cache object");
     auto settings = options;
@@ -54,7 +54,7 @@ DetectionCache::DetectionCache(const nlohmann::json& options, std::function<Cloc
         settings.erase(name);
         return result;
     };
-    auto flag = [](nlohmann::json& object, const char* name) {
+    auto flag = [](camo::Json& object, const char* name) {
         const auto result = object.value(name, true);
         object.erase(name);
         return result;
@@ -62,7 +62,7 @@ DetectionCache::DetectionCache(const nlohmann::json& options, std::function<Cloc
     const bool enabled = flag(settings, "enabled");
     negative_ = flag(settings, "negative_caching");
     single_flight_ = flag(settings, "single_flight");
-    auto detectors = settings.value("detectors", nlohmann::json::object());
+    auto detectors = settings.value("detectors", camo::Json::object());
     settings.erase("detectors");
     regex_ = flag(detectors, "regex");
     ner_ = flag(detectors, "ner");

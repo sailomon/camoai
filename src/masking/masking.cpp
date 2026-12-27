@@ -14,7 +14,7 @@
 #include "detection/work_sharing.hpp"
 
 #include <re2/re2.h>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <algorithm>
 #include <mutex>

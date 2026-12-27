@@ -6,7 +6,7 @@
 #include "core/constants.hpp"
 #include "masking/masking.hpp"
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <algorithm>
 #include <stdexcept>

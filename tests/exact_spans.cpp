@@ -5,13 +5,13 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <re2/re2.h>
 
 namespace camo {
 bool skip_test_inflections = false;
 void capture_test_spans(const std::vector<Detection>& spans) {
-    auto result = nlohmann::json::array();
+    auto result = camo::Json::array();
     for (const auto& span : spans)
         result.push_back({span.start, span.end, span.redact ? "redact" : "mask"});
     std::cout << result.dump() << std::endl;
@@ -42,13 +42,13 @@ int main(int argc, char** argv) try {
         else if (off != "all" && off != "model" && off != "recheck") return 2;
         for (std::string line; std::getline(std::cin, line);) {
             camo::Masking request(policy);
-            auto parts = nlohmann::json::parse(line).get<std::vector<std::string>>();
+            auto parts = camo::Json::parse(line).get<std::vector<std::string>>();
             for (const auto& part : parts) (void)request.mask(part, true);
         }
         return std::cin.bad() || !std::cout;
     } else return 2;
     for (std::string line; std::getline(std::cin, line);) {
-        auto text = nlohmann::json::parse(line).get<std::string>();
+        auto text = camo::Json::parse(line).get<std::string>();
         (void)camo::Masking(policy).mask(text, true);
     }
     return std::cin.bad() || !std::cout;

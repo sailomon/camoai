@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -48,17 +48,17 @@ inline bool valid_filter_field(std::string_view key) {
     return true;
 }
 
-inline void add_facet(nlohmann::json& facets, const std::string& field, const std::string& value) {
+inline void add_facet(camo::Json& facets, const std::string& field, const std::string& value) {
     if (value.empty() || value.size() > 256) return;
     auto& list = facets[field];
-    if (!list.is_array()) list = nlohmann::json::array();
+    if (!list.is_array()) list = camo::Json::array();
     constexpr std::size_t max_values = 100;
     for (const auto& existing : list)
         if (existing.is_string() && existing.get_ref<const std::string&>() == value) return;
     if (list.size() < max_values) list.push_back(value);
 }
 
-inline void collect_facets(const nlohmann::json& value, nlohmann::json& facets,
+inline void collect_facets(const camo::Json& value, camo::Json& facets,
                            std::string_view prefix = {}, unsigned depth = 0) {
     if (value.is_object()) {
         if (depth >= 3 || facets.size() >= 200) return;

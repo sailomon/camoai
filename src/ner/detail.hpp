@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #ifdef CAMOAI_WITH_ONNX
 #include <re2/re2.h>
@@ -28,7 +28,7 @@
 
 namespace camo::detail {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 inline const std::set<std::string_view> ner_option_keys{
     "model", "fallback_model", "backend", "vocab", "config", "tokenizer",

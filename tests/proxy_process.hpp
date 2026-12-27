@@ -4,7 +4,7 @@
 #pragma once
 
 #include <boost/test/unit_test.hpp>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <cerrno>
 #include <poll.h>
@@ -73,7 +73,7 @@ public:
         std::remove(path_.c_str());
     }
 
-    void launch(const nlohmann::json& config, const std::string& root = {}) {
+    void launch(const camo::Json& config, const std::string& root = {}) {
         std::ofstream file(path_);
         file << config;
         file.close();
@@ -117,7 +117,7 @@ public:
         pid_ = child;
     }
 
-    void reload(const nlohmann::json& config) {
+    void reload(const camo::Json& config) {
         std::ofstream file(path_);
         file << config;
         file.close();

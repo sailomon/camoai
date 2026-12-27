@@ -4,7 +4,7 @@
 #include "detail.hpp"
 #include "ner/ner.hpp"
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <memory>
 #include <stdexcept>
@@ -14,7 +14,7 @@
 #include <vector>
 
 namespace camo {
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 #ifdef CAMOAI_WITH_ONNX
 namespace {

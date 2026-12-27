@@ -5,7 +5,7 @@
 
 #include "masking/media_internal.hpp"
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <string>
 #include <string_view>
@@ -14,7 +14,7 @@
 namespace camo::media {
 namespace {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 constexpr unsigned max_media_depth = 16;
 

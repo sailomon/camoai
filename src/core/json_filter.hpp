@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -15,8 +15,8 @@
 
 namespace camo::json_filter {
 
-inline const nlohmann::json* lookup(const nlohmann::json& value, std::string_view path) {
-    const nlohmann::json* current = &value;
+inline const camo::Json* lookup(const camo::Json& value, std::string_view path) {
+    const camo::Json* current = &value;
     std::size_t offset = 0;
     while (offset <= path.size()) {
         const auto dot = path.find('.', offset);
@@ -31,7 +31,7 @@ inline const nlohmann::json* lookup(const nlohmann::json& value, std::string_vie
     return current;
 }
 
-inline bool matches_value(const nlohmann::json& value, std::string_view expected) {
+inline bool matches_value(const camo::Json& value, std::string_view expected) {
     if (value.is_string()) return value.get_ref<const std::string&>() == expected;
     if (value.is_boolean()) return expected == (value.get<bool>() ? "true" : "false");
     if (value.is_number_unsigned()) {
@@ -61,7 +61,7 @@ inline bool matches_value(const nlohmann::json& value, std::string_view expected
     return false;
 }
 
-inline bool matches(const nlohmann::json& value,
+inline bool matches(const camo::Json& value,
                     const std::map<std::string, std::vector<std::string>>& filters) {
     for (const auto& [field, values] : filters) {
         const auto* selected = lookup(value, field);

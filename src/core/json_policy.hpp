@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -90,7 +90,7 @@ inline bool opaque_field(std::string_view key) {
     return key == "encrypted_content" || key == "signature" || key == "thoughtSignature";
 }
 
-inline bool signed_block(const nlohmann::json& value) {
+inline bool signed_block(const camo::Json& value) {
     return value.contains("type") &&
         (value.at("type") == "redacted_thinking" ||
          (value.at("type") == "thinking" && value.contains("signature")));

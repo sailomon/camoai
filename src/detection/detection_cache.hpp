@@ -19,7 +19,7 @@ class DetectionCache {
 public:
     using Clock = std::chrono::steady_clock;
     using Compute = std::function<Detections()>;
-    explicit DetectionCache(const nlohmann::json& options,
+    explicit DetectionCache(const camo::Json& options,
                             std::function<Clock::time_point()> now = Clock::now);
     ~DetectionCache();
     Detections detect(std::string_view text, bool ner, const Compute& compute,

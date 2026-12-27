@@ -8,7 +8,7 @@
 #include <limits>
 
 namespace camo {
-void configure_discovery(nlohmann::json& settings, const std::filesystem::path& root, DetectionPolicy& policy);
+void configure_discovery(camo::Json& settings, const std::filesystem::path& root, DetectionPolicy& policy);
 Detections discover(const Masking& masking, std::string_view text, DetectionCounts* counts,
                     std::size_t max_results = std::numeric_limits<std::size_t>::max());
 }

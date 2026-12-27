@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "masking/masking.hpp"
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <charconv>
 #include <re2/re2.h>
 
 namespace camo {
 namespace {
-using Json = nlohmann::json;
+using Json = camo::Json;
 constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 constexpr unsigned max_json_depth = 64;
 constexpr unsigned max_candidates = 8192;

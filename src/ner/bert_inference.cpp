@@ -11,7 +11,7 @@
 #include <iostream>
 #endif
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <algorithm>
 #include <array>

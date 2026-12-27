@@ -95,7 +95,7 @@ BOOST_AUTO_TEST_CASE(fast_response_restores_escaped_unicode_and_control_strings)
     BOOST_CHECK_EQUAL(output_tokens, legacy_output_tokens);
 
     // Restoring a secret containing characters that need JSON escaping uses
-    // the same escaping as nlohmann's serializer.
+    // the same escaping as Json's serializer.
     const auto patterns =
         camo::load_patterns(Json::parse(R"({"patterns":{"any":"S[^ ]*"}})"));
     Masking escaped_fast = keyed_masking(patterns);

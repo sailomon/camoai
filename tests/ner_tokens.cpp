@@ -4,7 +4,7 @@
 #include "ner/ner.hpp"
 
 #include <filesystem>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <onnxruntime_c_api.h>
 #include <iostream>
 #include <iterator>
@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
     std::string all((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
     if (tokenizer == "--trace") {
         try {
-            const auto request = nlohmann::json::parse(all);
+            const auto request = camo::Json::parse(all);
             auto detector = camo::load_ner(request.at("spec"), {});
             std::cout << OrtGetApiBase()->GetVersionString() << '\n';
             for (const auto& text : request.at("texts")) {

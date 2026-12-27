@@ -13,7 +13,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 namespace camo {
 class AsyncLog {
@@ -218,7 +218,7 @@ public:
         std::lock_guard lock(mutex);
         return worker.joinable();
     }
-    void submit(const nlohmann::json& metadata) noexcept {
+    void submit(const camo::Json& metadata) noexcept {
         try {
             std::lock_guard lock(mutex);
             if (closing || pending.size() >= settings.log_queue) { ++dropped; return; }

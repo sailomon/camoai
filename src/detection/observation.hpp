@@ -6,14 +6,14 @@
 #include <chrono>
 #include <functional>
 #include "core/notifications.hpp"
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 namespace camo {
 class Observation {
     struct State;
     std::unique_ptr<State> state;
 public:
-    using Json = nlohmann::json;
+    using Json = camo::Json;
     using Clock = std::chrono::steady_clock;
     explicit Observation(Json settings);
     Observation(Json settings, std::function<Clock::time_point()> clock);

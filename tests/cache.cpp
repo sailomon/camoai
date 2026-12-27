@@ -6,7 +6,7 @@
 #include "detection/work_sharing.hpp"
 
 #include <boost/test/unit_test.hpp>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <future>
 #include <thread>
@@ -15,7 +15,7 @@ namespace {
 using namespace std::chrono_literals;
 using camo::DetectionCache;
 using camo::Detections;
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 const Json small_cache{{"min_fragment_bytes", 0}, {"shards", 1}, {"max_entries", 2}, {"ttl_seconds", 5}};
 

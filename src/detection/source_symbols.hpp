@@ -5,16 +5,16 @@
 #include <array>
 #include <fstream>
 #include <set>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <re2/re2.h>
 
 namespace camo {
 // Index trusted local declarations once. Match references independently of upload order.
-inline std::string source_expression(const nlohmann::json& options) {
+inline std::string source_expression(const camo::Json& options) {
     constexpr std::size_t max_source_bytes = 8 * 1024 * 1024;
     constexpr std::size_t max_symbols = 4096;
-    auto files = options.value("files", nlohmann::json::array());
-    auto names = options.value("symbols", nlohmann::json::array());
+    auto files = options.value("files", camo::Json::array());
+    auto names = options.value("symbols", camo::Json::array());
     if (!files.is_array() || !names.is_array() || options.size() != options.count("files") + options.count("symbols"))
         throw std::invalid_argument("Expected source files or symbols");
     static const RE2 identifier("[a-zA-Z_][a-zA-Z_0-9]*");

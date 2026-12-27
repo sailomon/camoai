@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "detection/discovery.hpp"
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <yaml.h>
 #include <sys/stat.h>
 #include <array>
@@ -20,7 +20,7 @@
 
 namespace camo {
 namespace {
-using Json = nlohmann::json;
+using Json = camo::Json;
 using Values = std::set<std::string, std::less<>>;
 constexpr size_t max_source_bytes = 1024 * 1024;
 constexpr size_t max_sources = 32;

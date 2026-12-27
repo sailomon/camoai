@@ -15,7 +15,7 @@ namespace beast = boost::beast;
 namespace http = beast::http;
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 Json websocket_audit_events(net::io_context& io, tcp::endpoint endpoint, const std::string& provider,
                             std::size_t expected) {

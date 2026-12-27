@@ -4,13 +4,14 @@
 #pragma once
 
 #include "app/config.hpp"
+#include "core/json.hpp"
 #include "core/json_policy.hpp"
 
 #include <vector>
 
 namespace camo::config_parse {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 std::string env_value(const char* name, const char* fallback = "");
 Json load_settings_file(const char* path);

@@ -8,7 +8,7 @@
 #include "masking/masking.hpp"
 #include "api/streaming.hpp"
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <array>
 #include <functional>
@@ -18,7 +18,7 @@
 
 namespace camo {
 
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 
 enum class Api { chat, responses, messages, gemini, mcp };

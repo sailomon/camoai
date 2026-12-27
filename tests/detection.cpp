@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 namespace {
 struct Sample { std::string kind, text, secret; bool reversible = true; };
@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
             }
         }
         failed |= fp || fn || wrong;
-        std::cout << nlohmann::json{{"detector",mode},{"samples",samples},{"precision",double(tp)/std::max(1,tp+fp)},
+        std::cout << camo::Json{{"detector",mode},{"samples",samples},{"precision",double(tp)/std::max(1,tp+fp)},
             {"recall",double(tp)/(tp+fn)},{"leaks",fn},{"false_positives",fp},{"incorrect_restorations",wrong},
             {"mean_mask_us",std::chrono::duration<double,std::micro>(elapsed).count()/(samples*repeats)}}.dump() << '\n';
     }

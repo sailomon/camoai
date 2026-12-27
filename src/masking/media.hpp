@@ -11,6 +11,6 @@ namespace camo::media {
 // object. Policy blocks and protected fields propagate as PolicyBlocked.
 // Returns false when the media contains sensitive content in a binary payload
 // that cannot be physically rewritten; callers must remove the media object.
-bool inspect(nlohmann::json& node, Masking& masking, bool mcp = false);
+bool inspect(camo::Json& node, Masking& masking, bool mcp = false);
 
 } // namespace camo::media

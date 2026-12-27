@@ -26,7 +26,7 @@
 namespace {
 
 using Clock = std::chrono::steady_clock;
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 struct Options {
     std::filesystem::path model;

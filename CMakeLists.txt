@@ -174,15 +174,6 @@ function(camo_mark_system_includes)
     endwhile()
 endfunction()
 
-find_package(nlohmann_json 3.11 CONFIG QUIET)
-if(NOT nlohmann_json_FOUND)
-    set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(json GIT_REPOSITORY https://github.com/nlohmann/json.git
-        GIT_TAG 65ee68451d8eb2b5f3a30b410476ab83deb3289b)
-    FetchContent_MakeAvailable(json)
-    camo_mark_system_includes(nlohmann_json::nlohmann_json)
-endif()
-
 # Use system, vcpkg or Conan packages when available; otherwise bundle RE2 and
 # Abseil into the executable so users do not need their shared libraries.
 set(BUILD_SHARED_LIBS OFF)
@@ -247,6 +238,12 @@ if(NOT TARGET yyjson::yyjson)
     message(FATAL_ERROR "yyjson target not found")
 endif()
 camo_mark_system_includes(yyjson::yyjson)
+
+# Self-contained yyjson-backed JSON DOM used across the gateway and tools.
+add_library(camo_json STATIC src/core/json.cpp)
+target_include_directories(camo_json PUBLIC src)
+target_compile_features(camo_json PUBLIC cxx_std_23)
+target_link_libraries(camo_json PRIVATE yyjson::yyjson)
 
 find_package(yaml CONFIG QUIET)
 find_package(libyaml CONFIG QUIET)
@@ -433,7 +430,7 @@ find_package(ICU 60 REQUIRED COMPONENTS uc)
 target_link_libraries(camo_core PUBLIC ICU::uc)
 target_include_directories(camo_core PUBLIC src)
 target_link_libraries(camo_core PRIVATE ZLIB::ZLIB ${CAMO_ZSTD_TARGET})
-target_link_libraries(camo_core PUBLIC nlohmann_json::nlohmann_json Boost::headers PRIVATE re2::re2 hwy::hwy yyjson::yyjson Threads::Threads)
+target_link_libraries(camo_core PUBLIC camo_json Boost::headers PRIVATE re2::re2 hwy::hwy yyjson::yyjson Threads::Threads)
 
 if(NOT APPLE)
     find_package(OpenSSL REQUIRED COMPONENTS Crypto)
@@ -1050,7 +1047,7 @@ if(BUILD_TESTING AND CAMOAI_AGENT_TESTS)
     find_program(CODEX_CLI codex REQUIRED)
     find_program(CLAUDE_CLI claude REQUIRED)
     add_executable(camo_agent_provider tests/agent_provider.cpp)
-    target_link_libraries(camo_agent_provider PRIVATE Boost::headers nlohmann_json::nlohmann_json Threads::Threads)
+    target_link_libraries(camo_agent_provider PRIVATE Boost::headers camo_json Threads::Threads)
     add_test(NAME agents COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/agents.sh"
         $<TARGET_FILE:camoai> $<TARGET_FILE:camo_agent_provider>)
     # Extra CLI checks include provider retry delays for deliberate policy blocks.

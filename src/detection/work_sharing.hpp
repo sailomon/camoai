@@ -8,14 +8,14 @@
 #include <functional>
 #include <list>
 #include <mutex>
-#include <nlohmann/json_fwd.hpp>
+#include "core/json.hpp"
 
 namespace camo {
 
 // Idle HTTP workers can take individual detection jobs while one worker accepts.
 class WorkSharing {
 public:
-    WorkSharing(const nlohmann::json& options, unsigned workers);
+    WorkSharing(const camo::Json& options, unsigned workers);
     bool acquire_accept();
     void release_accept();
     void stop();

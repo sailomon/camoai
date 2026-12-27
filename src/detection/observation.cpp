@@ -26,7 +26,7 @@
 
 namespace camo {
 namespace {
-using Json = nlohmann::json;
+using Json = camo::Json;
 using namespace std::chrono;
 constexpr size_t queue_bytes = 16 * 1024 * 1024;
 constexpr size_t max_hits = 2048;

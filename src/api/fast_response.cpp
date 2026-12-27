@@ -80,7 +80,7 @@ bool is_duplicate_key(const yyjson_val* obj) {
 
 // yyjson's reader is recursive and its depth limit is a compile-time option.
 // Reject deeply nested documents before parsing so malformed input cannot
-// exhaust the stack; nlohmann applies the same limit while parsing.
+// exhaust the stack; the regular parser applies the same limit.
 bool nesting_within_limit(std::string_view body) {
     std::size_t depth = 0;
     const char* data = body.data();
@@ -113,8 +113,8 @@ bool nesting_within_limit(std::string_view body) {
     return true;
 }
 
-// Validates the same depth limit as parse_json's nlohmann callback and rejects
-// duplicate object keys (nlohmann keeps the last key, yyjson lookup the first).
+// Validates the same depth limit as parse_json's callback and rejects
+// duplicate object keys (the DOM keeps the last key, yyjson lookup the first).
 bool validate_tree(const yyjson_val* value, int depth) {
     if (depth > limits::max_json_depth) return false;
     if (yyjson_is_obj(value)) {
@@ -457,7 +457,7 @@ struct JsonEscapeTable {
 };
 inline constexpr JsonEscapeTable json_escape_table{};
 
-// Escapes a validated UTF-8 string exactly like nlohmann::json::dump() with
+// Escapes a validated UTF-8 string exactly like Json::dump() with
 // ensure_ascii=false and the default strict error handler.
 void append_json_escaped(std::string& out, std::string_view value) {
     if (value.empty()) return;
@@ -717,7 +717,7 @@ bool yyjson_to_json(const yyjson_val* value, Json& out) {
         while (auto* key = yyjson_obj_iter_next(&iter)) {
             Json item;
             if (!yyjson_to_json(yyjson_obj_iter_get_val(key), item)) return false;
-            out.emplace(std::string(yyjson_get_str(key), yyjson_get_len(key)), std::move(item));
+            out[std::string(yyjson_get_str(key), yyjson_get_len(key))] = std::move(item);
         }
         return true;
     }
@@ -732,7 +732,7 @@ FastResponseResult restore_chat_response_fast(std::string_view body, Masking& ma
                                               std::string& output) {
 #if YYJSON_DISABLE_UTF8_VALIDATION
     // A system yyjson built without UTF-8 validation would accept inputs that
-    // the regular nlohmann parser rejects.
+    // the regular parser rejects.
     (void)body;
     (void)masking;
     (void)input_tokens;

@@ -4,7 +4,7 @@
 #ifdef CAMOAI_WITH_ONNX
 #include "bert_detector.hpp"
 
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 
 #include <algorithm>
 #include <cstdio>

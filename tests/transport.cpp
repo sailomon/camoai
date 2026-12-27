@@ -28,7 +28,7 @@ namespace net = boost::asio;
 namespace beast = boost::beast;
 namespace http = beast::http;
 using tcp = net::ip::tcp;
-using Json = nlohmann::json;
+using Json = camo::Json;
 
 camo::ServerSettings settings() {
     return {

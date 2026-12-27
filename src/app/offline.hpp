@@ -8,7 +8,7 @@
 #include <array>
 #include <fstream>
 #include <iostream>
-#include <nlohmann/json.hpp>
+#include "core/json.hpp"
 #include <optional>
 
 namespace camo {
@@ -32,7 +32,7 @@ inline std::optional<std::string> read_limited(std::istream& stream, std::size_t
 } // namespace detail
 
 inline int offline(int argc, char** argv) {
-    using Json = nlohmann::json;
+    using Json = camo::Json;
     if (std::string_view(argv[1]) == "cursor-hook") {
         bool allow = false;
         try {

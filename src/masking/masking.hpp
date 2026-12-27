@@ -12,7 +12,7 @@
 
 #include <memory>
 #include <functional>
-#include <nlohmann/json_fwd.hpp>
+#include "core/json.hpp"
 #include <optional>
 #include <set>
 #include <string>
@@ -86,18 +86,18 @@ struct CredentialSettings {
     bool matches(std::string_view key) const;
 };
 CredentialSettings default_credentials();
-CredentialSettings load_credentials(const nlohmann::json& settings);
+CredentialSettings load_credentials(const camo::Json& settings);
 
-Patterns load_patterns(const nlohmann::json& config, bool classify = false,
+Patterns load_patterns(const camo::Json& config, bool classify = false,
                        const CredentialSettings* credentials = nullptr,
                        std::size_t regex_shards = 1);
 const Patterns& default_patterns();
-Patterns extra_patterns(const nlohmann::json& rules);
+Patterns extra_patterns(const camo::Json& rules);
 
 class DetectionCache;
 
 struct ToolInjection : PolicyBlocked {};
-std::shared_ptr<const re2::RE2> load_tool_guard(const nlohmann::json& options);
+std::shared_ptr<const re2::RE2> load_tool_guard(const camo::Json& options);
 
 struct JsonContextField {
     std::string name;
@@ -112,7 +112,7 @@ struct JsonContextSettings {
     const JsonContextField* match(std::string_view key, const std::vector<std::string>& path) const;
 };
 JsonContextSettings default_json_context();
-JsonContextSettings load_json_context(const nlohmann::json& settings);
+JsonContextSettings load_json_context(const camo::Json& settings);
 std::shared_ptr<const CredentialSettings> shared_default_credentials();
 std::shared_ptr<const JsonContextSettings> shared_default_json_context();
 
@@ -187,7 +187,7 @@ public:
     PrivacySettings privacy;
     unsigned decode_depth = 0;
     std::size_t decode_budget = 0;
-    void inspect_encoded(const nlohmann::json& body);
+    void inspect_encoded(const camo::Json& body);
     double entropy_threshold = 0;
     std::size_t entropy_length = 24;
     bool scoped() const { return restore_enabled_ && (!restore_rules.tools.empty() || !restore_rules.fields.empty()); }

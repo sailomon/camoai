@@ -8,7 +8,7 @@
 #include <map>
 #include <string>
 #include <memory>
-#include <nlohmann/json_fwd.hpp>
+#include "core/json.hpp"
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -65,7 +65,7 @@ public:
 };
 
 using Detector = std::shared_ptr<const EntityDetector>;
-Detector load_ner(const nlohmann::json& options, const std::filesystem::path& directory,
+Detector load_ner(const camo::Json& options, const std::filesystem::path& directory,
                   std::shared_ptr<WorkSharing> workers = {}, std::string_view profile = {});
 
 struct NerToken {
