@@ -227,6 +227,14 @@ public:
     bool has_detection(std::string_view text, bool inspect_entities = true);
     std::string restore(std::string_view text);
     std::string restore_fragment(std::string_view text, std::string& pending, bool final, bool json_string = false);
+    // True when restore_fragment would change text, pending, or budget.
+    bool restore_fragment_needed(std::string_view text, std::string_view pending,
+                                 bool final) const;
+    // Final-fragment restoration without building the output string. Emits
+    // each replaced token's span (relative to `text`) and secret in order, with
+    // the same budget accounting as restore(). `text` must be unescaped.
+    void restore_tokens(std::string_view text,
+                        const std::function<void(std::size_t, std::size_t, std::string_view)>& emit);
 
 private:
     std::string make_token(std::size_t index) const;

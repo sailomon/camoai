@@ -23,4 +23,10 @@ FastResponseResult restore_chat_response_fast(std::string_view body, Masking& ma
                                               std::uint64_t& output_tokens,
                                               std::string& output);
 
+// Simple Chat Completions request fast path (model + string message contents).
+// Returns false without touching `masking` when the request needs the regular
+// parser/masker. On true, `payload` matches the canonical nlohmann dump.
+bool prepare_chat_request_fast(std::string_view input, Masking& masking,
+                               std::string& payload, std::string& model);
+
 } // namespace camo

@@ -429,6 +429,7 @@ void SseResponse::flush_arguments(Pending& pending, Json& delta) {
 void SseResponse::process_event(std::string_view event_line, std::string_view data) {
     if (api_ == Api::gemini) return gemini_event(data);
     if (api_ != Api::chat) return native_event(event_line, data);
+    if (process_chat_event_fast(data)) return;
     if (data == "[DONE]") {
         auto leftover = Json::array();
         for (std::size_t index = 0; index < pending_.size(); ++index) {

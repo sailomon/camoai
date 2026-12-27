@@ -9,6 +9,7 @@
 #include <yyjson.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
@@ -82,25 +83,32 @@ bool is_duplicate_key(const yyjson_val* obj) {
 // exhaust the stack; nlohmann applies the same limit while parsing.
 bool nesting_within_limit(std::string_view body) {
     std::size_t depth = 0;
-    bool in_string = false;
-    bool escaped = false;
-    for (const char c : body) {
-        if (in_string) {
-            if (escaped)
-                escaped = false;
-            else if (c == '\\')
-                escaped = true;
-            else if (c == '"')
-                in_string = false;
+    const char* data = body.data();
+    const auto size = body.size();
+    for (std::size_t pos = 0; pos < size;) {
+        const char c = data[pos];
+        if (c == '"') {
+            // Bulk-skip string contents with memchr; most response bytes live
+            // inside strings and do not affect nesting depth.
+            ++pos;
+            while (pos < size) {
+                const auto* found =
+                    static_cast<const char*>(std::memchr(data + pos, '"', size - pos));
+                if (!found) return true;
+                const auto quote = static_cast<std::size_t>(found - data);
+                std::size_t slashes = 0;
+                for (auto i = quote; i > pos && data[i - 1] == '\\'; --i) ++slashes;
+                pos = quote + 1;
+                if ((slashes & 1u) == 0u) break;
+            }
             continue;
         }
-        if (c == '"') {
-            in_string = true;
-        } else if (c == '{' || c == '[') {
+        if (c == '{' || c == '[') {
             if (++depth > static_cast<std::size_t>(limits::max_json_depth) + 1) return false;
         } else if ((c == '}' || c == ']') && depth > 0) {
             --depth;
         }
+        ++pos;
     }
     return true;
 }
@@ -141,9 +149,44 @@ public:
         });
     }
 
+    bool scan_stream_root(const yyjson_val* root, bool want_text,
+                          std::vector<ChoiceSpan>& choices) {
+        return for_each_object(root, [&](const yyjson_val* key, const yyjson_val* value) {
+            if (key_is(key, "choices") && yyjson_is_arr(value))
+                return scan_stream_choices(value, want_text, choices);
+            return skip_value();
+        });
+    }
+
     std::size_t position() const { return pos_; }
 
 private:
+    bool scan_stream_choices(const yyjson_val* array, bool want_text,
+                             std::vector<ChoiceSpan>& out) {
+        return for_each_array(array, [&](const yyjson_val* choice) {
+            ChoiceSpan spans;
+            if (!yyjson_is_obj(choice)) return skip_value();
+            if (!for_each_object(choice, [&](const yyjson_val* key, const yyjson_val* value) {
+                    if (key_is(key, "delta") && yyjson_is_obj(value))
+                        return scan_stream_delta(value, want_text, spans);
+                    return skip_value();
+                }))
+                return false;
+            out.push_back(std::move(spans));
+            return true;
+        });
+    }
+
+    bool scan_stream_delta(const yyjson_val* delta, bool want_text, ChoiceSpan& spans) {
+        return for_each_object(delta, [&](const yyjson_val* key, const yyjson_val* value) {
+            if (want_text && key_is(key, "content") && yyjson_is_str(value))
+                return capture(spans.content);
+            if (want_text && key_is(key, "refusal") && yyjson_is_str(value))
+                return capture(spans.refusal);
+            return skip_value();
+        });
+    }
+
     bool for_each_object(const yyjson_val* object,
                          const auto& visit) {
         if (!yyjson_is_obj(object)) return false;
@@ -403,12 +446,30 @@ bool valid_continuation(unsigned char byte) {
     return (byte & 0xc0) == 0x80;
 }
 
+struct JsonEscapeTable {
+    bool special[256]{};
+    constexpr JsonEscapeTable() {
+        for (int i = 0; i < 0x20; ++i) special[i] = true;
+        special[0x22] = true;
+        special[0x5c] = true;
+        for (int i = 0x80; i < 0x100; ++i) special[i] = true;
+    }
+};
+inline constexpr JsonEscapeTable json_escape_table{};
+
 // Escapes a validated UTF-8 string exactly like nlohmann::json::dump() with
 // ensure_ascii=false and the default strict error handler.
-void append_json_string(std::string& out, std::string_view value) {
-    out.push_back('"');
-    for (std::size_t i = 0; i < value.size();) {
-        const auto byte = static_cast<unsigned char>(value[i]);
+void append_json_escaped(std::string& out, std::string_view value) {
+    if (value.empty()) return;
+    const auto* data = reinterpret_cast<const unsigned char*>(value.data());
+    const auto* const end = data + value.size();
+    const auto* run = data;
+    while (data < end) {
+        while (data < end && !json_escape_table.special[*data]) ++data;
+        if (data > run)
+            out.append(reinterpret_cast<const char*>(run), static_cast<std::size_t>(data - run));
+        if (data == end) break;
+        const auto byte = *data;
         if (byte < 0x80) {
             switch (byte) {
                 case 0x08: out += "\\b"; break;
@@ -421,14 +482,14 @@ void append_json_string(std::string& out, std::string_view value) {
                 default:
                     if (byte <= 0x1f)
                         append_hex_byte(out, byte);
-                    else
-                        out.push_back(static_cast<char>(byte));
                     break;
             }
-            ++i;
+            ++data;
+            run = data;
             continue;
         }
 
+        const auto i = static_cast<std::size_t>(data - reinterpret_cast<const unsigned char*>(value.data()));
         std::size_t length = 0;
         if (byte >= 0xc2 && byte <= 0xdf) {
             length = 2;
@@ -462,8 +523,14 @@ void append_json_string(std::string& out, std::string_view value) {
             throw std::invalid_argument("Invalid UTF-8 in restored response");
         }
         out.append(value.data() + i, length);
-        i += length;
+        data += length;
+        run = data;
     }
+}
+
+void append_json_string(std::string& out, std::string_view value) {
+    out.push_back('"');
+    append_json_escaped(out, value);
     out.push_back('"');
 }
 
@@ -581,15 +648,80 @@ bool validate_spans(const std::vector<ChoiceSpan>& choices, std::string_view bod
     return true;
 }
 
+void add_quoted_replacement(std::vector<Replacement>& replacements, std::size_t begin,
+                            std::size_t end, std::string_view value) {
+    Replacement replacement;
+    replacement.begin = begin;
+    replacement.end = end;
+    replacement.value.reserve(value.size() + 2);
+    append_json_string(replacement.value, value);
+    replacements.push_back(std::move(replacement));
+}
+
+void add_escaped_replacement(std::vector<Replacement>& replacements, std::size_t begin,
+                             std::size_t end, std::string_view value) {
+    Replacement replacement;
+    replacement.begin = begin;
+    replacement.end = end;
+    replacement.value.reserve(value.size());
+    append_json_escaped(replacement.value, value);
+    replacements.push_back(std::move(replacement));
+}
+
 void add_replacement(std::vector<Replacement>& replacements, const Span& span,
                      std::string_view original, std::string_view restored) {
     if (original == restored) return;
-    Replacement replacement;
-    replacement.begin = span.begin;
-    replacement.end = span.end;
-    replacement.value.reserve(restored.size() + 2);
-    append_json_string(replacement.value, restored);
-    replacements.push_back(std::move(replacement));
+    add_quoted_replacement(replacements, span.begin, span.end, restored);
+}
+
+bool yyjson_to_json(const yyjson_val* value, Json& out) {
+    if (yyjson_is_null(value)) {
+        out = nullptr;
+        return true;
+    }
+    if (yyjson_is_bool(value)) {
+        out = yyjson_get_bool(value);
+        return true;
+    }
+    if (yyjson_is_uint(value)) {
+        out = yyjson_get_uint(value);
+        return true;
+    }
+    if (yyjson_is_sint(value)) {
+        out = yyjson_get_sint(value);
+        return true;
+    }
+    if (yyjson_is_real(value)) {
+        out = yyjson_get_real(value);
+        return true;
+    }
+    if (yyjson_is_str(value)) {
+        out = std::string(yyjson_get_str(value), yyjson_get_len(value));
+        return true;
+    }
+    if (yyjson_is_arr(value)) {
+        out = Json::array();
+        yyjson_arr_iter iter;
+        yyjson_arr_iter_init(value, &iter);
+        while (const auto* child = yyjson_arr_iter_next(&iter)) {
+            Json item;
+            if (!yyjson_to_json(child, item)) return false;
+            out.push_back(std::move(item));
+        }
+        return true;
+    }
+    if (yyjson_is_obj(value)) {
+        out = Json::object();
+        yyjson_obj_iter iter;
+        yyjson_obj_iter_init(value, &iter);
+        while (auto* key = yyjson_obj_iter_next(&iter)) {
+            Json item;
+            if (!yyjson_to_json(yyjson_obj_iter_get_val(key), item)) return false;
+            out.emplace(std::string(yyjson_get_str(key), yyjson_get_len(key)), std::move(item));
+        }
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -653,6 +785,21 @@ FastResponseResult restore_chat_response_fast(std::string_view body, Masking& ma
                 const auto* field = field_index == 0 ? "content" : "refusal";
                 auto& span = field_index == 0 ? choice_spans.content : choice_spans.refusal;
                 if (!span.present) continue;
+                // When the raw JSON string has no escapes, decoded bytes are
+                // identical to the source slice. Restore only the token spans
+                // in place instead of copying the whole field through
+                // restore() and re-escaping it.
+                const std::string_view raw{
+                    body.data() + span.begin + 1, span.end - span.begin - 2};
+                if (raw.find('\\') == std::string_view::npos) {
+                    masking.restore_tokens(raw, [&](std::size_t start, std::size_t end,
+                                                    std::string_view secret) {
+                        if (raw.substr(start, end - start) == secret) return;
+                        add_escaped_replacement(replacements, span.begin + 1 + start,
+                                                span.begin + 1 + end, secret);
+                    });
+                    continue;
+                }
                 const auto* value = yyjson_obj_get(message, field);
                 const std::string_view decoded{yyjson_get_str(value), yyjson_get_len(value)};
                 const auto restored = masking.restore(decoded);
@@ -700,6 +847,243 @@ FastResponseResult restore_chat_response_fast(std::string_view body, Masking& ma
     output.append(body.data() + cursor, body.size() - cursor);
     return FastResponseResult::handled;
 #endif
+}
+
+bool SseResponse::process_chat_event_fast(std::string_view data) {
+#if YYJSON_DISABLE_UTF8_VALIDATION
+    (void)data;
+    return false;
+#else
+    if (data == "[DONE]" || !masking_.restore_rules.tools.empty() ||
+        !masking_.restore_rules.fields.empty() || masking_.shadow() ||
+        data.find_first_of("\r\n") != std::string_view::npos)
+        return false;
+    if (!nesting_within_limit(data)) return false;
+    yyjson_doc* doc = yyjson_read_opts(const_cast<char*>(data.data()), data.size(),
+                                       YYJSON_READ_NOFLAG, nullptr, nullptr);
+    if (!doc) return false;
+    struct Guard {
+        yyjson_doc* doc;
+        ~Guard() { yyjson_doc_free(doc); }
+    } guard{doc};
+
+    const auto* root = yyjson_doc_get_root(doc);
+    if (!validate_tree(root, 0) || !yyjson_is_obj(root)) return false;
+    if (yyjson_obj_get(root, "error")) return false;
+    // Usage capture and arbitrary metadata wrappers stay on the regular path.
+    for (const auto* key : {"usage", "usageMetadata", "message", "response"}) {
+        if (yyjson_obj_get(root, key)) return false;
+    }
+    const auto* choices = yyjson_obj_get(root, "choices");
+    if (!yyjson_is_arr(choices) || yyjson_arr_size(choices) > choice_limit)
+        return false;
+
+    struct MetaField {
+        const char* key;
+        Json value;
+    };
+    std::vector<MetaField> metadata;
+    for (const auto* key : {"id", "object", "created", "model", "system_fingerprint", "service_tier"}) {
+        const auto* value = yyjson_obj_get(root, key);
+        if (!value) continue;
+        Json converted;
+        if (!yyjson_to_json(value, converted)) return false;
+        metadata.push_back({key, std::move(converted)});
+    }
+
+    struct ChoiceCheck {
+        const yyjson_val* delta;
+        std::size_t index;
+        bool final;
+    };
+    const bool want_text = masking_.restore_rules.text;
+    std::vector<ChoiceCheck> checks;
+    checks.reserve(yyjson_arr_size(choices));
+    std::array<bool, choice_limit> seen{};
+    yyjson_arr_iter choice_iter;
+    yyjson_arr_iter_init(choices, &choice_iter);
+    while (const auto* choice = yyjson_arr_iter_next(&choice_iter)) {
+        if (!yyjson_is_obj(choice)) return false;
+        const auto* index_value = yyjson_obj_get(choice, "index");
+        if (!index_value ||
+            (!yyjson_is_uint(index_value) && !yyjson_is_sint(index_value)))
+            return false;
+        std::int64_t index = 0;
+        if (yyjson_is_uint(index_value)) {
+            const auto raw = yyjson_get_uint(index_value);
+            if (raw >= choice_limit) return false;
+            index = static_cast<std::int64_t>(raw);
+        } else {
+            index = yyjson_get_sint(index_value);
+            if (index < 0 || static_cast<std::uint64_t>(index) >= choice_limit)
+                return false;
+        }
+        if (seen[static_cast<std::size_t>(index)]) return false;
+        seen[static_cast<std::size_t>(index)] = true;
+        const auto* delta = yyjson_obj_get(choice, "delta");
+        if (!yyjson_is_obj(delta)) return false;
+        const auto* finish = yyjson_obj_get(choice, "finish_reason");
+        const bool final = finish && !yyjson_is_null(finish);
+        if (yyjson_obj_get(delta, "tool_calls")) return false;
+        if (want_text) {
+            for (const auto* field : {"content", "refusal"}) {
+                const auto* value = yyjson_obj_get(delta, field);
+                if (!value) {
+                    const auto& pending = field[0] == 'c'
+                        ? pending_[static_cast<std::size_t>(index)].content
+                        : pending_[static_cast<std::size_t>(index)].refusal;
+                    if (final && !pending.empty()) return false;
+                    continue;
+                }
+                if (yyjson_is_null(value)) {
+                    const auto& pending = field[0] == 'c'
+                        ? pending_[static_cast<std::size_t>(index)].content
+                        : pending_[static_cast<std::size_t>(index)].refusal;
+                    if (final && !pending.empty()) return false;
+                    continue;
+                }
+                if (!yyjson_is_str(value)) return false;
+            }
+        }
+        checks.push_back({delta, static_cast<std::size_t>(index), final});
+    }
+
+    std::vector<ChoiceSpan> spans;
+    RawScanner scanner(data);
+    if (!scanner.scan_stream_root(root, want_text, spans) ||
+        spans.size() != checks.size() || !validate_spans(spans, data))
+        return false;
+
+    // Validated: from here on always handle. Mutate pending/budget/usage in the
+    // same order as the regular process_event path.
+    std::vector<Replacement> replacements;
+    for (std::size_t i = 0; i < checks.size(); ++i) {
+        const auto& check = checks[i];
+        auto& pending = pending_[check.index];
+        auto& choice_spans = spans[i];
+        if (!want_text) continue;
+        for (int field_index = 0; field_index < 2; ++field_index) {
+            const char* field = field_index == 0 ? "content" : "refusal";
+            auto& span = field_index == 0 ? choice_spans.content : choice_spans.refusal;
+            std::string& field_pending = field_index == 0 ? pending.content : pending.refusal;
+            if (!span.present) continue;
+            const auto raw = data.substr(span.begin + 1, span.end - span.begin - 2);
+            const auto* value = yyjson_obj_get(check.delta, field);
+            if (!masking_.restore_enabled()) {
+                field_pending.clear();
+                continue;
+            }
+            if (raw.find('\\') == std::string_view::npos) {
+                if (!masking_.restore_fragment_needed(raw, field_pending, check.final))
+                    continue;
+                const auto restored = masking_.restore_fragment(raw, field_pending, check.final);
+                if (restored != raw)
+                    add_quoted_replacement(replacements, span.begin, span.end, restored);
+            } else {
+                const std::string_view decoded{yyjson_get_str(value), yyjson_get_len(value)};
+                if (!masking_.restore_fragment_needed(decoded, field_pending, check.final))
+                    continue;
+                const auto restored =
+                    masking_.restore_fragment(decoded, field_pending, check.final);
+                if (restored != decoded)
+                    add_quoted_replacement(replacements, span.begin, span.end, restored);
+            }
+        }
+    }
+
+    for (auto& field : metadata) last_metadata_[field.key] = std::move(field.value);
+
+    std::string output;
+    output.reserve(data.size() + 8);
+    output.append("data: ");
+    if (replacements.empty()) {
+        output.append(data);
+    } else {
+        std::sort(replacements.begin(), replacements.end(),
+                  [](const Replacement& lhs, const Replacement& rhs) {
+                      return lhs.begin < rhs.begin;
+                  });
+        std::size_t cursor = 0;
+        for (const auto& replacement : replacements) {
+            if (replacement.begin < cursor || replacement.end > data.size())
+                throw std::invalid_argument("Invalid replacement span");
+            output.append(data.data() + cursor, replacement.begin - cursor);
+            output.append(replacement.value);
+            cursor = replacement.end;
+        }
+        output.append(data.data() + cursor, data.size() - cursor);
+    }
+    output.append("\n\n");
+    emit_(output);
+    return true;
+#endif
+}
+
+bool prepare_chat_request_fast(std::string_view input, Masking& masking,
+                               std::string& payload, std::string& model) {
+    yyjson_doc* doc = yyjson_read(input.data(), input.size(), YYJSON_READ_NOFLAG);
+    if (!doc) return false;
+    struct DocGuard {
+        yyjson_doc* value;
+        ~DocGuard() { yyjson_doc_free(value); }
+    } guard{doc};
+    const yyjson_val* root = yyjson_doc_get_root(doc);
+    if (!yyjson_is_obj(root) || yyjson_obj_size(root) != 2) return false;
+    const yyjson_val* model_value = yyjson_obj_get(root, "model");
+    const yyjson_val* messages = yyjson_obj_get(root, "messages");
+    if (!yyjson_is_str(model_value) || !yyjson_is_arr(messages)) return false;
+    const std::string_view model_view(yyjson_get_str(model_value), yyjson_get_len(model_value));
+    if (model_view.empty() || model_view.size() > limits::max_model_name_bytes ||
+        model_view.find_first_not_of(characters::model_name) != std::string_view::npos)
+        return false;
+    const std::size_t count = yyjson_arr_size(messages);
+    if (count == 0) return false;
+
+    struct MessageView {
+        std::string_view content;
+        std::string_view role;
+    };
+    std::vector<MessageView> parsed;
+    parsed.reserve(count);
+    yyjson_arr_iter iter;
+    yyjson_arr_iter_init(messages, &iter);
+    while (auto* message = yyjson_arr_iter_next(&iter)) {
+        if (!yyjson_is_obj(message) || yyjson_obj_size(message) != 2) return false;
+        const yyjson_val* role = yyjson_obj_get(message, "role");
+        const yyjson_val* content = yyjson_obj_get(message, "content");
+        if (!yyjson_is_str(role) || !yyjson_is_str(content)) return false;
+        const std::string_view role_view(yyjson_get_str(role), yyjson_get_len(role));
+        if (role_view != "system" && role_view != "developer" && role_view != "user" &&
+            role_view != "assistant")
+            return false;
+        parsed.push_back({std::string_view(yyjson_get_str(content), yyjson_get_len(content)),
+                          role_view});
+    }
+
+    masking.protect_field(model_view, ProtectedField::Kind::identifier);
+    std::vector<std::string> contents;
+    contents.reserve(parsed.size());
+    std::size_t reserve = 64 + model_view.size() + parsed.size() * 24;
+    for (const auto& message : parsed) {
+        contents.push_back(masking.mask(message.content));
+        reserve += contents.back().size();
+    }
+    payload.clear();
+    payload.reserve(reserve);
+    payload.append("{\"messages\":[");
+    for (std::size_t i = 0; i < parsed.size(); ++i) {
+        if (i) payload.push_back(',');
+        payload.append("{\"content\":\"");
+        append_json_escaped(payload, contents[i]);
+        payload.append("\",\"role\":\"");
+        append_json_escaped(payload, parsed[i].role);
+        payload.append("\"}");
+    }
+    payload.append("],\"model\":\"");
+    append_json_escaped(payload, model_view);
+    payload.append("\"}");
+    model.assign(model_view);
+    return true;
 }
 
 } // namespace camo

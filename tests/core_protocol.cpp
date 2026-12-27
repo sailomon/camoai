@@ -13,6 +13,22 @@
 
 using camo::Json;
 
+namespace {
+template <typename Visit>
+void for_each_chat_frame(std::string_view output, Visit&& visit) {
+    for (std::size_t offset = 0; offset < output.size();) {
+        const auto end = output.find('\n', offset);
+        const auto line = output.substr(
+            offset, end == std::string_view::npos ? std::string_view::npos : end - offset);
+        offset = end == std::string_view::npos ? output.size() : end + 1;
+        if (!line.starts_with("data: ")) continue;
+        const auto payload = line.substr(6);
+        if (payload == "[DONE]") continue;
+        visit(Json::parse(payload));
+    }
+}
+} // namespace
+
 BOOST_AUTO_TEST_CASE(requests) {
     camo::Masking masking;
     auto request = camo::parse_json(R"({"model":"gpt-4.1-mini","messages":[{"role":"user","content":"ala@example.org"}],"stop":["ala@example.org"],"stream":true,"stream_options":{"include_usage":true}})");
@@ -66,6 +82,334 @@ BOOST_AUTO_TEST_CASE(sse) {
           "choices and fields need independent pending text");
     BOOST_CHECK_MESSAGE((output.find("\"content\":\"CAMO\"") != std::string::npos) && (output.find("\"refusal\":\"C\"") != std::string::npos) &&
           output.ends_with("data: [DONE]\n\n"), "valid incomplete text must be flushed");
+}
+
+BOOST_AUTO_TEST_CASE(chat_stream_fast_path_split_tokens_and_escaped_strings) {
+    camo::Masking masking;
+    const std::string alice = "ala@example.org";
+    const std::string bob = "bob@example.org";
+    const auto alice_token = masking.mask(alice);
+    const auto bob_token = masking.mask(bob);
+    BOOST_REQUIRE(alice_token.starts_with("CAMO_"));
+    BOOST_REQUIRE(bob_token.starts_with("CAMO_"));
+
+    std::string output;
+    camo::SseResponse stream(masking, [&](std::string_view frame) { output += frame; });
+    auto make_choice = [](std::size_t index, Json delta, Json finish_reason = nullptr) {
+        Json choice = Json::object();
+        choice["index"] = index;
+        choice["delta"] = std::move(delta);
+        choice["finish_reason"] = std::move(finish_reason);
+        return choice;
+    };
+    auto send = [&](Json choices) {
+        stream.feed("data: " + Json{{"id", "chatcmpl-fast"},
+                                   {"object", "chat.completion.chunk"},
+                                   {"choices", std::move(choices)}}.dump() +
+                    "\n\n");
+    };
+
+    const std::string escaped_prefix = "quote \" slash \\ newline\n";
+    const std::string content_first = escaped_prefix + alice_token.substr(0, 11);
+    const std::string content_second = alice_token.substr(11) + " tail \"";
+    const std::string refusal_first = "before " + bob_token.substr(0, 9);
+    const std::string refusal_second = bob_token.substr(9) + " after";
+    send(Json::array({make_choice(0, Json{{"content", content_first}})}));
+    send(Json::array({make_choice(1, Json{{"refusal", refusal_first}})}));
+    send(Json::array({make_choice(0, Json{{"content", content_second}})}));
+    send(Json::array({make_choice(1, Json{{"refusal", refusal_second}})}));
+
+    // Escaped token bytes inside a JSON string also restore on the fast path.
+    std::string escaped_token;
+    static constexpr char hex[] = "0123456789abcdef";
+    for (std::size_t i = 0; i < alice_token.size(); ++i) {
+        const auto c = static_cast<unsigned char>(alice_token[i]);
+        if (i == 0 || i % 4 == 2) {
+            escaped_token += "\\u00";
+            escaped_token.push_back(hex[c >> 4]);
+            escaped_token.push_back(hex[c & 0x0f]);
+        } else {
+            escaped_token.push_back(static_cast<char>(c));
+        }
+    }
+    stream.feed(R"(data: {"id":"chatcmpl-fast","choices":[{"index":2,"delta":{"content":"pre )" +
+                escaped_token +
+                R"( post"},"finish_reason":"stop"}]})" "\n\n");
+
+    send(Json::array({make_choice(0, Json::object(), "stop"),
+                      make_choice(1, Json::object(), "stop")}));
+    stream.feed("data: [DONE]\n\n");
+    BOOST_CHECK(stream.done());
+
+    std::string content;
+    std::string refusal;
+    std::string escaped_content;
+    for_each_chat_frame(output, [&](const Json& chunk) {
+        for (const auto& choice : chunk.at("choices")) {
+            const auto index = choice.at("index").get<std::size_t>();
+            const auto& delta = choice.at("delta");
+            if (index == 0 && delta.contains("content"))
+                content += delta.at("content").get<std::string>();
+            if (index == 1 && delta.contains("refusal"))
+                refusal += delta.at("refusal").get<std::string>();
+            if (index == 2 && delta.contains("content"))
+                escaped_content += delta.at("content").get<std::string>();
+        }
+    });
+    BOOST_CHECK_EQUAL(content, escaped_prefix + alice + " tail \"");
+    BOOST_CHECK_EQUAL(refusal, "before " + bob + " after");
+    BOOST_CHECK_EQUAL(escaped_content, "pre " + alice + " post");
+    BOOST_CHECK(output.find("CAMO_") == std::string::npos);
+
+    // Secrets containing JSON metacharacters are re-escaped in the spliced frame.
+    const auto patterns = camo::load_patterns(Json::parse(R"({"patterns":{"any":"S[^ ]*"}})"));
+    camo::Masking special(patterns);
+    const std::string secret = std::string("S\"\\\n\t\x01") + "\xC3\xA9\xF0\x9F\x98\x80";
+    const auto special_token = special.mask(secret);
+    BOOST_REQUIRE(special_token.starts_with("CAMO_"));
+    std::string special_output;
+    camo::SseResponse special_stream(special, [&](std::string_view frame) {
+        special_output += frame;
+    });
+    special_stream.feed(
+        "data: " + Json{{"choices",
+                         Json::array({Json{{"index", 0},
+                                           {"delta", {{"content", std::string("pre \"") +
+                                                                     special_token + "\" post"}}},
+                                           {"finish_reason", "stop"}}})}}.dump() +
+        "\n\n");
+    special_stream.feed("data: [DONE]\n\n");
+    std::string special_content;
+    for_each_chat_frame(special_output, [&](const Json& chunk) {
+        for (const auto& choice : chunk.at("choices"))
+            special_content += choice.at("delta").at("content").get<std::string>();
+    });
+    BOOST_CHECK_EQUAL(special_content, "pre \"" + secret + "\" post");
+    BOOST_CHECK(special_output.find("CAMO_") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(chat_stream_fast_path_usage_and_multiple_choices) {
+    camo::Masking masking;
+    const auto alice_token = masking.mask("ala@example.org");
+    const auto bob_token = masking.mask("bob@example.org");
+    BOOST_REQUIRE(alice_token.starts_with("CAMO_"));
+    BOOST_REQUIRE(bob_token.starts_with("CAMO_"));
+
+    std::string output;
+    camo::SseResponse stream(masking, [&](std::string_view frame) { output += frame; });
+    auto send = [&](const std::string& data) { stream.feed("data: " + data + "\n\n"); };
+    auto choice = [](std::size_t index, Json delta, Json finish_reason = nullptr) {
+        Json value = Json::object();
+        value["index"] = index;
+        value["delta"] = std::move(delta);
+        value["finish_reason"] = std::move(finish_reason);
+        return value;
+    };
+    auto send_choices = [&](Json choices) {
+        send(Json{{"id", "meta"}, {"choices", std::move(choices)}}.dump());
+    };
+
+    send_choices(Json::array(
+        {choice(0, Json{{"content", alice_token.substr(0, 8)}}),
+         choice(1, Json{{"refusal", bob_token.substr(0, 8)}})}));
+    send_choices(Json::array(
+        {choice(1, Json{{"refusal", bob_token.substr(8)}}),
+         choice(0, Json{{"content", alice_token.substr(8)}})}));
+    send(Json{{"id", "meta"},
+              {"choices", Json::array()},
+              {"usage", {{"prompt_tokens", 12}, {"completion_tokens", 7}}}}
+             .dump());
+    send_choices(Json::array(
+        {choice(0, Json::object(), "stop"), choice(1, Json::object(), "stop")}));
+    stream.feed("data: [DONE]\n\n");
+    BOOST_CHECK(stream.done());
+    BOOST_CHECK_EQUAL(stream.input_tokens, 12u);
+    BOOST_CHECK_EQUAL(stream.output_tokens, 7u);
+
+    std::string content;
+    std::string refusal;
+    bool saw_usage = false;
+    for_each_chat_frame(output, [&](const Json& chunk) {
+        saw_usage = saw_usage || chunk.contains("usage");
+        for (const auto& value : chunk.at("choices")) {
+            const auto index = value.at("index").get<std::size_t>();
+            const auto& delta = value.at("delta");
+            if (index == 0 && delta.contains("content"))
+                content += delta.at("content").get<std::string>();
+            if (index == 1 && delta.contains("refusal"))
+                refusal += delta.at("refusal").get<std::string>();
+        }
+    });
+    BOOST_CHECK(saw_usage);
+    BOOST_CHECK_EQUAL(content, "ala@example.org");
+    BOOST_CHECK_EQUAL(refusal, "bob@example.org");
+    BOOST_CHECK(output.find("CAMO_") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(chat_stream_fast_path_fallbacks_and_tool_arguments) {
+    // Tool-call deltas use the regular path and restore arguments whose tokens
+    // straddle fragments.
+    {
+        camo::Masking masking;
+        const std::string secret = "tool@example.org";
+        const auto token = masking.mask(secret);
+        const auto args = Json{{"path", token}}.dump();
+        const auto split = args.size() / 2;
+        std::string output;
+        camo::SseResponse stream(masking, [&](std::string_view frame) {
+            output += frame;
+        });
+        auto send = [&](const Json& chunk) {
+            stream.feed("data: " + chunk.dump() + "\n\n");
+        };
+        auto tool_event = [&](std::string piece) {
+            Json call{{"index", 0}, {"function", {{"arguments", std::move(piece)}}}};
+            Json value{{"index", 0},
+                       {"delta", {{"tool_calls", Json::array({std::move(call)})}}},
+                       {"finish_reason", nullptr}};
+            send(Json{{"id", "tools"}, {"choices", Json::array({std::move(value)})}});
+        };
+        tool_event(args.substr(0, split));
+        tool_event(args.substr(split));
+        send(Json{{"id", "tools"},
+                  {"choices",
+                   Json::array({Json{{"index", 0},
+                                     {"delta", Json::object()},
+                                     {"finish_reason", "tool_calls"}}})}});
+        stream.feed("data: [DONE]\n\n");
+        std::string restored_args;
+        for_each_chat_frame(output, [&](const Json& chunk) {
+            for (const auto& value : chunk.at("choices")) {
+                const auto& delta = value.at("delta");
+                if (!delta.contains("tool_calls")) continue;
+                for (const auto& call : delta.at("tool_calls"))
+                    restored_args +=
+                        call.at("function").at("arguments").get<std::string>();
+            }
+        });
+        BOOST_CHECK_EQUAL(Json::parse(restored_args).at("path").get<std::string>(), secret);
+        BOOST_CHECK(output.find("CAMO_") == std::string::npos);
+    }
+
+    // Multi-line SSE data is valid JSON with embedded newlines, but emitted
+    // frames must stay single-line like the regular serializer.
+    {
+        camo::Masking masking;
+        std::string output;
+        camo::SseResponse stream(masking, [&](std::string_view frame) {
+            output += frame;
+        });
+        stream.feed("data: {\"choices\":[{\"index\":0,\n");
+        stream.feed("data: \"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n");
+        BOOST_REQUIRE(output.ends_with("\n\n"));
+        const auto frame = output.substr(0, output.size() - 2);
+        BOOST_CHECK(frame.find('\n') == std::string::npos);
+        BOOST_REQUIRE(frame.starts_with("data: "));
+        const auto chunk = Json::parse(frame.substr(6));
+        BOOST_CHECK_EQUAL(chunk.at("choices")[0].at("delta").at("content").get<std::string>(),
+                          "ok");
+    }
+
+    // Malformed payloads and error frames fall back to regular error handling.
+    {
+        camo::Masking masking;
+        std::string output;
+        camo::SseResponse malformed(masking, [&](std::string_view frame) {
+            output += frame;
+        });
+        BOOST_CHECK_THROW(malformed.feed("data: {invalid}\n\n"), std::exception);
+        BOOST_CHECK(output.empty());
+        camo::SseResponse error(masking, [&](std::string_view frame) {
+            output += frame;
+        });
+        BOOST_CHECK_THROW(error.feed("data: {\"error\":\"x\",\"choices\":[]}\n\n"),
+                          std::invalid_argument);
+    }
+
+    // A final delta without content flushes an unresolved partial token through
+    // the regular fallback path instead of dropping it.
+    {
+        camo::Masking masking;
+        const auto token = masking.mask("flush@example.org");
+        std::string output;
+        camo::SseResponse stream(masking, [&](std::string_view frame) {
+            output += frame;
+        });
+        stream.feed("data: " + Json{{"choices",
+                                     Json::array({Json{{"index", 0},
+                                                       {"delta", {{"content", token.substr(0, 10)}}},
+                                                       {"finish_reason", nullptr}}})}}
+                         .dump() +
+                    "\n\n");
+        stream.feed("data: " + Json{{"choices",
+                                     Json::array({Json{{"index", 0},
+                                                       {"delta", Json::object()},
+                                                       {"finish_reason", "stop"}}})}}
+                         .dump() +
+                    "\n\n");
+        stream.feed("data: [DONE]\n\n");
+        std::string content;
+        for_each_chat_frame(output, [&](const Json& chunk) {
+            for (const auto& value : chunk.at("choices")) {
+                const auto& delta = value.at("delta");
+                if (delta.contains("content"))
+                    content += delta.at("content").get<std::string>();
+            }
+        });
+        BOOST_CHECK_EQUAL(content, token.substr(0, 10));
+        BOOST_CHECK(output.find("flush@example.org") == std::string::npos);
+    }
+
+    // Disabled restoration emits tokens unchanged.
+    {
+        camo::Masking disabled;
+        const auto token = disabled.mask("disabled@example.org");
+        disabled.disable_restore();
+        std::string output;
+        camo::SseResponse stream(disabled, [&](std::string_view frame) {
+            output += frame;
+        });
+        stream.feed("data: " + Json{{"choices",
+                                     Json::array({Json{{"index", 0},
+                                                       {"delta", {{"content", token}}},
+                                                       {"finish_reason", "stop"}}})}}
+                         .dump() +
+                    "\n\n");
+        stream.feed("data: [DONE]\n\n");
+        std::string content;
+        for_each_chat_frame(output, [&](const Json& chunk) {
+            for (const auto& value : chunk.at("choices")) {
+                const auto& delta = value.at("delta");
+                if (delta.contains("content"))
+                    content += delta.at("content").get<std::string>();
+            }
+        });
+        BOOST_CHECK_EQUAL(content, token);
+    }
+
+    // Scoped restore rules and shadow mode take the regular path.
+    for (const int mode : {0, 1}) {
+        camo::Masking masking;
+        if (mode == 0) masking.restore_rules.fields["private"]["content"] = false;
+        else masking.set_shadow(true);
+        std::string output;
+        camo::SseResponse stream(masking, [&](std::string_view frame) {
+            output += frame;
+        });
+        stream.feed("data: " + Json{{"choices",
+                                     Json::array({Json{{"index", 0},
+                                                       {"delta", {{"content", "safe"}}},
+                                                       {"finish_reason", "stop"}}})}}
+                         .dump() +
+                    "\n\n");
+        stream.feed("data: [DONE]\n\n");
+        std::string content;
+        for_each_chat_frame(output, [&](const Json& chunk) {
+            for (const auto& value : chunk.at("choices"))
+                content += value.at("delta").value("content", std::string{});
+        });
+        BOOST_CHECK_EQUAL(content, "safe");
+    }
 }
 
 BOOST_AUTO_TEST_CASE(native_validation_and_serialized_arguments) {

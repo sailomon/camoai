@@ -32,6 +32,19 @@ std::size_t json_escaped_size(std::string_view value) {
 }
 }
 
+bool Masking::restore_fragment_needed(std::string_view text, std::string_view pending,
+                                      bool final) const {
+    if (!restore_enabled_ || prefix_.empty()) return false;
+    if (!pending.empty()) return true;
+    if (text.find(prefix_) != std::string_view::npos) return true;
+    if (final) return false;
+    const auto limit = std::min(text.size(), prefix_.size() - 1);
+    for (std::size_t size = limit; size > 0; --size) {
+        if (text.ends_with(prefix_.substr(0, size))) return true;
+    }
+    return false;
+}
+
 std::string Masking::restore_fragment(std::string_view text, std::string& pending, bool final, bool json_string) {
     if (!restore_enabled_) {
         pending.clear();
@@ -104,6 +117,31 @@ std::string Masking::restore_fragment(std::string_view text, std::string& pendin
 std::string Masking::restore(std::string_view text) {
     std::string pending;
     return restore_fragment(text, pending, true);
+}
+
+void Masking::restore_tokens(
+    std::string_view text,
+    const std::function<void(std::size_t, std::size_t, std::string_view)>& emit) {
+    if (!restore_enabled_ || prefix_.empty() || text.empty()) return;
+    const auto token_length = prefix_.size() + (key_ ? token::stable_hex_digits : token::index_hex_digits) + 1;
+    std::size_t offset = 0;
+    while (offset < text.size()) {
+        const auto start = text.find(prefix_, offset);
+        if (start == std::string_view::npos) return;
+        const auto token = text.substr(start, token_length);
+        if (token.size() == token_length) {
+            if (const auto secret = lookup(token)) {
+                if (secret->size() > remaining_restored_bytes_) {
+                    throw std::length_error("Restored response exceeds limit");
+                }
+                remaining_restored_bytes_ -= secret->size();
+                emit(start, start + token_length, *secret);
+                offset = start + token_length;
+                continue;
+            }
+        }
+        offset = start + 1;
+    }
 }
 
 } // namespace camo

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "api/adapters.hpp"
+#include "api/fast_response.hpp"
 
 #include <stdexcept>
 
@@ -68,6 +69,17 @@ prepare(std::string_view input, Api api, Operation operation, Masking& masking,
     using errors::invalid;
     if (telemetry) *telemetry = {};
     try {
+        if (api == Api::chat && !masking.shadow() && masking.decode_depth == 0) {
+            std::string payload;
+            std::string model;
+            if (prepare_chat_request_fast(input, masking, payload, model)) {
+                RequestTelemetry extracted;
+                extracted.model = normalize_telemetry_value(model, limits::max_model_name_bytes);
+                if (telemetry) *telemetry = extracted;
+                return PreparedRequest{std::move(payload), false, std::move(extracted.model),
+                                       std::move(extracted.effort)};
+            }
+        }
         auto body = parse_json(input);
         bool streaming = false;
         switch (api) {

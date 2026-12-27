@@ -109,6 +109,7 @@ private:
     void flush_arguments(Pending&, Json&);
     void gemini_event(std::string_view data);
     void native_event(std::string_view event, std::string_view data);
+    bool process_chat_event_fast(std::string_view data);
     void process_event(std::string_view event, std::string_view data);
     void emit_json(const Json& chunk);
 
