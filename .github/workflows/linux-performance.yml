@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 sailomon
+# SPDX-License-Identifier: Apache-2.0
+
+name: Linux performance
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'benchmark') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'benchmark'))
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          path: candidate
+      - name: Select baseline
+        working-directory: candidate
+        run: |
+          base=$(git rev-parse refs/remotes/origin/main)
+          if [[ "$GITHUB_REF" == refs/heads/main || "$base" == "$GITHUB_SHA" ]]; then
+            base=$(git rev-parse HEAD^1)
+          fi
+          git worktree add --detach ../baseline "$base"
+      - name: Install dependencies
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          sudo apt-get update
+          sudo apt-get install -y cmake g++-14 libboost-dev libboost-test-dev \
+            libcurl4-openssl-dev libssl-dev libyaml-dev libicu-dev libzstd-dev \
+            zlib1g-dev python3 time tesseract-ocr tesseract-ocr-eng
+      - name: Build both revisions
+        env:
+          CXX: g++-14
+        run: |
+          for tree in baseline candidate; do
+            cmake -S "$tree" -B "$tree/build" -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_TESTING=OFF -DCAMOAI_STATIC_ZLIB_ZSTD_YAML=ON
+            cmake --build "$tree/build" --parallel 2 --target camoai
+          done
+      - name: Compare benchmarks
+        run: python3 candidate/scripts/linux_performance.py >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-performance-${{ matrix.arch }}
+          path: performance.json
+          if-no-files-found: error

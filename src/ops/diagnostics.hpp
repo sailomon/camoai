@@ -44,7 +44,9 @@ inline int diagnostics(int argc,char** argv) {
     const bool benchmark = std::string_view(argv[1]) == "benchmark";
     bool json = false;
     unsigned iterations = 1000;
+    unsigned warmup = 1;
     bool iterations_set = false;
+    bool warmup_set = false;
     const char* path = nullptr;
     const char* input_file = nullptr;
     auto invalid = []{ throw std::invalid_argument("Invalid diagnostic arguments"); };
@@ -54,11 +56,15 @@ inline int diagnostics(int argc,char** argv) {
             if (arg == "--json") json = true;
             else if (arg == "--config" && !path && i+1<argc) path = argv[++i];
             else if (benchmark && arg == "--file" && !input_file && i+1<argc) input_file = argv[++i];
-            else if (benchmark && arg == "--iterations" && !iterations_set && i+1<argc) {
+            else if (benchmark && (arg == "--iterations" || arg == "--warmup") && i+1<argc) {
+                const bool warming = arg == "--warmup";
+                auto& seen = warming ? warmup_set : iterations_set;
+                auto& count = warming ? warmup : iterations;
+                if (seen) invalid();
                 std::string_view number(argv[++i]);
-                auto [end,error] = std::from_chars(number.data(),number.data()+number.size(),iterations);
-                if (error != std::errc{} || end != number.data()+number.size() || iterations < 1 || iterations > 100000) invalid();
-                iterations_set = true;
+                auto [end,error] = std::from_chars(number.data(),number.data()+number.size(),count);
+                if (error != std::errc{} || end != number.data()+number.size() || count < 1 || count > 100000) invalid();
+                seen = true;
             } else invalid();
         }
         ConfigEnvironmentGuard config_environment(path);
@@ -96,15 +102,16 @@ inline int diagnostics(int argc,char** argv) {
             std::vector<double> latency;
             latency.reserve(iterations);
             unsigned blocked = 0;
-            for (unsigned i=0;i<=iterations;++i) {
+            if (warmup_set) report["warmup"] = warmup;
+            for (unsigned i=0;i<warmup+iterations;++i) {
                 auto begin = Clock::now();
                 Masking context(cfg.detection,cfg.pseudonym_key,"synthetic-benchmark");
                 try {
                     auto masked = context.mask(sample);
                     if (context.decode_depth) context.inspect_encoded(masked);
                     (void)context.restore(masked);
-                } catch (const PolicyBlocked&) { if (i) ++blocked; }
-                if (i) latency.push_back(std::chrono::duration<double,std::micro>(Clock::now()-begin).count());
+                } catch (const PolicyBlocked&) { if (i >= warmup) ++blocked; }
+                if (i >= warmup) latency.push_back(std::chrono::duration<double,std::micro>(Clock::now()-begin).count());
             }
             double total_us = 0;
             for (auto value : latency) total_us += value;
