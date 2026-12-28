@@ -98,6 +98,19 @@ Patterns build_patterns(const Json& config, bool classify,
             return id::validate_identifier(name, text, start, end);
         };
     };
+    const auto phone_expression = [] {
+        const std::string extension = R"((?:[ \t]*(?:ext\.?|x)[ \t]*\d{1,6})?)";
+        return "(?i:(?:" +
+            std::string(R"(\+\d[\d ().-]{5,}\d)") +
+            R"(|\b00\d[\d ().-]{5,}\d)" +
+            R"(|\(\d{3}\)[ .-]?\d{3}[-. ]\d{4})" +
+            R"(|\b\d{3}[-. ]\d{3}[-. ]\d{4}\b)" +
+            R"(|\b\d{3}[-. ]\d{4}\b)" +
+            R"(|\b\d{2}[-. ]\d{3}[-. ]\d{2}[-. ]\d{2}\b)" +
+            R"(|\b\d{3}[-. ]\d{2}[-. ]\d{2}[-. ]\d{2}\b)" +
+            R"(|\b\d{2}[-. ]\d{2}[-. ]\d{2}[-. ]\d{2}\b)" +
+            ")" + extension + ")";
+    }();
     std::map<std::string, Deterministic> deterministic = {
         // Space-separated prose labels are already covered by record_id.
         {"customer_id", {labeled_id("customer[_-]?(?:id|number|no)", R"((?:[A-Z]{1,6}-?)?\d{5,16})"),
@@ -110,7 +123,7 @@ Patterns build_patterns(const Json& config, bool classify,
                             complete_id, PatternAction::mask, 2, {2}}},
         {"ein", {labeled_id("tax[ _-]?(?:id|number)|ein", R"(\d{2}-\d{7})"),
                  named("us_ein"), PatternAction::mask, 2, {2}}},
-        {"phone", {R"((?:\+\d[\d ().-]{6,}\d|\b00\d[\d ().-]{6,}\d))", validate_phone}},
+        {"phone", {phone_expression, validate_phone}},
         {"ipv4", {R"(\b(?:\d{1,3}\.){3}\d{1,3}\b)", validate_ipv4}},
         {"ipv6", {R"((?i:[0-9a-f:]*:[0-9a-f:]*[0-9a-f](?:\.[0-9]{1,3}){0,3}))", validate_ipv6}},
         {"mac_address", {R"((?i:\b(?:[0-9a-f]{2}(?::[0-9a-f]{2}){5}|[0-9a-f]{2}(?:-[0-9a-f]{2}){5}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})\b))", validate_mac_address}},

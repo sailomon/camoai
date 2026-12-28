@@ -674,18 +674,97 @@ ValidationResult validate_credit_card(std::string_view text, std::size_t start, 
 bool validate_phone(std::string_view text, std::size_t start, std::size_t end) {
     if (start && (std::isalnum(static_cast<unsigned char>(text[start - 1])) || text[start - 1] == '+')) return false;
     if (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '+')) return false;
-    auto raw = text.substr(start, end - start);
-    if (!raw.starts_with('+') && !raw.starts_with("00")) return false;
+    if (end < text.size() && (text[end] == '-' || text[end] == '.') &&
+        end + 1 < text.size() && std::isdigit(static_cast<unsigned char>(text[end + 1]))) return false;
+    if (start >= 2 && (text[start - 1] == '-' || text[start - 1] == '.') &&
+        std::isdigit(static_cast<unsigned char>(text[start - 2]))) return false;
+    const auto raw = text.substr(start, end - start);
+    std::string main(raw);
+    std::size_t marker = std::string::npos;
+    for (std::size_t i = 0; i < main.size(); ++i) {
+        if (main[i] == 'x' || main[i] == 'X') {
+            marker = i;
+            break;
+        }
+        if (i + 3 <= main.size() &&
+            ascii_lower(std::string_view(main).substr(i, 3)) == "ext") {
+            marker = i;
+            break;
+        }
+    }
+    if (marker != std::string::npos) {
+        std::size_t p = marker;
+        if (main[p] == 'x' || main[p] == 'X') {
+            ++p;
+        } else {
+            if (p + 3 > main.size() ||
+                ascii_lower(std::string_view(main).substr(p, 3)) != "ext") return false;
+            p += 3;
+            if (p < main.size() && main[p] == '.') ++p;
+        }
+        while (p < main.size() && (main[p] == ' ' || main[p] == '\t')) ++p;
+        const auto digits_begin = p;
+        while (p < main.size() && std::isdigit(static_cast<unsigned char>(main[p]))) ++p;
+        if (p == digits_begin || p - digits_begin > 6 || p != main.size()) return false;
+        main.resize(marker);
+        while (!main.empty() && (main.back() == ' ' || main.back() == '\t')) main.pop_back();
+    }
+    if (main.starts_with('+') || main.starts_with("00")) {
+        std::string digits;
+        for (char c : main) {
+            if (c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || c == '+') continue;
+            if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+            digits += c;
+        }
+        if (main.starts_with("00")) digits.erase(0, 2);
+        if (digits.size() < 7 || digits.size() > 15 || digits.empty() || digits.front() == '0')
+            return false;
+        if (std::all_of(digits.begin(), digits.end(), [&](char c) { return c == digits.front(); }))
+            return false;
+        return true;
+    }
     std::string digits;
-    for (auto c : raw) {
-        if (c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || c == '+') continue;
+    bool has_separator = false;
+    for (char c : main) {
+        if (c == ' ' || c == '-' || c == '.' || c == '(' || c == ')') {
+            has_separator = true;
+            continue;
+        }
         if (!std::isdigit(static_cast<unsigned char>(c))) return false;
         digits += c;
     }
-    if (raw.starts_with("00")) digits.erase(0, 2);
-    else if (!raw.starts_with('+')) return false;
-    if (digits.size() < 7 || digits.size() > 15 || digits.front() == '0') return false;
-    if (std::all_of(digits.begin(), digits.end(), [&](char c) { return c == digits.front(); })) return false;
+    if (!has_separator || digits.size() < 7 || digits.size() > 10) return false;
+    if (std::all_of(digits.begin(), digits.end(), [&](char c) { return c == digits.front(); }))
+        return false;
+    std::vector<std::string_view> groups;
+    std::vector<char> separators;
+    for (std::size_t i = 0; i < main.size();) {
+        if (std::isdigit(static_cast<unsigned char>(main[i]))) {
+            std::size_t j = i;
+            while (j < main.size() && std::isdigit(static_cast<unsigned char>(main[j]))) ++j;
+            groups.push_back(std::string_view(main).substr(i, j - i));
+            i = j;
+        } else {
+            if ((main[i] == '-' || main[i] == '.' || main[i] == '/' || main[i] == ' ') &&
+                !groups.empty()) separators.push_back(main[i]);
+            ++i;
+        }
+    }
+    if (groups.size() == 3 && separators.size() == 2 && separators[0] == separators[1] &&
+        (separators[0] == '-' || separators[0] == '.' || separators[0] == '/')) {
+        auto number = [](std::string_view value) {
+            int result = 0;
+            for (char c : value) result = result * 10 + (c - '0');
+            return result;
+        };
+        if (groups[0].size() == 4) {
+            if (valid_calendar_date(number(groups[0]), number(groups[1]), number(groups[2])))
+                return false;
+        } else if (groups[2].size() == 4) {
+            if (valid_calendar_date(number(groups[2]), number(groups[0]), number(groups[1])))
+                return false;
+        }
+    }
     return true;
 }
 

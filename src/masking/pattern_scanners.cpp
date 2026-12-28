@@ -748,7 +748,6 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
         {"nip", fast_scanner_nip},
         {"ipv4", fast_scanner_ipv4},
         {"payment_card", fast_scanner_payment_card},
-        {"phone", fast_scanner_phone},
         {"iban", fast_scanner_iban},
     };
     for (const auto& [pattern, factory] : scanners)
@@ -782,8 +781,7 @@ GuardPtr builtin_prefilter(std::string_view name) {
     if (name == "slack") return any_literal({{"xox", false}});
     if (name == "jwt") return any_literal({{"eyJ", false}});
     if (name == "phone") return guard([](std::string_view text, std::string_view) {
-        return (text.find('+') != std::string_view::npos || text.find("00") != std::string_view::npos) &&
-               count_ascii_digits(text) >= 2;
+        return count_ascii_digits(text) >= 7;
     });
     if (name == "ipv4") return guard([](std::string_view text, std::string_view) {
         return text.find('.') != std::string_view::npos && has_ascii_digit(text);
