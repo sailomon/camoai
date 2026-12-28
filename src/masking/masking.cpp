@@ -30,6 +30,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef __APPLE__
+#include <openssl/crypto.h>
+#endif
+
 namespace camo {
 
 using namespace detail;
@@ -78,12 +82,16 @@ private:
             {
                 std::unique_lock lock(mutex_);
                 changed_.wait(lock, [&] { return stopping_ || !tasks_.empty(); });
-                if (stopping_ && tasks_.empty()) return;
+                if (stopping_ && tasks_.empty()) break;
                 task = std::move(tasks_.front());
                 tasks_.pop_front();
             }
             task();
         }
+#ifndef __APPLE__
+        // Release OpenSSL's per-thread error state before this long-lived worker exits.
+        OPENSSL_thread_stop();
+#endif
     }
 
     std::mutex mutex_;
