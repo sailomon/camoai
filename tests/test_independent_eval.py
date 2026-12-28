@@ -13,6 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from test_independent_quality import check_counts, compare
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -61,8 +63,6 @@ def response(text, *, spans=None, masked=1, redacted=0, preview="CAMO_aaa_"):
         result["spans"] = spans
     return result
 
-
-from test_independent_quality import check_counts, compare
 
 counts = dict(tp=1, fp=1, fn=0)
 for invalid in (dict(tp=True), dict(precision=1.0), dict(recall=0.0)):
