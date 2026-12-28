@@ -73,13 +73,14 @@ jobs:
             compiler: clang
             cxx: clang++-19
             build_type: Debug
-          # macOS arm64 coverage for detection_regex and sanitizer dependency controls.
-          - name: macos-15-arm64-release-clang
-            os: macos-15
-            arch: arm64
-            compiler: clang
-            cxx: clang++
-            build_type: Release
+          # macOS jobs disabled: GitHub-hosted macOS runners are still not acquired
+          # and jobs are cancelled after 15 minutes. Re-enable when the pool recovers:
+          # - name: macos-15-arm64-release-clang
+          #   os: macos-15
+          #   arch: arm64
+          #   compiler: clang
+          #   cxx: clang++
+          #   build_type: Release
     env:
       CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
     steps:
@@ -149,6 +150,8 @@ jobs:
 
   sanitizer-macos:
     name: sanitizer (macos-15-arm64-asan-ubsan)
+    # Disabled with the macOS build matrix above until hosted runners are acquired.
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 120
     env:
