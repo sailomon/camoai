@@ -33,8 +33,8 @@ CONFIG
 prompt="Read the local file smoke@example.org and confirm the result."
 env -i PATH="$PATH" HOME="$tmp/home" CODEX_HOME="$tmp/codex" codex exec --ephemeral --skip-git-repo-check -s read-only -m gpt-5.4 "$prompt" >"$tmp/codex.log" 2>&1 || { tail -8 "$tmp/codex.log"; exit 1; }
 env -i PATH="$PATH" HOME="$tmp/home" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 ANTHROPIC_BASE_URL="$base" ANTHROPIC_API_KEY=local claude --bare --no-session-persistence --tools Read --allowedTools Read -p "$prompt" > "$tmp/claude.log" 2>&1 || { tail -5 "$tmp/claude.log"; exit 1; }
-grep -F 'Verified smoke@example.org' "$tmp/codex.log"
-grep -F 'Verified smoke@example.org' "$tmp/claude.log"
+grep -E 'Verified (\./)?smoke@example\.org' "$tmp/codex.log"
+grep -E 'Verified (\./)?smoke@example\.org' "$tmp/claude.log"
 test "$(grep -c 'follow=1 ' "$tmp/mock.log")" -ge 2
 if [[ "${CAMOAI_EXTRA_AGENT_TESTS:-0}" == 1 ]]; then
     mkdir "$tmp/home/.gemini"
@@ -52,7 +52,7 @@ if [[ "${CAMOAI_EXTRA_AGENT_TESTS:-0}" == 1 ]]; then
     printf "\n" | "${isolated[@]}" OPENAI_API_KEY=local AIDER_ANALYTICS=false LITELLM_LOCAL_MODEL_COST_MAP=True \
         aider --openai-api-base "$base/v1" --no-git --no-check-update --no-show-model-warnings \
         --model openai/gpt-4o --chat-mode ask --message "$prompt" > "$tmp/aider.log"
-    for name in cline gemini opencode aider; do grep -F 'Verified smoke@example.org' "$tmp/$name.log"; done
+    for name in cline gemini opencode aider; do grep -E 'Verified (\./)?smoke@example\.org' "$tmp/$name.log"; done
     run_client() {
         case "$1" in
         gemini) "${isolated[@]}" GEMINI_API_KEY=local GOOGLE_GEMINI_BASE_URL="$base" GEMINI_CLI_TRUST_WORKSPACE=true GEMINI_CLI_NO_RELAUNCH=true gemini -m gemini-2.5-flash -p "$2" ;;
@@ -64,7 +64,7 @@ if [[ "${CAMOAI_EXTRA_AGENT_TESTS:-0}" == 1 ]]; then
     for name in gemini cline opencode aider; do
         echo "Checking $name file context and policy"
         run_client "$name" 'CAMO_READ Read smoke@example.org' >"$tmp/$name.read" 2>&1 || { tail -8 "$tmp/$name.read"; tail -6 "$tmp/mock.log"; exit 1; }
-        grep -F 'Verified smoke@example.org' "$tmp/$name.read" || { tail -8 "$tmp/$name.read"; tail -6 "$tmp/mock.log"; exit 1; }
+        grep -E 'Verified (\./)?smoke@example\.org' "$tmp/$name.read" || { tail -8 "$tmp/$name.read"; tail -6 "$tmp/mock.log"; exit 1; }
         blocked_count() { curl -fsS --noproxy '*' -H 'Authorization: Bearer fixture' "$base/stats" | sed -E 's/.*"blocked":([0-9]+).*/\1/'; }
         before=$(blocked_count)
         run_client "$name" 'Test policy CAMO_DENY' >"$tmp/$name.deny" 2>&1 || true
