@@ -20,6 +20,7 @@ before connecting an application.
 | Build and run the minimal Docker image, compose example and GHCR publishing | [Docker image](docker.md) | [Dockerfile](../Dockerfile) or [compose](../compose.yaml) |
 | Configure coding agents and tool calls | [Agent setup](coding-agents.md) | [Agent policies](../examples/camoai.agents.example.json) |
 | Route Codex and Claude through one port | [Providers and clients](providers.md) | [Providers](../examples/camoai.providers.example.json) or [gateway](../examples/camoai.gateway.example.json) |
+| Separate work and personal traffic on one machine | [Work and personal use](work-personal.md) | [Two local listeners](work-personal.md#example-with-two-local-listeners) |
 | Mask custom identifiers, enable stable pseudonyms or use local NER | [Privacy policy](privacy.md) | [Rule actions](../examples/camoai.rules.example.json) or [NER JSON](../examples/camoai.ner.example.json) |
 | Inspect logs, audit decisions, live events and metrics | [Operations](operations.md) | [Management JSON](../examples/camoai.management.example.json) |
 | Compare local PII models, licenses and resource needs | [Model evaluation](model-evaluation.md) | |
