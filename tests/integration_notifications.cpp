@@ -35,7 +35,8 @@ BOOST_FIXTURE_TEST_CASE(notifications_enabled_block_notifies, Fixture) {
         http::write(socket, audit);
         const auto response = receive(socket);
         BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
-        for (const auto& entry : Json::parse(response.body()).at("events"))
+        const auto events = Json::parse(response.body());
+        for (const auto& entry : events.at("events"))
             second_recorded |= entry.value("request_id", std::string{}) != event.at("request_id").get<std::string>();
         if (second_recorded || std::chrono::steady_clock::now() >= deadline) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
