@@ -65,7 +65,16 @@ public:
     }
 
 private:
-    NerExecutor() : thread_([this] { run(); }) {}
+    NerExecutor() {
+#ifndef __APPLE__
+        // Register OpenSSL's atexit cleanup before this static object's destructor
+        // is registered. Destructors run LIFO, so the worker must stop before
+        // OPENSSL_cleanup() tears down the thread-handler registry; otherwise
+        // OPENSSL_thread_stop() becomes a no-op and the worker's error state leaks.
+        OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, nullptr);
+#endif
+        thread_ = std::thread([this] { run(); });
+    }
 
     ~NerExecutor() {
         {
