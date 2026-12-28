@@ -62,6 +62,36 @@ def response(text, *, spans=None, masked=1, redacted=0, preview="CAMO_aaa_"):
     return result
 
 
+from test_independent_quality import check_counts, compare
+
+counts = dict(tp=1, fp=1, fn=0)
+for invalid in (dict(tp=True), dict(precision=1.0), dict(recall=0.0)):
+    reported = dict(counts, precision=0.5, recall=1.0)
+    reported.update(invalid)
+    try:
+        check_counts(counts.copy(), reported)
+    except ValueError:
+        continue
+    raise AssertionError('inconsistent evaluator metrics accepted')
+
+# Moving errors between cases preserves both total and per-category scores.
+a, b = 'a' * 16, 'b' * 16
+hit, miss = ['person:tp:0'], ['person:fn:0', 'email:fp:2-5']
+delta, errors = compare({a: hit, b: miss}, {a: miss, b: hit})
+assert all(not any(row.values()) for row in delta.values())
+assert errors['new_leaks'] == [dict(case_id=a, category='person', position='0')]
+assert errors['new_false_positives'] == [dict(case_id=a, category='email', position='2-5')]
+delta, errors = compare({a: miss}, {a: hit})
+assert delta['email']['fp'] == -1 and not any(errors.values())
+assert compare({a: miss}, {a: ['person:fn:0', 'email:fp:2-6']})[1]['new_false_positives']
+for invalid in ({}, {b: hit}, {a: ['raw input']}, {a: []}, {a: hit * 2},
+                {a: ['email:tp:0']}, {a: hit + ['email:fp:5-2']}):
+    try:
+        compare({a: hit}, invalid)
+    except ValueError:
+        continue
+    raise AssertionError('invalid case data accepted')
+
 # S1: a wrong label must be a miss of the actual class and a false positive of the predicted class.
 report = evaluate_case(
     ["en\t[person:Anna]\n"],
@@ -72,6 +102,15 @@ assert report["scores"]["total"] == {"tp": 1, "fp": 0, "fn": 0}
 assert report["coverage"]["tp"] == 4 and report["coverage"]["recall"] == 1.0
 assert report["classes"]["person"]["tp"] == 0 and report["classes"]["person"]["fn"] == 1
 assert report["classes"]["person"]["recall"] == 0.0
+assert list(report['cases'].values()) == [['person:covered:0', 'email:fp:0-4']]
+covered = ['person:covered:0', 'email:fp:0-4']
+_, errors = compare({a: hit}, {a: covered})
+assert errors['new_class_misses'] and not errors['new_leaks']
+_, errors = compare({a: covered}, {a: ['person:fn:0']})
+assert errors['new_leaks'] and not errors['new_class_misses']
+_, errors = compare({a: miss}, {a: ['person:covered:0', 'email:fp:2-5']})
+assert not any(errors.values())
+assert 'Anna' not in json.dumps(report)
 assert report["classes"]["email"]["tp"] == 0 and report["classes"]["email"]["fp"] == 1
 assert report["classes"]["email"]["precision"] == 0.0
 

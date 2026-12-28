@@ -2,6 +2,26 @@
 
 [Documentation](README.md) · [Model evaluation](model-evaluation.md) · [Benchmark integration](benchmark.md)
 
+## B37 — Independent quality gates
+
+Run `ctest --test-dir build -R independent_quality --output-on-failure` for the default rules profile. Existing CI uses these gates. The version 2 [baseline](../tests/fixtures/independent_quality.json) groups cases by effective NER mode (`rules` or `ner`) and split. Each ID is the first 16 hex digits of SHA-256 over the UTF-8 annotated TSV line without its newline. Reordering lines preserves IDs. Changed case sets require review.
+
+Each entry records category, exact-match outcome and zero-based gold index (TP/FN) or half-open character range (FP). `covered` records a class FN where predictions still mask every character. `new_leaks` lists newly exposed gold spans (at least one character uncovered). `new_class_misses` lists lost exact matches, including fully masked spans with incorrect boundaries or labels. `new_false_positives` lists unmatched predictions. Review all three lists even if every category delta is zero. A new error fails the gate even when another error disappears.
+
+Generate candidates from the repository root with a clean quality environment and the same binary and model assets as the reference run.
+
+```sh
+for split in dev heldout; do
+  python3 tests/test_independent_quality.py --split "$split" --expect-ner off --candidate > "/tmp/rules-$split.json"
+  python3 tests/test_independent_quality.py --split "$split" --expect-ner on \
+    --config examples/camoai.ner.calibrated.example.json --candidate > "/tmp/ner-$split.json"
+done
+```
+
+Candidate mode skips baseline comparison and never writes the fixture. Absolute thresholds still affect exit status. The calibrated NER reference currently fails FP and person thresholds on both splits. Run again without `--candidate` to inspect deltas. Check each changed ID locally against the annotations, document the reason and model revision in review, and replace only the approved profile/split object. Keep raw text out of logs and review comments. Inspect the fixture diff and rerun both splits. Bump `version` and update the reader together for format changes.
+
+## Benchmark context
+
 This note records the detection-quality follow-up to the pinned specialist-model
 comparison. All fixtures are synthetic and aggregate reports retain only counts,
 ratios, thresholds and span offsets; no fixture text or raw PII is emitted.

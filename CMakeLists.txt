@@ -951,6 +951,10 @@ if(BUILD_TESTING)
                 COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py
                 --binary $<TARGET_FILE:camoai> --shard ${shard}/8)
         endforeach()
+        if(UNIX)
+            add_test(NAME independent_quality_regressions
+                COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_independent_eval.py)
+        endif()
         add_test(NAME independent_quality_dev
             COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_independent_quality.py
             --binary $<TARGET_FILE:camoai> --split dev)

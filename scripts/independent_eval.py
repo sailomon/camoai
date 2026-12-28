@@ -124,22 +124,32 @@ def _score_classes(gold, predicted, classes):
     by_boundary = defaultdict(list)
     for start, end, label in predicted:
         by_boundary[start, end].append(label.lower())
-    for (start, end), expected in gold.items():
+    events = []
+    masked = {i for start, end, _ in predicted for i in range(start, end)}
+    for index, ((start, end), expected) in enumerate(sorted(gold.items())):
         actual = expected.lower()
         classes[actual]  # Keep zero-count gold classes in the report.
         labels = by_boundary.get((start, end), [])
         if actual in labels:
             labels.remove(actual)
-            classes[actual]['tp'] += 1
+            metric = 'tp'
         else:
-            classes[actual]['fn'] += 1
-    for labels in by_boundary.values():
-        for label in labels:
+            metric = 'fn'
+        classes[actual][metric] += 1
+        if metric == 'fn' and all(i in masked for i in range(start, end)):
+            metric = 'covered'
+        events.append(f'{actual}:{metric}:{index}')
+    for (start, end), labels in sorted(by_boundary.items()):
+        for label in sorted(labels):
             classes[label]['fp'] += 1
+            events.append(f'{label}:fp:{start}-{end}')
+    return events
 
 
 def evaluate(binary, split, shard=None, expect_ner=None):
     from camoai_pbench import _align_masked_spans_detailed
+    import hashlib
+    cases = {}
     scores = defaultdict(Counter)
     classes = defaultdict(Counter)
     coverage = Counter()
@@ -205,7 +215,10 @@ def evaluate(binary, split, shard=None, expect_ner=None):
             scores[key].update(tp=len(found & gold.keys()), fp=len(spurious),
                                fn=len(missed))
         if has_labels:
-            _score_classes(gold, predicted, classes)
+            case_id = hashlib.sha256(line.encode('utf8')).hexdigest()[:16]
+            if case_id in cases:
+                raise RuntimeError('duplicate evaluation case ID')
+            cases[case_id] = _score_classes(gold, predicted, classes)
         gold_chars = {i for start, end in gold for i in range(start, end)}
         found_chars = {i for start, end in found for i in range(start, end)}
         shared_chars = gold_chars & found_chars
@@ -244,6 +257,7 @@ def evaluate(binary, split, shard=None, expect_ner=None):
                                 if counts['tp'] + counts['fn'] else None)
             ordered_classes[label] = counts
         report['classes'] = ordered_classes
+        report['cases'] = cases
     if shard:
         report['shard'] = f'{shard[0]}/{shard[1]}'
     print(json.dumps(report, sort_keys=True))
