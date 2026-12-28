@@ -8,7 +8,12 @@
 #include <boost/test/unit_test.hpp>
 #include "core/json.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <functional>
 #include <future>
+#include <mutex>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -40,6 +45,79 @@ std::string canonicalize_token_prefixes(std::string text) {
         if (hex) text.replace(start, hex_digits, "000000000000");
     }
     return text;
+}
+
+void default_overlap_detections(std::string_view text, Detections& matches) {
+    auto add = [&](std::string_view needle, bool redact, float confidence) {
+        for (auto pos = text.find(needle); pos != std::string_view::npos;
+             pos = text.find(needle, pos + needle.size())) {
+            auto& span = matches.emplace_back(pos, pos + needle.size());
+            span.redact = redact;
+            span.confidence = confidence;
+            span.source = camo::DetectionSource::ner;
+        }
+    };
+    add("Alice", false, 0.97f);
+    add("Bob", true, 0.93f);
+    add("Charlie", false, 0.88f);
+}
+
+struct FakeNerDetector : camo::EntityDetector {
+    bool ane = false;
+    mutable std::atomic_uint calls{0};
+    mutable std::atomic_uint active{0};
+    mutable std::atomic_uint finished{0};
+    mutable std::atomic_bool ran_inline{false};
+    mutable std::chrono::milliseconds delay{0};
+    mutable std::function<void(std::string_view, Detections&)> compute;
+    std::thread::id caller{};
+
+    bool uses_neural_engine() const override { return ane; }
+
+    void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {
+        ++active;
+        ++calls;
+        ran_inline = std::this_thread::get_id() == caller;
+        if (delay.count()) std::this_thread::sleep_for(delay);
+        try {
+            if (compute) compute(text, matches);
+            else default_overlap_detections(text, matches);
+        } catch (...) {
+            --active;
+            ++finished;
+            throw;
+        }
+        --active;
+        ++finished;
+    }
+};
+
+const Json overlap_cache_options{
+    {"min_fragment_bytes", 0}, {"shards", 1}, {"max_entries", 32}, {"ttl_seconds", 60}};
+
+camo::Patterns overlap_patterns() {
+    return camo::load_patterns(Json::parse(R"({
+        "builtin_actions":{"email":"redact"},
+        "patterns":{
+            "customer":{"regex":"CUST-[0-9]+","action":"mask"},
+            "project":{"literal":"Project [A]+","action":"block"}
+        }
+    })"), true);
+}
+
+void check_same_counts(const camo::DetectionCounts& a, const camo::DetectionCounts& b) {
+    BOOST_TEST(a.hits == b.hits);
+    BOOST_TEST(a.misses == b.misses);
+    BOOST_TEST(a.waits == b.waits);
+    BOOST_TEST(a.regex == b.regex);
+    BOOST_TEST(a.ner == b.ner);
+    BOOST_TEST(a.masked == b.masked);
+    BOOST_TEST(a.redacted == b.redacted);
+    BOOST_TEST(a.would_masked == b.would_masked);
+    BOOST_TEST(a.would_redacted == b.would_redacted);
+    BOOST_TEST(a.would_blocked == b.would_blocked);
+    BOOST_TEST(a.shadow_errors == b.shadow_errors);
+    BOOST_CHECK(a.types == b.types);
 }
 
 BOOST_AUTO_TEST_CASE(lru_expiry_and_negative_entries) {
@@ -336,4 +414,172 @@ BOOST_AUTO_TEST_CASE(allowlist_is_exact_and_rule_scoped) {
                          R"({"builtin":{"email":[""]}})", R"({"builtin":{"missing":["x"]}})"}) {
         BOOST_CHECK_THROW(camo::load_patterns({{"allowlist",Json::parse(invalid)}}), std::invalid_argument);
     }
+}
+
+BOOST_AUTO_TEST_CASE(ane_overlap_matches_serial_detection_and_counts) {
+    const auto patterns = overlap_patterns();
+    const std::vector<std::string> inputs{
+        "Alice met Bob and Alice again",
+        "Bob@example.org CUST-12 Charlie",
+        "Alice Smith contacted Charlie about Bob",
+    };
+    for (bool use_cache : {false, true}) {
+        for (bool repeated : {false, true}) {
+            std::string serial_outputs, overlap_outputs;
+            std::string serial_restored, overlap_restored;
+            camo::DetectionCounts serial_counts, overlap_counts;
+            std::string serial_metrics, overlap_metrics;
+            for (int variant = 0; variant < 2; ++variant) {
+                auto detector = std::make_shared<FakeNerDetector>();
+                detector->ane = variant == 1;
+                detector->caller = std::this_thread::get_id();
+                auto cache = use_cache
+                    ? std::make_shared<DetectionCache>(overlap_cache_options) : nullptr;
+                camo::DetectionPolicy policy{patterns, detector, cache, {}};
+                policy.privacy.repeated_mentions = repeated;
+                camo::Masking masking(policy);
+                std::string outputs, restored;
+                for (const auto& input : inputs) {
+                    auto output = masking.mask(input);
+                    outputs += canonicalize_token_prefixes(output) + "\n";
+                    restored += masking.restore(output) + "\n";
+                }
+                if (variant == 0) {
+                    serial_outputs = std::move(outputs);
+                    serial_restored = std::move(restored);
+                    serial_counts = masking.counts;
+                    if (cache) serial_metrics = cache->metrics();
+                } else {
+                    overlap_outputs = std::move(outputs);
+                    overlap_restored = std::move(restored);
+                    overlap_counts = masking.counts;
+                    if (cache) overlap_metrics = cache->metrics();
+                }
+            }
+            BOOST_TEST(overlap_outputs == serial_outputs);
+            BOOST_TEST(overlap_restored == serial_restored);
+            check_same_counts(serial_counts, overlap_counts);
+            BOOST_TEST(overlap_metrics == serial_metrics);
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(ane_overlap_uses_dedicated_worker_and_only_enables_for_ane) {
+    const auto patterns = overlap_patterns();
+    auto check = [&](bool ane, bool inspect_entities, const std::string& input) {
+        auto detector = std::make_shared<FakeNerDetector>();
+        detector->ane = ane;
+        detector->caller = std::this_thread::get_id();
+        auto cache = std::make_shared<DetectionCache>(overlap_cache_options);
+        camo::DetectionPolicy policy{patterns, detector, cache, {}};
+        camo::Masking masking(policy);
+        auto output = masking.mask(input, inspect_entities);
+        BOOST_TEST(masking.restore(output) == input);
+        BOOST_TEST(detector->calls.load() == (inspect_entities ? 1u : 0u));
+        BOOST_TEST(detector->finished.load() == detector->calls.load());
+        BOOST_TEST(detector->active.load() == 0u);
+        if (inspect_entities) BOOST_TEST(detector->ran_inline.load() == !ane);
+    };
+    check(false, true, "Alice serial");
+    check(true, true, "Alice overlap");
+    check(true, false, "Alice not inspected");
+    check(false, false, "Charlie not inspected");
+
+    camo::Masking without_ner(patterns);
+    BOOST_CHECK_EQUAL(without_ner.mask("Alice"), "Alice");
+}
+
+BOOST_AUTO_TEST_CASE(ane_overlap_propagates_errors_and_respects_shadow) {
+    for (bool policy_error : {false, true}) {
+        for (bool shadow : {false, true}) {
+            auto detector = std::make_shared<FakeNerDetector>();
+            detector->ane = true;
+            detector->caller = std::this_thread::get_id();
+            std::atomic_bool fail{true};
+            detector->compute = [&](std::string_view text, Detections& matches) {
+                if (fail.load()) {
+                    if (policy_error) throw camo::PolicyBlocked();
+                    throw camo::InferenceFailed();
+                }
+                default_overlap_detections(text, matches);
+            };
+            auto cache = std::make_shared<DetectionCache>(overlap_cache_options);
+            camo::DetectionPolicy policy{overlap_patterns(), detector, cache, {}};
+            camo::Masking masking(policy);
+            masking.set_shadow(shadow);
+            if (shadow) {
+                BOOST_CHECK_NO_THROW(static_cast<void>(masking.mask("Alice")));
+                if (policy_error) BOOST_TEST(masking.counts.would_blocked == 1u);
+                else BOOST_TEST(masking.counts.shadow_errors == 1u);
+            } else if (policy_error) {
+                BOOST_CHECK_THROW(static_cast<void>(masking.mask("Alice")), camo::PolicyBlocked);
+            } else {
+                BOOST_CHECK_THROW(static_cast<void>(masking.mask("Alice")), camo::InferenceFailed);
+            }
+            BOOST_TEST(detector->calls.load() == 1u);
+            BOOST_TEST(detector->finished.load() == 1u);
+            BOOST_TEST(detector->active.load() == 0u);
+            BOOST_TEST(detector->ran_inline.load() == false);
+
+            fail = false;
+            auto output = masking.mask("Alice");
+            BOOST_TEST(masking.restore(output) == "Alice");
+            BOOST_TEST(detector->calls.load() == 2u);
+            BOOST_TEST(detector->finished.load() == 2u);
+            BOOST_TEST(detector->active.load() == 0u);
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(ane_overlap_early_policy_block_waits_for_ner) {
+    auto detector = std::make_shared<FakeNerDetector>();
+    detector->ane = true;
+    detector->caller = std::this_thread::get_id();
+    detector->delay = std::chrono::milliseconds(50);
+    auto cache = std::make_shared<DetectionCache>(overlap_cache_options);
+    camo::DetectionPolicy policy{overlap_patterns(), detector, cache, {}};
+    camo::Masking masking(policy);
+    BOOST_CHECK_THROW(static_cast<void>(masking.mask(std::string("Project [A]+ Alice"))),
+                      camo::PolicyBlocked);
+    BOOST_TEST(detector->calls.load() == 1u);
+    BOOST_TEST(detector->finished.load() == 1u);
+    BOOST_TEST(detector->active.load() == 0u);
+    BOOST_TEST(detector->ran_inline.load() == false);
+
+    auto serial_detector = std::make_shared<FakeNerDetector>();
+    serial_detector->ane = false;
+    serial_detector->caller = std::this_thread::get_id();
+    camo::DetectionPolicy serial_policy{
+        overlap_patterns(), serial_detector, std::make_shared<DetectionCache>(overlap_cache_options), {}};
+    camo::Masking serial(serial_policy);
+    BOOST_CHECK_THROW(static_cast<void>(serial.mask("Project [A]+ Alice")), camo::PolicyBlocked);
+    BOOST_TEST(serial_detector->calls.load() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ane_overlap_concurrent_masking_is_cache_safe) {
+    auto detector = std::make_shared<FakeNerDetector>();
+    detector->ane = true;
+    detector->delay = std::chrono::milliseconds(1);
+    auto cache = std::make_shared<DetectionCache>(overlap_cache_options);
+    camo::DetectionPolicy policy{overlap_patterns(), detector, cache, {}};
+    std::promise<void> start;
+    auto gate = start.get_future().share();
+    std::vector<std::future<bool>> requests;
+    for (unsigned i = 0; i < 4; ++i) {
+        requests.push_back(std::async(std::launch::async, [&, i] {
+            gate.wait();
+            camo::Masking masking(policy);
+            for (unsigned j = 0; j < 5; ++j) {
+                const auto input = "Alice Charlie CUST-" + std::to_string(i) +
+                                   " item" + std::to_string(j);
+                auto output = masking.mask(input);
+                if (masking.restore(output) != input) return false;
+            }
+            return true;
+        }));
+    }
+    start.set_value();
+    for (auto& request : requests) BOOST_CHECK(request.get());
+    BOOST_TEST(detector->active.load() == 0u);
+    BOOST_TEST(detector->finished.load() == detector->calls.load());
 }

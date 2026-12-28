@@ -42,6 +42,13 @@ public:
         return total;
     }
 
+    bool uses_neural_engine() const override {
+        if (detectors_.empty()) return false;
+        for (const auto& detector : detectors_)
+            if (!detector->uses_neural_engine()) return false;
+        return true;
+    }
+
     void detect(std::string_view text, std::vector<Detection>& matches) const override {
         for (const auto& detector : detectors_) detector->detect(text, matches);
     }

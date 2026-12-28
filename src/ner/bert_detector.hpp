@@ -100,6 +100,7 @@ public:
     std::string quality_metrics() const override;
     std::size_t active_rules() const override;
     std::size_t inferences() const override;
+    bool uses_neural_engine() const override;
 
     static bool is_word_char(uint32_t cp);
     static std::size_t previous_char_start(std::string_view text, std::size_t position);

@@ -651,6 +651,12 @@ if(BUILD_TESTING)
         idle_worker_helps_and_propagates_errors allowlist_is_exact_and_rule_scoped)
     add_core_group(cache_regex
         serial_paths_and_parallel_regex regex_policy_actions_survive_cache_and_overlaps)
+    add_core_group(cache_overlap
+        ane_overlap_matches_serial_detection_and_counts
+        ane_overlap_uses_dedicated_worker_and_only_enables_for_ane
+        ane_overlap_propagates_errors_and_respects_shadow
+        ane_overlap_early_policy_block_waits_for_ner
+        ane_overlap_concurrent_masking_is_cache_safe)
     add_core_group(protocol_edges
         chat_option_boundaries chat_text_blocks_and_nullable_tool_content
         reject_invalid_choices_and_stream_indices interleaved_tool_argument_fragments

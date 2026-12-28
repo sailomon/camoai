@@ -99,7 +99,7 @@ Detections DetectionCache::detect(std::string_view text, bool ner, const Compute
     std::unique_lock lock(shard.mutex);
     if (auto found = shard.index.find(key); found != shard.index.end()) {
         auto entry = found->second;
-        if (entry->expires > now_()) {
+        if (entry->expires > now()) {
             ++hits_;
             if (counts) ++counts->hits;
             shard.lru.splice(shard.lru.begin(), shard.lru, entry);
@@ -137,7 +137,7 @@ Detections DetectionCache::detect(std::string_view text, bool ner, const Compute
                 shard.erase(std::prev(shard.lru.end()));
                 ++evictions_;
             }
-            shard.lru.push_front({key, now_() + ttl_, spans, charge});
+            shard.lru.push_front({key, now() + ttl_, spans, charge});
             try {
                 shard.index.emplace(key, shard.lru.begin());
             } catch (...) {

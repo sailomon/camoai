@@ -522,5 +522,10 @@ std::size_t BertDetector::active_rules() const {
 
 std::size_t BertDetector::inferences() const { return inferences_; }
 
+bool BertDetector::uses_neural_engine() const {
+    std::lock_guard lock(backend_mutex_);
+    return backend_kind_ == BackendKind::coreml_ane;
+}
+
 } // namespace camo::detail
 #endif

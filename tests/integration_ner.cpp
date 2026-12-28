@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "integration_fixture.hpp"
+#include "detection/detection_cache.hpp"
 #include "ner/ner.hpp"
 #include "ner/ner_context.hpp"
 #include "masking/masking.hpp"
@@ -390,6 +391,7 @@ BOOST_AUTO_TEST_CASE(ner_coreml_model_backends_and_shape) {
     {
         auto detector = camo::load_ner(base, "");
         const auto metrics = detector->quality_metrics();
+        BOOST_CHECK_EQUAL(detector->uses_neural_engine(), expect_ane);
         BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"" + expected_backend + "\"} 1\n") !=
                     std::string::npos);
         BOOST_CHECK_EQUAL(switch_count(metrics), "0");
@@ -408,6 +410,7 @@ BOOST_AUTO_TEST_CASE(ner_coreml_model_backends_and_shape) {
         options["backend"] = "cpu";
         auto detector = camo::load_ner(options, "");
         const auto metrics = detector->quality_metrics();
+        BOOST_CHECK(!detector->uses_neural_engine());
         BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"coreml_cpu\"} 1\n") != std::string::npos);
         std::vector<camo::Detection> spans;
         detector->detect(text, spans);
@@ -418,6 +421,7 @@ BOOST_AUTO_TEST_CASE(ner_coreml_model_backends_and_shape) {
         options["backend"] = "ane";
         auto detector = camo::load_ner(options, "");
         const auto metrics = detector->quality_metrics();
+        BOOST_CHECK_EQUAL(detector->uses_neural_engine(), expect_ane);
         BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"" + expected_backend + "\"} 1\n") !=
                     std::string::npos);
         BOOST_CHECK_EQUAL(switch_count(metrics), expect_ane ? "0" : "1");
@@ -433,8 +437,33 @@ BOOST_AUTO_TEST_CASE(ner_coreml_model_backends_and_shape) {
         options["backend"] = "ane";
         auto detector = camo::load_ner(options, "");
         const auto metrics = detector->quality_metrics();
+        BOOST_CHECK(!detector->uses_neural_engine());
         BOOST_CHECK(metrics.find("camoai_ner_backend_info{backend=\"onnx_fallback\"} 1\n") != std::string::npos);
         BOOST_CHECK(metrics.find("camoai_ner_backend_switches_total 1\n") != std::string::npos);
+    }
+    {
+        const Json cache_options{{"min_fragment_bytes", 0}, {"shards", 1},
+                                 {"max_entries", 32}, {"ttl_seconds", 60}};
+        auto run = [&](const Json& options) {
+            camo::DetectionPolicy policy;
+            policy.patterns = camo::default_patterns();
+            policy.detector = camo::load_ner(options, "");
+            policy.cache = std::make_shared<camo::DetectionCache>(cache_options);
+            camo::Masking masking(policy);
+            std::vector<std::string> restored;
+            for (const std::string& input : std::vector<std::string>{
+                     text, "Anna Kowalska met Microsoft in Warsaw.",
+                     "Again Anna Kowalska and anna.kowalska@example.com."}) {
+                auto masked = masking.mask(input);
+                restored.push_back(masking.restore(masked));
+            }
+            return std::tuple{restored, masking.counts.masked, masking.counts.redacted,
+                              masking.counts.ner, masking.counts.types};
+        };
+        auto ane_options = base;
+        auto cpu_options = base;
+        cpu_options["backend"] = "cpu";
+        BOOST_CHECK(run(ane_options) == run(cpu_options));
     }
 }
 
@@ -546,6 +575,7 @@ BOOST_AUTO_TEST_CASE(ner_coreml_runtime_failure_degrades_once) {
     {
         auto detector = camo::load_ner(base, "");
         auto metrics = detector->quality_metrics();
+        BOOST_CHECK_EQUAL(detector->uses_neural_engine(), expect_ane);
         BOOST_CHECK(backend_info(metrics, initial_backend));
         BOOST_CHECK_EQUAL(switch_count(metrics), "0");
         std::vector<camo::Detection> spans;
@@ -555,6 +585,7 @@ BOOST_AUTO_TEST_CASE(ner_coreml_runtime_failure_degrades_once) {
             warnings = capture_stderr([&] { detector->detect(text, spans); });
         }
         BOOST_CHECK(!spans.empty());
+        BOOST_CHECK(!detector->uses_neural_engine());
         BOOST_CHECK_EQUAL(warning_count(warnings, "injected Core ML prediction failure"), 1u);
         const std::string degraded = expect_ane ? "coreml_cpu" : "onnx_fallback";
         if (expect_ane) {

@@ -17,11 +17,17 @@
 #include "core/json.hpp"
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <future>
 #include <mutex>
 #include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace camo {
@@ -33,6 +39,68 @@ std::mutex& re2_mutex() {
     static std::mutex mutex;
     return mutex;
 }
+
+// Single dedicated worker for ANE NER overlap. Keeping one worker avoids
+// oversubscribing the CPU regex/worker pool and matches ANE serialization.
+class NerExecutor {
+public:
+    static NerExecutor& instance() {
+        static NerExecutor executor;
+        return executor;
+    }
+
+    std::future<Detections> submit(std::function<Detections()> task) {
+        auto packaged = std::make_shared<std::packaged_task<Detections()>>(std::move(task));
+        auto future = packaged->get_future();
+        {
+            std::lock_guard lock(mutex_);
+            tasks_.emplace_back([packaged = std::move(packaged)] { (*packaged)(); });
+        }
+        changed_.notify_one();
+        return future;
+    }
+
+private:
+    NerExecutor() : thread_([this] { run(); }) {}
+
+    ~NerExecutor() {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        changed_.notify_all();
+        if (thread_.joinable()) thread_.join();
+    }
+
+    void run() {
+        for (;;) {
+            std::function<void()> task;
+            {
+                std::unique_lock lock(mutex_);
+                changed_.wait(lock, [&] { return stopping_ || !tasks_.empty(); });
+                if (stopping_ && tasks_.empty()) return;
+                task = std::move(tasks_.front());
+                tasks_.pop_front();
+            }
+            task();
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::deque<std::function<void()>> tasks_;
+    bool stopping_ = false;
+    std::thread thread_;
+};
+
+struct PendingNerTask {
+    std::future<Detections> future;
+
+    void wait() {
+        if (future.valid()) future.wait();
+    }
+    ~PendingNerTask() { wait(); }
+};
 
 bool match_expression(const re2::RE2& expression, std::string_view text,
                       std::size_t start, std::size_t end, re2::RE2::Anchor anchor,
@@ -461,6 +529,22 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
         if (view.compact()) collect();
         return matches;
     };
+    const bool overlap_ner = detector_ && inspect_entities && detector_->uses_neural_engine();
+    DetectionCounts ner_observed;
+    PendingNerTask pending_ner;
+    if (overlap_ner) {
+        auto detector = detector_;
+        auto cache = cache_;
+        pending_ner.future = NerExecutor::instance().submit(
+            [detector = std::move(detector), cache = std::move(cache), text, &ner_observed] {
+                auto compute = [&] {
+                    Detections matches;
+                    detector->detect(text, matches);
+                    return matches;
+                };
+                return cache ? cache->detect(text, true, compute, &ner_observed, true) : compute();
+            });
+    }
     auto spans = cache_ ? cache_->detect(text, false, regex, observed) : regex();
     std::vector<std::pair<std::size_t, std::size_t>> regex_spans;
     regex_spans.reserve(spans.size());
@@ -482,26 +566,53 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
                 ++observed_counts.types[patterns_.front().groups->at(span.group - 1)];
         }
     };
+    auto merge_ner_observed = [&] {
+        observed_counts.hits += ner_observed.hits;
+        observed_counts.misses += ner_observed.misses;
+        observed_counts.waits += ner_observed.waits;
+    };
     if (!shadow_ && std::ranges::any_of(spans, &Detection::block)) {
         resolve_detections(spans);
         count_resolved(spans);
+        if (overlap_ner) {
+            pending_ner.wait();
+            // NER already ran on the worker; keep observed cache counters truthful.
+            merge_ner_observed();
+        }
         throw PolicyBlocked();
     }
     Detections ner_entities;
     if (detector_ && inspect_entities) {
-        auto ner = [&] {
-            Detections matches;
-            detector_->detect(text, matches);
-            return matches;
-        };
-        try {
-            ner_entities = cache_ ? cache_->detect(text, true, ner, observed, true) : ner();
-        } catch (const PolicyBlocked&) {
-            if (!shadow_) throw;
-            ++counts.would_blocked;
-        } catch (const InferenceFailed&) {
-            if (!shadow_) throw;
-            ++counts.shadow_errors;
+        std::exception_ptr failure;
+        if (overlap_ner) {
+            try {
+                ner_entities = pending_ner.future.get();
+            } catch (...) {
+                failure = std::current_exception();
+            }
+            merge_ner_observed();
+        } else {
+            auto ner = [&] {
+                Detections matches;
+                detector_->detect(text, matches);
+                return matches;
+            };
+            try {
+                ner_entities = cache_ ? cache_->detect(text, true, ner, observed, true) : ner();
+            } catch (...) {
+                failure = std::current_exception();
+            }
+        }
+        if (failure) {
+            try {
+                std::rethrow_exception(failure);
+            } catch (const PolicyBlocked&) {
+                if (!shadow_) throw;
+                ++counts.would_blocked;
+            } catch (const InferenceFailed&) {
+                if (!shadow_) throw;
+                ++counts.shadow_errors;
+            }
         }
         // Filter after the cache lookup so policy never changes a cached result.
         if (!privacy.repeated_mentions)

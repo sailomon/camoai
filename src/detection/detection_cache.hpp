@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <mutex>
 #include <string>
 
 namespace camo {
@@ -30,6 +31,11 @@ private:
     struct Shard;
     std::vector<std::unique_ptr<Shard>> shards_;
     std::function<Clock::time_point()> now_;
+    mutable std::mutex now_mutex_;
+    Clock::time_point now() const {
+        std::lock_guard lock(now_mutex_);
+        return now_();
+    }
     PseudonymKey regex_key_{};
     PseudonymKey ner_key_{};
     std::chrono::seconds ttl_;

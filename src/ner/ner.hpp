@@ -61,6 +61,8 @@ public:
     virtual std::string quality_metrics() const { return {}; }
     virtual std::size_t active_rules() const { return 0; }
     virtual std::size_t inferences() const { return 0; }
+    // True only when inference runs on Apple Neural Engine (Core ML CPUAndNeuralEngine).
+    virtual bool uses_neural_engine() const { return false; }
     virtual void detect(std::string_view text, std::vector<Detection>& matches) const = 0;
 };
 
