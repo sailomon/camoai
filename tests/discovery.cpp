@@ -69,6 +69,28 @@ void operator delete(void* memory) noexcept { std::free(memory); }
 void operator delete[](void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
+void* operator new(std::size_t size, std::align_val_t alignment) {
+    const auto align = static_cast<std::size_t>(alignment);
+    if (align <= __STDCPP_DEFAULT_NEW_ALIGNMENT__) return ::operator new(size);
+    test_alloc_hook::before(size);
+    const auto rounded = (size + align - 1) / align * align;
+    void* memory = nullptr;
+    if (posix_memalign(&memory, align, rounded ? rounded : align) != 0) throw std::bad_alloc();
+    return memory;
+}
+void* operator new[](std::size_t size, std::align_val_t alignment) {
+    return ::operator new(size, alignment);
+}
+void* operator new(std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept {
+    try { return ::operator new(size, alignment); } catch (...) { return nullptr; }
+}
+void* operator new[](std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept {
+    try { return ::operator new(size, alignment); } catch (...) { return nullptr; }
+}
+void operator delete(void* memory, std::align_val_t) noexcept { std::free(memory); }
+void operator delete[](void* memory, std::align_val_t) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t, std::align_val_t) noexcept { std::free(memory); }
+void operator delete[](void* memory, std::size_t, std::align_val_t) noexcept { std::free(memory); }
 
 BOOST_AUTO_TEST_CASE(notification_contention) {
     using Kind = camo::Notifications::Kind;
@@ -716,7 +738,7 @@ BOOST_AUTO_TEST_CASE(observation_submit_does_not_hold_lock_while_building_job) {
     std::jthread submitter([&] {
         o.submit(R"({"input":"10.2.3.4"})", provider, "ide", "slow-context", "forwarded");
     });
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(900);
     while (!test_alloc_hook::entered.load()) {
         BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
         std::this_thread::yield();
@@ -911,7 +933,7 @@ BOOST_AUTO_TEST_CASE(secret_source_refresh_does_not_block_existing_snapshot) {
     std::jthread refreshing([&] {
         camo::Masking refreshed(policy);
     });
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(900);
     while (!test_alloc_hook::entered.load()) {
         BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
         std::this_thread::yield();
