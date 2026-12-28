@@ -1,6 +1,6 @@
 # Audyt camoai
 
-Rewizja `8bae23585c877f46caf1b38154c8c2227c4cc2ff` w osobnym worktree `/tmp/camo-audit-8bae235`. Darwin arm64, Apple Clang 21, CMake 4.5.2. Bez zmian implementacji i commitów. Każda grupa i podgrupa miała osobną sesję, wykonywaną kolejno. [Archiwum 15 logów](/tmp/camo-results-8bae235/AUDIT_LOGS.zip) znajduje się lokalnie w katalogu tymczasowym. Odwołania do wierszy dotyczą wskazanej rewizji.
+Rewizja `8bae23585c877f46caf1b38154c8c2227c4cc2ff` w osobnym worktree `/tmp/camo-audit-8bae235`. Darwin arm64, Apple Clang 21, CMake 4.5.2. Bez zmian implementacji i commitów. Każda grupa i podgrupa miała osobną sesję, wykonywaną kolejno. Archiwum 15 logów (`/tmp/camo-results-8bae235/AUDIT_LOGS.zip`) znajduje się lokalnie w katalogu tymczasowym. Odwołania do wierszy dotyczą wskazanej rewizji.
 
 **Najważniejsza decyzja przed wydaniem** to ustalenie, czy profil ma chronić nazwy osób. W badanym uruchomieniu wszystkie 24 pozostały widoczne. Obecny test uruchomienia ewaluacji przepuszcza nawet całkowitą utratę trafień. Wyniki sanitizerów wymagają ponowienia po wyjaśnieniu diagnostyki zależności.
 
