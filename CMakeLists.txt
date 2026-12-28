@@ -757,6 +757,7 @@ if(BUILD_TESTING)
         masking_tokens_lookup_rescope_and_limits)
     add_core_group(core_utilities
         ner_policy_types_and_detector_defaults json_filter_lookup_and_value_matching
+        json_parse_callback_lvalue_reference_and_no_copy
         notifications_copy_move_limiter_and_emit)
     add_core_group(mcp_edges
         mcp_media_inspection_and_protection mcp_prepare_request_and_result_edges)

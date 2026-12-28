@@ -105,8 +105,8 @@ class Json {
     static Json array(std::initializer_list<Json> init = {});
     static Json object(std::initializer_list<Json> init = {});
 
-    static Json parse(std::string_view input, parser_callback_t callback = nullptr, bool allow_exceptions = true);
-    static Json parse(std::istream& input, parser_callback_t callback = nullptr, bool allow_exceptions = true);
+    static Json parse(std::string_view input, const parser_callback_t& callback = nullptr, bool allow_exceptions = true);
+    static Json parse(std::istream& input, const parser_callback_t& callback = nullptr, bool allow_exceptions = true);
     static bool accept(std::string_view input);
 
     bool is_null() const;

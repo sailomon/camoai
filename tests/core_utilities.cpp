@@ -11,7 +11,9 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -110,6 +112,47 @@ BOOST_AUTO_TEST_CASE(json_filter_lookup_and_value_matching) {
     BOOST_CHECK(!matches(document, {{"nested.flag", {"false"}}}));
     BOOST_CHECK(!matches(document, {{"nested.missing", {"x"}}}));
     BOOST_CHECK(matches(document, {}));
+}
+
+BOOST_AUTO_TEST_CASE(json_parse_callback_lvalue_reference_and_no_copy) {
+    using ParseStringView = Json (*)(std::string_view, const Json::parser_callback_t&, bool);
+    using ParseIstream = Json (*)(std::istream&, const Json::parser_callback_t&, bool);
+    static_assert(requires {
+        static_cast<ParseStringView>(&Json::parse);
+        static_cast<ParseIstream>(&Json::parse);
+    });
+
+    struct CountingCallback {
+        std::shared_ptr<int> copies = std::make_shared<int>(0);
+        std::shared_ptr<int> calls = std::make_shared<int>(0);
+        CountingCallback() = default;
+        CountingCallback(const CountingCallback& other) : copies(other.copies), calls(other.calls) {
+            ++*copies;
+        }
+        CountingCallback(CountingCallback&&) = default;
+        CountingCallback& operator=(const CountingCallback&) = default;
+        CountingCallback& operator=(CountingCallback&&) = default;
+        bool operator()(int, Json::parse_event_t, Json&) const {
+            ++*calls;
+            return true;
+        }
+    };
+
+    auto callable = CountingCallback{};
+    const Json::parser_callback_t callback(callable);
+    *callable.copies = 0;
+
+    const auto parsed = Json::parse(R"({"answer":42})", callback, false);
+    BOOST_CHECK_EQUAL(parsed.at("answer").get<int>(), 42);
+    BOOST_CHECK_EQUAL(*callable.copies, 0);
+    BOOST_CHECK(*callable.calls > 0);
+
+    *callable.calls = 0;
+    std::istringstream stream(R"([1,2])");
+    const auto streamed = Json::parse(stream, callback, false);
+    BOOST_CHECK_EQUAL(streamed.size(), 2u);
+    BOOST_CHECK_EQUAL(*callable.copies, 0);
+    BOOST_CHECK(*callable.calls > 0);
 }
 
 BOOST_AUTO_TEST_CASE(notifications_copy_move_limiter_and_emit) {

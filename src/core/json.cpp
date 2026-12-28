@@ -251,7 +251,7 @@ Json from_yyjson_scalar(const yyjson_val* value) {
 }
 
 struct ParseContext {
-    Json::parser_callback_t callback;
+    const Json::parser_callback_t& callback;
 
     bool parse_object(const yyjson_val* node, int depth, bool can_store, Json& out) {
         bool keep = true;
@@ -480,11 +480,11 @@ Json Json::object(std::initializer_list<Json> init) {
     return Json(std::move(object));
 }
 
-Json Json::parse(std::string_view input, parser_callback_t callback, bool allow_exceptions) {
+Json Json::parse(std::string_view input, const parser_callback_t& callback, bool allow_exceptions) {
     return parse_impl(input, callback, allow_exceptions);
 }
 
-Json Json::parse(std::istream& input, parser_callback_t callback, bool allow_exceptions) {
+Json Json::parse(std::istream& input, const parser_callback_t& callback, bool allow_exceptions) {
     std::string data((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     return parse_impl(data, callback, allow_exceptions);
 }
