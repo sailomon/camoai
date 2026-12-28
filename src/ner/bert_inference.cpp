@@ -257,9 +257,11 @@ void BertDetector::detect_person_isolated(std::string_view context,
         if (!open_span.open) return;
         const auto start = std::max(open_span.start, focus_start);
         const auto end = std::min(open_span.end, focus_end);
-        if (start < end)
+        if (start < end) {
             raw.push_back({start, end, open_span.redact, false, 0,
                            open_span.confidence, DetectionSource::ner});
+            raw.back().label = canonical_detection_label(open_span.entity);
+        }
         open_span = {};
     };
     for (const auto& token : tokens) {
@@ -281,8 +283,10 @@ void BertDetector::detect_person_isolated(std::string_view context,
             flush();
             const auto start = std::max(token.start, focus_start);
             const auto end = std::min(token.end, focus_end);
-            if (start < end)
+            if (start < end) {
                 raw.push_back({start, end, redact, false, 0, probability, DetectionSource::ner});
+                raw.back().label = canonical_detection_label(entity);
+            }
             continue;
         }
         if (!tag.empty() && tag[0] == 'B') {

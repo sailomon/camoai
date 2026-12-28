@@ -30,6 +30,14 @@ the pinned RE2 and Abseil sources if system packages are unavailable.
 `.dockerignore` keeps local build directories, VCS metadata, tests, docs and
 local secrets out of the build context.
 
+Both stages use the manifest-digest-pinned `ubuntu:24.04` image and install APT
+packages from a fixed `snapshot.ubuntu.com` timestamp (`ARG UBUNTU_SNAPSHOT`,
+default `20261221T000000Z`). Update the digest with
+`docker buildx imagetools inspect ubuntu:24.04`, bump `UBUNTU_SNAPSHOT` to an
+available snapshot timestamp, and refresh the checksum-pinned CA bootstrap
+`ADD` when needed. The `dockerfile_policy` test rejects digest-less `FROM`
+instructions and APT usage before snapshot pinning.
+
 ## Run
 
 ```sh

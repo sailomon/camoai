@@ -16,7 +16,7 @@ CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
 | `stream_workers` | `min(workers, 4)` | 1–64 dedicated coroutine I/O threads for long-lived SSE upstream streams; separate from HTTP workers and bounded by the request limit. |
 | `max_concurrent_requests` | 6 | Defaults to the smaller of 6 and the worker count. Explicit values must be between 1 and the worker count. Shared by all providers. `camoai config validate` warns when no worker is reserved for new connections. Use `--strict` in CI to reject warnings with exit code 2, including intentional single-worker deployments. |
 | `connect_timeout_seconds` | 10 | Upstream connection establishment. Defaults to the smaller of 10 and `upstream_timeout_seconds`. Explicit values cannot exceed the total upstream timeout. |
-| `upstream_timeout_seconds` | 180 | Entire upstream transfer including connection and streaming. |
+| `upstream_timeout_seconds` | 180 | Upstream transfer timeout per attempt, including connection and streaming. |
 | `client_timeout_seconds` | 15 | Each local header read, body read, or write. |
 | `max_header_bytes` | 16384 | Local request headers, up to 1 MiB. |
 | `max_request_bytes` | 8388608 | Local request body before masking. |

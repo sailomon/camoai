@@ -387,6 +387,7 @@ void forward_impl(CURL* curl, Client& client, const Provider& config, std::strin
             return client.peer_disconnected() ? 1 : 0;
         });
         const auto start = Clock::now();
+        ++client.event.upstream_attempts;
         auto result = curl_easy_perform(curl);
         client.event.upstream_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
         curl_off_t attempt_sent = 0;
@@ -399,7 +400,10 @@ void forward_impl(CURL* curl, Client& client, const Provider& config, std::strin
         const bool cancelled = (client.stop.stop_possible() && client.stop.stop_requested()) ||
                                client.peer_disconnected();
         if (retryable && !streaming && attempt + 1 < max_attempts && !cancelled) {
+            const auto wait_start = Clock::now();
             std::this_thread::sleep_for(std::chrono::milliseconds(200u << attempt));
+            client.event.upstream_backoff_ms +=
+                std::chrono::duration<double, std::milli>(Clock::now() - wait_start).count();
             continue;
         }
         submit_upstream_upload(client, config, payload, upload);

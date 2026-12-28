@@ -107,6 +107,7 @@ void BertDetector::recheck(std::string_view text, const std::vector<WindowToken>
             if (label.action == Action::allow || label.action == Action::block) continue;
             Detection detection{start, end, label.action == Action::redact, false, 0,
                                 static_cast<float>(token.probability), DetectionSource::ner};
+            detection.label = canonical_detection_label(std::string_view(label.tag).substr(2));
             extend_span(text, detection);
             decoded.push_back(detection);
             added = true;

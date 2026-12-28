@@ -81,11 +81,9 @@ BOOST_FIXTURE_TEST_CASE(local_messages_gateway, Fixture) {
 BOOST_FIXTURE_TEST_CASE(opt_in_gateway, Fixture) {
     const char* port = std::getenv("CAMOAI_TEST_GATEWAY_PORT");
     const char* model = std::getenv("CAMOAI_TEST_GATEWAY_MODEL");
-    if (!port || !model || !std::getenv("CAMOAI_TEST_GATEWAY_RUN") ||
-        std::string_view(std::getenv("CAMOAI_TEST_GATEWAY_RUN")) != "yes") {
-        std::cout << "SKIP: gateway probe not enabled\n";
-        return;
-    }
+    const char* enabled = std::getenv("CAMOAI_TEST_GATEWAY_RUN");
+    BOOST_REQUIRE_MESSAGE(port && model && enabled && std::string_view(enabled) == "yes",
+        "Set CAMOAI_TEST_GATEWAY_RUN=yes, CAMOAI_TEST_GATEWAY_PORT and CAMOAI_TEST_GATEWAY_MODEL for the manual external gateway probe");
     auto number = std::stoul(port);
     BOOST_REQUIRE(number > 0 && number <= 65535);
     endpoint = {net::ip::address_v4::loopback(),static_cast<unsigned short>(number)};

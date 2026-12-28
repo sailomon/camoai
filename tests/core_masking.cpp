@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -2050,6 +2051,66 @@ BOOST_AUTO_TEST_CASE(detection_overlap_resolution_is_deterministic) {
     };
     camo::resolve_detections(adjacent);
     BOOST_CHECK_EQUAL(adjacent.size(), 2u);
+}
+
+BOOST_AUTO_TEST_CASE(detection_resolution_is_permutation_equivalent) {
+    const auto same = [](const camo::Detection& a, const camo::Detection& b) {
+        return a.start == b.start && a.end == b.end && a.redact == b.redact &&
+               a.block == b.block && a.group == b.group && a.confidence == b.confidence &&
+               a.source == b.source && a.flag == b.flag && a.label == b.label;
+    };
+    const auto check = [&](std::vector<camo::Detection> base,
+                           const std::vector<camo::Detection>& expected,
+                           std::string_view description) {
+        auto indices = [&] {
+            std::vector<std::size_t> values(base.size());
+            std::iota(values.begin(), values.end(), 0);
+            return values;
+        }();
+        do {
+            std::vector<camo::Detection> input;
+            input.reserve(base.size());
+            for (const auto index : indices) input.push_back(base[index]);
+            camo::resolve_detections(input);
+            BOOST_REQUIRE_EQUAL(input.size(), expected.size());
+            for (std::size_t i = 0; i < input.size(); ++i) {
+                BOOST_CHECK_MESSAGE(same(input[i], expected[i]),
+                    description << " permutation " << indices[0] << indices[1]
+                                << " span " << i);
+            }
+        } while (std::next_permutation(indices.begin(), indices.end()));
+    };
+
+    std::vector<camo::Detection> actions{
+        {1, 6, true, false, 5, 0.80f, camo::DetectionSource::regex, false, "a"},
+        {3, 8, false, true, 2, 0.70f, camo::DetectionSource::ner, false, "b"},
+        {5, 10, false, false, 1, 0.95f, camo::DetectionSource::ner, true, "c"},
+        {9, 12, true, false, 3, 0.80f, camo::DetectionSource::context, false, "d"},
+        {12, 14, false, false, 4, 1.0f, camo::DetectionSource::repeated, false, "e"},
+        {13, 13, false, false, 0, 1.0f, camo::DetectionSource::regex, false, "ignored"}
+    };
+    // Verify all permutations normalize to the same merged output.
+    check(std::move(actions), {
+        {1, 12, true, true, 2, 0.95f, camo::DetectionSource::ner, false, "b"},
+        {12, 14, false, false, 4, 1.0f, camo::DetectionSource::repeated, false, "e"}
+    }, "action merge");
+
+    check({
+        {0, 4, false, false, 7, 0.90f, camo::DetectionSource::regex, false, "g7"},
+        {0, 4, false, false, 3, 0.90f, camo::DetectionSource::regex, false, "g3"},
+        {0, 4, false, false, 0, 0.99f, camo::DetectionSource::ner, false, "n"},
+        {0, 4, false, false, 0, 0.99f, camo::DetectionSource::ner, true, "nf"},
+        {0, 4, false, false, 5, 0.90f, camo::DetectionSource::validator, false, "v"}
+    }, {
+        {0, 4, false, false, 0, 0.99f, camo::DetectionSource::ner, false, "n"}
+    }, "ranking precedence");
+
+    check({
+        {2, 5, false, false, 6, 1.0f, camo::DetectionSource::regex, true, "f1"},
+        {2, 5, false, false, 6, 1.0f, camo::DetectionSource::regex, false, "f2"}
+    }, {
+        {2, 5, false, false, 6, 1.0f, camo::DetectionSource::regex, false, "f2"}
+    }, "flag precedence");
 }
 
 BOOST_AUTO_TEST_CASE(continuation_context_rejects_near_zero_probability) {

@@ -95,6 +95,7 @@ inline int offline(int argc, char** argv) {
         constexpr std::size_t max_scan_bytes = 16 * 1024 * 1024;
         const auto data = detail::read_limited(stream, max_scan_bytes);
         if (!data) usage();
+        const bool ner_enabled = static_cast<bool>(cfg.detection.detector);
         Masking masking(cfg.detection);
         auto scanned = adapters::scan_text(masking, *data);
         const bool blocked = scanned.blocked;
@@ -102,8 +103,17 @@ inline int offline(int argc, char** argv) {
         const auto& c = masking.counts;
         Json rules = c.types;
         if (c.ner) rules["ner"] = c.ner;
-        Json report = {{"blocked",blocked},{"masked",c.masked},{"redacted",c.redacted},
-                       {"regex_matches",c.regex},{"rules",rules},{"preview",preview}};
+        Json spans = Json::array();
+        for (const auto& span : scanned.spans) {
+            const char* action = span.block ? "block" : span.flag ? "flag" :
+                                 span.redact ? "redact" : "mask";
+            spans.push_back({{"start", span.start}, {"end", span.end},
+                             {"label", span.label.empty() ? std::string("unknown") : span.label},
+                             {"action", action}});
+        }
+        Json report = {{"blocked",blocked},{"masked",c.masked},{"ner_enabled",ner_enabled},
+                       {"redacted",c.redacted},{"regex_matches",c.regex},{"rules",rules},
+                       {"spans",spans},{"preview",preview}};
         if (json) std::cout << report.dump() << '\n';
         else std::cout << (blocked ? "Blocked" : preview) << "\nRules: " << rules.dump()
                        << "\nRegex matches: " << c.regex << ", masked: " << c.masked << ", redacted: " << c.redacted << '\n';

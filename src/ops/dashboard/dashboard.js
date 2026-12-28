@@ -17,8 +17,8 @@ function startStats(){stopStats();if(!key||!refreshMs)return;
  statsTimer=setInterval(async()=>{if(!key)return;try{const stats=await api('/stats');if(key){renderCards(stats);if(tab!==6)$('#status').textContent=statusLabel(stats,tab===2?refreshLabel():'')}}catch(e){}},refreshMs)}
 function stopIdle(){if(idleTimer)clearInterval(idleTimer);if(refreshTimer)clearTimeout(refreshTimer);refreshTimer=0;stopStats();idleTimer=0;$('#idle').hidden=true}
 function refreshLabel(){return refreshMs?'Refreshing every '+(refreshMs/1000)+' s':'Auto-refresh off'}
-function formatUptime(seconds){const total=Math.max(0,Math.floor(Number(seconds)||0));const d=Math.floor(total/86400),h=Math.floor(total%86400/3600),m=Math.floor(total%3600/60),s=total%60;const parts=[];if(d)parts.push(d+'d');if(d||h)parts.push(h+'h');if(d||h||m)parts.push(m+'m');parts.push(s+'s');return parts.join(' ')}
-function statusLabel(stats,extra){return 'Updated '+new Date().toLocaleTimeString()+' · Up '+formatUptime(stats.uptime_seconds)+(extra?' · '+extra:'')}
+function formatUptime(seconds){if(typeof seconds!=='number'||!Number.isFinite(seconds)||seconds<0)return 'brak danych';const total=Math.floor(seconds);const d=Math.floor(total/86400),h=Math.floor(total%86400/3600),m=Math.floor(total%3600/60),s=total%60;const parts=[];if(d)parts.push(d+'d');if(d||h)parts.push(h+'h');if(d||h||m)parts.push(m+'m');parts.push(s+'s');return parts.join(' ')}
+function statusLabel(stats,extra){const uptime=formatUptime(stats&&stats.uptime_seconds);return 'Updated '+new Date().toLocaleTimeString()+' · '+(uptime==='brak danych'?uptime:'Up '+uptime)+(extra?' · '+extra:'')}
 function startIdle(){deadline=Date.now()+IDLE_MS;$('#idle').hidden=false;$('#idle').textContent='Session expires in 15:00';if(idleTimer)return;
  idleTimer=setInterval(()=>{const left=deadline-Date.now();if(left<=0){disconnect('Signed out after 15 minutes of inactivity');return}
  const s=Math.ceil(left/1000);$('#idle').textContent='Session expires in '+String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},250);

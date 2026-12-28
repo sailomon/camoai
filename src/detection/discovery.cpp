@@ -264,7 +264,10 @@ Detections discover(const Masking& m, std::string_view text, DetectionCounts* co
         if (counts) ++counts->types["project_secret"];
         if (!hits.empty() && hits.back().start <= start && hits.back().end >= start && hits.back().end <= end)
             hits.back().end = end;
-        else hits.emplace_back(start, end);
+        else {
+            hits.emplace_back(start, end);
+            hits.back().label = "project_secret";
+        }
     };
     auto linear = [&](const std::vector<std::string>& values) {
         for (auto& value : values) {
@@ -308,6 +311,7 @@ Detections discover(const Masking& m, std::string_view text, DetectionCounts* co
         }
         if (bits >= m.entropy_threshold) {
             hits.emplace_back(start, i);
+            hits.back().label = "entropy";
             if (counts) ++counts->types["entropy"];
         }
     }

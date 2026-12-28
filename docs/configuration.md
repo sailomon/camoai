@@ -12,7 +12,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `server.stream_workers` | integer, minimum: 1, maximum: 64 | Dedicated coroutine I/O workers for long-lived SSE streams. |
 | `server.max_concurrent_requests` | integer, minimum: 1, maximum: 256 | Shared routed-request processing slots; capped at server.workers. |
 | `server.connect_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Upstream connection timeout; capped at server.upstream_timeout_seconds. |
-| `server.upstream_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Total upstream transfer timeout. |
+| `server.upstream_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Upstream transfer timeout per attempt. |
 | `server.client_timeout_seconds` | integer, minimum: 1, maximum: 86400 | Local read and write timeout. |
 | `server.max_header_bytes` | integer, minimum: 1, maximum: 1048576 | Maximum request header bytes. |
 | `server.max_request_bytes` | integer, minimum: 1, maximum: 268435456 | Maximum compressed and decoded request bytes. |
@@ -24,7 +24,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `management.dashboard` | boolean | Serve the local browser dashboard and protect metrics. |
 | `management.logs` | boolean | Retain request logs in memory. |
 | `management.audit` | boolean | Retain privacy audit decisions in memory. |
-| `management.include_timings` | boolean | Include timing fields in records. |
+| `management.include_timings` | boolean | Include timing fields, including upstream attempts and retry backoff, in records. |
 | `management.include_detection_counts` | boolean | Include detector counts in audit records. |
 | `management.level` | string, enum: info, warn | Minimum log level for output and history. |
 | `management.buffer_size` | integer, minimum: 1, maximum: 100000 | Retained log and audit entry capacity. |

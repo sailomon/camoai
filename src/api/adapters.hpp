@@ -24,6 +24,7 @@ struct PreparedRequest {
 struct ScanResult {
     bool blocked = false;
     std::string preview;
+    std::vector<Detection> spans;
 };
 
 struct ChatCompletionsAdapter {

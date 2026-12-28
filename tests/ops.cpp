@@ -104,6 +104,27 @@ BOOST_AUTO_TEST_CASE(diagnostics_restores_config_environment) {
     restore();
 }
 
+BOOST_AUTO_TEST_CASE(management_audit_timings_include_attempts_and_backoff) {
+    auto settings = audit_settings();
+    settings.timings = true;
+    camo::Management management(settings);
+    auto provider = provider_with_rules();
+    camo::RequestEvent event;
+    event.provider = &provider;
+    event.status = 200;
+    event.upstream_ms = 123.5;
+    event.upstream_attempts = 4;
+    event.upstream_backoff_ms = 1400.0;
+    event.processing_ms = 45.25;
+    management.record(event);
+    auto audit = management.read(camo::EventQuery("/audit"));
+    BOOST_REQUIRE_EQUAL(audit.events.size(), 1u);
+    BOOST_CHECK_CLOSE(audit.events[0]->at("upstream_ms").get<double>(), 123.5, 0.001);
+    BOOST_CHECK_EQUAL(audit.events[0]->at("upstream_attempts").get<unsigned>(), 4u);
+    BOOST_CHECK_CLOSE(audit.events[0]->at("upstream_backoff_ms").get<double>(), 1400.0, 0.001);
+    BOOST_CHECK_CLOSE(audit.events[0]->at("processing_ms").get<double>(), 45.25, 0.001);
+}
+
 BOOST_AUTO_TEST_CASE(management_audit_detection_counts) {
     auto settings = audit_settings();
     camo::Management management(settings);

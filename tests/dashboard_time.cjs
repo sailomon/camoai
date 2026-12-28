@@ -21,8 +21,8 @@ const document = {
   querySelector: name => name === 'section' ? panel : element(name),
   querySelectorAll: () => []
 };
-const {eventDate,normalizePageInput,render,renderCategories,categorySort,fmt} = vm.runInNewContext(
-  source + '\n({eventDate,normalizePageInput,categorySort,renderCategories,fmt,render:(index,data)=>{tab=index;page=0;for(const k in filterState)delete filterState[k];show(data,0)}})',
+const {eventDate,normalizePageInput,render,renderCategories,categorySort,fmt,formatUptime,statusLabel} = vm.runInNewContext(
+  source + '\n({eventDate,normalizePageInput,categorySort,renderCategories,fmt,formatUptime,statusLabel,render:(index,data)=>{tab=index;page=0;for(const k in filterState)delete filterState[k];show(data,0)}})',
   {document, window: {}}
 );
 function tableParts() {
@@ -124,3 +124,13 @@ assert.equal(fmt(999999.9), '1M');
 assert.equal(fmt(12345678), '12,346M');
 assert.equal(fmt(54103986), '54,104M');
 assert.equal(fmt(11513683), '11,514M');
+assert.equal(formatUptime(0), '0s');
+assert.equal(statusLabel({uptime_seconds: 0}), `Updated ${new Date().toLocaleTimeString()} · Up 0s`);
+assert.equal(formatUptime(90061), '1d 1h 1m 1s');
+for (const invalid of [undefined, null, '', 'abc', NaN, Infinity, -1, -0.5]) {
+  assert.equal(formatUptime(invalid), 'brak danych');
+}
+for (const missing of [{}, {uptime_seconds: null}, {uptime_seconds: -1}]) {
+  assert.ok(statusLabel(missing).includes('brak danych'));
+  assert.ok(!statusLabel(missing).includes('Up '));
+}

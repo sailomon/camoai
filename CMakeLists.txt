@@ -112,33 +112,79 @@ if(NOT TARGET CURL::libcurl)
     find_package(CURL 7.63 REQUIRED)
 endif()
 find_package(Threads REQUIRED)
-find_package(ZLIB REQUIRED)
-if(APPLE AND TARGET ZLIB::ZLIB)
-    # FindZLIB resolves headers inside the macOS SDK. Imported include
-    # directories are system includes, and the SDK usr/include must not be
-    # placed ahead of libc++ (see the CURL note above).
-    get_target_property(camo_zlib_includes ZLIB::ZLIB INTERFACE_INCLUDE_DIRECTORIES)
-    if(camo_zlib_includes)
-        set(camo_zlib_filtered)
-        foreach(camo_inc IN LISTS camo_zlib_includes)
-            if(NOT camo_inc MATCHES "/MacOSX[^/]*\\.sdk/usr/include$")
-                list(APPEND camo_zlib_filtered "${camo_inc}")
-            endif()
-        endforeach()
-        set_target_properties(ZLIB::ZLIB PROPERTIES
-            INTERFACE_INCLUDE_DIRECTORIES "${camo_zlib_filtered}")
+# Release archives link zlib, zstd and libyaml statically to keep the bundle
+# small; source, distro, Homebrew, vcpkg and Conan builds keep shared libraries.
+option(CAMOAI_STATIC_ZLIB_ZSTD_YAML
+    "Link zlib, zstd and libyaml statically (used by release archives)" OFF)
+set(CAMO_ZLIB_TARGET "")
+if(CAMOAI_STATIC_ZLIB_ZSTD_YAML)
+    find_path(CAMO_ZLIB_STATIC_INCLUDE_DIR zlib.h
+        PATHS /opt/homebrew/opt/zlib/include /usr/local/opt/zlib/include
+        NO_DEFAULT_PATH)
+    if(NOT CAMO_ZLIB_STATIC_INCLUDE_DIR)
+        find_path(CAMO_ZLIB_STATIC_INCLUDE_DIR zlib.h)
     endif()
+    find_library(CAMO_ZLIB_STATIC_LIBRARY NAMES libz.a
+        PATHS /opt/homebrew/opt/zlib/lib /usr/local/opt/zlib/lib)
+    if(NOT CAMO_ZLIB_STATIC_INCLUDE_DIR OR NOT CAMO_ZLIB_STATIC_LIBRARY)
+        message(FATAL_ERROR
+            "CAMOAI_STATIC_ZLIB_ZSTD_YAML requires zlib.h and libz.a")
+    endif()
+    add_library(camo_zlib_static UNKNOWN IMPORTED)
+    set_target_properties(camo_zlib_static PROPERTIES
+        IMPORTED_LOCATION "${CAMO_ZLIB_STATIC_LIBRARY}")
+    if(NOT CAMO_ZLIB_STATIC_INCLUDE_DIR MATCHES "/MacOSX[^/]*\\.sdk/usr/include/?$")
+        set_target_properties(camo_zlib_static PROPERTIES
+            INTERFACE_INCLUDE_DIRECTORIES "${CAMO_ZLIB_STATIC_INCLUDE_DIR}")
+    endif()
+    set(CAMO_ZLIB_TARGET camo_zlib_static)
+else()
+    find_package(ZLIB REQUIRED)
+    if(APPLE AND TARGET ZLIB::ZLIB)
+        # FindZLIB resolves headers inside the macOS SDK. Imported include
+        # directories are system includes, and the SDK usr/include must not be
+        # placed ahead of libc++ (see the CURL note above).
+        get_target_property(camo_zlib_includes ZLIB::ZLIB INTERFACE_INCLUDE_DIRECTORIES)
+        if(camo_zlib_includes)
+            set(camo_zlib_filtered)
+            foreach(camo_inc IN LISTS camo_zlib_includes)
+                if(NOT camo_inc MATCHES "/MacOSX[^/]*\\.sdk/usr/include$")
+                    list(APPEND camo_zlib_filtered "${camo_inc}")
+                endif()
+            endforeach()
+            set_target_properties(ZLIB::ZLIB PROPERTIES
+                INTERFACE_INCLUDE_DIRECTORIES "${camo_zlib_filtered}")
+        endif()
+    endif()
+    set(CAMO_ZLIB_TARGET ZLIB::ZLIB)
 endif()
 find_package(zstd CONFIG QUIET)
 set(CAMO_ZSTD_TARGET "")
-foreach(candidate IN ITEMS zstd::libzstd_shared zstd::libzstd_static zstd::zstd zstd::libzstd)
+if(CAMOAI_STATIC_ZLIB_ZSTD_YAML)
+    set(camo_zstd_candidates zstd::libzstd_static)
+else()
+    set(camo_zstd_candidates
+        zstd::libzstd_shared zstd::libzstd_static zstd::zstd zstd::libzstd)
+endif()
+foreach(candidate IN LISTS camo_zstd_candidates)
     if(NOT CAMO_ZSTD_TARGET AND TARGET ${candidate})
         set(CAMO_ZSTD_TARGET ${candidate})
     endif()
 endforeach()
 if(NOT CAMO_ZSTD_TARGET)
-    find_path(ZSTD_INCLUDE_DIR zstd.h REQUIRED)
-    find_library(ZSTD_LIBRARY zstd REQUIRED)
+    if(CAMOAI_STATIC_ZLIB_ZSTD_YAML)
+        find_path(ZSTD_INCLUDE_DIR zstd.h
+            PATHS /opt/homebrew/opt/zstd/include /usr/local/opt/zstd/include)
+        find_library(ZSTD_LIBRARY NAMES libzstd.a
+            PATHS /opt/homebrew/opt/zstd/lib /usr/local/opt/zstd/lib)
+        if(NOT ZSTD_INCLUDE_DIR OR NOT ZSTD_LIBRARY)
+            message(FATAL_ERROR
+                "CAMOAI_STATIC_ZLIB_ZSTD_YAML requires zstd.h and libzstd.a")
+        endif()
+    else()
+        find_path(ZSTD_INCLUDE_DIR zstd.h REQUIRED)
+        find_library(ZSTD_LIBRARY zstd REQUIRED)
+    endif()
     add_library(camo_zstd UNKNOWN IMPORTED)
     set_target_properties(camo_zstd PROPERTIES
         IMPORTED_LOCATION "${ZSTD_LIBRARY}"
@@ -181,11 +227,56 @@ function(camo_mark_system_includes)
     endwhile()
 endfunction()
 
-# Use system, vcpkg or Conan packages when available; otherwise bundle RE2 and
-# Abseil into the executable so users do not need their shared libraries.
+# Use system, vcpkg or Conan packages when both RE2 and Abseil are available;
+# otherwise bundle the matching pair from pinned sources so headers, libraries
+# and instrumentation always come from the same build. Sanitizer builds always
+# force the bundled pair because system packages are not instrumented with the
+# project's sanitizer flags.
 set(BUILD_SHARED_LIBS OFF)
-find_package(absl CONFIG QUIET)
-if(NOT TARGET absl::base)
+if(CAMOAI_SANITIZER STREQUAL "none")
+    set(CAMOAI_BUNDLED_RE2_ABSL_DEFAULT OFF)
+else()
+    set(CAMOAI_BUNDLED_RE2_ABSL_DEFAULT ON)
+endif()
+option(CAMOAI_BUNDLED_RE2_ABSL
+    "Build RE2 and Abseil from pinned bundled sources instead of system packages"
+    ${CAMOAI_BUNDLED_RE2_ABSL_DEFAULT})
+
+if(NOT CAMOAI_SANITIZER STREQUAL "none" AND NOT CAMOAI_BUNDLED_RE2_ABSL)
+    message(FATAL_ERROR
+        "CAMOAI_SANITIZER=${CAMOAI_SANITIZER} requires instrumented RE2 and "
+        "Abseil built from bundled sources. Set -DCAMOAI_BUNDLED_RE2_ABSL=ON.")
+endif()
+
+set(camo_bundle_re2_absl ${CAMOAI_BUNDLED_RE2_ABSL})
+if(NOT camo_bundle_re2_absl)
+    find_package(absl CONFIG QUIET)
+    find_package(re2 CONFIG QUIET)
+    if(TARGET absl::base AND TARGET re2::re2)
+        set(CAMOAI_RE2_ABSL_SOURCE "system" CACHE INTERNAL "RE2/Abseil dependency origin")
+    elseif(TARGET absl::base OR TARGET re2::re2)
+        if(TARGET absl::base)
+            set(camo_found_dep "Abseil")
+            set(camo_missing_dep "RE2")
+        else()
+            set(camo_found_dep "RE2")
+            set(camo_missing_dep "Abseil")
+        endif()
+        message(FATAL_ERROR
+            "Refusing to mix system ${camo_found_dep} with bundled ${camo_missing_dep}. "
+            "Install matching system RE2 and Abseil packages, or configure with "
+            "-DCAMOAI_BUNDLED_RE2_ABSL=ON to bundle both from pinned sources.")
+    else()
+        set(camo_bundle_re2_absl TRUE)
+    endif()
+endif()
+
+if(camo_bundle_re2_absl)
+    if(TARGET absl::base OR TARGET re2::re2)
+        message(FATAL_ERROR
+            "CAMOAI_BUNDLED_RE2_ABSL requires no pre-existing absl::base or re2::re2 "
+            "targets; remove system package discovery from the parent/toolchain.")
+    endif()
     set(ABSL_BUILD_TESTING OFF CACHE BOOL "" FORCE)
     set(ABSL_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
     # 2026-12-22: post-PR #2484 master commit (GCC sanitizer build fix) so
@@ -195,9 +286,6 @@ if(NOT TARGET absl::base)
         GIT_TAG 1501656e6cdb6ad8c408010b907dfacf9279d8bf)
     FetchContent_MakeAvailable(abseil)
     camo_mark_system_includes(absl::base)
-endif()
-find_package(re2 CONFIG QUIET)
-if(NOT TARGET re2::re2)
     set(RE2_INSTALL OFF CACHE BOOL "" FORCE)
     set(RE2_BUILD_TESTING OFF CACHE BOOL "" FORCE)
     # 2026-12-08: uses non-deprecated Abseil MutexLock/lock APIs.
@@ -205,6 +293,41 @@ if(NOT TARGET re2::re2)
         GIT_TAG bacc11854a14cb9dc628f95a489c611a15268431)
     FetchContent_MakeAvailable(re2)
     camo_mark_system_includes(re2::re2)
+    foreach(camo_regex_dep IN ITEMS absl::base re2::re2)
+        if(NOT TARGET ${camo_regex_dep})
+            message(FATAL_ERROR "Bundled dependency target ${camo_regex_dep} was not created")
+        endif()
+        get_target_property(camo_regex_aliased ${camo_regex_dep} ALIASED_TARGET)
+        if(camo_regex_aliased)
+            set(camo_regex_imported_target ${camo_regex_aliased})
+        else()
+            set(camo_regex_imported_target ${camo_regex_dep})
+        endif()
+        get_target_property(camo_regex_imported ${camo_regex_imported_target} IMPORTED)
+        if(camo_regex_imported)
+            message(FATAL_ERROR
+                "Bundled dependency ${camo_regex_dep} resolved to an imported/system package")
+        endif()
+    endforeach()
+    set(CAMOAI_RE2_ABSL_SOURCE "bundled" CACHE INTERNAL "RE2/Abseil dependency origin")
+    FetchContent_GetProperties(abseil SOURCE_DIR camo_absl_source_dir)
+    FetchContent_GetProperties(re2 SOURCE_DIR camo_re2_source_dir)
+    set(CAMOAI_ABSL_SOURCE_DIR "${camo_absl_source_dir}" CACHE INTERNAL "Bundled Abseil source")
+    set(CAMOAI_RE2_SOURCE_DIR "${camo_re2_source_dir}" CACHE INTERNAL "Bundled RE2 source")
+else()
+    foreach(camo_regex_dep IN ITEMS absl::base re2::re2)
+        get_target_property(camo_regex_aliased ${camo_regex_dep} ALIASED_TARGET)
+        if(camo_regex_aliased)
+            set(camo_regex_imported_target ${camo_regex_aliased})
+        else()
+            set(camo_regex_imported_target ${camo_regex_dep})
+        endif()
+        get_target_property(camo_regex_imported ${camo_regex_imported_target} IMPORTED)
+        if(NOT camo_regex_imported)
+            message(FATAL_ERROR
+                "System dependency target ${camo_regex_dep} is not an imported package target")
+        endif()
+    endforeach()
 endif()
 
 # Use a system/vcpkg/Conan Highway package when available; otherwise bundle a
@@ -255,14 +378,29 @@ target_link_libraries(camo_json PRIVATE yyjson::yyjson)
 find_package(yaml CONFIG QUIET)
 find_package(libyaml CONFIG QUIET)
 set(CAMO_YAML_TARGET "")
-foreach(candidate IN ITEMS yaml yaml::yaml libyaml::libyaml)
-    if(NOT CAMO_YAML_TARGET AND TARGET ${candidate})
-        set(CAMO_YAML_TARGET ${candidate})
-    endif()
-endforeach()
+if(NOT CAMOAI_STATIC_ZLIB_ZSTD_YAML)
+    foreach(candidate IN ITEMS yaml yaml::yaml libyaml::libyaml)
+        if(NOT CAMO_YAML_TARGET AND TARGET ${candidate})
+            set(CAMO_YAML_TARGET ${candidate})
+        endif()
+    endforeach()
+endif()
 if(NOT CAMO_YAML_TARGET)
-    find_path(YAML_INCLUDE_DIR yaml.h REQUIRED)
-    find_library(YAML_LIBRARY yaml REQUIRED)
+    if(CAMOAI_STATIC_ZLIB_ZSTD_YAML)
+        find_path(YAML_INCLUDE_DIR yaml.h
+            PATHS /opt/homebrew/opt/libyaml/include /opt/homebrew/include
+                  /usr/local/opt/libyaml/include /usr/local/include)
+        find_library(YAML_LIBRARY NAMES libyaml.a
+            PATHS /opt/homebrew/opt/libyaml/lib /opt/homebrew/lib
+                  /usr/local/opt/libyaml/lib /usr/local/lib)
+        if(NOT YAML_INCLUDE_DIR OR NOT YAML_LIBRARY)
+            message(FATAL_ERROR
+                "CAMOAI_STATIC_ZLIB_ZSTD_YAML requires yaml.h and libyaml.a")
+        endif()
+    else()
+        find_path(YAML_INCLUDE_DIR yaml.h REQUIRED)
+        find_library(YAML_LIBRARY yaml REQUIRED)
+    endif()
     add_library(camo_yaml UNKNOWN IMPORTED)
     set_target_properties(camo_yaml PROPERTIES
         IMPORTED_LOCATION "${YAML_LIBRARY}"
@@ -440,7 +578,7 @@ find_package(ICU 60 REQUIRED COMPONENTS uc)
 # Exact-span test executables also compile masking.cpp directly.
 target_link_libraries(camo_core PUBLIC ICU::uc)
 target_include_directories(camo_core PUBLIC src)
-target_link_libraries(camo_core PRIVATE ZLIB::ZLIB ${CAMO_ZSTD_TARGET})
+target_link_libraries(camo_core PRIVATE ${CAMO_ZLIB_TARGET} ${CAMO_ZSTD_TARGET})
 target_link_libraries(camo_core PUBLIC camo_json Boost::headers PRIVATE re2::re2 hwy::hwy yyjson::yyjson Threads::Threads)
 
 if(NOT APPLE)
@@ -521,6 +659,12 @@ if(BUILD_TESTING)
             -DONNX_ENABLED=${CAMOAI_ONNXRUNTIME_ROOT}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/config_validation.cmake)
     endforeach()
+    add_test(NAME sanitizer_dependencies COMMAND ${CMAKE_COMMAND}
+        -DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/sanitizer_deps.cmake)
+    add_test(NAME dockerfile_policy COMMAND ${CMAKE_COMMAND}
+        -DDOCKERFILE=${CMAKE_CURRENT_SOURCE_DIR}/Dockerfile
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/dockerfile_policy.cmake)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scan.txt" "person@example.org")
     check_cli(offline 1)
     add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/simd_kernels.cpp tests/core_utilities.cpp tests/masking_protocol_edges.cpp tests/mcp_edges.cpp tests/async_log.cpp tests/config_parse.cpp src/app/config.cpp src/app/config_parse.cpp tests/core_credentials.cpp tests/core_identifiers.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/fast_response.cpp tests/adapters.cpp tests/streaming.cpp tests/ops.cpp src/ops/management.cpp)
@@ -798,6 +942,14 @@ if(BUILD_TESTING)
                 COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/independent_eval.py
                 --binary $<TARGET_FILE:camoai> --shard ${shard}/8)
         endforeach()
+        add_test(NAME independent_quality_dev
+            COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_independent_quality.py
+            --binary $<TARGET_FILE:camoai> --split dev)
+        add_test(NAME independent_quality_heldout
+            COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_independent_quality.py
+            --binary $<TARGET_FILE:camoai> --split heldout)
+        set_tests_properties(independent_quality_dev independent_quality_heldout
+            PROPERTIES TIMEOUT 300)
         add_test(NAME prediction_diff COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/prediction_diff.py)
         add_test(NAME measure_b46 COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_measure_b46.py)
         add_test(NAME config_schema_cli COMMAND ${CAMOAI_PYTHON3}
@@ -927,7 +1079,7 @@ if(BUILD_TESTING)
     target_compile_definitions(camo_integration_tests PRIVATE CAMO_TEST_PROXY="$<TARGET_FILE:camoai>"
         CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(camo_integration_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
-    target_link_libraries(camo_integration_tests PRIVATE ZLIB::ZLIB ${CAMO_ZSTD_TARGET})
+    target_link_libraries(camo_integration_tests PRIVATE ${CAMO_ZLIB_TARGET} ${CAMO_ZSTD_TARGET})
     add_dependencies(camo_integration_tests camoai)
     function(add_integration_group name)
         set(filter "")
@@ -995,8 +1147,9 @@ if(BUILD_TESTING)
             set_tests_properties(ner_regressions PROPERTIES ENVIRONMENT "${coremml_test_env}")
         endif()
     endif()
-    add_test(NAME opt_in_gateway COMMAND camo_integration_tests --run_test=integration/opt_in_gateway -- $<TARGET_FILE:camoai>)
-    set_tests_properties(opt_in_gateway PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: gateway probe not enabled" TIMEOUT 600)
+    # integration/opt_in_gateway is a manual external-gateway probe and stays out of
+    # CTest because CI has no provisioned gateway/model. The local HTTP contract is
+    # covered by integration/local_messages_gateway in the integration_jobs group.
     foreach(suite IN LISTS http_suites)
         add_test(NAME ${suite} COMMAND camo_integration_tests
             --run_test=${suite} -- $<TARGET_FILE:camoai>)

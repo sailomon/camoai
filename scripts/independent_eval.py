@@ -81,9 +81,71 @@ def parse_shard(value):
     return index, count
 
 
-def evaluate(binary, split, shard=None):
-    from camoai_pbench import _align_masked_spans
+def _character_offsets(text):
+    """Map UTF-8 byte offsets to Unicode code-point offsets, rejecting partial characters."""
+    offsets = {0: 0}
+    byte_offset = 0
+    for index, char in enumerate(text):
+        byte_offset += len(char.encode('utf-8'))
+        offsets[byte_offset] = index + 1
+    return offsets
+
+
+def _labeled_predictions(text, result):
+    raw = result.get('spans')
+    if raw is None:
+        raw = result.get('labeled_spans')
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise RuntimeError('scan result spans must be a list')
+    offsets = _character_offsets(text)
+    predicted = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise RuntimeError('scan result span must be an object')
+        start, end = item.get('start'), item.get('end')
+        label = item.get('label', item.get('class'))
+        action = item.get('action')
+        if (not isinstance(start, int) or not isinstance(end, int) or
+                isinstance(start, bool) or isinstance(end, bool) or start < 0 or end <= start):
+            raise RuntimeError('scan result span has invalid bounds')
+        if start not in offsets or end not in offsets:
+            raise RuntimeError('span offset is not on a UTF-8 character boundary')
+        if not isinstance(label, str) or not label:
+            raise RuntimeError('scan result span is missing a class label')
+        if action is not None and action not in ('mask', 'redact'):
+            continue
+        predicted.append((offsets[start], offsets[end], label.lower()))
+    return predicted
+
+
+def _score_classes(gold, predicted, classes):
+    by_boundary = defaultdict(list)
+    for start, end, label in predicted:
+        by_boundary[start, end].append(label.lower())
+    for (start, end), expected in gold.items():
+        actual = expected.lower()
+        classes[actual]  # Keep zero-count gold classes in the report.
+        labels = by_boundary.get((start, end), [])
+        if actual in labels:
+            labels.remove(actual)
+            classes[actual]['tp'] += 1
+        else:
+            classes[actual]['fn'] += 1
+    for labels in by_boundary.values():
+        for label in labels:
+            classes[label]['fp'] += 1
+
+
+def evaluate(binary, split, shard=None, expect_ner=None):
+    from camoai_pbench import _align_masked_spans_detailed
     scores = defaultdict(Counter)
+    classes = defaultdict(Counter)
+    coverage = Counter()
+    ner_state = None
+    labels_state = None
+    merged_groups = merged_cases = 0
     lines = (ROOT / (split + '.tsv')).read_text(encoding='utf8').splitlines()
     if shard:
         index, count = shard
@@ -97,15 +159,95 @@ def evaluate(binary, split, shard=None):
         if proc.returncode not in (0, 1):
             raise SystemExit('Scan failed. Check CAMOAI_CONFIG and scanner settings.')
         result = json.loads(proc.stdout)
+        if not isinstance(result, dict) or not isinstance(result.get('ner_enabled'), bool):
+            raise RuntimeError('scan result is missing boolean ner_enabled')
+        enabled = result['ner_enabled']
+        if ner_state is None:
+            ner_state = enabled
+        elif enabled != ner_state:
+            raise RuntimeError('inconsistent NER state across scan results')
+        rules = result.get('rules', {})
+        if not isinstance(rules, dict):
+            raise RuntimeError('scan result rules must be an object')
+        if not enabled and rules.get('ner', 0):
+            raise RuntimeError('scan result reports NER rules while NER is disabled')
+        if expect_ner is not None and enabled != expect_ner:
+            expected = 'on' if expect_ner else 'off'
+            actual = 'on' if enabled else 'off'
+            raise RuntimeError(f'NER state mismatch: expected {expected}, got {actual}')
         if result['blocked']:
             raise RuntimeError('scan failed or blocked')
-        found = {(a, b) for a, b, _ in _align_masked_spans(text, result['preview'])}
-        if len(found) != result['masked'] + result['redacted']:
-            raise RuntimeError('ambiguous mask alignment')
+        predicted = _labeled_predictions(text, result)
+        has_labels = predicted is not None
+        if labels_state is None:
+            labels_state = has_labels
+        elif has_labels != labels_state:
+            raise RuntimeError('inconsistent class labels across scan results')
+        if has_labels:
+            if len(predicted) != result['masked'] + result['redacted']:
+                raise RuntimeError('labeled spans do not match masked and redacted counts')
+        else:
+            aligned, alignment = _align_masked_spans_detailed(text, result['preview'])
+            if alignment.get('fallback'):
+                raise RuntimeError('mask alignment used fallback diff')
+            merged = alignment.get('merged', 0)
+            if merged:
+                merged_groups += merged
+                merged_cases += 1
+            found = {(a, b) for a, b, _ in aligned}
+            if len(found) != result['masked'] + result['redacted'] - merged:
+                raise RuntimeError('ambiguous mask alignment')
+            predicted = [(a, b, None) for a, b in found]
+        found = {(a, b) for a, b, _ in predicted}
+        missed = gold.keys() - found
+        spurious = found - gold.keys()
         for key in (lang, 'total'):
-            scores[key].update(tp=len(found & gold.keys()), fp=len(found - gold.keys()),
-                               fn=len(gold.keys() - found))
-    print(json.dumps(scores, sort_keys=True))
+            scores[key].update(tp=len(found & gold.keys()), fp=len(spurious),
+                               fn=len(missed))
+        if has_labels:
+            _score_classes(gold, predicted, classes)
+        gold_chars = {i for start, end in gold for i in range(start, end)}
+        found_chars = {i for start, end in found for i in range(start, end)}
+        shared_chars = gold_chars & found_chars
+        coverage.update(tp=len(shared_chars), fp=len(found_chars - gold_chars),
+                        fn=len(gold_chars - found_chars))
+    if ner_state is None:
+        raise RuntimeError('no cases evaluated')
+    ordered_scores = {
+        key: {name: int(scores[key][name]) for name in ('tp', 'fp', 'fn')}
+        for key in sorted(scores)
+    }
+    coverage_counts = {name: int(coverage[name]) for name in ('tp', 'fp', 'fn')}
+    coverage_counts['precision'] = (
+        coverage_counts['tp'] / (coverage_counts['tp'] + coverage_counts['fp'])
+        if coverage_counts['tp'] + coverage_counts['fp'] else None)
+    coverage_counts['recall'] = (
+        coverage_counts['tp'] / (coverage_counts['tp'] + coverage_counts['fn'])
+        if coverage_counts['tp'] + coverage_counts['fn'] else None)
+    report = {
+        'split': split,
+        'ner_enabled': ner_state,
+        'expected_ner': expect_ner,
+        'scores': ordered_scores,
+        'coverage': coverage_counts,
+        'class_labels_available': labels_state,
+        'merged_groups': merged_groups,
+        'merged_cases': merged_cases,
+    }
+    if labels_state:
+        ordered_classes = {}
+        for label in sorted(classes):
+            counts = {name: int(classes[label][name]) for name in ('tp', 'fp', 'fn')}
+            counts['precision'] = (counts['tp'] / (counts['tp'] + counts['fp'])
+                                   if counts['tp'] + counts['fp'] else None)
+            counts['recall'] = (counts['tp'] / (counts['tp'] + counts['fn'])
+                                if counts['tp'] + counts['fn'] else None)
+            ordered_classes[label] = counts
+        report['classes'] = ordered_classes
+    if shard:
+        report['shard'] = f'{shard[0]}/{shard[1]}'
+    print(json.dumps(report, sort_keys=True))
+    return report
 
 
 if __name__ == '__main__':
@@ -114,8 +256,12 @@ if __name__ == '__main__':
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--split', choices=['dev', 'heldout'], default='dev')
     parser.add_argument('--shard', type=parse_shard, metavar='INDEX/COUNT')
+    parser.add_argument('--expect-ner', choices=['on', 'off'],
+                        help='fail unless the effective NER state matches')
     args = parser.parse_args()
+    expected_ner = {'on': True, 'off': False}.get(args.expect_ner)
     if args.binary:
-        evaluate(args.binary.resolve(), args.split, args.shard)
+        evaluate(args.binary.resolve(), args.split, args.shard,
+                 expect_ner=expected_ner)
     if args.corpora or not args.binary:
         validate(external=args.corpora)

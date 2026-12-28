@@ -25,8 +25,12 @@ struct DetectionCache::Shard {
     using List = std::list<Entry>;
     std::mutex mutex;
     List lru;
+    struct Flight {
+        std::shared_ptr<std::promise<Detections>> producer;
+        std::shared_future<Detections> future;
+    };
     std::map<PseudonymKey, List::iterator> index;
-    std::map<PseudonymKey, std::shared_future<Detections>> flights;
+    std::map<PseudonymKey, Flight> flights;
     std::size_t bytes = 0;
     std::size_t byte_limit;
     std::size_t entry_limit;
@@ -91,12 +95,17 @@ DetectionCache::DetectionCache(const camo::Json& options, std::function<Clock::t
 
 Detections DetectionCache::detect(std::string_view text, bool ner, const Compute& compute,
                                   DetectionCounts* counts, bool bypass_minimum) {
-    if (shards_.empty() || (!bypass_minimum && text.size() < min_bytes_) || !(ner ? ner_ : regex_)) return compute();
+    if (stopping_.load() || shards_.empty() || (!bypass_minimum && text.size() < min_bytes_) ||
+        !(ner ? ner_ : regex_)) return compute();
     const auto key = keyed_digest(ner ? ner_key_ : regex_key_, text);
     std::size_t hash;
     std::memcpy(&hash, key.data(), sizeof hash);
     auto& shard = *shards_[hash % shards_.size()];
     std::unique_lock lock(shard.mutex);
+    if (stopping_.load()) {
+        lock.unlock();
+        return compute();
+    }
     if (auto found = shard.index.find(key); found != shard.index.end()) {
         auto entry = found->second;
         if (entry->expires > now()) {
@@ -109,17 +118,19 @@ Detections DetectionCache::detect(std::string_view text, bool ner, const Compute
         ++evictions_;
     }
 
-    std::optional<std::promise<Detections>> producer;
+    std::shared_ptr<std::promise<Detections>> producer;
     if (single_flight_) {
         if (auto found = shard.flights.find(key); found != shard.flights.end()) {
-            auto result = found->second;
+            auto result = found->second.future;
             ++waits_;
             if (counts) ++counts->waits;
             lock.unlock();
             return result.get();
         }
-        producer.emplace();
-        shard.flights.emplace(key, producer->get_future().share());
+        auto promise = std::make_shared<std::promise<Detections>>();
+        auto future = promise->get_future().share();
+        shard.flights.emplace(key, Shard::Flight{promise, future});
+        producer = std::move(promise);
     }
     ++misses_;
     if (counts) ++counts->misses;
@@ -132,7 +143,7 @@ Detections DetectionCache::detect(std::string_view text, bool ner, const Compute
                                   12 * sizeof(void*);
         const auto charge = overhead + spans.size() * sizeof(Detection);
         lock.lock();
-        if ((negative_ || !spans.empty()) && charge <= shard.byte_limit && !shard.index.contains(key)) {
+        if (!stopping_.load() && (negative_ || !spans.empty()) && charge <= shard.byte_limit && !shard.index.contains(key)) {
             while (shard.index.size() >= shard.entry_limit || shard.bytes + charge > shard.byte_limit) {
                 shard.erase(std::prev(shard.lru.end()));
                 ++evictions_;
@@ -147,17 +158,34 @@ Detections DetectionCache::detect(std::string_view text, bool ner, const Compute
             shard.bytes += charge;
         }
         if (producer) {
-            producer->set_value(spans);
-            shard.flights.erase(key);
+            if (auto flight = shard.flights.find(key);
+                flight != shard.flights.end() && flight->second.producer == producer) {
+                producer->set_value(spans);
+                shard.flights.erase(flight);
+            }
         }
         return spans;
     } catch (...) {
         if (producer) {
             if (!lock.owns_lock()) lock.lock();
-            producer->set_exception(std::current_exception());
-            shard.flights.erase(key);
+            if (auto flight = shard.flights.find(key);
+                flight != shard.flights.end() && flight->second.producer == producer) {
+                producer->set_exception(std::current_exception());
+                shard.flights.erase(flight);
+            }
         }
         throw;
+    }
+}
+
+void DetectionCache::shutdown() {
+    stopping_.store(true);
+    const auto error = std::make_exception_ptr(std::runtime_error("Detection cache shut down"));
+    for (const auto& shard : shards_) {
+        std::lock_guard lock(shard->mutex);
+        for (const auto& entry : shard->flights)
+            entry.second.producer->set_exception(error);
+        shard->flights.clear();
     }
 }
 

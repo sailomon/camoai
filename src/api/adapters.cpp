@@ -140,11 +140,12 @@ void restore(Api api, Json& response, Masking& masking) {
 
 ScanResult scan_text(Masking& masking, std::string_view text) {
     try {
-        auto preview = masking.mask(text);
+        std::vector<Detection> spans;
+        auto preview = masking.mask(text, true, &spans);
         if (masking.decode_depth) masking.inspect_encoded(preview);
-        return {false, std::move(preview)};
+        return {false, std::move(preview), std::move(spans)};
     } catch (const PolicyBlocked&) {
-        return {true, {}};
+        return {true, {}, {}};
     }
 }
 

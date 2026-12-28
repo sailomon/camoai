@@ -4,6 +4,7 @@
 #pragma once
 
 #include <filesystem>
+#include <cctype>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -32,6 +33,15 @@ enum class DetectionSource : unsigned char {
     repeated = 4
 };
 
+inline std::string canonical_detection_label(std::string_view category) {
+    if (category == "PER" || category == "PERSON" || category == "NAME") return "person";
+    std::string label;
+    label.reserve(category.size());
+    for (const unsigned char c : category)
+        label.push_back(static_cast<char>(std::tolower(c)));
+    return label;
+}
+
 struct Detection {
     std::size_t start;
     std::size_t end;
@@ -41,6 +51,7 @@ struct Detection {
     float confidence = 1.0f;
     DetectionSource source = DetectionSource::regex;
     bool flag = false;
+    std::string label;
 };
 
 struct PolicyBlocked : std::runtime_error {

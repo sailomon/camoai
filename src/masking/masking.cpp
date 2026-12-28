@@ -159,27 +159,30 @@ void resolve_detections(std::vector<Detection>& spans) {
             return source_rank(a.source) > source_rank(b.source);
         return a.group < b.group;
     });
-    std::vector<Detection> resolved;
-    resolved.reserve(spans.size());
-    for (auto span : spans) {
+    std::size_t resolved = 0;
+    for (std::size_t index = 0; index < spans.size(); ++index) {
+        auto& span = spans[index];
         if (span.start >= span.end) continue;
-        if (!resolved.empty() && span.start < resolved.back().end) {
-            auto& current = resolved.back();
-            const auto prefer_span = outranks(span, current);
-            Detection preferred = prefer_span ? span : current;
+        if (resolved != 0 && span.start < spans[resolved - 1].end) {
+            auto& current = spans[resolved - 1];
+            const bool prefer_span = outranks(span, current);
             current.start = std::min(current.start, span.start);
             current.end = std::max(current.end, span.end);
             current.block = current.block || span.block;
             current.redact = current.redact || span.redact;
             current.flag = current.flag && span.flag;
             current.confidence = std::max(current.confidence, span.confidence);
-            current.source = preferred.source;
-            current.group = preferred.group;
+            if (prefer_span) {
+                current.source = span.source;
+                current.group = span.group;
+                current.label = std::move(span.label);
+            }
         } else {
-            resolved.push_back(span);
+            if (resolved != index) spans[resolved] = std::move(span);
+            ++resolved;
         }
     }
-    spans = std::move(resolved);
+    spans.resize(resolved);
 }
 
 void Masking::check_tool(std::string_view text) const {
@@ -449,7 +452,11 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
             auto& stored = matches.back();
             if (classified) {
                 for (unsigned i = 1; i < captures.size(); ++i) {
-                    if (!parts[i].empty()) { stored.group = pattern.group_offset + i; break; }
+                    if (!parts[i].empty()) {
+                        stored.group = pattern.group_offset + i;
+                        stored.label = pattern.groups->at(stored.group - 1);
+                        break;
+                    }
                 }
             }
         };
@@ -466,7 +473,10 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
                     span.block = pattern.action == PatternAction::block;
                 }
                 span.source = DetectionSource::context;
-                if (classified) span.group = pattern.group_offset + 1;
+                if (classified) {
+                    span.group = pattern.group_offset + 1;
+                    span.label = pattern.groups->at(span.group - 1);
+                }
             }
             return;
         }
@@ -479,7 +489,10 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
                 if (pattern.allows(target)) continue;
                 Detection span{candidate.start, candidate.end};
                 if (!accept(span, candidate.start, candidate.end)) continue;
-                if (classified) span.group = pattern.group_offset + 1;
+                if (classified) {
+                    span.group = pattern.group_offset + 1;
+                    span.label = pattern.groups->at(span.group - 1);
+                }
                 matches.push_back(span);
             }
             return;
@@ -526,6 +539,7 @@ static void document_surnames(std::string_view text, const Detections& entities,
         std::string_view full;
         double confidence;
         bool redact;
+        std::string label;
         bool ambiguous = false;
     };
     std::map<std::string_view, Candidate> names;
@@ -538,7 +552,7 @@ static void document_surnames(std::string_view text, const Detections& entities,
             std::lock_guard lock(re2_mutex());
             if (!RE2::FullMatch(full, full_name, &surname) || RE2::FullMatch(surname, common)) continue;
         }
-        auto [it, inserted] = names.try_emplace(surname, Candidate{full, d.confidence, d.redact});
+        auto [it, inserted] = names.try_emplace(surname, Candidate{full, d.confidence, d.redact, d.label});
         auto& candidate = it->second;
         if (!inserted && candidate.full != full) candidate.ambiguous = true;
         if (d.confidence > candidate.confidence) candidate.confidence = d.confidence;
@@ -551,9 +565,11 @@ static void document_surnames(std::string_view text, const Detections& entities,
         if (candidate.ambiguous || !(candidate.confidence >= 0.9)) continue;
         for (auto pos = text.find(surname); pos != text.npos; pos = text.find(surname, pos + surname.size())) {
             const auto end = pos + surname.size();
-            if (entity_boundaries(text, pos, end))
-                spans.emplace_back(pos, end, candidate.redact, false, 0,
-                                   candidate.confidence, DetectionSource::repeated);
+            if (entity_boundaries(text, pos, end)) {
+                auto& span = spans.emplace_back(pos, end, candidate.redact, false, 0,
+                                                candidate.confidence, DetectionSource::repeated);
+                span.label = candidate.label;
+            }
         }
     }
 }
@@ -746,8 +762,9 @@ bool Masking::has_detection(std::string_view text, bool inspect_entities) {
     return true;
 }
 
-std::string Masking::mask(std::string_view text, bool inspect_entities) {
-    const auto spans = detect_spans(text, inspect_entities, &counts, true);
+std::string Masking::mask(std::string_view text, bool inspect_entities, std::vector<Detection>* detected) {
+    auto spans = detect_spans(text, inspect_entities, &counts, true);
+    if (detected) *detected = spans;
     std::string output;
     output.reserve(text.size());
     std::size_t offset = 0;

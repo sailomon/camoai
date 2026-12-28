@@ -17,9 +17,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -40,14 +42,29 @@ camo::ServerSettings settings() {
     };
 }
 
-Json await_finding(camo::Observation& observation) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (std::chrono::steady_clock::now() < deadline) {
-        const auto page = observation.page("");
-        if (!page.at("findings").empty()) return page.at("findings").at(0);
+struct ObservationState {
+    Json summary;
+    Json page;
+    Json finding;
+};
+
+ObservationState await_observation(
+    camo::Observation& observation, std::string_view description,
+    const std::function<bool(const Json&, const Json&, const Json&)>& ready) {
+    const auto start = std::chrono::steady_clock::now();
+    const auto deadline = start + std::chrono::seconds(5);
+    for (;;) {
+        ObservationState state{observation.summary(), observation.page(""), Json{}};
+        if (!state.page.at("findings").empty()) state.finding = state.page.at("findings").at(0);
+        if (ready(state.summary, state.page, state.finding)) return state;
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
+        BOOST_REQUIRE_MESSAGE(now < deadline,
+            "timed out after " << elapsed << "ms waiting for " << description
+            << "; summary=" << state.summary.dump() << "; findings=" << state.page.dump());
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    return {};
 }
 
 } // namespace
@@ -102,22 +119,32 @@ BOOST_AUTO_TEST_CASE(upstream_retries_observe_upload_once) {
     server.request_stop();
     server.join();
     BOOST_CHECK_EQUAL(attempts.load(), 4);
+    BOOST_CHECK_EQUAL(client.event.upstream_attempts, 4u);
+    BOOST_CHECK_GE(client.event.upstream_backoff_ms, 1400.0);
+    BOOST_CHECK_GT(client.event.upstream_ms, 0.0);
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    Json summary;
-    do {
-        summary = observation->summary();
-        if (summary.at("scanned_requests_total") == 1) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    } while (std::chrono::steady_clock::now() < deadline);
-    BOOST_CHECK_EQUAL(summary.at("eligible_total"), 1);
-    BOOST_CHECK_EQUAL(summary.at("scanned_requests_total"), 1);
-    BOOST_CHECK_EQUAL(summary.at("occurrences_total"), 1);
-    const auto finding = await_finding(*observation);
-    BOOST_REQUIRE(!finding.is_null());
-    BOOST_CHECK_EQUAL(finding.at("outcome"), "failed");
-    BOOST_CHECK_EQUAL(finding.at("model"), "gpt-4o");
-    BOOST_CHECK_EQUAL(finding.at("effort"), "high");
+    const auto observed = await_observation(*observation,
+        "failed upload summary and finding", [](const Json& summary, const Json&, const Json& finding) {
+            return summary.at("eligible_total") == 1 &&
+                   summary.at("scanned_requests_total") == 1 &&
+                   summary.at("requests_with_findings_total") == 1 &&
+                   summary.at("occurrences_total") == 1 &&
+                   summary.at("unique_findings") == 1 &&
+                   summary.at("queue_size") == 0 &&
+                   finding.is_object() &&
+                   finding.contains("outcome") && finding.at("outcome") == "failed" &&
+                   finding.contains("model") && finding.at("model") == "gpt-4o" &&
+                   finding.contains("effort") && finding.at("effort") == "high";
+        });
+    BOOST_CHECK_EQUAL(observed.summary.at("eligible_total"), 1);
+    BOOST_CHECK_EQUAL(observed.summary.at("scanned_requests_total"), 1);
+    BOOST_CHECK_EQUAL(observed.summary.at("requests_with_findings_total"), 1);
+    BOOST_CHECK_EQUAL(observed.summary.at("occurrences_total"), 1);
+    BOOST_CHECK_EQUAL(observed.summary.at("unique_findings"), 1);
+    BOOST_REQUIRE(!observed.finding.is_null());
+    BOOST_CHECK_EQUAL(observed.finding.at("outcome"), "failed");
+    BOOST_CHECK_EQUAL(observed.finding.at("model"), "gpt-4o");
+    BOOST_CHECK_EQUAL(observed.finding.at("effort"), "high");
 }
 
 BOOST_AUTO_TEST_CASE(upload_outcome_aggregates_retry_attempts) {
@@ -181,10 +208,23 @@ BOOST_AUTO_TEST_CASE(upload_is_observed_before_response_handling_throws) {
                       std::runtime_error);
 
     server.join();
-    const auto finding = await_finding(*observation);
-    BOOST_CHECK_EQUAL(observation->summary().at("scanned_requests_total"), 1);
-    BOOST_REQUIRE(!finding.is_null());
-    BOOST_CHECK_EQUAL(finding.at("outcome"), "forwarded");
+    const auto observed = await_observation(*observation,
+        "forwarded upload summary and finding", [](const Json& summary, const Json&, const Json& finding) {
+            return summary.at("eligible_total") == 1 &&
+                   summary.at("scanned_requests_total") == 1 &&
+                   summary.at("requests_with_findings_total") == 1 &&
+                   summary.at("occurrences_total") == 1 &&
+                   summary.at("unique_findings") == 1 &&
+                   summary.at("queue_size") == 0 &&
+                   finding.is_object() &&
+                   finding.contains("outcome") && finding.at("outcome") == "forwarded";
+        });
+    BOOST_CHECK_EQUAL(observed.summary.at("eligible_total"), 1);
+    BOOST_CHECK_EQUAL(observed.summary.at("scanned_requests_total"), 1);
+    BOOST_CHECK_EQUAL(observed.summary.at("requests_with_findings_total"), 1);
+    BOOST_CHECK_EQUAL(observed.summary.at("occurrences_total"), 1);
+    BOOST_REQUIRE(!observed.finding.is_null());
+    BOOST_CHECK_EQUAL(observed.finding.at("outcome"), "forwarded");
 }
 
 BOOST_AUTO_TEST_CASE(client_buffer_trim_releases_large_capacity) {

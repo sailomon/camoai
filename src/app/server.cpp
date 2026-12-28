@@ -289,6 +289,7 @@ void serve(Config& config) {
         scheduler->stop();
         streams.stop();
         management.stop_streams();
+        if (snapshot->detection.cache) snapshot->detection.cache->shutdown();
         shutdown.request_stop();
         listener.stop();
     });
@@ -458,6 +459,7 @@ void serve(Config& config) {
     starting.unlock();
     std::cout << "CamoAI listening on http://" << settings.listen_address << ":" << settings.port << std::endl;
     listener.run();
+    if (snapshot->detection.cache) snapshot->detection.cache->shutdown();
     hub.stop();
     for (auto& worker : workers) worker.join();
     management.join_streams();

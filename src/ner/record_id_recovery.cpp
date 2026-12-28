@@ -127,9 +127,11 @@ void recover_record_ids(std::string_view text, const RecordIdRecoveryOptions& op
                 position = next;
                 continue;
             }
-            if (!widened)
+            if (!widened) {
                 spans.push_back({start, end, options.redact, options.block, 0, carried,
                                  DetectionSource::ner});
+                spans.back().label = "record_id";
+            }
             position = end;
         } else {
             position = next;

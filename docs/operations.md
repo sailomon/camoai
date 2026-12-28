@@ -292,8 +292,14 @@ and monitoring.
 | `buffer_size` | 10000 | Maximum records per history, 1–100000 |
 | `retention_minutes` | 60 | Age limit, 1–10080 minutes, checked on writes and reads |
 | `max_streams` | 4 | Shared stream pool size, 1–32 |
-| `include_timings` | true | Include duration and processing and upstream timings |
+| `include_timings` | true | Include duration, processing, upstream transfer, attempt and backoff timings |
 | `include_detection_counts` | true | Include detection and action counts in audit records |
 
 See [server tuning](server.md) for request concurrency and [privacy policy](privacy.md)
-for the actions that produce these events.
+for the actions that produce these events. `upstream_ms` sums transfer time across
+upstream attempts and excludes backoff waits. Non-streaming `models` requests may
+retry 5xx responses up to four total attempts, sleeping 200, 400 and 800 ms between
+them; `upstream_attempts` and `upstream_backoff_ms` record those counts and waits.
+`upstream_timeout_seconds` applies to each attempt, so there is no single overall
+request deadline covering all attempts and backoff waits. Streaming requests use
+one attempt.

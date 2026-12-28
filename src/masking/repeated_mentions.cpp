@@ -90,7 +90,7 @@ void Masking::remember_entities(std::string_view text, const std::vector<Detecti
             continue;
         }
         if (remembered_.size() >= max_entries) continue;
-        remembered_.push_back({std::string(value), redacted, span.confidence});
+        remembered_.push_back({std::string(value), redacted, span.confidence, span.label});
     }
 }
 
@@ -98,8 +98,9 @@ void Masking::apply_repeated_mentions(std::string_view text, std::vector<Detecti
     if (!privacy.repeated_mentions || remembered_.empty()) return;
     for (const auto& entity : remembered_) {
         visit_inflections(text, entity.text, [&](auto start, auto end) {
-            spans.emplace_back(start, end, entity.redact, false, 0,
-                               entity.confidence, DetectionSource::repeated);
+            auto& span = spans.emplace_back(start, end, entity.redact, false, 0,
+                                            entity.confidence, DetectionSource::repeated);
+            span.label = entity.label;
             return false;
         });
         if (entity.text.empty() || entity.text.size() > text.size()) continue;
@@ -107,8 +108,9 @@ void Masking::apply_repeated_mentions(std::string_view text, std::vector<Detecti
         while ((position = text.find(entity.text, position)) != std::string_view::npos) {
             const auto end = position + entity.text.size();
             if (entity_boundaries(text, position, end)) {
-                spans.emplace_back(position, end, entity.redact, false, 0,
-                                   entity.confidence, DetectionSource::repeated);
+                auto& span = spans.emplace_back(position, end, entity.redact, false, 0,
+                                                entity.confidence, DetectionSource::repeated);
+                span.label = entity.label;
             }
             position += 1;
         }

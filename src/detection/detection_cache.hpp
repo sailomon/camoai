@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -25,6 +26,9 @@ public:
     ~DetectionCache();
     Detections detect(std::string_view text, bool ner, const Compute& compute,
                       DetectionCounts* counts = nullptr, bool bypass_minimum = false);
+    // Stops cache lookups/storage and wakes waiters on in-flight computations.
+    // Computations already running finish for their caller but are not retained.
+    void shutdown();
     std::string metrics() const;
 
 private:
@@ -44,6 +48,7 @@ private:
     bool ner_;
     bool negative_;
     bool single_flight_;
+    std::atomic_bool stopping_{false};
     std::atomic_size_t hits_{0}, misses_{0}, waits_{0}, evictions_{0};
 };
 

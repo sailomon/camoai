@@ -233,7 +233,8 @@ public:
             throw ProtectedField(kind);
         }
     }
-    std::string mask(std::string_view text, bool inspect_entities = true);
+    std::string mask(std::string_view text, bool inspect_entities = true,
+                     std::vector<Detection>* detected = nullptr);
     std::string redact_in_place(std::string_view text, bool inspect_entities = true);
     bool has_detection(std::string_view text, bool inspect_entities = true);
     std::string restore(std::string_view text);
@@ -255,6 +256,7 @@ private:
         std::string text;
         bool redact = false;
         double confidence = 1.0;
+        std::string label;
     };
     std::vector<Detection> detect_spans(std::string_view text, bool inspect_entities,
                                         DetectionCounts* observed, bool remember);

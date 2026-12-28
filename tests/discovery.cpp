@@ -12,8 +12,10 @@
 #include "core/pseudonyms.hpp"
 #include "api/jobs.hpp"
 #include <chrono>
+#include <functional>
 #include <future>
 #include <fstream>
+#include <string_view>
 
 #include <barrier>
 #include <sys/resource.h>
@@ -430,12 +432,38 @@ BOOST_AUTO_TEST_CASE(job_shadow_tracking_isolated) {
     BOOST_CHECK(!jobs.lookup_shadow("resp_shadow","project"));
 }
 
-static void await_scans(camo::Observation& observer,unsigned count) {
-    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(240);
-    while (observer.summary().at("scanned_requests_total") != count) {
-        BOOST_REQUIRE(std::chrono::steady_clock::now() < end);
-        std::this_thread::yield();
+struct ObservationView {
+    camo::Json summary;
+    camo::Json page;
+};
+
+static ObservationView await_observation(
+    camo::Observation& observer, std::chrono::seconds timeout, const char* description,
+    std::string_view query,
+    const std::function<bool(const camo::Json&, const camo::Json&)>& ready) {
+    const auto start = std::chrono::steady_clock::now();
+    const auto deadline = start + timeout;
+    for (;;) {
+        ObservationView view{observer.summary(), observer.page(query)};
+        if (ready(view.summary, view.page)) return view;
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
+        BOOST_REQUIRE_MESSAGE(now < deadline,
+            "timed out after " << elapsed << "ms waiting for " << description
+            << "; summary=" << view.summary.dump() << "; findings=" << view.page.dump());
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+}
+
+static camo::Json await_scans(camo::Observation& observer, unsigned count) {
+    return await_observation(observer, std::chrono::seconds(240), "scan completion", "limit=1",
+        [count](const camo::Json& summary, const camo::Json&) {
+            const auto completed = summary.at("scanned_requests_total").get<uint64_t>() +
+                                   summary.at("failures_total").get<uint64_t>();
+            return summary.at("eligible_total") == count && completed == count &&
+                   summary.at("queue_size") == 0;
+        }).summary;
 }
 
 BOOST_AUTO_TEST_CASE(discovery_clear_during_processing) {
@@ -446,11 +474,12 @@ BOOST_AUTO_TEST_CASE(discovery_clear_during_processing) {
     producer.join();
     o.clear();
     submit("new");
-    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
-    while (o.page("project=new").at("findings").empty()) {
-        BOOST_REQUIRE(std::chrono::steady_clock::now()<deadline);
-        std::this_thread::yield();
-    }
+    const auto page = await_observation(o, std::chrono::seconds(120),
+        "new project finding after clear", "project=new",
+        [](const camo::Json& summary, const camo::Json& page) {
+            return !page.at("findings").empty() && summary.at("queue_size") == 0;
+        }).page;
+    BOOST_REQUIRE(!page.at("findings").empty());
     BOOST_CHECK(o.page("project=old").at("findings").empty());
     BOOST_CHECK(o.summary().at("unique_findings") == 1);
 }
@@ -459,13 +488,15 @@ BOOST_AUTO_TEST_CASE(discovery_findings_record_model_and_effort) {
     camo::Observation o({{"detectors", {"internal_ips"}}});
     o.submit(R"({"input":"10.2.3.4"})", "test", "ide", "repo", "forwarded", "gpt-4o", "high");
     await_scans(o, 1);
-    camo::Json page;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    do {
-        page = o.page("model=gpt-4o&effort=high");
-        if (!page.at("findings").empty()) break;
-        std::this_thread::yield();
-    } while (std::chrono::steady_clock::now() < deadline);
+    const auto page = await_observation(o, std::chrono::seconds(120),
+        "finding with model and effort", "model=gpt-4o&effort=high",
+        [](const camo::Json& summary, const camo::Json& page) {
+            return summary.at("scanned_requests_total") == 1 &&
+                   summary.at("unique_findings") == 1 &&
+                   page.at("findings").size() == 1 &&
+                   page.at("findings").at(0).at("model") == "gpt-4o" &&
+                   page.at("findings").at(0).at("effort") == "high";
+        }).page;
     BOOST_REQUIRE_EQUAL(page.at("findings").size(), 1u);
     BOOST_CHECK_EQUAL(page.at("findings").at(0).at("model"), "gpt-4o");
     BOOST_CHECK_EQUAL(page.at("findings").at(0).at("effort"), "high");
@@ -517,13 +548,14 @@ BOOST_AUTO_TEST_CASE(discovery_worker_options_and_order) {
 
 BOOST_AUTO_TEST_CASE(observation_truncates_deep_and_excess_matches) {
     auto settle = [](camo::Observation& o) {
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        for (;;) {
-            auto s = o.summary();
-            if (s.at("scanned_requests_total").get<uint64_t>() + s.at("failures_total").get<uint64_t>()) return;
-            BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
-            std::this_thread::yield();
-        }
+        return await_observation(o, std::chrono::seconds(30), "truncation scan completion",
+            "limit=1",
+            [](const camo::Json& summary, const camo::Json&) {
+                const auto completed = summary.at("scanned_requests_total").get<uint64_t>() +
+                                       summary.at("failures_total").get<uint64_t>();
+                return summary.at("eligible_total") == 1 && completed == 1 &&
+                       summary.at("queue_size") == 0;
+            }).summary;
     };
     camo::Observation deep({{"detectors", {"internal_ips"}}});
     camo::Json nested = "10.2.3.4";

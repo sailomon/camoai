@@ -136,6 +136,8 @@ def _align_masked_spans_detailed(text: str, masked: str) -> tuple[list[tuple[int
     tokens = [match for match in _TOKEN_PATTERN.finditer(masked)]
     report = {
         "tokens": len(tokens),
+        "groups": 0,
+        "merged": 0,
         "ambiguous": False,
         "solutions": 1,
         "fallback": False,
@@ -148,6 +150,8 @@ def _align_masked_spans_detailed(text: str, masked: str) -> tuple[list[tuple[int
             groups[-1] = (groups[-1][0], match.end())
         else:
             groups.append((match.start(), match.end()))
+    report["groups"] = len(groups)
+    report["merged"] = len(tokens) - len(groups)
     chunks: list[str] = []
     previous = 0
     for start, end in groups:

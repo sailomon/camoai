@@ -154,8 +154,9 @@ BOOST_AUTO_TEST_CASE(cache_bypasses_and_memory_bound) {
         BOOST_CHECK(has_metric(cache, "entries 0"));
     }
     DetectionCache cache({{"max_memory_mb",1},{"shards",1},{"min_fragment_bytes",0},{"single_flight",false}});
-    cache.detect("a", false, [] { return Detections(30000); });
-    cache.detect("b", false, [] { return Detections(30000); });
+    // Each entry fits under the 1 MiB budget, but two together require eviction.
+    cache.detect("a", false, [] { return Detections(12000); });
+    cache.detect("b", false, [] { return Detections(12000); });
     BOOST_CHECK(has_metric(cache, "evictions_total 1"));
     cache.detect("huge", false, [] { return Detections(100000); });
     BOOST_CHECK(has_metric(cache, "entries 1"));
@@ -251,6 +252,63 @@ BOOST_AUTO_TEST_CASE(single_flight_success_and_failure) {
             BOOST_TEST(calls.load() == 2u);
         }
     }
+}
+
+BOOST_AUTO_TEST_CASE(single_flight_shutdown_unblocks_waiters_during_compute) {
+    DetectionCache cache(small_cache);
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    std::atomic_uint calls = 0;
+    const auto compute = [&] {
+        ++calls;
+        gate.wait();
+        return Detections{{1, 4, true}};
+    };
+    auto producer = std::async(std::launch::async, [&] {
+        return cache.detect("during", true, compute);
+    });
+    const auto deadline = DetectionCache::Clock::now() + 30s;
+    while (calls.load() != 1u && DetectionCache::Clock::now() < deadline)
+        std::this_thread::yield();
+    BOOST_REQUIRE_EQUAL(calls.load(), 1u);
+
+    std::vector<std::future<Detections>> waiters;
+    for (int i = 0; i < 7; ++i)
+        waiters.push_back(std::async(std::launch::async, [&] {
+            return cache.detect("during", true, compute);
+        }));
+    while (!has_metric(cache, "singleflight_waits_total 7") &&
+           DetectionCache::Clock::now() < deadline) {
+        std::this_thread::yield();
+    }
+    BOOST_REQUIRE(has_metric(cache, "singleflight_waits_total 7"));
+
+    cache.shutdown();
+    for (auto& waiter : waiters) {
+        BOOST_REQUIRE(waiter.wait_for(2s) == std::future_status::ready);
+        BOOST_CHECK_EXCEPTION(static_cast<void>(waiter.get()), std::runtime_error,
+            [](const std::runtime_error& error) {
+                return std::string_view(error.what()).find("shut down") != std::string_view::npos;
+            });
+    }
+
+    // New calls bypass the cache after shutdown; the running producer still
+    // receives its own result but does not retain it.
+    const auto direct = cache.detect("after", true, [] {
+        return Detections{{2, 3, false}};
+    });
+    BOOST_REQUIRE_EQUAL(direct.size(), 1u);
+    BOOST_CHECK_EQUAL(direct.front().start, 2u);
+    BOOST_CHECK_EQUAL(calls.load(), 1u);
+
+    release.set_value();
+    const auto produced = producer.get();
+    BOOST_REQUIRE_EQUAL(produced.size(), 1u);
+    BOOST_CHECK(produced.front().redact);
+    BOOST_CHECK(has_metric(cache, "entries 0"));
+    BOOST_CHECK(has_metric(cache, "hits_total 0"));
+    BOOST_CHECK(has_metric(cache, "misses_total 1"));
+    BOOST_CHECK(has_metric(cache, "singleflight_waits_total 7"));
 }
 
 BOOST_AUTO_TEST_CASE(cache_keeps_masks_request_local) {

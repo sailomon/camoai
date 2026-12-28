@@ -38,7 +38,11 @@ struct RequestEvent {
     std::size_t app_rules = 0;
     std::string_view error_code;
     double processing_ms = 0;
+    // Transfer time only (sum of individual upstream attempts), excluding retry backoff.
     double upstream_ms = 0;
+    // Number of upstream attempts started and total wait between attempts.
+    std::uint32_t upstream_attempts = 0;
+    double upstream_backoff_ms = 0;
     // Decoded prompt bytes before local transforms and bytes actually forwarded upstream (0 when blocked).
     std::uint64_t prompt_bytes = 0;
     std::uint64_t sent_bytes = 0;

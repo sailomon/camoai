@@ -129,6 +129,7 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
             if (!open) return;
             decoded.push_back({span_start, span_end, span_redact, false, 0,
                                span_confidence, DetectionSource::ner});
+            decoded.back().label = canonical_detection_label(category);
             extend_span(text, decoded.back());
             expand_entity(text, category, decoded.back());
             confirm(category);
@@ -147,6 +148,7 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                 flush();
                 decoded.push_back({token.start, token.end, redact, false, 0,
                                    static_cast<float>(token.probability), DetectionSource::ner});
+                decoded.back().label = canonical_detection_label(entity);
                 extend_span(text, decoded.back());
                 expand_entity(text, entity, decoded.back());
                 confirm(entity);
@@ -238,6 +240,7 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                 if (covered) continue;
                 merged.push_back({start, end, detection.redact, false, 0,
                                   detection.confidence, DetectionSource::ner});
+                merged.back().label = "person";
             }
         }
         for (const auto& [name, seed] : repeat_seeds) {
@@ -261,6 +264,7 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                 if (covered) continue;
                 merged.push_back({position, end, seed.first, false, 0,
                                   seed.second, DetectionSource::repeated});
+                merged.back().label = "person";
                 ++occurrence;
             }
         }

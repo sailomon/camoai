@@ -73,6 +73,7 @@ public:
                 continue;
             out.emplace_back(start, end, seed.redact, false, 0, static_cast<float>(score),
                              DetectionSource::repeated);
+            out.back().label = "person";
         }
     }
 };

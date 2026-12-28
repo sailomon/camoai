@@ -293,6 +293,8 @@ void Management::record(const RequestEvent& e) {
         }
         if (settings_.timings) {
             data["upstream_ms"] = e.upstream_ms;
+            data["upstream_attempts"] = e.upstream_attempts;
+            data["upstream_backoff_ms"] = e.upstream_backoff_ms;
             data["processing_ms"] = e.processing_ms;
         }
         append(audit_, std::move(data));

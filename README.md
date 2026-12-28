@@ -10,7 +10,7 @@
 **CamoAI is a local C++23 privacy proxy for AI prompts.** It masks PII and
 redacts secrets before requests reach OpenAI, Anthropic, Codex, Claude Code,
 Ollama or any compatible API, then restores reversible tokens in JSON and
-Server-Sent Events (SSE) responses — in a single native executable.
+Server-Sent Events (SSE) responses — in a single native application.
 
 <p align="center">
   <img src="docs/assets/demo.svg" width="860" alt="CamoAI masks an email address, phone number, API key, IP address, payment card and IBAN before forwarding a prompt, then restores all six in the response">
@@ -28,9 +28,11 @@ Server-Sent Events (SSE) responses — in a single native executable.
   fragmented SSE events and tool calls. `[REDACTED]` is permanent.
 - **Local by design.** No cloud dependency and no prompts, responses or token
   maps written to disk. The token map lives in memory for one request.
-- **One native executable.** C++23 with RE2 and Abseil linked statically;
-  Docker, Python and Node.js are unnecessary at runtime. Only libcurl, libyaml,
-  zlib, zstd and ICU are loaded dynamically.
+- **Native deployment, no runtime stack.** C++23 built as a native executable;
+  Docker, Python and Node.js are unnecessary at runtime. Release archives link
+  RE2, Abseil, yyjson, zlib, zstd and libyaml statically, and ship the
+  remaining non-system shared libraries in `lib/`; Homebrew builds link the
+  Homebrew-provided shared libraries instead.
 - **Built for real clients.** OpenAI Chat Completions, Responses/Codex
   WebSocket, Messages/Claude Code, Ollama and Claude Desktop; several providers
   concurrently, plus a layered corporate gateway with scoped credentials.
@@ -166,8 +168,10 @@ camoai doctor --json
 ```
 
 The formula builds CamoAI from source with CMake and installs its runtime
-dependencies with Homebrew. Xcode Command Line Tools are required, and there
-are no prebuilt bottles yet. Update an existing installation with
+dependencies with Homebrew. It follows Homebrew's shared-library convention,
+so RE2, Abseil, yyjson and the other dependencies are linked dynamically from
+Homebrew rather than statically bundled. Xcode Command Line Tools are required,
+and there are no prebuilt bottles yet. Update an existing installation with
 `brew update && brew upgrade camoai`. New stable GitHub releases update the
 formula automatically through [homebrew.yml](.github/workflows/homebrew.yml),
 which validates it on a hosted macOS runner before committing.
@@ -178,7 +182,13 @@ Tagged releases publish prebuilt archives on
 [GitHub Releases](https://github.com/sailomon/camoai/releases) for Linux
 x86_64/arm64 and macOS arm64/x86_64. Each binary archive contains `bin/camoai`,
 the non-system runtime libraries it needs in `lib/`, `LICENSE`, `NOTICE` and
-`RUNNING.md`; keep `bin/` and `lib/` together. Releases also include
+`RUNNING.md`; keep `bin/` and `lib/` together. Release archives link RE2,
+Abseil and yyjson statically from pinned sources, and zlib, zstd and libyaml
+statically from the build platform's static archives. libcurl
+and ICU stay dynamically linked (and bundled in `lib/`) because static ICU is
+large and ties Unicode data and ABI to the build, while static libcurl would
+pull in TLS, CA-store and distribution-specific transport dependencies; Linux
+archives also bundle OpenSSL. Releases include
 `camoai-VERSION-source.tar.gz`, `install.sh` and a `SHA256SUMS` file.
 
 ### One-line installer

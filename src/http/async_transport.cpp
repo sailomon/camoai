@@ -562,6 +562,7 @@ asio::awaitable<void> forward_stream(Client& client, StreamPool& pool,
         CURL* curl = make_easy(lease.easy, state, client.server, *provider, payload, headers);
         state.set_curl(curl);
         const auto start = std::chrono::steady_clock::now();
+        ++client.event.upstream_attempts;
         const auto result = co_await perform_multi(curl, lease.multi, stop, state);
         client.event.upstream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         observe_upstream_upload(client, curl, *provider, payload);
