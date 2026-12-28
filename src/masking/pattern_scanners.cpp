@@ -780,6 +780,18 @@ GuardPtr builtin_prefilter(std::string_view name) {
     if (name == "github_pat") return any_literal({{"github_pat_", false}});
     if (name == "slack") return any_literal({{"xox", false}});
     if (name == "jwt") return any_literal({{"eyJ", false}});
+    if (name == "uuid") return guard([](std::string_view text, std::string_view) {
+        return text.size() >= 36 && text.find('-') != std::string_view::npos;
+    });
+    if (name == "cookie_pair") return guard([](std::string_view text, std::string_view lowered) {
+        if (text.find('=') == std::string_view::npos || text.find(';') == std::string_view::npos)
+            return false;
+        return lowered.find("session") != std::string_view::npos ||
+               lowered.find("sessid") != std::string_view::npos ||
+               lowered.find("auth") != std::string_view::npos ||
+               lowered.find("token") != std::string_view::npos ||
+               lowered.find("sid") != std::string_view::npos;
+    });
     if (name == "phone") return guard([](std::string_view text, std::string_view) {
         return count_ascii_digits(text) >= 7;
     });

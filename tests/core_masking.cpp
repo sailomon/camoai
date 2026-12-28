@@ -1102,7 +1102,7 @@ BOOST_AUTO_TEST_CASE(mac_address_masking) {
     BOOST_CHECK_EQUAL(masking.restore(labeled_mac), "value:00:1a:2b:3c:4d:5e");
 
     camo::Masking without_ipv4_phone(
-        camo::load_patterns(Json::parse(R"({"disabled":["ipv4","phone"]})")));
+        camo::load_patterns(Json::parse(R"({"disabled":["ipv4","phone","uuid"]})")));
     for (const std::string text : {
              "192.168.1.1",
              "10.0.0.1",
@@ -2199,3 +2199,57 @@ BOOST_AUTO_TEST_CASE(window_cache_accounts_container_overhead) {
     BOOST_CHECK(cache.find(second, tokens));
 }
 #endif
+
+BOOST_AUTO_TEST_CASE(uuid_cookie_pair_masking) {
+    camo::Masking masking;
+    for (const std::string text : {
+             "550e8400-e29b-41d4-a716-446655440000",
+             "550E8400-E29B-41D4-A716-446655440000",
+             "id=6f1d9c84-2a6e-4d31-9f0a-2b6c8d4e1f00; done"}) {
+        const auto masked = masking.mask(text);
+        BOOST_TEST_CONTEXT(text) {
+            BOOST_CHECK(masked.contains("CAMO_"));
+            BOOST_CHECK_EQUAL(masking.restore(masked), text);
+        }
+    }
+    for (const std::string text : {
+             "00000000-0000-0000-0000-000000000000",
+             "550e8400-e29b-91d4-a716-446655440000",
+             "550e8400-e29b-41d4-0716-446655440000",
+             "x550e8400-e29b-41d4-a716-446655440000",
+             "-550e8400-e29b-41d4-a716-446655440000",
+             "550e8400-e29b-41d4-a716-446655440000-dead"}) {
+        BOOST_TEST_CONTEXT(text) {
+            BOOST_CHECK_EQUAL(masking.mask(text), text);
+        }
+    }
+
+    for (const std::string text : {
+             "sessionid=abc123; Path=/; HttpOnly",
+             "Set-Cookie: auth_token=xyz789; Domain=example.com; SameSite=Lax",
+             "XSRF-TOKEN=tokval; Path=/",
+             "connect.sid=s%3A123; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure",
+             "JSESSIONID=ABC123; HttpOnly",
+             "_session_id=abc; Max-Age=3600",
+             "PHPSESSID=xyz; Path=/"}) {
+        const auto masked = masking.mask(text);
+        BOOST_TEST_CONTEXT(text) {
+            BOOST_CHECK(masked.contains("CAMO_"));
+            BOOST_CHECK(masked.contains("Path=") || masked.contains("Domain=") ||
+                        masked.contains("Expires=") || masked.contains("HttpOnly") ||
+                        masked.contains("Secure") || masked.contains("Max-Age=") ||
+                        masked.contains("SameSite="));
+            BOOST_CHECK_EQUAL(masking.restore(masked), text);
+        }
+    }
+    for (const std::string text : {
+             "username=alice; Path=/",
+             "president=yes; Path=/",
+             "order_id=123; Expires=Wed",
+             "sessionid=abc123; prefs=dark",
+             "token=abc123; custom=value"}) {
+        BOOST_TEST_CONTEXT(text) {
+            BOOST_CHECK_EQUAL(masking.mask(text), text);
+        }
+    }
+}

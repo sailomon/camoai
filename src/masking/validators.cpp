@@ -768,6 +768,25 @@ bool validate_phone(std::string_view text, std::size_t start, std::size_t end) {
     return true;
 }
 
+bool validate_uuid(std::string_view text, std::size_t start, std::size_t end) {
+    if (!token_boundaries(text, start, end)) return false;
+    if (start && text[start - 1] == '-') return false;
+    if (end < text.size() && text[end] == '-') return false;
+    const auto raw = text.substr(start, end - start);
+    if (raw.size() != 36) return false;
+    auto hex = [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    };
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (raw[i] != '-') return false;
+        } else if (!hex(raw[i])) return false;
+    }
+    if (raw[14] < '1' || raw[14] > '8') return false;
+    const auto variant = static_cast<char>(std::tolower(static_cast<unsigned char>(raw[19])));
+    return variant == '8' || variant == '9' || variant == 'a' || variant == 'b';
+}
+
 bool validate_ipv4(std::string_view text, std::size_t start, std::size_t end) {
     if (!token_boundaries(text, start, end)) return false;
     if (start && text[start - 1] == '.') return false;

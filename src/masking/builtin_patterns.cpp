@@ -38,6 +38,8 @@ Patterns build_patterns(const Json& config, bool classify,
         {"github_pat", R"(\bgithub_pat_[A-Za-z0-9_]{20,})"},
         {"slack", R"(\bxox[baprs]-[A-Za-z0-9-]{10,})"},
         {"jwt", R"(\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"},
+        {"uuid", {}},
+        {"cookie_pair", {}},
         {"phone", {}},
         {"ipv4", {}},
         {"ipv6", {}},
@@ -111,6 +113,14 @@ Patterns build_patterns(const Json& config, bool classify,
             R"(|\b\d{2}[-. ]\d{2}[-. ]\d{2}[-. ]\d{2}\b)" +
             ")" + extension + ")";
     }();
+    const auto cookie_pair_expression = [] {
+        const std::string name =
+            R"((?:(?:JSESSIONID|PHPSESSID|ASP\.NET_SessionId|ASPSESSIONID[A-Z0-9]*|sessionid|sessid|authtoken|accesstoken|refreshtoken|idtoken|sessiontoken|csrftoken|xsrftoken)|(?:[_.-]*(?:[A-Za-z0-9]+[_.-])*(?:session|auth|token|sid)(?:[_.-][A-Za-z0-9]+)*)))";
+        const std::string attribute =
+            R"((?:Path|Domain|Expires|Max-Age|HttpOnly|Secure|SameSite))";
+        return "(?i:(\\b" + name + "=([^;\\s]+)[ \\t]*;[ \\t]*" +
+               attribute + "\\b(?:=[^;\\r\\n]*)?))";
+    }();
     std::map<std::string, Deterministic> deterministic = {
         // Space-separated prose labels are already covered by record_id.
         {"customer_id", {labeled_id("customer[_-]?(?:id|number|no)", R"((?:[A-Z]{1,6}-?)?\d{5,16})"),
@@ -123,6 +133,11 @@ Patterns build_patterns(const Json& config, bool classify,
                             complete_id, PatternAction::mask, 2, {2}}},
         {"ein", {labeled_id("tax[ _-]?(?:id|number)|ein", R"(\d{2}-\d{7})"),
                  named("us_ein"), PatternAction::mask, 2, {2}}},
+        {"uuid", {
+            R"((?i:\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b))",
+            validate_uuid
+        }},
+        {"cookie_pair", {cookie_pair_expression, {}, PatternAction::mask, 2, {2}}},
         {"phone", {phone_expression, validate_phone}},
         {"ipv4", {R"(\b(?:\d{1,3}\.){3}\d{1,3}\b)", validate_ipv4}},
         {"ipv6", {R"((?i:[0-9a-f:]*:[0-9a-f:]*[0-9a-f](?:\.[0-9]{1,3}){0,3}))", validate_ipv6}},

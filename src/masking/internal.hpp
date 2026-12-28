@@ -404,6 +404,7 @@ bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_
 bool validate_postal_address(std::string_view text, std::size_t start, std::size_t end);
 bool validate_record_id(std::string_view text, std::size_t start, std::size_t end);
 bool validate_phone(std::string_view text, std::size_t start, std::size_t end);
+bool validate_uuid(std::string_view text, std::size_t start, std::size_t end);
 bool validate_ipv4(std::string_view text, std::size_t start, std::size_t end);
 bool validate_ipv6(std::string_view text, std::size_t start, std::size_t end);
 bool validate_mac_address(std::string_view text, std::size_t start, std::size_t end);
