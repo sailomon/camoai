@@ -229,9 +229,6 @@ std::string postal_address_expression() {
         "(?:" + calendar_street + "|" + name + "(?:[ \\t]+" + name + "){0,3})" +
         R"REG([ \t]+\d{1,4}[A-Z]?(?:[/\\]\d{1,4}[A-Z]?|(?:[ \t]+|[ \t]*(?:,|\r?\n)[ \t]*)(?:m\.|lok\.?)[ \t]*\d{1,4}[A-Z]?)?)REG" +
         separator + R"REG((?:PL-)?\d{2}-\d{3}[ \t]+)REG" + name + "(?:[ \\t]+" + name + "){0,2}";
-    const std::string finnish =
-        R"REG([A-ZÅÄÖ][A-ZÅÄÖ'.-]*(?:katu|tie|kuja|polku|ranta|kaari|väylä|raitti|tori|puisto|aukio|gatan|vägen)[ \t]+\d{1,4}(?:-\d{1,4})?(?:[ \t]*[A-Z](?:[ \t]*\d{1,4})?)?)REG" +
-        separator + R"REG((?:FI-)?\d{5}[ \t]+)REG" + name;
     // Require a street designator as well as a house number and postal locality.
     // Keep proper names capitalized inside the case-insensitive outer expression.
     const std::string proper = R"REG((?-i:\p{Lu})[\p{L}'’-]*)REG";
@@ -242,7 +239,7 @@ std::string postal_address_expression() {
         R"REG(\b(?:Calle|Avenida|Plaza|Paseo|Via|Viale|Piazza|Corso)[ \t]+)REG" + connector + locality;
     const std::string european = "(?:" + german + "|" + spanish_italian + ")" +
         R"REG(,?[ \t]+\d{1,4}[A-Z]?)REG" + separator + R"REG((?:(?:DE|ES|IT)-)?\d{5}[ \t]+)REG" + locality;
-    return "(?i:(?:" + english + "|" + polish + "|" + finnish + "|" + european + "))";
+    return "(?i:(?:" + english + "|" + polish + "|" + european + "))";
 }
 
 std::string record_id_expression() {

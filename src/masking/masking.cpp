@@ -141,6 +141,7 @@ void resolve_detections(std::vector<Detection>& spans) {
     auto outranks = [&](const Detection& a, const Detection& b) {
         if (a.block != b.block) return a.block;
         if (a.redact != b.redact) return a.redact;
+        if (a.flag != b.flag) return !a.flag;
         if (a.confidence != b.confidence) return a.confidence > b.confidence;
         if (source_rank(a.source) != source_rank(b.source))
             return source_rank(a.source) > source_rank(b.source);
@@ -152,6 +153,7 @@ void resolve_detections(std::vector<Detection>& spans) {
         if (a.end != b.end) return a.end > b.end;
         if (a.block != b.block) return a.block;
         if (a.redact != b.redact) return a.redact;
+        if (a.flag != b.flag) return !a.flag;
         if (a.confidence != b.confidence) return a.confidence > b.confidence;
         if (source_rank(a.source) != source_rank(b.source))
             return source_rank(a.source) > source_rank(b.source);
@@ -169,6 +171,7 @@ void resolve_detections(std::vector<Detection>& spans) {
             current.end = std::max(current.end, span.end);
             current.block = current.block || span.block;
             current.redact = current.redact || span.redact;
+            current.flag = current.flag && span.flag;
             current.confidence = std::max(current.confidence, span.confidence);
             current.source = preferred.source;
             current.group = preferred.group;
@@ -214,7 +217,7 @@ void Masking::check_tool(std::string_view text) const {
     }
 }
 
-static bool has_pattern(std::string_view text, const Patterns& patterns_);
+static bool has_pattern(std::string_view text, const Patterns& patterns_, bool relax_strict);
 
 bool Masking::contains_secret(std::string_view text, bool inspect_entities) const {
     // Keys, signed history and opaque values cannot safely be rewritten.
@@ -243,19 +246,23 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
     if (mentions_remembered(text)) return true;
     if ((literal_count() || entropy_threshold) && !discover(*this, text, nullptr).empty()) return true;
     if (patterns_.empty()) return false;
-    if (has_pattern(text, patterns_)) return true;
+    const bool relax_strict = privacy.relax_strict_detection;
+    if (has_pattern(text, patterns_, relax_strict)) return true;
     auto view = unicode_view(text);
     if (view.text.empty()) return false;
-    if (view.text != text && has_pattern(view.text, patterns_)) return true;
-    return view.compact() && has_pattern(view.text, patterns_);
+    if (view.text != text && has_pattern(view.text, patterns_, relax_strict)) return true;
+    return view.compact() && has_pattern(view.text, patterns_, relax_strict);
 }
 
-static bool has_pattern(std::string_view text, const Patterns& patterns_) {
+static bool has_pattern(std::string_view text, const Patterns& patterns_, bool relax_strict) {
+    auto accepted = [relax_strict](const ValidationResult& result) {
+        return result.valid || (relax_strict && result.shape_only);
+    };
     GuardPassCache guards;
     std::vector<CredentialMatch> credential_matches;
     std::vector<Detection> fast_matches;
     for (const auto& pattern : patterns_) {
-        if (!guards.passes(pattern, text)) continue;
+        if (!guards.passes(pattern, text) || pattern.action == PatternAction::flag) continue;
         if (pattern.credential_scanner) {
             credential_matches.clear();
             pattern.credential_scanner->scan(text, guards.lowered(text), credential_matches);
@@ -272,7 +279,7 @@ static bool has_pattern(std::string_view text, const Patterns& patterns_) {
             for (const auto& span : fast_matches) {
                 const auto match = text.substr(span.start, span.end - span.start);
                 if (pattern.allows(match)) continue;
-                if (pattern.validate && !pattern.validate(text, span.start, span.end)) continue;
+                if (pattern.validate && !accepted(pattern.validate(text, span.start, span.end))) continue;
                 return true;
             }
             continue;
@@ -309,7 +316,7 @@ static bool has_pattern(std::string_view text, const Patterns& patterns_) {
                 if (!found) continue;
             }
             if (pattern.allows(target)) continue;
-            if (pattern.validate && !pattern.validate(text, start, end)) continue;
+            if (pattern.validate && !accepted(pattern.validate(text, start, end))) continue;
             return true;
         }
     }
@@ -322,6 +329,12 @@ bool Masking::is_credential_field(std::string_view key) const {
 
 std::string Masking::mask_context(std::string_view text, PatternAction action, std::string_view name) {
     if (text.empty() || is_mapped_token(text)) return std::string(text);
+    if (action == PatternAction::flag) {
+        ++counts.regex;
+        ++counts.types[std::string(name)];
+        if (shadow_) ++counts.would_flagged; else ++counts.flagged;
+        return std::string(text);
+    }
     if (action == PatternAction::block) {
         if (shadow_) {
             ++counts.regex;
@@ -349,6 +362,12 @@ std::string Masking::mask_credential(std::string_view text) {
         (credentials_ && text.size() < credentials_->min_length))
         return std::string(text);
     const auto action = credential_action();
+    if (action == PatternAction::flag) {
+        ++counts.regex;
+        ++counts.types["credential"];
+        if (shadow_) ++counts.would_flagged; else ++counts.flagged;
+        return std::string(text);
+    }
     if (action == PatternAction::block) {
         if (shadow_) {
             ++counts.regex;
@@ -370,11 +389,32 @@ std::string Masking::mask_credential(std::string_view text) {
     return mapping_token(text);
 }
 
-static Detections scan_patterns(std::string_view text, const Patterns& patterns_, const auto& workers_) {
+static Detections scan_patterns(std::string_view text, const Patterns& patterns_, const auto& workers_,
+                                 bool relax_strict) {
     GuardPassCache guards;
     std::vector<unsigned char> guard_pass;
     auto scan = [&](std::size_t slot, const auto& pattern, Detections& matches) {
         if (slot < guard_pass.size() && !guard_pass[slot]) return;
+        auto accept = [&](Detection& span, std::size_t start, std::size_t end) {
+            auto result = pattern.validate ? pattern.validate(text, start, end)
+                                           : ValidationResult::accept();
+            if (!result.valid && !result.shape_only) return false;
+            const bool configured_flag = pattern.action == PatternAction::flag;
+            if (configured_flag) {
+                span.flag = true;
+                span.redact = false;
+                span.block = false;
+            } else if (result.shape_only && !relax_strict) {
+                span.flag = true;
+                span.redact = false;
+                span.block = false;
+            } else {
+                span.redact = pattern.action == PatternAction::redact;
+                span.block = pattern.action == PatternAction::block;
+            }
+            span.source = pattern.validate ? DetectionSource::validator : DetectionSource::regex;
+            return true;
+        };
         std::string_view single;
         std::vector<std::string_view> captures;
         const bool classified = pattern.groups && !pattern.groups->empty();
@@ -403,14 +443,13 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
                 if (!found) return;
             }
             if (pattern.allows(target)) return;
-            if (pattern.validate && !pattern.validate(text, start, end)) return;
-            auto& span = matches.emplace_back(start, end);
-            span.redact = pattern.action == PatternAction::redact;
-            span.block = pattern.action == PatternAction::block;
-            span.source = pattern.validate ? DetectionSource::validator : DetectionSource::regex;
+            Detection span{start, end};
+            if (!accept(span, start, end)) return;
+            matches.push_back(span);
+            auto& stored = matches.back();
             if (classified) {
                 for (unsigned i = 1; i < captures.size(); ++i) {
-                    if (!parts[i].empty()) { span.group = pattern.group_offset + i; break; }
+                    if (!parts[i].empty()) { stored.group = pattern.group_offset + i; break; }
                 }
             }
         };
@@ -421,8 +460,11 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
                 if (pattern.allows(std::string_view(text.data() + entry.value_start,
                                                     entry.value_end - entry.value_start))) continue;
                 auto& span = matches.emplace_back(entry.value_start, entry.value_end);
-                span.redact = pattern.action == PatternAction::redact;
-                span.block = pattern.action == PatternAction::block;
+                if (pattern.action == PatternAction::flag) span.flag = true;
+                else {
+                    span.redact = pattern.action == PatternAction::redact;
+                    span.block = pattern.action == PatternAction::block;
+                }
                 span.source = DetectionSource::context;
                 if (classified) span.group = pattern.group_offset + 1;
             }
@@ -435,13 +477,10 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
                 const auto target = std::string_view(text.data() + candidate.start,
                                                      candidate.end - candidate.start);
                 if (pattern.allows(target)) continue;
-                if (pattern.validate && !pattern.validate(text, candidate.start, candidate.end))
-                    continue;
-                auto& span = matches.emplace_back(candidate.start, candidate.end);
-                span.redact = pattern.action == PatternAction::redact;
-                span.block = pattern.action == PatternAction::block;
-                span.source = pattern.validate ? DetectionSource::validator : DetectionSource::regex;
+                Detection span{candidate.start, candidate.end};
+                if (!accept(span, candidate.start, candidate.end)) continue;
                 if (classified) span.group = pattern.group_offset + 1;
+                matches.push_back(span);
             }
             return;
         }
@@ -482,7 +521,7 @@ static void document_surnames(std::string_view text, const Detections& entities,
     // Never decide uniqueness from a truncated list of candidates.
     if (entities.size() > 256) return;
     static const RE2 full_name(R"(\p{Lu}\p{Ll}{2,} (\p{Lu}\p{Ll}{4,}))");
-    static const RE2 common(R"(Black|White|Brown|Green|March|April|August|Young|North|South|Stone|Grant|Price|Field|House|Light|Power|Sales|Group|Trust|Support|Service|Services|Office|Street|London|Helsinki|Warszawa)");
+    static const RE2 common(R"(Black|White|Brown|Green|March|April|August|Young|North|South|Stone|Grant|Price|Field|House|Light|Power|Sales|Group|Trust|Support|Service|Services|Office|Street|London|Warszawa)");
     struct Candidate {
         std::string_view full;
         double confidence;
@@ -524,16 +563,16 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
     DetectionCounts scratch;
     auto& observed_counts = observed ? *observed : scratch;
     auto regex = [&] {
-        auto matches = scan_patterns(text, patterns_, workers_);
+        auto matches = scan_patterns(text, patterns_, workers_, privacy.relax_strict_detection);
         if (patterns_.empty()) return matches;
         auto view = unicode_view(text);
         if (view.text.empty()) return matches;
         auto key = [](const Detection& d) {
-            return std::tuple(d.start, d.end, d.group, d.source, d.redact, d.block);
+            return std::tuple(d.start, d.end, d.group, d.source, d.redact, d.block, d.flag);
         };
         std::set<decltype(key(Detection{0, 1}))> seen;
         auto collect = [&] {
-            auto extra = scan_patterns(view.text, patterns_, workers_);
+            auto extra = scan_patterns(view.text, patterns_, workers_, privacy.relax_strict_detection);
             if (extra.empty()) return;
             if (seen.empty()) for (const auto& d : matches) seen.insert(key(d));
             for (auto d : extra) {
@@ -672,6 +711,12 @@ std::string Masking::redact_in_place(std::string_view text, bool inspect_entitie
             offset = span.end;
             continue;
         }
+        if (span.flag) {
+            if (shadow_) ++counts.would_flagged; else ++counts.flagged;
+            output.append(text.substr(span.start, span.end - span.start));
+            offset = span.end;
+            continue;
+        }
         output += "[REDACTED]";
         if (shadow_) ++counts.would_redacted; else ++counts.redacted;
         offset = span.end;
@@ -684,6 +729,13 @@ std::string Masking::redact_in_place(std::string_view text, bool inspect_entitie
 bool Masking::has_detection(std::string_view text, bool inspect_entities) {
     const auto spans = detect_spans(text, inspect_entities, nullptr, false);
     if (spans.empty()) return false;
+    const bool actionable = std::ranges::any_of(spans, [](const Detection& span) { return !span.flag; });
+    if (!actionable) {
+        for (const auto& span : spans) if (span.flag) {
+            if (shadow_) ++counts.would_flagged; else ++counts.flagged;
+        }
+        return false;
+    }
     // The caller is inspecting an opaque binary payload that will be removed
     // instead of ring-fencing individual spans; mark the request sensitive.
     // In shadow, blocked spans are already counted by detect_spans; do not also
@@ -705,6 +757,12 @@ std::string Masking::mask(std::string_view text, bool inspect_entities) {
         const auto match = text.substr(start, end - start);
         output.append(text.substr(offset, start - offset));
         if (span.block) {
+            output.append(match);
+            offset = end;
+            continue;
+        }
+        if (span.flag) {
+            if (shadow_) ++counts.would_flagged; else ++counts.flagged;
             output.append(match);
             offset = end;
             continue;

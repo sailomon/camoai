@@ -298,6 +298,7 @@ BOOST_AUTO_TEST_CASE(management_shadow_audit_actions) {
     BOOST_CHECK_EQUAL(recorded.at("would_actions").at("masked").get<std::size_t>(), 2u);
     BOOST_CHECK_EQUAL(recorded.at("would_actions").at("redacted").get<std::size_t>(), 0u);
     BOOST_CHECK_EQUAL(recorded.at("would_actions").at("blocked").get<std::size_t>(), 0u);
+    BOOST_CHECK_EQUAL(recorded.at("would_actions").at("flagged").get<std::size_t>(), 0u);
     BOOST_CHECK_EQUAL(recorded.at("shadow_errors").get<std::size_t>(), 1u);
     BOOST_CHECK(management.read(camo::EventQuery("/audit?mode=enforce")).events.empty());
     BOOST_CHECK(management.read(camo::EventQuery("/audit?would_decision=blocked")).events.empty());
@@ -311,6 +312,16 @@ BOOST_AUTO_TEST_CASE(management_shadow_audit_actions) {
     auto blocked_page = management.read(camo::EventQuery("/audit?mode=shadow&would_decision=blocked"));
     BOOST_REQUIRE_EQUAL(blocked_page.events.size(), 1u);
     BOOST_CHECK(blocked_page.events.front()->at("would_decision") == "blocked");
+    camo::RequestEvent flagged;
+    flagged.provider = &provider;
+    flagged.status = 200;
+    flagged.shadow = true;
+    flagged.counts.would_flagged = 1;
+    management.record(flagged);
+    auto flagged_page = management.read(camo::EventQuery("/audit?mode=shadow&would_decision=flagged"));
+    BOOST_REQUIRE_EQUAL(flagged_page.events.size(), 1u);
+    BOOST_CHECK(flagged_page.events.front()->at("would_decision") == "flagged");
+    BOOST_CHECK_EQUAL(flagged_page.events.front()->at("would_actions").at("flagged").get<std::size_t>(), 1u);
     camo::RequestEvent enforced;
     enforced.provider = &provider;
     enforced.status = 200;
@@ -320,17 +331,19 @@ BOOST_AUTO_TEST_CASE(management_shadow_audit_actions) {
     BOOST_CHECK(enforced_page.events.front()->at("mode") == "enforce");
     BOOST_CHECK(!enforced_page.events.front()->contains("would_decision"));
     const auto stats = management.stats(0);
-    BOOST_CHECK_EQUAL(stats.at("shadow").at("would_act").get<std::size_t>(), 2u);
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("would_act").get<std::size_t>(), 3u);
     BOOST_CHECK_EQUAL(stats.at("shadow").at("would_masked").get<std::size_t>(), 3u);
     BOOST_CHECK_EQUAL(stats.at("shadow").at("would_blocked").get<std::size_t>(), 1u);
+    BOOST_CHECK_EQUAL(stats.at("shadow").at("would_flagged").get<std::size_t>(), 1u);
     BOOST_CHECK_EQUAL(stats.at("shadow").at("would_routed").get<std::size_t>(), 1u);
     BOOST_CHECK_EQUAL(stats.at("shadow").at("errors").get<std::size_t>(), 1u);
     BOOST_CHECK(stats.at("detections").empty());
     const auto metrics = management.usage_metrics();
-    BOOST_CHECK(metrics.find("camoai_shadow_would_act_total 2\n") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_shadow_would_act_total 3\n") != std::string::npos);
     BOOST_CHECK(metrics.find("camoai_shadow_would_masked_total 3\n") != std::string::npos);
     BOOST_CHECK(metrics.find("camoai_masked_secrets_by_type_total") == std::string::npos);
     BOOST_CHECK(metrics.find("camoai_shadow_would_blocked_total 1\n") != std::string::npos);
+    BOOST_CHECK(metrics.find("camoai_shadow_would_flagged_total 1\n") != std::string::npos);
     BOOST_CHECK(metrics.find("camoai_shadow_would_routed_total 1\n") != std::string::npos);
     BOOST_CHECK(metrics.find("camoai_shadow_errors_total 1\n") != std::string::npos);
 }

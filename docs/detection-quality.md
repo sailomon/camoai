@@ -215,14 +215,13 @@ common words stay intact when used in another case or inside a larger word
 (`Mark` does not mask `mark` or `Markdown`). Set `privacy.repeated_mentions` to
 `false` to disable reuse, including the inflection rules below.
 
-### Polish and Finnish case forms
+### Polish case forms
 
 A remembered title-case name can also match selected case forms in later fields.
-For example, `Łukasz Wiśniewski` covers `Wiśniewskiemu`, `Mäkinen` covers
-`Mäkisellä`, and `Helsinki` covers `Helsingissä`. The matcher checks the last
-word of a one- or two-word name against fixed endings for Polish `-ski`, `-ska`,
-`-cki`, `-cka`, `-ak`, `-czyk` and Finnish `-nen`, `-la`, `-lä`, plus specific
-forms of Warszawa and Helsinki. Spelling, capitalization and diacritics matter.
+For example, `Łukasz Wiśniewski` covers `Wiśniewskiemu`, and `Warszawa`
+covers `Warszawie`. The matcher checks the last word of a one- or two-word name
+against fixed endings for Polish `-ski`, `-ska`, `-cki`, `-cka`, `-ak`, `-czyk`,
+plus specific forms of Warszawa. Spelling, capitalization and diacritics matter.
 These rules assume a base form and can miss irregular names or match a homonym.
 They inherit the original masking or redaction decision. Reversible masking
 restores the observed spelling. Derived forms never seed additional matches.

@@ -20,7 +20,8 @@ class WorkSharing;
 struct DetectionCounts {
     std::map<std::string, std::size_t> types;
     std::size_t hits{}, misses{}, waits{}, regex{}, ner{}, masked{}, redacted{};
-    std::size_t would_masked{}, would_redacted{}, would_blocked{}, would_routed{}, shadow_errors{};
+    std::size_t flagged{};
+    std::size_t would_masked{}, would_redacted{}, would_blocked{}, would_routed{}, would_flagged{}, shadow_errors{};
 };
 
 enum class DetectionSource : unsigned char {
@@ -39,6 +40,7 @@ struct Detection {
     unsigned group = 0;
     float confidence = 1.0f;
     DetectionSource source = DetectionSource::regex;
+    bool flag = false;
 };
 
 struct PolicyBlocked : std::runtime_error {

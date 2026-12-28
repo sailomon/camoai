@@ -79,6 +79,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `privacy.ocr.timeout_ms` | integer, minimum: 100, maximum: 60000 | OCR process timeout in milliseconds. |
 | `privacy.ocr.max_output_bytes` | integer, minimum: 1, maximum: 16777216 | Maximum OCR stdout bytes accepted before removing the raster media fail-closed. |
 | `privacy.repeated_mentions` | boolean | Reuse high-confidence entity matches within one request across fields and repeated tool results. |
+| `privacy.relax_strict_detection` | boolean | Mask checksum-shaped identifier candidates even when checksum validation fails. By default shape-only candidates are flagged for review and leave text unchanged. |
 | `secrets` | object, no extra keys | Secret discovery sources refreshed by masking contexts. |
 | `secrets.env` | array, maximum items: 32 | Environment variable names to read as literal secrets. |
 | `secrets.files` | array, maximum items: 32 | Config-relative secret source file paths. |
@@ -241,7 +242,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `credentials` | object, no extra keys | Context-based credential field detection in logs, assignments, JSON and tool output. |
 | `credentials.fields` | array, minimum items: 1, maximum items: 256, unique items: True | Exact case-insensitive credential field names, replacing the default list. |
 | `credentials.additional_fields` | array, minimum items: 1, maximum items: 256, unique items: True | Additional credential field names appended to the defaults. |
-| `credentials.action` | string, enum: mask, redact, block | Action for context-detected credential values. |
+| `credentials.action` | string, enum: mask, redact, block, flag | Action for context-detected credential values. |
 | `credentials.min_length` | integer, minimum: 1, maximum: 256 | Minimum value length for a credential field match. |
 | `json_context` | object, no extra keys | Field-path and alias policy for PII in nested JSON, serialized tool arguments and results. |
 | `json_context.enabled` | boolean | Enable JSON-context field detection; false clears the fields. |
@@ -258,8 +259,8 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `disabled` | array, unique items: True | Built-in detector names to disable. |
 | `patterns` | object, extra keys: #/$defs/rule | Named custom regex, literal or source rules. |
 | `patterns.<name>` | object | Rule entry (rule). |
-| `builtin_actions` | object, extra keys: string | Per-built-in action overrides; credential built-ins default to redact, email/PII to mask. |
-| `builtin_actions.<name>` | string, enum: mask, redact, block |  |
+| `builtin_actions` | object, extra keys: string | Per-built-in action overrides; credential built-ins default to redact, email/PII to mask. flag records detections without changing text. |
+| `builtin_actions.<name>` | string, enum: mask, redact, block, flag |  |
 | `allowlist` | object, no extra keys | Exact match exceptions for reversible mask rules. |
 | `allowlist.builtin` | object, extra keys: array | Allowlisted built-in matches. |
 | `allowlist.builtin.<name>` | array, minimum items: 1 |  |
@@ -271,5 +272,6 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 Each entry in `patterns`, `project_rules.*`, `provider_rules.*` or
 `application_rules.*` is a regex string or an object with exactly one of
 `regex`, `literal` or `source`, optionally followed by `action` for regex
-and literal rules (`mask`, `redact` or `block`). Source rules contain a
-`files` and/or `symbols` array and are always reversible masks.
+and literal rules (`mask`, `redact`, `block` or `flag`; `flag` records
+detections without changing text). Source rules contain a `files` and/or
+`symbols` array and are always reversible masks.

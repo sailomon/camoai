@@ -29,15 +29,15 @@ named-month date formats, invalid calendar dates, legal-prose controls
 ## European address examples
 
 `postal_address` masks `ul. Zielona 12 m. 4, 00-001 Warszawa` and
-`Żurawia 15/7, 00-515 Warszawa` as complete addresses. Finnish addresses
-such as `Hämeentie 12 B 34, 00530 Helsinki` can include a staircase letter
-and apartment number. A line break can replace the comma before the postal
-code. The optional country prefixes are `PL-` and `FI-` respectively.
+`Żurawia 15/7, 00-515 Warszawa` as complete addresses, as well as European
+addresses such as `Musterstraße 123, 12345 Berlin` and
+`Via Roma 123, 00100 Roma`. A line break can replace the comma before the
+postal code. The optional country prefixes are `PL-`, `DE-`, `ES-` and
+`IT-`.
 
-These rules expect a capitalized locality and a postal code. Finnish streets
-use common endings such as `katu`, `tie` and `kuja`. Unusual street names
-and lowercase addresses may be missed. The detector checks the format only
-and does not verify that a postal code belongs to a locality.
+These rules expect a capitalized locality and a postal code. Unusual street
+names and lowercase addresses may be missed. The detector checks the format
+only and does not verify that a postal code belongs to a locality.
 
 ## Built-in detectors
 

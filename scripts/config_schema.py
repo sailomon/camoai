@@ -149,8 +149,9 @@ def docs(schema):
         "Each entry in `patterns`, `project_rules.*`, `provider_rules.*` or",
         "`application_rules.*` is a regex string or an object with exactly one of",
         "`regex`, `literal` or `source`, optionally followed by `action` for regex",
-        "and literal rules (`mask`, `redact` or `block`). Source rules contain a",
-        "`files` and/or `symbols` array and are always reversible masks.",
+        "and literal rules (`mask`, `redact`, `block` or `flag`; `flag` records",
+        "detections without changing text). Source rules contain a `files` and/or",
+        "`symbols` array and are always reversible masks.",
         "",
     ])
     return "\n".join(lines)

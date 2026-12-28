@@ -24,7 +24,18 @@ namespace re2 { class RE2; }
 
 namespace camo {
 
-enum class PatternAction { mask, redact, block };
+enum class PatternAction { mask, redact, block, flag };
+
+struct ValidationResult {
+    bool valid = false;
+    bool shape_only = false;
+    ValidationResult() = default;
+    ValidationResult(bool accepted) : valid(accepted) {}
+    static constexpr ValidationResult accept() { return ValidationResult(true); }
+    static constexpr ValidationResult shape() { return ValidationResult(false, true); }
+    static constexpr ValidationResult reject() { return ValidationResult(); }
+    constexpr ValidationResult(bool accepted, bool shape) : valid(accepted), shape_only(shape) {}
+};
 
 struct GuardClause {
     std::vector<std::string> literals;
@@ -47,7 +58,7 @@ struct Pattern {
     std::shared_ptr<const Exceptions> exceptions;
     unsigned capture_count = 0;
     std::vector<unsigned> target_groups;
-    std::function<bool(std::string_view, std::size_t, std::size_t)> validate;
+    std::function<ValidationResult(std::string_view, std::size_t, std::size_t)> validate;
     std::shared_ptr<const PatternGuard> guard;
     std::shared_ptr<const GuardIndex> guard_index;
     std::size_t guard_slot = 0;

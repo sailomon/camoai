@@ -536,7 +536,8 @@ Json config_preview(const Config& config) {
                 {"ocr_enabled", !privacy.ocr_command.empty()},
                 {"ocr_timeout_ms", privacy.ocr_timeout_ms},
                 {"ocr_max_output_bytes", privacy.ocr_max_output_bytes},
-                {"profile", privacy.profile}, {"repeated_mentions", privacy.repeated_mentions}
+                {"profile", privacy.profile}, {"repeated_mentions", privacy.repeated_mentions},
+                {"relax_strict_detection", privacy.relax_strict_detection}
             }}
         }}
     };

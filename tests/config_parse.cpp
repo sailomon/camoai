@@ -205,12 +205,15 @@ BOOST_AUTO_TEST_CASE(config_parse_validation_helpers) {
                           Json{{"ocr", {{"timeout_ms", 500}}}}), std::invalid_argument);
     BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
                           Json{{"repeated_mentions", "yes"}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::config_parse::parse_privacy(
+                          Json{{"relax_strict_detection", "yes"}}), std::invalid_argument);
     auto privacy = camo::config_parse::parse_privacy(Json{
         {"unknown_fields", "reject"}, {"profile", "maximum"}, {"media", "strip"},
-        {"repeated_mentions", true},
+        {"repeated_mentions", true}, {"relax_strict_detection", true},
         {"ocr", {{"command", {"ocr", "{input}"}}, {"timeout_ms", 500}, {"max_output_bytes", 1000}}}});
     BOOST_CHECK(privacy.unknown_fields == camo::PrivacySettings::UnknownFields::reject);
     BOOST_CHECK(privacy.media == camo::PrivacySettings::Media::strip);
+    BOOST_CHECK(privacy.relax_strict_detection);
     BOOST_CHECK_EQUAL(privacy.ocr_timeout_ms, 500u);
     privacy = camo::config_parse::parse_privacy(Json{
         {"unknown_fields", "inspect"}, {"profile", "balanced"}, {"media", "reject"}});

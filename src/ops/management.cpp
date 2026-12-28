@@ -195,7 +195,8 @@ void Management::record(const RequestEvent& e) {
     const bool would_routed = e.shadow && (e.would_route_provider != nullptr || c.would_routed > 0);
     const char* would_decision = !e.shadow ? nullptr :
         c.would_blocked ? "blocked" : would_routed ? "routed" :
-        c.would_redacted ? "redacted" : c.would_masked ? "masked" : "allowed";
+        c.would_redacted ? "redacted" : c.would_masked ? "masked" :
+        c.would_flagged ? "flagged" : "allowed";
     const auto api = e.provider ? e.provider->api : Api::chat;
     Json base{{"timestamp", timestamp}, {"provider", e.provider ? e.provider->name : "ingress"}, {"status", e.status},
               {"protocol", e.ingress ? "http" : api == Api::chat ? "chat" : api == Api::messages ? "messages" : api == Api::gemini ? "gemini" : "responses"}};
@@ -211,7 +212,7 @@ void Management::record(const RequestEvent& e) {
         base["would_decision"] = would_decision;
         base["would_route"] = would_routed;
         base["would_actions"] = {{"masked", c.would_masked}, {"redacted", c.would_redacted},
-                                 {"blocked", c.would_blocked}};
+                                 {"blocked", c.would_blocked}, {"flagged", c.would_flagged}};
         if (e.would_route_provider) base["would_route_provider"] = e.would_route_provider->name;
         if (c.shadow_errors) base["shadow_errors"] = c.shadow_errors;
     }
@@ -244,7 +245,9 @@ void Management::record(const RequestEvent& e) {
     would_masked_ += e.counts.would_masked;
     would_redacted_ += e.counts.would_redacted;
     would_blocked_ += e.counts.would_blocked;
-    if (e.shadow && (e.counts.would_masked || e.counts.would_redacted || e.counts.would_blocked))
+    would_flagged_ += e.counts.would_flagged;
+    if (e.shadow && (e.counts.would_masked || e.counts.would_redacted || e.counts.would_blocked ||
+                     e.counts.would_flagged))
         ++would_act_;
     would_routed_ += would_routed ? 1 : 0;
     shadow_errors_ += e.counts.shadow_errors;
@@ -331,6 +334,7 @@ std::string Management::usage_metrics() {
         "camoai_shadow_would_masked_total " + std::to_string(would_masked_) + "\n"
         "camoai_shadow_would_redacted_total " + std::to_string(would_redacted_) + "\n"
         "camoai_shadow_would_blocked_total " + std::to_string(would_blocked_) + "\n"
+        "camoai_shadow_would_flagged_total " + std::to_string(would_flagged_) + "\n"
         "camoai_shadow_would_routed_total " + std::to_string(would_routed_) + "\n"
         "camoai_shadow_errors_total " + std::to_string(shadow_errors_) + "\n"
         "camoai_upstream_tokens_total{dir=\"input\"} " + std::to_string(input_tokens_) + "\n"
@@ -378,7 +382,7 @@ Json Management::stats(unsigned active, unsigned active_streams) {
             {"input_tokens", input_tokens_}, {"output_tokens", output_tokens_}, {"token_reports", token_reports_}, {"detections", std::move(detections)},
             {"status_codes", std::move(status_codes)},
             {"shadow", {{"would_act", would_act_}, {"would_masked", would_masked_}, {"would_redacted", would_redacted_},
-                         {"would_blocked", would_blocked_}, {"would_routed", would_routed_},
+                         {"would_blocked", would_blocked_}, {"would_flagged", would_flagged_}, {"would_routed", would_routed_},
                          {"errors", shadow_errors_}}},
             {"latency_ms", std::move(latency)}};
 }

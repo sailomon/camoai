@@ -386,6 +386,10 @@ set(CAMO_MASKING_SOURCES
     src/masking/scanners/payment_card.cpp
     src/masking/scanners/phone.cpp
     src/masking/scanners/iban.cpp
+    src/masking/scanners/identifiers.cpp
+    src/masking/identifiers/catalog.cpp
+    src/masking/identifiers/checksums.cpp
+    src/masking/identifiers/context.cpp
     src/masking/validators.cpp
     src/masking/validators_text.cpp
     src/masking/builtin_patterns.cpp
@@ -519,7 +523,7 @@ if(BUILD_TESTING)
     endforeach()
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scan.txt" "person@example.org")
     check_cli(offline 1)
-    add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/simd_kernels.cpp tests/core_utilities.cpp tests/masking_protocol_edges.cpp tests/mcp_edges.cpp tests/async_log.cpp tests/config_parse.cpp src/app/config.cpp src/app/config_parse.cpp tests/core_credentials.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/fast_response.cpp tests/adapters.cpp tests/streaming.cpp tests/ops.cpp src/ops/management.cpp)
+    add_executable(camo_core_tests tests/discovery.cpp tests/core_masking.cpp tests/simd_kernels.cpp tests/core_utilities.cpp tests/masking_protocol_edges.cpp tests/mcp_edges.cpp tests/async_log.cpp tests/config_parse.cpp src/app/config.cpp src/app/config_parse.cpp tests/core_credentials.cpp tests/core_identifiers.cpp tests/core_context.cpp tests/core_protocol.cpp tests/core_multimodal.cpp tests/cache.cpp tests/protocol_edges.cpp tests/fast_response.cpp tests/adapters.cpp tests/streaming.cpp tests/ops.cpp src/ops/management.cpp)
     target_compile_definitions(camo_core_tests PRIVATE CAMOAI_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     if(CAMOAI_ONNXRUNTIME_ROOT)
         target_include_directories(camo_core_tests SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")

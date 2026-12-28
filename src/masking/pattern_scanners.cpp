@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "internal.hpp"
+#include "masking/identifiers/catalog.hpp"
+#include "masking/identifiers/shapes.hpp"
 
 #include <cctype>
 #include <cstddef>
@@ -733,6 +735,7 @@ void scan_filesystem_paths(std::string_view text, std::string_view, std::vector<
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view name) {
     if (name == "record_id") return make_fast_scanner(scan_record_ids);
     if (name == "filesystem_path") return make_fast_scanner(scan_filesystem_paths);
+    if (auto identifier = fast_scanner_identifier(name)) return identifier;
     using Factory = std::shared_ptr<const Pattern::FastScanner> (*)();
     static constexpr std::pair<std::string_view, Factory> scanners[] = {
         {"email", fast_scanner_email},
@@ -754,6 +757,8 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
 }
 
 GuardPtr builtin_prefilter(std::string_view name) {
+    if (id::is_national_identifier(name))
+        return guard([](std::string_view text, std::string_view) { return has_ascii_digit(text); });
     if (name == "private_key") return any_literal({{"PRIVATE KEY", false}});
     if (name == "email") return any_literal({{"@", false}});
     if (name == "openai") return any_literal({{"sk-", false}});

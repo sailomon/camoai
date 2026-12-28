@@ -45,7 +45,7 @@ BUILTINS = [
     "private_key", "email", "openai", "aws", "github", "gitlab", "azure", "google",
     "stripe", "connection_string", "api_key", "cookie_header", "github_pat", "slack",
     "jwt", "phone", "ipv4", "ipv6", "payment_card", "iban", "pesel", "nip", "regon",
-    "ssn", "finnish_id", "bearer", "prose_secret", "payment_code", "postal_address",
+    "ssn", "bearer", "prose_secret", "payment_code", "postal_address",
     "date_of_birth", "record_id", "credential",
 ]
 

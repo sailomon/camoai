@@ -127,7 +127,7 @@ private:
     std::uint64_t completed_{}, failed_{}, blocked_{};
     std::uint64_t masked_{}, redacted_{}, input_tokens_{}, output_tokens_{}, token_reports_{};
     std::uint64_t token_baseline_{}, token_sent_{}, token_impact_reports_{};
-    std::uint64_t would_act_{}, would_masked_{}, would_redacted_{}, would_blocked_{}, would_routed_{}, shadow_errors_{};
+    std::uint64_t would_act_{}, would_masked_{}, would_redacted_{}, would_blocked_{}, would_flagged_{}, would_routed_{}, shadow_errors_{};
     struct LatencySample { Clock::time_point at; double ms; };
     std::deque<LatencySample> latency_;
     unsigned streams_{};

@@ -149,7 +149,7 @@ accept `application`, `provider`, `request_id`, `mode=enforce|shadow`, `since` (
 `limit` (1–1000, default 100). Logs also accept `component=proxy` and
 `level=info|warn`. Audit decisions are `allowed`, `masked`, `redacted`,
 `blocked` or `failed`; shadow audits additionally filter by
-`would_decision=allowed|masked|redacted|blocked|routed`.
+`would_decision=allowed|masked|redacted|flagged|blocked|routed`.
 
 The newest matching records appear in chronological order. Streams replay
 that initial page and continue with new matches. Idle streams send comment
@@ -194,14 +194,15 @@ capacity and keep the upstream response ID. Shadow tracking entries expire with
 `jobs.ttl_seconds`, are removed when the upstream job reaches a terminal status,
 and are bounded independently of the job capacity. Enforcement rules are still evaluated so
 each shadow record can report `mode: "shadow"`, `would_decision`
-(`blocked` > `routed` > `redacted` > `masked` > `allowed`),
-`would_actions` (`masked`, `redacted`, `blocked`), `would_route`,
+(`blocked` > `routed` > `redacted` > `masked` > `flagged` > `allowed`),
+`would_actions` (`masked`, `redacted`, `blocked`, `flagged`), `would_route`,
 `would_route_provider` when a `sensitive_provider` route would be selected,
 and `shadow_errors` for detector failures. The real `decision` field remains
 the actual outcome (`allowed` or `failed`). No raw PII values are recorded.
 Metrics expose `camoai_shadow_would_act_total` (requests with at least one
-would-mask, would-redact or would-block action), `camoai_shadow_would_masked_total`,
-`camoai_shadow_would_redacted_total`, `camoai_shadow_would_blocked_total`,
+would-mask, would-redact, would-block or would-flag action),
+`camoai_shadow_would_masked_total`, `camoai_shadow_would_redacted_total`,
+`camoai_shadow_would_blocked_total`, `camoai_shadow_would_flagged_total`,
 `camoai_shadow_would_routed_total` and `camoai_shadow_errors_total`. The
 per-action counters count spans or entities, so a single request can contribute
 multiple actions and multiple PII types; `would_act` counts requests, not

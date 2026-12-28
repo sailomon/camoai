@@ -287,6 +287,13 @@ PrivacySettings parse_privacy(Json options) {
         privacy.repeated_mentions = value.get<bool>();
         options.erase("repeated_mentions");
     }
+    if (options.contains("relax_strict_detection")) {
+        const auto& value = options.at("relax_strict_detection");
+        if (!value.is_boolean())
+            throw std::invalid_argument("Expected privacy.relax_strict_detection boolean");
+        privacy.relax_strict_detection = value.get<bool>();
+        options.erase("relax_strict_detection");
+    }
     if (!options.empty()) throw std::invalid_argument("Unknown privacy setting");
     return privacy;
 }

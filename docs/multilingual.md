@@ -73,19 +73,14 @@ used.
 
 ## Multilingual local address and ID formats
 
-This coverage extends the multilingual samples with Finnish inflected names, diacritics
-(`Mäkinen`, `Åbo`, `Tampereella`, `Nokialla`) and more Polish inflected forms
-(`Anną`, `Łódź`), and adds deterministic local formats covered by
+This coverage extends the multilingual samples with Polish inflected forms
+(`Anną`, `Łódź`) and deterministic local formats covered by
 [`tests/fixtures/multilingual_local_pii.json`](../tests/fixtures/multilingual_local_pii.json)
-(13 synthetic cases):
+(6 synthetic cases):
 
 - Polish `pesel`, `nip` (formatted and plain), `regon` and diacritic/multiline
   `postal_address` spans.
-- Finnish `finnish_id` (`DDMMYY` + century marker `+`, `-`, `A`-`F`, `U`-`Y`,
-  individual number `002`-`899`, date validity and the official modulo-31
-  checksum table) including invalid checksum/near-miss controls.
-- Finnish `postal_address` (`Street 12 A, 33100 City`) with non-ASCII city
-  initials (`Äänekoski`), plus English and unrelated numeric controls.
+- An English control with unrelated dates and version numbers.
 
 The aggregate-only measurement (CTest `multilingual_local_pii`) is:
 
@@ -100,10 +95,7 @@ python3 scripts/measure_multilingual_coverage.py --binary build/camoai \
 | pl | pesel | 1 | 1.000 | 1.000 | 0 | 0 |
 | pl | nip | 1 | 1.000 | 1.000 | 0 | 0 |
 | pl | regon | 1 | 1.000 | 1.000 | 0 | 0 |
-| fi | finnish_id | 4 | 1.000 | 1.000 | 0 | 0 |
-| fi | postal_address | 2 | 1.000 | 1.000 | 0 | 0 |
-| mixed | identifiers | 1 | 1.000 | 1.000 | 0 | 0 |
-| en | finnish_id (control) | 1 | — | 1.000 | 0 | 0 |
+| en | identifier_control | 1 | — | 1.000 | 0 | 0 |
 
 The command fails on missing gold protection, precision below 1, false
 positives or unrelated leaks, and never emits fixture text or raw PII.

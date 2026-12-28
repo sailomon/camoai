@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "internal.hpp"
+#include "masking/identifiers/catalog.hpp"
 
 #include "core/constants.hpp"
 #include "masking/masking.hpp"
@@ -56,7 +57,6 @@ Patterns build_patterns(const Json& config, bool classify,
         {"nip", {}},
         {"regon", {}},
         {"ssn", {}},
-        {"finnish_id", {}},
         {"bearer", {}},
         {"prose_secret", {}},
         {"payment_code", {}},
@@ -66,6 +66,24 @@ Patterns build_patterns(const Json& config, bool classify,
         {"credential", {}},
         {"filesystem_path", {}},
         {"crypto_wallet", {}},
+        {"de_steuer_id", {}},
+        {"de_ust_idnr", {}},
+        {"fr_nir", {}},
+        {"fr_siren", {}},
+        {"fr_siret", {}},
+        {"es_dni", {}},
+        {"it_codice_fiscale", {}},
+        {"it_partita_iva", {}},
+        {"nl_bsn", {}},
+        {"pt_nif", {}},
+        {"sv_personnummer", {}},
+        {"sv_organisationsnummer", {}},
+        {"uk_nino", {}},
+        {"uk_nhs", {}},
+        {"uk_utr", {}},
+        {"us_itin", {}},
+        {"identity_card", {}},
+        {"driving_licence", {}},
     };
     // Capture only the value. Keep labels on the same line and reject token fragments.
     auto labeled_id = [](std::string label, std::string format) {
@@ -75,12 +93,10 @@ Patterns build_patterns(const Json& config, bool classify,
         return (start == 0 || text[start - 1] != '-') &&
                (end == text.size() || (text[end] != '-' && text[end] != '/'));
     };
-    auto tax_id = [complete_id](std::string_view text, std::size_t start, std::size_t end) {
-        if (!complete_id(text, start, end)) return false;
-        // Spanish personal NIF check letter.
-        unsigned remainder = 0;
-        for (auto digit : text.substr(start, 8)) remainder = (10 * remainder + digit - '0') % 23;
-        return text[end - 1] == "TRWAGMYFPDXBNJZSQVHLCKE"[remainder];
+    auto named = [](std::string name) {
+        return [name = std::move(name)](std::string_view text, std::size_t start, std::size_t end) {
+            return id::validate_identifier(name, text, start, end);
+        };
     };
     std::map<std::string, Deterministic> deterministic = {
         // Space-separated prose labels are already covered by record_id.
@@ -89,11 +105,11 @@ Patterns build_patterns(const Json& config, bool classify,
         {"passport", {labeled_id("passport(?:[ _-]?(?:number|no|id))?", R"(\d{9}|[A-Z]\d{8}|[A-Z]{2}\d{7})"),
                       complete_id, PatternAction::mask, 2, {2}}},
         {"tax_id", {labeled_id("tax[ _-]?(?:id|number)|nif", R"(\d{8}[A-Z])"),
-                    tax_id, PatternAction::mask, 2, {2}}},
+                    named("es_dni"), PatternAction::mask, 2, {2}}},
         {"account_number", {labeled_id("(?:bank[ _-]?)?account[ _-]?(?:number|no)", R"(\d{8,17})"),
                             complete_id, PatternAction::mask, 2, {2}}},
         {"ein", {labeled_id("tax[ _-]?(?:id|number)|ein", R"(\d{2}-\d{7})"),
-                 complete_id, PatternAction::mask, 2, {2}}},
+                 named("us_ein"), PatternAction::mask, 2, {2}}},
         {"phone", {R"((?:\+\d[\d ().-]{6,}\d|\b00\d[\d ().-]{6,}\d))", validate_phone}},
         {"ipv4", {R"(\b(?:\d{1,3}\.){3}\d{1,3}\b)", validate_ipv4}},
         {"ipv6", {R"((?i:[0-9a-f:]*:[0-9a-f:]*[0-9a-f](?:\.[0-9]{1,3}){0,3}))", validate_ipv6}},
@@ -107,8 +123,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"pesel", {R"(\b\d{11}\b)", validate_pesel}},
         {"nip", {R"(\b(?:\d{3}-\d{3}-\d{2}-\d{2}|\d{3}-\d{2}-\d{2}-\d{3}|\d{10})\b)", validate_nip}},
         {"regon", {R"(\b(?:\d{14}|\d{9})\b)", validate_regon}},
-        {"ssn", {R"(\b\d{3}-\d{2}-\d{4}\b)", validate_ssn}},
-        {"finnish_id", {R"(\b\d{6}[-+A-FUVWXY]\d{3}[0-9A-Z]\b)", validate_finnish_id}},
+        {"ssn", {R"(\b\d{3}-\d{2}-\d{4}\b)", named("us_ssn")}},
         {"bearer", {
             R"RE((?i:(\bBearer\s+([A-Za-z0-9._~+/=-]{12,}))))RE",
             validate_bearer_token, PatternAction::redact, 2, {2}
@@ -126,6 +141,24 @@ Patterns build_patterns(const Json& config, bool classify,
         {"record_id", {record_id_expression(), validate_record_id, PatternAction::mask, 2, {2}}},
         {"filesystem_path", {{}, {}, PatternAction::mask}},
         {"crypto_wallet", {R"((?:\b(?:bc1|BC1)[02-9ac-hj-np-zAC-HJ-NP-Z]{11,71}\b|\b[13][1-9A-HJ-NP-Za-km-z]{24,33}\b|\b0x[0-9a-fA-F]{40}\b|\bT[1-9A-HJ-NP-Za-km-z]{33}\b))", validate_crypto_wallet}},
+        {"de_steuer_id", {{}, named("de_steuer_id"), PatternAction::mask}},
+        {"de_ust_idnr", {{}, named("de_ust_idnr"), PatternAction::mask}},
+        {"fr_nir", {{}, named("fr_nir"), PatternAction::mask}},
+        {"fr_siren", {{}, named("fr_siren"), PatternAction::mask}},
+        {"fr_siret", {{}, named("fr_siret"), PatternAction::mask}},
+        {"es_dni", {{}, named("es_dni"), PatternAction::mask}},
+        {"it_codice_fiscale", {{}, named("it_codice_fiscale"), PatternAction::mask}},
+        {"it_partita_iva", {{}, named("it_partita_iva"), PatternAction::mask}},
+        {"nl_bsn", {{}, named("nl_bsn"), PatternAction::mask}},
+        {"pt_nif", {{}, named("pt_nif"), PatternAction::mask}},
+        {"sv_personnummer", {{}, named("sv_personnummer"), PatternAction::mask}},
+        {"sv_organisationsnummer", {{}, named("sv_organisationsnummer"), PatternAction::mask}},
+        {"uk_nino", {{}, named("uk_nino"), PatternAction::mask}},
+        {"uk_nhs", {{}, named("uk_nhs"), PatternAction::mask}},
+        {"uk_utr", {{}, named("uk_utr"), PatternAction::mask}},
+        {"us_itin", {{}, named("us_itin"), PatternAction::mask}},
+        {"identity_card", {{}, named("identity_card"), PatternAction::mask}},
+        {"driving_licence", {{}, named("driving_licence"), PatternAction::mask}},
     };
     if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
     for (const auto& key : config.items()) {
@@ -177,7 +210,7 @@ Patterns build_patterns(const Json& config, bool classify,
     struct ActionGroup { PatternAction action; std::vector<Candidate> candidates; std::size_t shards = 1; };
     std::vector<ActionGroup> action_groups;
     std::size_t detectors_total = 0;
-    for (auto action : {PatternAction::mask, PatternAction::redact, PatternAction::block}) {
+    for (auto action : {PatternAction::mask, PatternAction::redact, PatternAction::block, PatternAction::flag}) {
         ActionGroup group{action, {}};
         for (const auto& [name, pattern] : builtins) {
             if (name == "credential" || deterministic.contains(name)) continue;

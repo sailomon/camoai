@@ -53,12 +53,6 @@ static bool visit_inflections(std::string_view text, std::string_view seed, Visi
         return match(word.substr(0, word.size() - 1), {"iej", "ą"});
     if (word.ends_with("ak") || word.ends_with("czyk"))
         return match(word, {"a", "owi", "iem", "u"});
-    if (word.ends_with("nen") && word.size() >= 6)
-        return match(word.substr(0, word.size() - 3),
-                     {"sen", "stä", "sta", "selle", "sellä", "sella", "seltä", "selta", "seen", "sessa", "sessä", "sesta", "sestä"});
-    if (word.ends_with("lä") || word.ends_with("la"))
-        return match(word, {"n", "a", "ä", "lle", "lla", "llä", "sta", "stä", "ssa", "ssä"});
-    if (word == "Helsinki") return match("Helsing", {"in", "issä", "istä", "ille"});
     if (word == "Warszawa") return match("Warszaw", {"y", "ie", "ę", "ą"});
     return false;
 }

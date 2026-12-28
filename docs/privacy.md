@@ -289,7 +289,12 @@ Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,
 `prose_secret`, `payment_code`, `postal_address`, `date_of_birth`, `record_id`,
-`filesystem_path`, `crypto_wallet`, `mac_address`, `bic_swift`, `vin`, `imei`, `iccid` and `credential`. These match selected formats such
+`filesystem_path`, `crypto_wallet`, `phone`, `ipv4`, `ipv6`, `mac_address`,
+`payment_card`, `iban`, `bic_swift`, `vin`, `imei`, `iccid`, `pesel`, `nip`,
+`regon`, `ssn`, `de_steuer_id`, `de_ust_idnr`, `fr_nir`, `fr_siren`,
+`fr_siret`, `es_dni`, `it_codice_fiscale`, `it_partita_iva`, `nl_bsn`,
+`pt_nif`, `sv_personnummer`, `sv_organisationsnummer`, `uk_nino`, `uk_nhs`,
+`uk_utr`, `us_itin`, `identity_card`, `driving_licence` and `credential`. These match selected formats such
 as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
 keys, Stripe secret and webhook keys, credential-bearing database URLs and
 password assignments. `filesystem_path` masks username-bearing macOS/Linux
@@ -463,9 +468,24 @@ Luhn, rejecting all-identical digits), ICCIDs (18–22 digits starting with `89`
 and Luhn-valid), IBANs (country-specific length and mod-97), BIC/SWIFT codes
 (ISO 9362 structure, ISO 3166-1 alpha-2 country code including SWIFT's `XK` for
 Kosovo, and the ordinary-word/hex/label disambiguation above), Polish PESEL,
-NIP and 9/14-digit REGON checksums, US SSN syntax/range checks, and
-checksum-valid cryptocurrency wallet addresses below. Invalid checksums,
-version strings and unrelated numeric values stay untouched.
+NIP and 9/14-digit REGON checksums, US SSN/EIN/ITIN syntax/range checks, and
+checksum-valid cryptocurrency wallet addresses below. National identifiers also
+cover German Steuer-ID and USt-IdNr (`de_steuer_id`, `de_ust_idnr`), French NIR,
+SIREN and SIRET (`fr_nir`, `fr_siren`, `fr_siret`), Spanish DNI/NIE
+(`es_dni`), Italian codice fiscale and partita IVA (`it_codice_fiscale`,
+`it_partita_iva`), Dutch BSN (`nl_bsn`), Portuguese NIF (`pt_nif`), Swedish
+personnummer and organisationsnummer (`sv_personnummer`,
+`sv_organisationsnummer`), UK NINO, NHS number and UTR (`uk_nino`, `uk_nhs`,
+`uk_utr`), and US ITIN (`us_itin`). `identity_card` and `driving_licence`
+mask 5–20 character alphanumeric values only when a matching label or context
+precedes them; `us_itin` also requires a dashed `9xx-7x/8x-xxxx` form or an
+explicit label.
+
+By default, valid checksums and strong structural matches are masked, while
+shape-only candidates with failed checksums are flagged for review and leave the
+text unchanged. Set `privacy.relax_strict_detection` to mask shape-only
+candidates instead. Invalid shapes, version strings and unrelated numeric values
+stay untouched.
 
 - **VIN.** A VIN is exactly 17 uppercase ASCII alphanumeric characters from the
   ISO 3779 set (`I`, `O` and `Q` excluded), on token boundaries. All-identical
@@ -517,7 +537,11 @@ version strings and unrelated numeric values stay untouched.
 
 Built-in names are `phone`, `ipv4`, `ipv6`, `mac_address`, `bic_swift`, `vin`,
 `imei`, `iccid`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn`,
-`finnish_id` and `crypto_wallet`; they support `disabled`, `builtin_actions` and
+`de_steuer_id`, `de_ust_idnr`, `fr_nir`, `fr_siren`, `fr_siret`, `es_dni`,
+`it_codice_fiscale`, `it_partita_iva`, `nl_bsn`, `pt_nif`,
+`sv_personnummer`, `sv_organisationsnummer`, `uk_nino`, `uk_nhs`, `uk_utr`,
+`us_itin`, `identity_card`, `driving_licence` and `crypto_wallet`; they
+support `disabled`, `builtin_actions` and
 `allowlist.builtin`. The country-specific checks live in the shared validator
 layer alongside PESEL, NIP, REGON and IBAN rules, so the same country
 rules can be reused by future detectors.
@@ -579,6 +603,7 @@ and results.
 | `mask` (default for PII) | Replace with a reversible token for this request. |
 | `redact` | Replace with `[REDACTED]` and omit the original from the reversal map. |
 | `block` | Reject the request locally with HTTP 403. Look for `policy_blocked` in the [audit log](operations.md#active-rules-and-processing-errors). |
+| `flag` | Record a detection for review without changing the text. |
 
 Use `builtin_actions` to override enabled built-ins by name. A custom
 `patterns` entry accepts a regex string or an object containing exactly one
@@ -603,9 +628,12 @@ tool results. Their values are replaced with `[REDACTED]` and never enter the
 request/local reversal map, so a provider response or streamed delta cannot
 restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
 `ipv6`, `mac_address`, `bic_swift`, `vin`, `imei`, `iccid`, `payment_card`,
-`iban`, `pesel`, `nip`, `regon`, `ssn`, `finnish_id`, `crypto_wallet`,
-`postal_address`, `date_of_birth`, `record_id` and `filesystem_path` remain
-reversible masks by default.
+`iban`, `pesel`, `nip`, `regon`, `ssn`, `de_steuer_id`, `de_ust_idnr`, `fr_nir`,
+`fr_siren`, `fr_siret`, `es_dni`, `it_codice_fiscale`, `it_partita_iva`,
+`nl_bsn`, `pt_nif`, `sv_personnummer`, `sv_organisationsnummer`, `uk_nino`,
+`uk_nhs`, `uk_utr`, `us_itin`, `identity_card`, `driving_licence`,
+`crypto_wallet`, `postal_address`, `date_of_birth`, `record_id` and
+`filesystem_path` remain reversible masks by default.
 
 Existing policies that depended on reversible tokens for credentials should
 migrate by accepting redaction, or opt in explicitly (for example):

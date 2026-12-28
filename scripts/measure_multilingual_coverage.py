@@ -4,10 +4,10 @@
 
 """Measure deterministic language-specific PII coverage and precision.
 
-Runs `camoai scan --stdin --json` over a synthetic Polish, Finnish, English and
-mixed-language fixture covering inflected/diacritic local addresses and national
-identifiers. The report is grouped by language and category and keeps only
-aggregate counts, ratios and offsets; no fixture text or raw PII is retained.
+Runs `camoai scan --stdin --json` over a synthetic Polish and English
+fixture covering inflected/diacritic local addresses and national identifiers.
+The report is grouped by language and category and keeps only aggregate counts,
+ratios and offsets; no fixture text or raw PII is retained.
 """
 from __future__ import annotations
 

@@ -21,6 +21,7 @@ struct PrivacySettings {
     unsigned ocr_max_output_bytes = 1024 * 1024;
     std::string profile;
     bool repeated_mentions = true;
+    bool relax_strict_detection = false;
     bool operator==(const PrivacySettings&) const = default;
 };
 

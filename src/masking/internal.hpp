@@ -43,7 +43,8 @@ inline PatternAction pattern_action(const Json& value) {
     if (value == "mask") return PatternAction::mask;
     if (value == "redact") return PatternAction::redact;
     if (value == "block") return PatternAction::block;
-    throw std::invalid_argument("Expected mask, redact or block");
+    if (value == "flag") return PatternAction::flag;
+    throw std::invalid_argument("Expected mask, redact, flag or block");
 }
 
 inline PatternAction builtin_default_action(std::string_view name) {
@@ -378,6 +379,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_ipv4();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_payment_card();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_phone();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_iban();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_identifier(std::string_view name);
 GuardPtr builtin_prefilter(std::string_view name);
 
 std::vector<std::string> parse_context_path(std::string_view raw);
@@ -386,7 +388,7 @@ bool match_context_path(const std::vector<std::string>& pattern, std::size_t pi,
 
 struct Deterministic {
     std::string expression;
-    std::function<bool(std::string_view, std::size_t, std::size_t)> validate;
+    std::function<ValidationResult(std::string_view, std::size_t, std::size_t)> validate;
     PatternAction default_action = PatternAction::mask;
     unsigned capture_count = 0;
     std::vector<unsigned> target_groups;
@@ -401,18 +403,19 @@ bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t
 bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end);
 bool validate_postal_address(std::string_view text, std::size_t start, std::size_t end);
 bool validate_record_id(std::string_view text, std::size_t start, std::size_t end);
-bool validate_credit_card(std::string_view text, std::size_t start, std::size_t end);
 bool validate_phone(std::string_view text, std::size_t start, std::size_t end);
 bool validate_ipv4(std::string_view text, std::size_t start, std::size_t end);
 bool validate_ipv6(std::string_view text, std::size_t start, std::size_t end);
 bool validate_mac_address(std::string_view text, std::size_t start, std::size_t end);
 bool validate_bic_swift(std::string_view text, std::size_t start, std::size_t end);
-bool validate_iban(std::string_view text, std::size_t start, std::size_t end);
-bool validate_pesel(std::string_view text, std::size_t start, std::size_t end);
-bool validate_nip(std::string_view text, std::size_t start, std::size_t end);
-bool validate_regon(std::string_view text, std::size_t start, std::size_t end);
+ValidationResult validate_iban(std::string_view text, std::size_t start, std::size_t end);
+ValidationResult validate_pesel(std::string_view text, std::size_t start, std::size_t end);
+ValidationResult validate_nip(std::string_view text, std::size_t start, std::size_t end);
+ValidationResult validate_regon(std::string_view text, std::size_t start, std::size_t end);
+ValidationResult validate_credit_card(std::string_view text, std::size_t start, std::size_t end);
+ValidationResult validate_identifier(std::string_view name, std::string_view text,
+                                     std::size_t start, std::size_t end);
 bool validate_ssn(std::string_view text, std::size_t start, std::size_t end);
-bool validate_finnish_id(std::string_view text, std::size_t start, std::size_t end);
 bool validate_vin(std::string_view text, std::size_t start, std::size_t end);
 bool validate_imei(std::string_view text, std::size_t start, std::size_t end);
 bool validate_iccid(std::string_view text, std::size_t start, std::size_t end);
