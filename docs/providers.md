@@ -30,6 +30,51 @@ With `providers` configured, the proxy ignores the single-provider defaults
 `CAMOAI_UPSTREAM` and `CAMOAI_API_KEY`. To share masking rules across all
 providers, add `patterns` and `disabled` alongside `providers` in the same file.
 
+## Share one NER host across workstations
+
+Run the built-in detectors on each workstation and load the NER model once
+on a shared machine. Only that machine needs the model files and any
+accelerator supported by your build. Size it for the team's combined traffic,
+including open streams. Each stage is a full CamoAI proxy with its own rules.
+
+```text
+Client → workstation CamoAI → shared CamoAI with NER → optional company gateway → LLM
+```
+
+For Chat Completions, start the shared instance from the repository root
+with the [NER example](../examples/camoai.ner.example.json) and its model files.
+Set `CAMOAI_API_KEY` on this host to the gateway credential. To skip the gateway,
+use the provider's base URL and key here instead.
+
+```sh
+CAMOAI_PORT=9000 CAMOAI_CONFIG=./examples/camoai.ner.example.json \
+  CAMOAI_UPSTREAM=https://gateway.example.com/v1 ./build/camoai
+```
+
+On each workstation, forward a loopback port to the shared listener over SSH.
+Use the same port at both ends to satisfy [Host validation](server.md#server-limits).
+Keep the tunnel open and run the second command in another terminal with
+`CAMOAI_CONFIG` and `CAMOAI_API_KEY` unset.
+
+```sh
+ssh -N -L 127.0.0.1:9000:127.0.0.1:9000 user@ner-host
+CAMOAI_PORT=8080 CAMOAI_UPSTREAM=http://127.0.0.1:9000/v1 ./build/camoai
+```
+
+Point the client at `http://127.0.0.1:8080/v1`. The workstation forwards
+**the entire locally masked request**. Trust the shared host with everything
+local rules miss. For example, the workstation can replace an email with a
+token while leaving a person's name visible to the shared host. NER can then
+mask the name before the gateway sees the prompt. If the model echoes both
+tokens, the shared proxy restores the name and the workstation restores the
+email. Values removed by `redact` stay redacted.
+
+The example blocks detected locations. A block on the shared host stops the
+request before the gateway and can appear as HTTP 403 `upstream_http` on the
+workstation. A tunnel outage also stops delivery. Test both cases with synthetic
+prompts before rollout. If you configure `providers`, set the next hop in the
+provider's `base_url` on each instance because `CAMOAI_UPSTREAM` is ignored.
+
 ## Route sensitive requests to a local model
 
 Set top-level `sensitive_provider` to a configured provider name to keep prompts

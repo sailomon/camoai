@@ -6,7 +6,8 @@
 
 Add a top-level `server` object to any configuration file. All fields are optional.
 The [example configuration](../examples/camoai.example.json) lists the defaults. Restart
-CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
+CamoAI to apply changes. Unknown settings and out-of-range values stop startup. Changes to `server`
+require a restart. For rules, models and routes, see [live reload](#reload-without-a-restart).
 
 | Integer field | Default | Scope |
 |---|---:|---|
@@ -14,7 +15,7 @@ CamoAI to apply changes. Unknown settings and out-of-range values stop startup.
 | `workers` | 8 | 1–256 worker threads. Each handles one connection at a time. |
 | `max_connections` | `workers` | 1–1024 accepted local connection cap. Connections above the cap receive HTTP 503 before request routing. |
 | `stream_workers` | `min(workers, 4)` | 1–64 dedicated coroutine I/O threads for long-lived SSE upstream streams; separate from HTTP workers and bounded by the request limit. |
-| `max_concurrent_requests` | 6 | Defaults to the smaller of 6 and the worker count. Explicit values must be between 1 and the worker count. Shared by all providers. `camoai config validate` warns when no worker is reserved for new connections. Use `--strict` in CI to reject warnings with exit code 2, including intentional single-worker deployments. |
+| `max_concurrent_requests` | 6 | Defaults to the smaller of 6 and the worker count. Explicit values must be between 1 and the worker count. Shared by all providers. `camoai config validate` warns when no worker is reserved for new connections. Use `--strict` in CI to reject warnings with exit code 2, including configurations with 1–6 workers and the default request limit. |
 | `connect_timeout_seconds` | 10 | Upstream connection establishment. Defaults to the smaller of 10 and `upstream_timeout_seconds`. Explicit values cannot exceed the total upstream timeout. |
 | `upstream_timeout_seconds` | 180 | Upstream transfer timeout per attempt, including connection and streaming. |
 | `client_timeout_seconds` | 15 | Each local header read, body read, or write. |
@@ -91,7 +92,7 @@ to the model, tokenizer, patterns or policy. Stable pseudonym keys are separate.
 | `max_entries` | 50000 | Total entry budget divided across shards. |
 | `ttl_seconds` | 1800 | Expire after insertion. Expired entries are removed on lookup or eviction. |
 | `shards` | 16 | Independently locked partitions, capped at the entry count. |
-| `min_fragment_bytes` | 64 | Shorter regex scans bypass the cache; NER fields are always cached. Use 0 to include short regex fields. |
+| `min_fragment_bytes` | 64 | Shorter regex scans bypass the cache; this minimum does not apply to NER. Use 0 to include short regex fields. |
 | `negative_caching` | true | Store successful scans with no matches. |
 | `single_flight` | true | Concurrent misses for one key share a computation and its outcome. |
 | `detectors.regex`, `detectors.ner` | true | Control caching independently. Detector selection is configured separately. |
@@ -148,15 +149,25 @@ kill -HUP "$proxy_pid"
 
 CamoAI validates the replacement and loads new provider routes, model settings,
 rules, [gateway credentials](providers.md#gateway-credentials) and an empty
-detection cache before publishing the configuration. New connections use the
-new snapshot. In-flight requests and existing WebSockets retain their previous
-policy until disconnect. Reconnect agents after urgent policy changes. A failed
-reload keeps the last working configuration. Check `reloads` and
-`reload_failures` in [GET /stats](operations.md).
+detection cache before publishing the configuration. Each HTTP request picks up the current configuration
+when the worker starts handling it, even on a reused keep-alive connection.
+In-flight requests finish under the previous policy. Existing WebSockets keep
+that policy until disconnect. Reconnect WebSocket clients after urgent changes.
 
-Changing `server`, `management`, `pseudonyms` or `parallelism` requires a
-restart; reload diagnostics report these restart-only sections as
-`Restart required: ...`.
+Before sending SIGHUP, account for state that a successful reload discards:
+
+- Collect pending [background Responses results](runtime.md) first. Reload
+  removes local access to those jobs without cancelling them at the provider.
+- Save any [discovery findings](discovery.md) you need. Reload resets discovery
+  history and counters. Reconnect discovery SSE clients afterwards.
+
+Changes to effective `server` or `management` settings, `parallelism` or the
+pseudonym key require a restart. Including one of these changes rejects the
+entire reload, even if the remaining edits are valid. The process logs
+`CamoAI reload rejected, previous configuration retained` without naming the
+section. Check `reloads` and `reload_failures` in [GET /stats](operations.md).
+A valid configuration can still require a restart.
+
 Changing environment variable values in another shell also requires restarting
 the process. Reloading a local NER model temporarily requires memory for both
 model instances. Configuration loading separates file parsing, typed settings,
