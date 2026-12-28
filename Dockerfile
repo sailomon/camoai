@@ -39,7 +39,7 @@ RUN set -eu; \
 
 WORKDIR /src
 
-COPY CMakeLists.txt README.md LICENSE ./
+COPY CMakeLists.txt LICENSE NOTICE README.md ./
 COPY cmake ./cmake
 COPY packaging ./packaging
 COPY src ./src
