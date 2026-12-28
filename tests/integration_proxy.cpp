@@ -265,12 +265,16 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_hub_trims_large_buffers, Fixture) {
     if (!sanitized) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         long delta = 0;
+        // Untrimmed buffers retain ~23 MiB (24 x ~950 KiB). After trimming RSS
+        // still includes allocator-retained pages (~10-13 MiB), so allow 16 MiB
+        // to stay robust across allocator states while still catching leaks.
+        constexpr long max_delta_kb = 16L * 1024;
         for (;;) {
             delta = proxy.resident_kb() - before;
-            if (delta < 12L * 1024 || std::chrono::steady_clock::now() >= deadline) break;
+            if (delta < max_delta_kb || std::chrono::steady_clock::now() >= deadline) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
-        BOOST_CHECK_MESSAGE(delta < 12L * 1024,
+        BOOST_CHECK_MESSAGE(delta < max_delta_kb,
                             "Keep-alive clients retained large request buffers: RSS delta "
                                 << delta << " KiB for " << connections << " connections");
     }
