@@ -837,7 +837,7 @@ bool validate_mac_address(std::string_view text, std::size_t start, std::size_t 
     const auto raw = text.substr(start, end - start);
     char separator = 0;
     std::size_t width = 0;
-    if (raw.size() == 17 && (raw[2] == ':' || raw[2] == '-')) {
+    if (raw.size() == 17 && (raw[2] == ':' || raw[2] == '-' || raw[2] == ' ')) {
         separator = raw[2];
         width = 2;
     } else if (raw.size() == 14 && raw[4] == '.') {
@@ -858,6 +858,17 @@ bool validate_mac_address(std::string_view text, std::size_t start, std::size_t 
     auto is_word = [](char c) {
         return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
     };
+    if (separator == ' ') {
+        bool has_digit = false;
+        for (char c : raw)
+            if (std::isdigit(static_cast<unsigned char>(c))) has_digit = true;
+        if (!has_digit) return false;
+        if (start >= 3 && text[start - 1] == ' ' && is_hex(text[start - 2]) &&
+            is_hex(text[start - 3]) && (start == 3 || !is_word(text[start - 4]))) return false;
+        if (end < text.size() && text[end] == ' ' && end + 2 < text.size() &&
+            is_hex(text[end + 1]) && is_hex(text[end + 2]) &&
+            (end + 3 == text.size() || !is_word(text[end + 3]))) return false;
+    }
     // Reject a MAC-shaped slice embedded in a longer separated hex run,
     // including IPv6-style "::" and groups of any hex width.
     if (start && is_separator(text[start - 1])) {

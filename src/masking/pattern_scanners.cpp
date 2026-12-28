@@ -819,7 +819,8 @@ GuardPtr builtin_prefilter(std::string_view name) {
         for (std::size_t i = 0; i < text.size();) {
             i = find_ascii_hex(text, i);
             if (i == std::string_view::npos) return false;
-            if (shape(i, ':', 2, 6) || shape(i, '-', 2, 6) || shape(i, '.', 4, 3)) return true;
+            if (shape(i, ':', 2, 6) || shape(i, '-', 2, 6) ||
+                shape(i, ' ', 2, 6) || shape(i, '.', 4, 3)) return true;
             ++i;
         }
         return false;
