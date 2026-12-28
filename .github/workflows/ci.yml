@@ -151,7 +151,7 @@ jobs:
   sanitizer-macos:
     name: sanitizer (macos-15-arm64-asan-ubsan)
     # Disabled with the macOS build matrix above until hosted runners are acquired.
-    if: ${{ false }}
+    if: vars.ENABLE_MACOS_RUNNERS == 'true'
     runs-on: macos-15
     timeout-minutes: 120
     env:
