@@ -216,6 +216,44 @@ BOOST_AUTO_TEST_CASE(gateway_credential_fingerprint_uses_configured_key) {
     BOOST_CHECK(recorded);
 }
 
+BOOST_AUTO_TEST_CASE(gateway_credential_fingerprint_uses_ephemeral_key) {
+    GatewayContext ctx;
+    auto config = provider_config(ctx);
+    config["gateway"] = {{"credentials", {{"open", {{"api_key_env", "CAMOAI_INSTALL_KEY"}}}}}};
+    config["management"] = {{"enabled", true}};
+    config["pseudonyms"] = {{"enabled", false}};
+    ctx.launch(config);
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        auto client = ctx.send(prompt(), chat, {{"x-api-key", "install-key"}});
+        Exchange provider(ctx.listener);
+        provider.reply(R"({"choices":[{"message":{"role":"assistant","content":"plain"}}]})");
+        BOOST_REQUIRE_EQUAL(receive(client).result_int(), 200u);
+    }
+
+    std::set<std::string> recorded;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    for (;;) {
+        recorded.clear();
+        std::size_t events = 0;
+        const auto audit = admin_get(ctx, "/audit");
+        for (const auto& event : audit.at("events")) {
+            if (!event.contains("gateway_credential")) continue;
+            ++events;
+            recorded.insert(event.at("gateway_credential").get<std::string>());
+        }
+        if (events >= 2) break;
+        BOOST_REQUIRE_MESSAGE(std::chrono::steady_clock::now() < deadline,
+                              "Timed out waiting for gateway credential fingerprints");
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    BOOST_REQUIRE_EQUAL(recorded.size(), 1u);
+    const auto& fingerprint = *recorded.begin();
+    BOOST_CHECK_EQUAL(fingerprint.size(), 64u);
+    BOOST_CHECK(fingerprint.find_first_not_of("0123456789abcdef") == std::string::npos);
+    BOOST_CHECK(fingerprint != "open");
+}
+
 BOOST_AUTO_TEST_CASE(gateway_rotation_and_reload) {
     GatewayContext ctx;
     auto config = provider_config(ctx);

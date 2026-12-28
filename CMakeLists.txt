@@ -748,6 +748,7 @@ if(BUILD_TESTING)
         mac_address_masking bic_swift_masking vin_masking imei_masking iccid_masking
         crypto_wallet_masking continuation_context_rejects_near_zero_probability
         simd_byte_kernels_parity simd_unicode_view_flags)
+    add_core_group(identifier_context identifier_context_lookup_edges)
     if(CAMOAI_ONNXRUNTIME_ROOT)
         add_core_group(ner_internals ner_extend_span_respects_digit_boundaries window_cache_accounts_container_overhead)
     endif()
@@ -756,7 +757,8 @@ if(BUILD_TESTING)
         detection_overlap_resolution_is_deterministic protocol_check_tool_blocks_shapes
         masking_tokens_lookup_rescope_and_limits)
     add_core_group(core_utilities
-        ner_policy_types_and_detector_defaults json_filter_lookup_and_value_matching
+        ner_policy_types_and_detector_defaults ner_loader_validation_and_tokenizer_failure
+        json_filter_lookup_and_value_matching
         json_parse_callback_lvalue_reference_and_no_copy
         notifications_copy_move_limiter_and_emit)
     add_core_group(mcp_edges
@@ -864,6 +866,12 @@ if(BUILD_TESTING)
     target_link_libraries(camo_property_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
     add_test(NAME properties COMMAND camo_property_tests)
     set_tests_properties(properties PROPERTIES TIMEOUT 180
+        FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
+
+    add_executable(camo_identifier_catalog_tests tests/identifier_catalog.cpp)
+    target_link_libraries(camo_identifier_catalog_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
+    add_test(NAME identifier_catalog COMMAND camo_identifier_catalog_tests)
+    set_tests_properties(identifier_catalog PROPERTIES TIMEOUT 60
         FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
 
     if(CAMOAI_FUZZING)
@@ -1102,6 +1110,15 @@ if(BUILD_TESTING)
         sensitive_redacted_routing sensitive_redacted_route_mode sensitive_alias_route
         sensitive_provider_rules sensitive_pseudonym_scope sensitive_compressed_route_mode
         audit_records_model_and_effort)
+    add_executable(camo_notifications_integration_tests tests/integration_notifications.cpp)
+    add_dependencies(camo_notifications_integration_tests camoai)
+    target_compile_definitions(camo_notifications_integration_tests PRIVATE CAMO_TEST_PROXY="$<TARGET_FILE:camoai>")
+    target_link_libraries(camo_notifications_integration_tests PRIVATE camo_core Boost::unit_test_framework Threads::Threads)
+    target_link_libraries(camo_notifications_integration_tests PRIVATE ${CAMO_ZLIB_TARGET} ${CAMO_ZSTD_TARGET})
+    add_test(NAME integration_notifications COMMAND camo_notifications_integration_tests
+        --run_test=integration/notifications_enabled_block_notifies -- $<TARGET_FILE:camoai>)
+    set_tests_properties(integration_notifications PROPERTIES TIMEOUT ${http_timeout}
+        FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     set(CAMOAI_TEST_NER_DIR "" CACHE PATH "Optional Xenova/bert-base-NER test fixture")
     if(CAMOAI_ONNXRUNTIME_ROOT AND CAMOAI_TEST_NER_DIR)
         target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_TEST_NER_DIR="${CAMOAI_TEST_NER_DIR}")
@@ -1169,19 +1186,25 @@ if(BUILD_TESTING)
     add_integration_group(integration_discovery_projects discovery_projects_and_mcp)
     add_integration_group(integration_discovery_stream discovery_only_stream)
     add_integration_group(integration_dashboard local_dashboard dashboard_inspect_config_and_pagination management_endpoints)
+    add_integration_group(integration_json_filter json_filter_value_types)
     add_integration_group(integration_management_profiles profiles_and_tool_guard)
     add_integration_group(integration_management_profile_reload management_reload_in_flight)
     add_integration_group(integration_management_reload_failure management_reload_failure)
     add_integration_group(integration_management_reload_reject reload_rejects_restart_only_changes)
     add_integration_group(integration_management_shutdown shutdown_drains_logs)
+    add_integration_group(integration_management_log_files log_file_rotation log_file_recovery_and_gaps
+        log_file_recovery_moves_backup_to_oldest log_file_backup_name_error log_file_failed_name_error
+        log_file_backup_name_inspection_error log_file_verify_failure_after_start log_file_rotating_verify_failure)
     add_integration_group(integration_limits_concurrency default_concurrency_leaves_http_capacity)
     add_integration_group(integration_limits_routes local_routes_and_limits)
     add_integration_group(integration_privacy_secret_source secret_source_failure_is_a_stable_503)
     add_integration_group(integration_privacy_unknown_fields privacy_unknown_fields_config)
     add_integration_group(integration_privacy_json_context json_context_outbound_payload)
+    add_integration_group(integration_protocol_tool_blocks responses_tool_result_block_lists_are_checked)
     add_integration_group(integration_privacy_credentials credential_context_outbound_payload credential_redaction_json_sse_tools)
     add_integration_group(integration_gateway_auth gateway_auth_scopes_and_management gateway_limits_and_leases)
     add_integration_group(integration_gateway_rotation_reload gateway_rotation_and_reload)
+    add_integration_group(integration_gateway_credential_fingerprint gateway_credential_fingerprint_uses_ephemeral_key)
     add_integration_group(integration_gateway_websocket_jobs gateway_websocket_and_background_jobs)
     add_integration_group(integration_reject_management_settings reject_invalid_management_settings)
     add_integration_group(integration_reject_management_shape reject_invalid_management_shape)

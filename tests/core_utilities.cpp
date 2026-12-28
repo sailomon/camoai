@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,10 +45,19 @@ BOOST_AUTO_TEST_CASE(ner_policy_types_and_detector_defaults) {
     camo::InferenceFailed failed;
     BOOST_CHECK_EQUAL(std::string(failed.what()), "Local NER inference failed");
 
+    BOOST_CHECK_EQUAL(camo::canonical_detection_label("PER"), "person");
+    BOOST_CHECK_EQUAL(camo::canonical_detection_label("PERSON"), "person");
+    BOOST_CHECK_EQUAL(camo::canonical_detection_label("NAME"), "person");
+    BOOST_CHECK_EQUAL(camo::canonical_detection_label("ORG"), "org");
+    BOOST_CHECK_EQUAL(camo::canonical_detection_label("Location"), "location");
+    BOOST_CHECK_EQUAL(camo::canonical_detection_label("MixedCase"), "mixedcase");
+    BOOST_CHECK_EQUAL(camo::canonical_detection_label(""), "");
+
     DefaultDetector detector;
     BOOST_CHECK(detector.quality_metrics().empty());
     BOOST_CHECK_EQUAL(detector.active_rules(), 0u);
     BOOST_CHECK_EQUAL(detector.inferences(), 0u);
+    BOOST_CHECK(!detector.uses_neural_engine());
     std::vector<camo::Detection> matches;
     detector.detect("miss", matches);
     BOOST_CHECK(matches.empty());
@@ -55,6 +65,30 @@ BOOST_AUTO_TEST_CASE(ner_policy_types_and_detector_defaults) {
     BOOST_REQUIRE_EQUAL(matches.size(), 1u);
     BOOST_CHECK_EQUAL(matches[0].start, 0u);
     BOOST_CHECK_EQUAL(matches[0].end, 3u);
+}
+
+BOOST_AUTO_TEST_CASE(ner_loader_validation_and_tokenizer_failure) {
+    BOOST_CHECK_THROW(camo::load_ner(Json::array(), {}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::load_ner(Json{{"models", Json::array()}}, {}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::load_ner(Json{{"models", Json::object()}}, {}), std::invalid_argument);
+
+    Json too_many = Json::object();
+    for (std::size_t i = 0; i < 17; ++i)
+        too_many["model" + std::to_string(i)] = Json::object();
+    BOOST_CHECK_THROW(camo::load_ner(Json{{"models", too_many}}, {}), std::invalid_argument);
+
+    for (const std::string name : {std::string{}, std::string(65, 'a'), std::string("bad name"),
+                                   std::string("bad/name")}) {
+        Json models = Json::object();
+        models[name] = Json::object();
+        BOOST_CHECK_THROW(camo::load_ner(Json{{"models", models}}, {}), std::invalid_argument);
+    }
+
+#ifdef CAMOAI_WITH_ONNX
+    BOOST_CHECK_THROW(camo::tokenize_ner_file("missing.vocab", "Alice"), std::invalid_argument);
+#else
+    BOOST_CHECK_THROW(camo::tokenize_ner_file("missing.vocab", "Alice"), std::runtime_error);
+#endif
 }
 
 BOOST_AUTO_TEST_CASE(json_filter_lookup_and_value_matching) {

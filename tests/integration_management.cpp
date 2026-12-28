@@ -3,6 +3,52 @@
 
 #include "integration_fixture.hpp"
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string_view>
+#include <sys/stat.h>
+
+namespace {
+
+struct LogDir {
+    std::filesystem::path path;
+    LogDir() {
+        char pattern[] = "/tmp/camo-log-test-XXXXXX";
+        BOOST_REQUIRE(mkdtemp(pattern) != nullptr);
+        path = pattern;
+    }
+    ~LogDir() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+    std::string file(const std::string& name = "events") const {
+        return (path / name).string();
+    }
+};
+
+struct UmaskGuard {
+    mode_t previous;
+    explicit UmaskGuard(mode_t value) : previous(::umask(value)) {}
+    ~UmaskGuard() { ::umask(previous); }
+};
+
+void write_log_file(const std::string& path, std::string_view content, mode_t mode = 0600) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    out.close();
+    BOOST_REQUIRE(out.good());
+    BOOST_REQUIRE_EQUAL(::chmod(path.c_str(), mode), 0);
+}
+
+std::string read_log_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+} // namespace
+
 BOOST_AUTO_TEST_SUITE(integration)
 BOOST_FIXTURE_TEST_CASE(background_job_scope, Fixture) {
     auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
@@ -228,6 +274,128 @@ BOOST_FIXTURE_TEST_CASE(shutdown_drains_logs, Fixture) {
     auto record = Json::parse(input);
     BOOST_CHECK(record.at("status") == 404);
     BOOST_CHECK(!record.dump().contains("unknown-private-route"));
+}
+
+BOOST_FIXTURE_TEST_CASE(log_file_rotation, Fixture) {
+    LogDir dir;
+    const auto path = dir.file();
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    write_log_file(path, std::string(4000, 'a'));
+    proxy.launch({{"management",{{"log_file",path},{"log_bytes",4096},{"log_retention",2}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    for (int i = 0; i < 50; ++i)
+        BOOST_REQUIRE_EQUAL(local(send({},"/unknown-private-route")).result_int(),404u);
+    proxy.terminate_cleanly();
+    BOOST_CHECK(std::filesystem::exists(path));
+    BOOST_CHECK(std::filesystem::exists(path + ".1"));
+    BOOST_CHECK(std::filesystem::exists(path + ".2"));
+    BOOST_CHECK(!std::filesystem::exists(path + ".rotating"));
+    BOOST_CHECK(!std::filesystem::exists(path + ".rotating.failed"));
+    BOOST_CHECK_LE(std::filesystem::file_size(path), 4096u);
+}
+
+BOOST_FIXTURE_TEST_CASE(log_file_recovery_and_gaps, Fixture) {
+    LogDir dir;
+    const auto path = dir.file();
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    write_log_file(path, "active");
+    write_log_file(path + ".2", "oldest");
+    write_log_file(path + ".rotating", "backup");
+    write_log_file(path + ".rotating.failed", "failed");
+    proxy.launch({{"management",{{"log_file",path},{"log_bytes",4096},{"log_retention",2}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    BOOST_REQUIRE_EQUAL(local(send({},"/unknown-private-route")).result_int(),404u);
+    proxy.terminate_cleanly();
+    BOOST_CHECK(read_log_file(path + ".1") == "active");
+    BOOST_CHECK(read_log_file(path + ".2") == "oldest");
+    BOOST_CHECK(read_log_file(path).contains("\"status\":404"));
+    BOOST_CHECK(!std::filesystem::exists(path + ".rotating"));
+    BOOST_CHECK(!std::filesystem::exists(path + ".rotating.failed"));
+}
+
+BOOST_FIXTURE_TEST_CASE(log_file_recovery_moves_backup_to_oldest, Fixture) {
+    LogDir dir;
+    const auto path = dir.file();
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    write_log_file(path, "active");
+    write_log_file(path + ".rotating", "backup");
+    proxy.launch({{"management",{{"log_file",path},{"log_bytes",4096},{"log_retention",2}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    BOOST_REQUIRE_EQUAL(local(send({},"/unknown-private-route")).result_int(),404u);
+    proxy.terminate_cleanly();
+    BOOST_CHECK(read_log_file(path + ".2") == "backup");
+    BOOST_CHECK(read_log_file(path).starts_with("active"));
+    BOOST_CHECK(read_log_file(path).contains("\"status\":404"));
+    BOOST_CHECK(!std::filesystem::exists(path + ".rotating"));
+}
+
+BOOST_FIXTURE_TEST_CASE(log_file_backup_name_error, Fixture) {
+    LogDir dir;
+    const auto path = (dir.path / std::string(250, 'a')).string();
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    write_log_file(path, std::string(4000, 'b'));
+    write_log_file(path + ".1", "older");
+    proxy.launch({{"management",{{"log_file",path},{"log_bytes",4096},{"log_retention",1}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    BOOST_REQUIRE_EQUAL(local(send({},"/unknown-private-route")).result_int(),404u);
+    proxy.terminate_cleanly();
+    BOOST_CHECK(read_log_file(path) == std::string(4000, 'b'));
+    BOOST_CHECK(read_log_file(path + ".1") == "older");
+    struct stat backup{};
+    BOOST_CHECK(::lstat((path + ".rotating").c_str(), &backup) != 0);
+}
+
+BOOST_FIXTURE_TEST_CASE(log_file_backup_name_inspection_error, Fixture) {
+    LogDir dir;
+    const auto path = (dir.path / std::string(247, 'b')).string();
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"management",{{"log_file",path},{"log_bytes",4096},{"log_retention",1}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    BOOST_REQUIRE_EQUAL(local(send({},"/unknown-private-route")).result_int(),404u);
+    proxy.terminate_cleanly();
+    BOOST_CHECK(!std::filesystem::exists(path));
+}
+
+BOOST_FIXTURE_TEST_CASE(log_file_failed_name_error, Fixture) {
+    LogDir dir;
+    const auto path = (dir.path / std::string(240, 'a')).string();
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"management",{{"log_file",path},{"log_bytes",4096},{"log_retention",1}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    BOOST_REQUIRE_EQUAL(local(send({},"/unknown-private-route")).result_int(),404u);
+    proxy.terminate_cleanly();
+    BOOST_CHECK(!std::filesystem::exists(path));
+}
+
+BOOST_FIXTURE_TEST_CASE(log_file_verify_failure_after_start, Fixture) {
+    LogDir dir;
+    const auto path = dir.file();
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"management",{{"log_file",path},{"log_bytes",4096},{"log_retention",2}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    write_log_file(path, "public", 0644);
+    BOOST_REQUIRE_EQUAL(local(send({},"/unknown-private-route")).result_int(),404u);
+    proxy.terminate_cleanly();
+    BOOST_CHECK(read_log_file(path) == "public");
+}
+
+BOOST_FIXTURE_TEST_CASE(log_file_rotating_verify_failure, Fixture) {
+    LogDir dir;
+    const auto path = dir.file();
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    write_log_file(path, std::string(4000, 'a'));
+    write_log_file(path + ".1", "older");
+    {
+        UmaskGuard guard(0200);
+        proxy.launch({{"management",{{"log_file",path},{"log_bytes",4096},{"log_retention",1}}}}, root);
+    }
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    BOOST_REQUIRE_EQUAL(local(send({},"/unknown-private-route")).result_int(),404u);
+    proxy.terminate_cleanly();
+    BOOST_CHECK(read_log_file(path) == std::string(4000, 'a'));
+    BOOST_CHECK(read_log_file(path + ".1") == "older");
+    BOOST_CHECK(!std::filesystem::exists(path + ".rotating"));
+    BOOST_CHECK(!std::filesystem::exists(path + ".rotating.failed"));
 }
 
 BOOST_FIXTURE_TEST_CASE(discovery_only_stream, Fixture) {

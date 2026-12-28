@@ -112,6 +112,63 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
                       json("/audit?decision=redacted").at("events").size());
 }
 
+BOOST_FIXTURE_TEST_CASE(json_filter_value_types, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {
+        {"enforcement", "shadow"},
+        {"management", {{"enabled", true}, {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
+        {"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+        {"default_provider", "mock"}
+    };
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto get = [&](const std::string& target) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, target, 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        return socket;
+    };
+    auto admin = [&](const std::string& target) {
+        auto response = receive(get(target));
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body());
+    };
+    auto stream = get("/audit/stream");
+    beast::flat_buffer buffer;
+    http::response_parser<http::string_body> parser;
+    test::ReadDeadline read_deadline(stream.native_handle());
+    const auto& bytes = parser.get().body();
+    Json body = {{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}};
+    auto client = send(body);
+    Exchange upstream(listener);
+    upstream.complete("safe");
+    BOOST_REQUIRE_EQUAL(receive(client).result_int(), 200u);
+    std::size_t offset = 0, end = std::string::npos;
+    do {
+        http::read_some(stream, buffer, parser);
+        offset = bytes.find("data: ");
+        end = bytes.find("\n\n", offset);
+    } while (!parser.is_done() && end == std::string::npos);
+    BOOST_REQUIRE(end != std::string::npos);
+    const auto event = Json::parse(bytes.substr(offset + 6, end - offset - 6));
+    const auto total = event.at("rules").at("total");
+    BOOST_CHECK(total.is_number_unsigned());
+    BOOST_CHECK_EQUAL(admin("/audit?rules.total=" + total.dump()).at("total"), 1);
+    const auto timestamp = event.at("timestamp");
+    BOOST_CHECK(timestamp.is_number_integer());
+    BOOST_CHECK_EQUAL(admin("/audit?timestamp=" + timestamp.dump()).at("total"), 1);
+    const auto upstream_ms = event.at("upstream_ms");
+    BOOST_CHECK(upstream_ms.is_number_float());
+    BOOST_CHECK_EQUAL(admin("/audit?upstream_ms=" + upstream_ms.dump()).at("total"), 1);
+    const auto would_route = event.at("would_route");
+    BOOST_CHECK(would_route.is_boolean());
+    BOOST_CHECK_EQUAL(admin(std::string("/audit?would_route=") +
+                            (would_route.get<bool>() ? "true" : "false")).at("total"), 1);
+}
+
 BOOST_AUTO_TEST_CASE(reject_invalid_management_settings) {
     expect_invalid_settings({
         R"({"management":{"enabled":true,"api_key_env":"MISSING"}})",

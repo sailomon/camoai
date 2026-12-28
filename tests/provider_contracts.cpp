@@ -97,7 +97,7 @@ struct Fixture {
     test::ProxyProcess proxy;
     tcp::endpoint endpoint;
 
-    Fixture() {
+    Fixture(const Json& privacy = Json()) {
         const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
         Json config = {
             {"providers", {
@@ -111,6 +111,7 @@ struct Fixture {
             {"gemini", "google"},
             {"mcp_servers", {{"tools", {{"base_url", root + "/tools"}, {"api_key_env", "FIRST_KEY"}}}}}
         };
+        if (!privacy.is_null()) config["privacy"] = privacy;
         proxy.launch(config, root);
         endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     }
@@ -203,6 +204,74 @@ BOOST_AUTO_TEST_CASE(provider_contract_fixtures) {
             }
         }
     }
+    proxy.proxy.terminate_cleanly();
+}
+
+BOOST_AUTO_TEST_CASE(mcp_request_and_result_edges) {
+    Fixture proxy;
+    Json embedded{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "ping"},
+                  {"params", {{"arguments", " {\"email\":\"alice@example.org\"}"}}}};
+    auto client = proxy.send("/mcp/tools", embedded);
+    Upstream embedded_upstream(proxy.listener);
+    BOOST_CHECK(embedded_upstream.request.body().find("alice@example.org") == std::string::npos);
+    BOOST_CHECK(embedded_upstream.request.body().contains("CAMO_"));
+    embedded_upstream.reply(Json{{"jsonrpc", "2.0"}, {"id", 1}, {"result", Json::object()}});
+    BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
+
+    Json rich_result{{"jsonrpc", "2.0"}, {"id", 2}, {"method", "ping"}};
+    client = proxy.send("/mcp/tools", rich_result);
+    Upstream result_upstream(proxy.listener);
+    result_upstream.reply(Json{
+        {"jsonrpc", "2.0"}, {"id", 2},
+        {"result", {
+            {"record_id", "CUST-123456"},
+            {"password", Json::array({"supersecret123", 123456789012345})},
+            {"content", Json::array({{{"type", "image"}, {"data", "aGVsbG8="}}})},
+            {"image", {{"type", "image"}, {"data", "aGVsbG8="}}}
+        }}
+    });
+    auto response = receive(client);
+    BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+    BOOST_CHECK(!response.body().contains("CUST-123456"));
+    BOOST_CHECK(!response.body().contains("supersecret123"));
+    BOOST_CHECK(!response.body().contains("123456789012345"));
+    BOOST_CHECK(response.body().contains("CAMO_"));
+
+    Json unknown_method{{"jsonrpc", "2.0"}, {"id", 3}, {"method", "tools/unused"}};
+    auto unknown_client = proxy.send("/mcp/tools", unknown_method);
+    BOOST_CHECK_EQUAL(receive(unknown_client).result_int(), 400u);
+    Json notification_with_id{{"jsonrpc", "2.0"}, {"id", 4}, {"method", "notifications/initialized"}};
+    auto notification_client = proxy.send("/mcp/tools", notification_with_id);
+    BOOST_CHECK_EQUAL(receive(notification_client).result_int(), 400u);
+    Json invalid_call{{"jsonrpc", "2.0"}, {"id", 5}, {"method", "tools/call"},
+                      {"params", {{"name", 5}}}};
+    auto call_client = proxy.send("/mcp/tools", invalid_call);
+    BOOST_CHECK_EQUAL(receive(call_client).result_int(), 400u);
+    Json broken_embedded{{"jsonrpc", "2.0"}, {"id", 6}, {"method", "ping"},
+                         {"params", {{"arguments", "{broken"}}}};
+    auto broken_client = proxy.send("/mcp/tools", broken_embedded);
+    BOOST_CHECK_EQUAL(receive(broken_client).result_int(), 400u);
+    proxy.proxy.terminate_cleanly();
+}
+
+BOOST_AUTO_TEST_CASE(mcp_privacy_reject_edges) {
+    Fixture proxy(Json{{"unknown_fields", "reject"}, {"media", "reject"}});
+    Json unknown_field{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "ping"},
+                       {"params", {{"bogus", "x"}}}};
+    auto unknown_client = proxy.send("/mcp/tools", unknown_field);
+    BOOST_CHECK_EQUAL(receive(unknown_client).result_int(), 400u);
+
+    Json media_request{{"jsonrpc", "2.0"}, {"id", 2}, {"method", "ping"},
+                       {"params", {{"image", {{"type", "image"}, {"data", "AAAA"}}}}}};
+    auto media_client = proxy.send("/mcp/tools", media_request);
+    BOOST_CHECK_EQUAL(receive(media_client).result_int(), 400u);
+
+    Json ping{{"jsonrpc", "2.0"}, {"id", 3}, {"method", "ping"}};
+    auto client = proxy.send("/mcp/tools", ping);
+    Upstream upstream(proxy.listener);
+    upstream.reply(Json{{"jsonrpc", "2.0"}, {"id", 3},
+                        {"result", {{"image", {{"type", "image"}, {"data", "aGVsbG8="}}}}}});
+    BOOST_CHECK_EQUAL(receive(client).result_int(), 502u);
     proxy.proxy.terminate_cleanly();
 }
 
