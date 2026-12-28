@@ -1056,6 +1056,7 @@ if(BUILD_TESTING)
     endif()
     if(CAMOAI_NODE)
         add_test(NAME dashboard_time COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_time.cjs)
+        add_test(NAME dashboard_tabs COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_tabs.cjs)
     endif()
 
     add_executable(camo_bench tests/benchmark.cpp)

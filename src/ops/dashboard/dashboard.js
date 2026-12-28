@@ -1,6 +1,15 @@
 'use strict';
 const $=s=>document.querySelector(s), tabs=[...document.querySelectorAll('nav button')], panel=$('section');
-const paths=['/audit',null,'/logs','/metrics','/discovery/findings','/discovery/recommendations',null,'/config'];
+const TABS=[
+ {name:'Audit',path:'/audit',renderer:'events',list:true,modeFilter:true,wouldFilter:true},
+ {name:'Detections',path:null,renderer:'categories'},
+ {name:'Live logs',path:'/logs',renderer:'logs',list:true,modeFilter:true,refresh:true},
+ {name:'Metrics',path:'/metrics',renderer:'raw'},
+ {name:'Discovery',path:'/discovery/findings',renderer:'findings',list:true},
+ {name:'Recommendations',path:'/discovery/recommendations',renderer:'recommendations'},
+ {name:'Inspector',path:null,renderer:'inspector'},
+ {name:'Config',path:'/config',renderer:'config'}
+];
 const store={get(){try{return sessionStorage.getItem('camoai_admin_key')||''}catch(e){return''}},set(v){try{sessionStorage.setItem('camoai_admin_key',v)}catch(e){}},remove(){try{sessionStorage.removeItem('camoai_admin_key')}catch(e){}}};
 let key=store.get(), tab=0, generation=0;
 const PAGE_OPTIONS=[10,25,50,100,250];
@@ -14,7 +23,7 @@ try{const saved=Number(localStorage.getItem('camoai_refresh_ms'));if(REFRESH_OPT
 function touch(){if(key)deadline=Date.now()+IDLE_MS}
 function stopStats(){if(statsTimer)clearInterval(statsTimer);statsTimer=0}
 function startStats(){stopStats();if(!key||!refreshMs)return;
- statsTimer=setInterval(async()=>{if(!key)return;try{const stats=await api('/stats');if(key){renderCards(stats);if(tab!==6)$('#status').textContent=statusLabel(stats,tab===2?refreshLabel():'')}}catch(e){}},refreshMs)}
+ statsTimer=setInterval(async()=>{if(!key)return;try{const stats=await api('/stats');if(key){renderCards(stats);const current=TABS[tab];if(current.renderer!=='inspector')$('#status').textContent=statusLabel(stats,current.refresh?refreshLabel():'')}}catch(e){}},refreshMs)}
 function stopIdle(){if(idleTimer)clearInterval(idleTimer);if(refreshTimer)clearTimeout(refreshTimer);refreshTimer=0;stopStats();idleTimer=0;$('#idle').hidden=true}
 function refreshLabel(){return refreshMs?'Refreshing every '+(refreshMs/1000)+' s':'Auto-refresh off'}
 function formatUptime(seconds){if(typeof seconds!=='number'||!Number.isFinite(seconds)||seconds<0)return 'brak danych';const total=Math.floor(seconds);const d=Math.floor(total/86400),h=Math.floor(total%86400/3600),m=Math.floor(total%3600/60),s=total%60;const parts=[];if(d)parts.push(d+'d');if(d||h)parts.push(h+'h');if(d||h||m)parts.push(m+'m');parts.push(s+'s');return parts.join(' ')}
@@ -591,24 +600,26 @@ function renderConfig(data){
 }
 function listQuery(){
  const parts=['limit='+pageSize,'page='+(page+1)];
- if(eventMode&&(tab===0||tab===2))parts.push('mode='+encodeURIComponent(eventMode));
- if(wouldDecision&&tab===0)parts.push('would_decision='+encodeURIComponent(wouldDecision));
+ const current=TABS[tab];
+ if(eventMode&&current.modeFilter)parts.push('mode='+encodeURIComponent(eventMode));
+ if(wouldDecision&&current.wouldFilter)parts.push('would_decision='+encodeURIComponent(wouldDecision));
  for(const [field,values] of Object.entries(viewFilters()))
   for(const value of values)parts.push(encodeURIComponent(field)+'='+encodeURIComponent(value));
  return '?'+parts.join('&');
 }
 function show(data,g){
  lastData=data;panel.replaceChildren();
- if(tab===3){node(panel,'pre',data);return}
- if(tab===5){renderRecommendations(data);return}
- if(tab===7){renderConfig(data);return}
+ const current=TABS[tab], renderer=current.renderer;
+ if(renderer==='raw'){node(panel,'pre',data);return}
+ if(renderer==='recommendations'){renderRecommendations(data);return}
+ if(renderer==='config'){renderConfig(data);return}
  const rows=data.events||data.findings||[];
  const facets=data.facets||{};
  renderFilterBar(panel,facets);
  const table=node(panel,'table','');table.className='data-table';
  const thead=node(table,'thead','');const hr=node(thead,'tr','');
  const columns=data.findings?[['Time',null],['Category','category'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null],['',null]]
-  :tab===2?[['Time',null],['Message','message'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null]]
+  :renderer==='logs'?[['Time',null],['Message','message'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null]]
   :[['Time',null],['Decision','decision'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null]];
  for(const [label,field] of columns){
   const th=node(hr,'th','');node(th,'span',label);
@@ -640,20 +651,21 @@ async function refresh(){const g=++generation;
  $('main').hidden=false;$('form').hidden=true;$('#logout').hidden=false;if(!idleTimer)startIdle();
  renderCards(stats);
  tabs.forEach((b,i)=>b.classList.toggle('active',i===tab));
- if(tab===6){if(!panel.querySelector('textarea'))renderInspector();$('#status').textContent='Inspector · dry run, nothing is sent upstream';return}
- if(tab===1){renderCategories(stats);$('#status').textContent=statusLabel(stats);return}
- const query=(tab===0||tab===2||tab===4)?listQuery():'';
- const data=await api(paths[tab]+query);if(g!==generation)return;
+ const current=TABS[tab];
+ if(current.renderer==='inspector'){if(!panel.querySelector('textarea'))renderInspector();$('#status').textContent='Inspector · dry run, nothing is sent upstream';return}
+ if(current.renderer==='categories'){renderCategories(stats);$('#status').textContent=statusLabel(stats);return}
+ const query=current.list?listQuery():'';
+ const data=await api(current.path+query);if(g!==generation)return;
  const pages=Math.max(1,Number(data.pages)||1);
- if((tab===0||tab===2||tab===4)&&page>=pages){page=pages-1;return refresh()}
- show(data,g);$('#status').textContent=statusLabel(stats,tab===2?refreshLabel():'');
+ if(current.list&&page>=pages){page=pages-1;return refresh()}
+ show(data,g);$('#status').textContent=statusLabel(stats,current.refresh?refreshLabel():'');
  }catch(e){if(g!==generation)return;if($('main').hidden||e.message==='Invalid management key')return disconnect(e.message);panel.textContent=e.message}
- if(tab===2&&refreshMs)refreshTimer=setTimeout(()=>{refreshTimer=0;if(g===generation)refresh()},refreshMs);
+ if(TABS[tab].refresh&&refreshMs)refreshTimer=setTimeout(()=>{refreshTimer=0;if(g===generation)refresh()},refreshMs);
 }
-tabs.forEach((b,i)=>b.onclick=()=>{tab=i;resetPaging();lastData=null;panel.textContent='Loading…';refresh()});
+tabs.forEach((b,i)=>{const current=TABS[i];if(!current)return;b.textContent=current.name;b.onclick=()=>{tab=i;resetPaging();lastData=null;panel.textContent='Loading…';refresh()}});
 $('form').onsubmit=e=>{e.preventDefault();key=$('input').value;$('input').value='';store.set(key);refresh()};
 $('#logout').onclick=()=>disconnect('Logged out');
-$('#interval').onchange=e=>{refreshMs=Number(e.target.value)||0;try{localStorage.setItem('camoai_refresh_ms',String(refreshMs))}catch(err){}startStats();if(refreshTimer){clearTimeout(refreshTimer);refreshTimer=0}if(key&&tab===2&&refreshMs)refresh();else if(tab===2)$('#status').textContent='Auto-refresh off'};
+$('#interval').onchange=e=>{refreshMs=Number(e.target.value)||0;try{localStorage.setItem('camoai_refresh_ms',String(refreshMs))}catch(err){}startStats();if(refreshTimer){clearTimeout(refreshTimer);refreshTimer=0}if(key&&TABS[tab].refresh&&refreshMs)refresh();else if(TABS[tab].refresh)$('#status').textContent='Auto-refresh off'};
 $('#window').onchange=e=>{windowMs=Number(e.target.value)||300000;try{localStorage.setItem('camoai_chart_window',String(windowMs))}catch(err){}if(lastStats)renderCards(lastStats)};
 if($('#interval'))$('#interval').value=String(refreshMs);
 if($('#window'))$('#window').value=String(windowMs);
