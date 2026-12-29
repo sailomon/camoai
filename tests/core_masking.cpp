@@ -2075,10 +2075,15 @@ BOOST_AUTO_TEST_CASE(date_of_birth_rejects_future_and_token_fragments) {
         pad(static_cast<int>(static_cast<unsigned>(date.day())));
     const auto future_text = "DOB: " + future + " stays untouched.";
     BOOST_CHECK_EQUAL(masking.mask(future_text), future_text);
+    const auto far_future_text = "DOB: 2999-01-01 stays untouched.";
+    BOOST_CHECK_EQUAL(masking.mask(far_future_text), far_future_text);
     const auto valid_text = "DOB: 1990-01-01 is masked.";
     BOOST_CHECK(masking.mask(valid_text) != valid_text);
     BOOST_CHECK_EQUAL(masking.mask("v1.2.2024"), "v1.2.2024");
     BOOST_CHECK_EQUAL(masking.mask("1999-01-01abc"), "1999-01-01abc");
+    BOOST_CHECK_EQUAL(masking.mask("_1990-01-01"), "_1990-01-01");
+    BOOST_CHECK_EQUAL(masking.mask("1990-01-01_"), "1990-01-01_");
+    BOOST_CHECK_EQUAL(masking.mask("11990-01-01"), "11990-01-01");
     const auto suffixed = masking.mask("dob 01.01.1990r.");
     BOOST_CHECK(suffixed != "dob 01.01.1990r.");
     BOOST_CHECK(suffixed.ends_with("r."));
