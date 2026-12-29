@@ -1057,6 +1057,7 @@ BOOST_FIXTURE_TEST_CASE(sensitive_pseudonym_scope, Fixture) {
 BOOST_FIXTURE_TEST_CASE(sensitive_compressed_route_mode, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     proxy.launch({
+        {"server", {{"max_request_bytes", 1024}}},
         {"providers", {
             {"cloud", {{"base_url", root + "/cloud/v1"}, {"api_key_env", "FIRST_KEY"}}},
             {"local", {{"base_url", root + "/local/v1"}}}
@@ -1074,7 +1075,8 @@ BOOST_FIXTURE_TEST_CASE(sensitive_compressed_route_mode, Fixture) {
             out.resize(size);
         } else {
             z_stream z{};
-            BOOST_REQUIRE_EQUAL(deflateInit2(&z, 1, Z_DEFLATED, 31, 8, Z_DEFAULT_STRATEGY), Z_OK);
+            const int window = codec == "gzip" ? 31 : 15;
+            BOOST_REQUIRE_EQUAL(deflateInit2(&z, 1, Z_DEFLATED, window, 8, Z_DEFAULT_STRATEGY), Z_OK);
             z.next_in = reinterpret_cast<Bytef*>(bytes.data());
             z.avail_in = bytes.size();
             z.next_out = reinterpret_cast<Bytef*>(out.data());
@@ -1097,9 +1099,14 @@ BOOST_FIXTURE_TEST_CASE(sensitive_compressed_route_mode, Fixture) {
         http::write(socket, request);
         return socket;
     };
-    for (auto codec : {"gzip", "zstd"}) {
+    auto no_provider = [&] {
+        pollfd pending{listener.native_handle(), POLLIN, 0};
+        BOOST_CHECK_EQUAL(::poll(&pending, 1, 100), 0);
+    };
+    for (auto codec : {"gzip", "deflate", "zstd"}) {
         const auto raw = prompt();
-        auto client = post(codec, compress(raw.dump(), codec));
+        const auto compressed = compress(raw.dump(), codec);
+        auto client = post(codec, compressed);
         auto provider = test::accept(listener);
         beast::flat_buffer buffer;
         http::request<http::string_body> request;
@@ -1120,7 +1127,45 @@ BOOST_FIXTURE_TEST_CASE(sensitive_compressed_route_mode, Fixture) {
         BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
         BOOST_CHECK(response.body().contains(secret));
         BOOST_CHECK(!response.body().contains("CAMO_"));
+        provider.close();
+
+        auto malformed = local(post(codec, compressed + "X"));
+        BOOST_CHECK_EQUAL(malformed.result_int(), 400u);
+        BOOST_CHECK_EQUAL(Json::parse(malformed.body()).at("error").at("code").get<std::string>(), "invalid_compression");
+        no_provider();
+        auto truncated = local(post(codec, compressed.substr(0, compressed.size() / 2)));
+        BOOST_CHECK_EQUAL(truncated.result_int(), 400u);
+        BOOST_CHECK_EQUAL(Json::parse(truncated.body()).at("error").at("code").get<std::string>(), "invalid_compression");
+        no_provider();
+        auto empty = local(post(codec, ""));
+        BOOST_CHECK_EQUAL(empty.result_int(), 400u);
+        BOOST_CHECK_EQUAL(Json::parse(empty.body()).at("error").at("code").get<std::string>(), "invalid_compression");
+        no_provider();
+        auto oversize = local(post(codec, compress(std::string(5000, 'a'), codec)));
+        BOOST_CHECK_EQUAL(oversize.result_int(), 413u);
+        BOOST_CHECK_EQUAL(Json::parse(oversize.body()).at("error").at("code").get<std::string>(), "body_too_large");
+        no_provider();
     }
+    auto wrong_codec = local(post("br", "invalid"));
+    BOOST_CHECK_EQUAL(wrong_codec.result_int(), 415u);
+    BOOST_CHECK_EQUAL(Json::parse(wrong_codec.body()).at("error").at("code").get<std::string>(), "unsupported_media_type");
+    no_provider();
+
+    auto failed_client = post("gzip", compress(prompt().dump(), "gzip"));
+    auto failed_provider = test::accept(listener);
+    beast::flat_buffer failed_buffer;
+    http::request<http::string_body> failed_request;
+    { test::ReadDeadline deadline(failed_provider.native_handle()); http::read(failed_provider, failed_buffer, failed_request); }
+    BOOST_CHECK(failed_request.target() == "/local/v1/chat/completions");
+    Response failed_reply{http::status::service_unavailable, 11};
+    failed_reply.keep_alive(false);
+    failed_reply.set(http::field::content_type, "application/json");
+    failed_reply.body() = "{}";
+    failed_reply.prepare_payload();
+    http::write(failed_provider, failed_reply);
+    BOOST_CHECK_EQUAL(receive(failed_client).result_int(), 503u);
+    failed_provider.close();
+    no_provider();
 }
 
 BOOST_FIXTURE_TEST_CASE(stable, Fixture) {
