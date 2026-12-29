@@ -989,7 +989,8 @@ BOOST_FIXTURE_TEST_CASE(sensitive_provider_rules, Fixture) {
 
 BOOST_FIXTURE_TEST_CASE(sensitive_pseudonym_scope, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
-    proxy.launch({
+    auto config = Json{
+        {"management", {{"enabled", true}}},
         {"pseudonyms", {{"key_env", "TEST_PSEUDONYM_KEY"}}},
         {"patterns", {{"customer", "CUST-[0-9]{6}"}}},
         {"providers", {
@@ -998,7 +999,8 @@ BOOST_FIXTURE_TEST_CASE(sensitive_pseudonym_scope, Fixture) {
         }},
         {"default_provider", "cloud"},
         {"sensitive_provider", "local"}
-    }, root);
+    };
+    proxy.launch(config, root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     const auto key = camo::parse_pseudonym_key(std::string(64, 'a'));
     const auto local_id = camo::stable_token(key, "local/" + root + "/local/v1", secret);
@@ -1015,6 +1017,41 @@ BOOST_FIXTURE_TEST_CASE(sensitive_pseudonym_scope, Fixture) {
     auto response = receive(client);
     BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
     BOOST_CHECK(response.body().contains(secret));
+    BOOST_CHECK(!response.body().contains(cloud_id));
+
+    config["default_provider"] = "local";
+    config["sensitive_provider"] = "cloud";
+    proxy.reload(config);
+    auto stats = [&] {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, "/stats", 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        return receive(socket);
+    };
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    for (;;) {
+        const auto report = stats();
+        BOOST_REQUIRE_EQUAL(report.result_int(), 200u);
+        if (Json::parse(report.body()).at("reloads") == 1) break;
+        BOOST_REQUIRE_MESSAGE(std::chrono::steady_clock::now() < deadline,
+                              "Timed out waiting for configuration reload");
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    auto cloud_client = send(prompt());
+    Exchange cloud(listener);
+    BOOST_CHECK(cloud.request.target() == "/cloud/v1/chat/completions");
+    BOOST_CHECK(cloud.request[http::field::authorization] == first_key);
+    const auto cloud_text = cloud.body.at("messages")[0].at("content").get<std::string>();
+    BOOST_TEST(cloud_text == "Contact " + cloud_id + ", again " + cloud_id);
+    BOOST_CHECK(!cloud.body.dump().contains(local_id));
+    cloud.reply(Json{{"choices", Json::array({{{"message", {{"role", "assistant"}, {"content", "Result: " + cloud_id}}}}})}}.dump());
+    auto cloud_response = receive(cloud_client);
+    BOOST_REQUIRE_EQUAL(cloud_response.result_int(), 200u);
+    BOOST_CHECK(cloud_response.body().contains(secret));
+    BOOST_CHECK(!cloud_response.body().contains(local_id));
 }
 
 BOOST_FIXTURE_TEST_CASE(sensitive_compressed_route_mode, Fixture) {
