@@ -222,36 +222,64 @@ BOOST_AUTO_TEST_CASE(gateway_credential_fingerprint_uses_ephemeral_key) {
     config["gateway"] = {{"credentials", {{"open", {{"api_key_env", "CAMOAI_INSTALL_KEY"}}}}}};
     config["management"] = {{"enabled", true}};
     config["pseudonyms"] = {{"enabled", false}};
-    ctx.launch(config);
 
-    for (int attempt = 0; attempt < 2; ++attempt) {
+    const auto configured_key = camo::parse_pseudonym_key(std::string(64, 'a'));
+    const auto configured = camo::gateway_credential_fingerprint("open", configured_key);
+    auto send_one = [&] {
         auto client = ctx.send(prompt(), chat, {{"x-api-key", "install-key"}});
         Exchange provider(ctx.listener);
         provider.reply(R"({"choices":[{"message":{"role":"assistant","content":"plain"}}]})");
         BOOST_REQUIRE_EQUAL(receive(client).result_int(), 200u);
-    }
-
-    std::set<std::string> recorded;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    for (;;) {
-        recorded.clear();
-        std::size_t events = 0;
-        const auto audit = admin_get(ctx, "/audit");
-        for (const auto& event : audit.at("events")) {
-            if (!event.contains("gateway_credential")) continue;
-            ++events;
-            recorded.insert(event.at("gateway_credential").get<std::string>());
+    };
+    auto collect = [&](std::size_t expected) {
+        std::set<std::string> recorded;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        for (;;) {
+            recorded.clear();
+            std::size_t events = 0;
+            const auto audit = admin_get(ctx, "/audit");
+            for (const auto& event : audit.at("events")) {
+                if (!event.contains("gateway_credential")) continue;
+                ++events;
+                recorded.insert(event.at("gateway_credential").get<std::string>());
+            }
+            if (events >= expected) return recorded;
+            BOOST_REQUIRE_MESSAGE(std::chrono::steady_clock::now() < deadline,
+                                  "Timed out waiting for gateway credential fingerprints");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        if (events >= 2) break;
-        BOOST_REQUIRE_MESSAGE(std::chrono::steady_clock::now() < deadline,
-                              "Timed out waiting for gateway credential fingerprints");
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    BOOST_REQUIRE_EQUAL(recorded.size(), 1u);
-    const auto& fingerprint = *recorded.begin();
-    BOOST_CHECK_EQUAL(fingerprint.size(), 64u);
-    BOOST_CHECK(fingerprint.find_first_not_of("0123456789abcdef") == std::string::npos);
-    BOOST_CHECK(fingerprint != "open");
+    };
+    auto check_fingerprint = [&](const std::string& fingerprint) {
+        BOOST_CHECK_EQUAL(fingerprint.size(), 64u);
+        BOOST_CHECK(fingerprint.find_first_not_of("0123456789abcdef") == std::string::npos);
+        BOOST_CHECK(fingerprint != configured);
+        BOOST_CHECK(fingerprint != "open");
+    };
+
+    ctx.launch(config);
+    send_one();
+    send_one();
+    const auto first = collect(2);
+    BOOST_REQUIRE_EQUAL(first.size(), 1u);
+    const auto first_fingerprint = *first.begin();
+    check_fingerprint(first_fingerprint);
+
+    ctx.proxy.reload(config);
+    wait_for_reloads(ctx, 1);
+    send_one();
+    const auto reloaded = collect(3);
+    BOOST_REQUIRE_EQUAL(reloaded.size(), 1u);
+    BOOST_CHECK_EQUAL(*reloaded.begin(), first_fingerprint);
+
+    ctx.proxy.terminate_cleanly();
+    ctx.launch(config);
+    send_one();
+    send_one();
+    const auto restarted = collect(2);
+    BOOST_REQUIRE_EQUAL(restarted.size(), 1u);
+    const auto restarted_fingerprint = *restarted.begin();
+    check_fingerprint(restarted_fingerprint);
+    BOOST_CHECK(restarted_fingerprint != first_fingerprint);
 }
 
 BOOST_AUTO_TEST_CASE(gateway_rotation_and_reload) {
