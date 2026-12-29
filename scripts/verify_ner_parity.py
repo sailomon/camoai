@@ -235,6 +235,11 @@ def main() -> int:
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
+    texts = json.loads(args.fixture.read_text())
+    if (not isinstance(texts, list) or not texts
+            or any(not isinstance(text, str) or not text for text in texts)):
+        raise ValueError('invalid fixture')
+
     try:
         import onnxruntime
         import tokenizers
@@ -257,7 +262,6 @@ def main() -> int:
     tokenizer_path = model_dir / "tokenizer.json"
     model_path = model_dir / "model_int8.onnx"
     config_path = model_dir / "config.json"
-    texts = json.loads(args.fixture.read_text())
     tokenizer = Tokenizer.from_file(str(tokenizer_path))
     if not hasattr(tokenizer, 'encode'):
         print('Install tokenizers<1 for the reference encoder', file=sys.stderr)

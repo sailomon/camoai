@@ -28,6 +28,15 @@ def records(path):
             yield key, row
 
 
+def load_predictions(folder, filename):
+    rows = dict(records(folder / filename))
+    for row in rows.values():
+        if ('sha256' not in row
+                or ('error' not in row and 'spans' not in row)):
+            raise ValueError('invalid prediction')
+    return rows
+
+
 def mask(run, size):
     covered = bytearray(size)
     if 'error' not in run:
@@ -100,9 +109,16 @@ def compare(args):
         if not re.fullmatch('[a-z0-9_]+', corpus):
             raise ValueError('invalid corpus')
         filename = corpus + '.jsonl'
-        camo, other = (dict(records(folder / filename)) for folder in (args.camo, args.competitor))
+        camo = load_predictions(args.camo, filename)
+        other = load_predictions(args.competitor, filename)
+        if not camo or not other:
+            raise ValueError('empty predictions')
         previous = dict(records(baseline / filename)) if baseline else {}
+        corpus_docs = 0
         for key, doc in records(args.corpora / filename):
+            corpus_docs += 1
+            if any(field not in doc for field in ('text', 'corpus', 'lang', 'spans')):
+                raise ValueError('invalid corpus row')
             rows = camo.pop(key, None), other.pop(key, None)
             digest = hashlib.sha256(doc['text'].encode()).hexdigest()
             if any(row is not None and row['sha256'] != digest for row in rows):
@@ -138,6 +154,8 @@ def compare(args):
                     if before != 'covered' or after != 'covered':
                         summary['cases'].append(dict(id=case, start=start, end=end,
                                                      previous=before, current=after))
+        if corpus_docs == 0:
+            raise ValueError('empty corpus')
         if camo or other or previous:
             raise ValueError('unknown predictions')
     report = dict(counts=counts, groups=[
@@ -158,7 +176,7 @@ def main():
     args = parser.parse_args()
     try:
         report = compare(args)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+    except Exception:
         print('Invalid benchmark input. Check files, IDs, hashes, metadata and spans.', file=sys.stderr)
         return 2
     print(json.dumps(report, sort_keys=True))

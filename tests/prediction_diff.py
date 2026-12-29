@@ -46,6 +46,50 @@ class PredictionDiff(unittest.TestCase):
             self.assertFalse(bad.stdout)
             self.assertNotIn('sensitive', bad.stderr)
 
+    def _run_cli(self, corpora, camo, competitor):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, rows in (('corpora', corpora), ('camo', camo),
+                               ('competitor', competitor)):
+                folder = Path(tmp) / name
+                folder.mkdir()
+                content = rows if isinstance(rows, str) else ''.join(
+                    json.dumps(row) + '\n' for row in rows)
+                (folder / 'test.jsonl').write_text(content)
+            cmd = [sys.executable,
+                   Path(__file__).resolve().parents[1] / 'scripts/prediction_diff.py',
+                   '--corpora', str(Path(tmp) / 'corpora'),
+                   '--camo', str(Path(tmp) / 'camo'),
+                   '--competitor', str(Path(tmp) / 'competitor'), 'test']
+            return subprocess.run(cmd, capture_output=True, text=True)
+
+    def test_invalid_inputs(self):
+        secret = 'sensitive-doc-id'
+        text = 'É x sensitive'
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        doc = dict(id=secret, corpus='test', text=text, lang='pl',
+                   spans=[[0, 3, 'sensitive', 'PERSON', 'direct']])
+        prediction = dict(id=secret, sha256=digest, spans=[[0, 1]])
+        missing = lambda row, key: {k: v for k, v in row.items() if k != key}
+        cases = [
+            ('empty_corpora', '', [prediction], [prediction]),
+            ('empty_camo', [doc], '', [prediction]),
+            ('empty_competitor', [doc], [prediction], ''),
+            ('malformed_corpora_json', '{"id": "' + secret, [prediction], [prediction]),
+            ('malformed_prediction_json', [doc], '{"id": "' + secret, [prediction]),
+            ('missing_corpus_field', [missing(doc, 'text')], [prediction], [prediction]),
+            ('missing_prediction_hash', [doc], [missing(prediction, 'sha256')], [prediction]),
+            ('duplicate_corpus_id', [doc, doc], [prediction], [prediction]),
+            ('duplicate_prediction_id', [doc], [prediction, prediction], [prediction]),
+        ]
+        for name, corpora, camo, competitor in cases:
+            with self.subTest(name=name):
+                result = self._run_cli(corpora, camo, competitor)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertTrue(result.stderr)
+                self.assertNotIn(secret, result.stderr)
+                self.assertNotIn('sensitive', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

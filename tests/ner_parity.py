@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Exercise the parity report without requiring model assets or Python ML packages."""
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -30,6 +33,30 @@ class ParityTest(unittest.TestCase):
     def test_span_coordinates_stay_private(self):
         self.assertEqual(_difference([(10, 55)], [(10, 56)], 'merged_spans'),
                          dict(stage='merged_spans', span_index=0))
+
+    def test_invalid_fixture_cli(self):
+        secret = 'parity-secret-fixture'
+        script = Path(__file__).resolve().parents[1] / 'scripts/verify_ner_parity.py'
+        cases = [
+            ('empty_file', ''),
+            ('empty_list', '[]'),
+            ('malformed_json', '{"' + secret + '":'),
+            ('missing_text_field', json.dumps([{'text': secret}])),
+            ('empty_text', json.dumps([''])),
+            ('wrong_root_type', json.dumps({'text': secret})),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, content in cases:
+                with self.subTest(name=name):
+                    fixture = Path(tmp) / f'{name}.json'
+                    fixture.write_text(content)
+                    result = subprocess.run(
+                        [sys.executable, str(script), '--fixture', str(fixture)],
+                        capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, '')
+                    self.assertTrue(result.stderr)
+                    self.assertNotIn(secret, result.stderr)
 
 
 if __name__ == '__main__':
