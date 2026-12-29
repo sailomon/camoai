@@ -101,3 +101,113 @@ BOOST_AUTO_TEST_CASE(catalog_unknown_identifier_edges) {
     expect_reject(validate("us_ssn", "123-45-678X"), "bad character us_ssn");
     expect_reject(validate("unknown_identifier", "12345"), "unknown identifier");
 }
+
+BOOST_AUTO_TEST_CASE(catalog_identifier_span_boundaries) {
+    const std::string text = "prefix DE100000008 suffix";
+    const auto start = text.find("DE100000008");
+    const auto end = start + std::string_view("DE100000008").size();
+    expect_accept(validate_identifier("de_ust_idnr", text, start, end),
+                  "offset de_ust_idnr");
+    expect_reject(validate_identifier("de_ust_idnr", text, start, start),
+                  "empty range de_ust_idnr");
+    expect_reject(validate_identifier("de_ust_idnr", "", 0, 0),
+                  "empty text de_ust_idnr");
+    expect_reject(validate_identifier("de_ust_idnr", text, end, start),
+                  "reversed range de_ust_idnr");
+    expect_reject(validate_identifier("de_ust_idnr", text, start, text.size() + 1),
+                  "past-end range de_ust_idnr");
+    expect_reject(validate_identifier("de_ust_idnr", text, text.size() + 1, text.size() + 2),
+                  "out-of-range start de_ust_idnr");
+    expect_reject(validate_identifier("de_ust_idnr", text, text.size(), text.size()),
+                  "empty end range de_ust_idnr");
+
+    const std::string invalid_text = "xx DE100000009 yy";
+    const auto invalid_start = invalid_text.find("DE100000009");
+    expect_shape(validate_identifier("de_ust_idnr", invalid_text, invalid_start,
+                                     invalid_start + std::string_view("DE100000009").size()),
+                 "offset checksum de_ust_idnr");
+
+    const std::string wrapped = "(DE100000008)";
+    expect_accept(validate_identifier("de_ust_idnr", wrapped, 1, wrapped.size() - 1),
+                  "punctuation boundaries de_ust_idnr");
+    const std::string glued_before = "xDE100000008";
+    expect_reject(validate_identifier("de_ust_idnr", glued_before, 1, glued_before.size()),
+                  "word boundary before de_ust_idnr");
+    const std::string glued_after = "DE100000008x";
+    expect_reject(validate_identifier("de_ust_idnr", glued_after, 0, glued_after.size() - 1),
+                  "word boundary after de_ust_idnr");
+
+    const std::string two_tokens = "DE100000008x DE100000008";
+    const auto second = two_tokens.rfind("DE100000008");
+    expect_accept(validate_identifier("de_ust_idnr", two_tokens, second,
+                                      second + std::string_view("DE100000008").size()),
+                  "second token offset de_ust_idnr");
+    expect_reject(validate_identifier("de_ust_idnr", two_tokens, 0, two_tokens.size()),
+                  "full line range de_ust_idnr");
+}
+
+BOOST_AUTO_TEST_CASE(catalog_us_ssn_rules) {
+    expect_accept(validate("us_ssn", "123-45-6789"), "formatted us_ssn");
+    expect_accept(validate("us_ssn", "123456789"), "compact us_ssn");
+    expect_accept(validate("us_ssn", "001-45-6789"), "minimum area us_ssn");
+    expect_accept(validate("us_ssn", "665-45-6789"), "area before 666 us_ssn");
+    expect_accept(validate("us_ssn", "899-45-6789"), "maximum area us_ssn");
+    expect_reject(validate("us_ssn", "123 45 6789"), "spaces us_ssn");
+    expect_reject(validate("us_ssn", "123-45 6789"), "mixed separator us_ssn");
+    expect_reject(validate("us_ssn", "123--45-6789"), "duplicate separator us_ssn");
+    expect_reject(validate("us_ssn", "123-456-789"), "misplaced separator us_ssn");
+    expect_reject(validate("us_ssn", " 123-45-6789"), "leading space us_ssn");
+    expect_reject(validate("us_ssn", "123-45-6789 "), "trailing space us_ssn");
+    expect_reject(validate("us_ssn", "000-45-6789"), "zero area us_ssn");
+    expect_reject(validate("us_ssn", "666-45-6789"), "666 area us_ssn");
+    expect_reject(validate("us_ssn", "900-45-6789"), "900 area us_ssn");
+    expect_reject(validate("us_ssn", "123-00-6789"), "zero group us_ssn");
+    expect_reject(validate("us_ssn", "123-45-0000"), "zero serial us_ssn");
+    expect_reject(validate("us_ssn", "123-45-678"), "short us_ssn");
+    expect_reject(validate("us_ssn", "12345678X"), "compact bad character us_ssn");
+}
+
+BOOST_AUTO_TEST_CASE(catalog_remaining_family_identifiers) {
+    expect_accept(validate("de_steuer_id", "12345678903"), "valid de_steuer_id");
+    expect_shape(validate("de_steuer_id", "12345678901"), "checksum de_steuer_id");
+    expect_reject(validate("de_steuer_id", "01234567890"), "leading zero de_steuer_id");
+    expect_reject(validate("de_steuer_id", "1234567890"), "short de_steuer_id");
+
+    expect_accept(validate("fr_siren", "100000017"), "valid fr_siren");
+    expect_shape(validate("fr_siren", "443061842"), "checksum fr_siren");
+    expect_reject(validate("fr_siren", "111111111"), "repeated digits fr_siren");
+    expect_reject(validate("fr_siren", "10000001"), "short fr_siren");
+
+    expect_accept(validate("it_partita_iva", "10000000009"), "valid it_partita_iva");
+    expect_shape(validate("it_partita_iva", "10000000001"), "checksum it_partita_iva");
+    expect_reject(validate("it_partita_iva", "11111111111"), "repeated digits it_partita_iva");
+    expect_reject(validate("it_partita_iva", "1000000000"), "short it_partita_iva");
+
+    expect_accept(validate("nl_bsn", "100000022"), "valid nl_bsn");
+    expect_shape(validate("nl_bsn", "100000021"), "checksum nl_bsn");
+    expect_reject(validate("nl_bsn", "10000002"), "short nl_bsn");
+    expect_reject(validate("nl_bsn", "10000002X"), "character nl_bsn");
+
+    expect_accept(validate("pt_nif", "100000002"), "valid pt_nif");
+    expect_shape(validate("pt_nif", "100000003"), "checksum pt_nif");
+    expect_reject(validate("pt_nif", "000000002"), "zero prefix pt_nif");
+    expect_reject(validate("pt_nif", "400000002"), "forbidden prefix pt_nif");
+
+    expect_accept(validate("sv_organisationsnummer", "1000000008"),
+                  "compact sv_organisationsnummer");
+    expect_accept(validate("sv_organisationsnummer", "100000-0008"),
+                  "hyphenated sv_organisationsnummer");
+    expect_shape(validate("sv_organisationsnummer", "1000000009"),
+                 "checksum sv_organisationsnummer");
+    expect_reject(validate("sv_organisationsnummer", "0100000008"),
+                  "leading zero sv_organisationsnummer");
+    expect_reject(validate("sv_organisationsnummer", "10000-00008"),
+                  "misplaced separator sv_organisationsnummer");
+    expect_reject(validate("sv_organisationsnummer", "1111111111"),
+                  "repeated digits sv_organisationsnummer");
+
+    expect_accept(validate("uk_utr", "1234567808"), "valid uk_utr");
+    expect_shape(validate("uk_utr", "1234567800"), "checksum uk_utr");
+    expect_reject(validate("uk_utr", "123456780"), "short uk_utr");
+    expect_reject(validate("uk_utr", "123456780X"), "character uk_utr");
+}
