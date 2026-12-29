@@ -5,23 +5,89 @@
 #include "masking/identifiers/catalog.hpp"
 
 #include "core/constants.hpp"
+#include "detection/adaptive_scheduler.hpp"
 #include "masking/masking.hpp"
 #include "detection/source_symbols.hpp"
 
 #include <re2/re2.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace camo::detail {
 
+namespace {
+
+std::string definition_digest(PatternAction action, std::string_view expression) {
+    std::uint64_t hash = 1469598103934665603ULL;
+    auto mix = [&](unsigned char value) {
+        hash ^= value;
+        hash *= 1099511628211ULL;
+    };
+    mix(static_cast<unsigned char>(static_cast<int>(action)));
+    for (const char c : expression) mix(static_cast<unsigned char>(c));
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out(16, '0');
+    for (int i = 15; i >= 0; --i) {
+        out[static_cast<std::size_t>(i)] = digits[hash & 0xf];
+        hash >>= 4;
+    }
+    return out;
+}
+
+std::size_t expression_cost(std::string_view expression) {
+    std::size_t cost = 10000 + expression.size() * 200;
+    for (const char c : expression) {
+        if (c == '|') cost += 1500;
+        else if (c == '*' || c == '+') cost += 750;
+        else if (c == '[' || c == '(') cost += 300;
+        else if (c == '\\') cost += 100;
+    }
+    return cost;
+}
+
+std::size_t builtin_cost(std::string_view name, std::string_view expression) {
+    struct Weight { std::string_view name; std::size_t p50_ns; };
+    // Warm per-detector p50 timings from docs/performance.md (microseconds * 1000).
+    static constexpr Weight measured[] = {
+        {"private_key", 76250}, {"email", 79375}, {"openai", 77458},
+        {"aws", 75667}, {"github", 83208}, {"gitlab", 77542},
+        {"azure", 77750}, {"google", 83250}, {"stripe", 81500},
+        {"connection_string", 87583}, {"api_key", 87625}, {"cookie_header", 87167},
+        {"github_pat", 76667}, {"slack", 76334}, {"jwt", 80000},
+        {"phone", 74625}, {"ipv4", 76916}, {"ipv6", 81250},
+        {"mac_address", 86917}, {"payment_card", 78792}, {"iban", 79417},
+        {"bic_swift", 87708}, {"vin", 81333}, {"imei", 80709},
+        {"iccid", 82041}, {"passport", 76458}, {"tax_id", 76250},
+        {"account_number", 77333}, {"ein", 76500}, {"customer_id", 76792},
+        {"pesel", 75334}, {"nip", 74708}, {"regon", 75208},
+        {"ssn", 76750}, {"bearer", 78458}, {"prose_secret", 84416},
+        {"payment_code", 84250}, {"postal_address", 88833}, {"date_of_birth", 83625},
+        {"record_id", 102542}, {"credential", 80500}, {"filesystem_path", 113750},
+        {"crypto_wallet", 90583},
+    };
+    for (const auto& weight : measured) {
+        if (weight.name == name) return weight.p50_ns;
+    }
+    return 70000 + expression_cost(expression) / 2;
+}
+
+} // namespace
+
 Patterns build_patterns(const Json& config, bool classify,
-                        const CredentialSettings* configured, std::size_t regex_shards) {
+                        const CredentialSettings* configured, std::size_t regex_shards,
+                        ParallelStrategy strategy,
+                        std::shared_ptr<AdaptiveWeights> adaptive_weights) {
     std::map<std::string, std::string> builtins = {
         {"private_key", R"((?s:-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----[A-Za-z0-9+/=\r\n]+?-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----))"},
         {"email", R"([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b)"},
@@ -234,7 +300,7 @@ Patterns build_patterns(const Json& config, bool classify,
     // Different actions must scan independently so a longer mask cannot hide a block.
     // Combined expressions can be split into independent shards so idle workers
     // process separate detectors in parallel instead of scanning one huge regex.
-    struct Candidate { std::string name; std::string expression; GuardPtr guard; };
+    struct Candidate { std::string name; std::string expression; GuardPtr guard; std::size_t cost = 0; };
     struct ActionGroup { PatternAction action; std::vector<Candidate> candidates; std::size_t shards = 1; };
     std::vector<ActionGroup> action_groups;
     std::size_t detectors_total = 0;
@@ -244,59 +310,180 @@ Patterns build_patterns(const Json& config, bool classify,
             if (name == "credential" || deterministic.contains(name)) continue;
             const auto selected = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
             if (selected != action || builtin_allow.contains(name)) continue;
-            group.candidates.push_back({name, pattern, builtin_prefilter(name)});
+            group.candidates.push_back({name, pattern, builtin_prefilter(name), builtin_cost(name, pattern)});
         }
         if (!group.candidates.empty()) {
             detectors_total += group.candidates.size();
             action_groups.push_back(std::move(group));
         }
     }
+    const bool adaptive = strategy == ParallelStrategy::adaptive;
+    std::vector<AdaptiveDetector> adaptive_detectors;
+    std::vector<AdaptiveShardLayout> adaptive_layouts;
     const auto target_shards = std::max<std::size_t>(1, std::min(regex_shards, detectors_total));
     std::size_t extra_shards = target_shards > action_groups.size()
         ? target_shards - action_groups.size() : 0;
-    while (extra_shards > 0) {
-        ActionGroup* best = nullptr;
-        std::size_t best_load = 0;
-        for (auto& group : action_groups) {
-            if (group.shards >= group.candidates.size()) continue;
-            const auto load = (group.candidates.size() + group.shards - 1) / group.shards;
-            if (load > best_load || (load == best_load && best && group.candidates.size() >
-                                                             best->candidates.size())) {
-                best = &group;
-                best_load = load;
+    auto group_cost = [](const ActionGroup& group) {
+        std::size_t total = 0;
+        for (const auto& candidate : group.candidates) total += candidate.cost;
+        return total;
+    };
+    if (strategy != ParallelStrategy::serial) {
+        while (extra_shards > 0) {
+            ActionGroup* best = nullptr;
+            std::size_t best_load = 0;
+            std::size_t best_cost = 0;
+            for (auto& group : action_groups) {
+                if (group.shards >= group.candidates.size()) continue;
+                const auto total = group_cost(group);
+                const auto load = (total + group.shards - 1) / group.shards;
+                if (load > best_load ||
+                    (load == best_load && best &&
+                     (total > best_cost ||
+                      (total == best_cost && group.candidates.size() > best->candidates.size())))) {
+                    best = &group;
+                    best_load = load;
+                    best_cost = total;
+                }
             }
+            if (!best) break;
+            ++best->shards;
+            --extra_shards;
         }
-        if (!best) break;
-        ++best->shards;
-        --extra_shards;
+    } else {
+        while (extra_shards > 0) {
+            ActionGroup* best = nullptr;
+            std::size_t best_load = 0;
+            for (auto& group : action_groups) {
+                if (group.shards >= group.candidates.size()) continue;
+                const auto load = (group.candidates.size() + group.shards - 1) / group.shards;
+                if (load > best_load || (load == best_load && best && group.candidates.size() >
+                                                                 best->candidates.size())) {
+                    best = &group;
+                    best_load = load;
+                }
+            }
+            if (!best) break;
+            ++best->shards;
+            --extra_shards;
+        }
     }
     Patterns patterns;
     auto groups = std::make_shared<std::vector<std::string>>();
+    auto add_shard = [&](const ActionGroup& group, const std::vector<const Candidate*>& members) {
+        const auto offset = static_cast<unsigned>(groups->size());
+        std::string combined;
+        std::string only_name;
+        bool guardable = true;
+        std::vector<GuardPtr> guards;
+        std::size_t cost = 0;
+        for (std::size_t i = 0; i < members.size(); ++i) {
+            const auto& candidate = *members[i];
+            cost += candidate.cost;
+            only_name = i == 0 ? candidate.name : std::string{};
+            if (candidate.guard) guards.push_back(candidate.guard);
+            else guardable = false;
+            if (!combined.empty()) combined += '|';
+            if (classify) {
+                groups->push_back(candidate.name);
+                combined += "(" + candidate.expression + ")";
+            } else combined += candidate.expression;
+        }
+        const auto count = members.size();
+        Pattern pattern{compile("builtins", combined), groups, count, group.action, offset};
+        if (guardable && !guards.empty()) pattern.guard = combine_guards(std::move(guards));
+        if (count == 1 && !only_name.empty()) pattern.fast_scanner = fast_scanner_for(only_name);
+        pattern.estimated_cost = cost;
+        patterns.push_back(std::move(pattern));
+    };
     for (const auto& group : action_groups) {
-        std::size_t next = 0;
-        for (std::size_t shard = 0; shard < group.shards; ++shard) {
-            const auto offset = static_cast<unsigned>(groups->size());
-            const auto count = group.candidates.size() / group.shards +
-                (shard < group.candidates.size() % group.shards ? 1 : 0);
-            std::string combined;
-            std::string only_name;
-            bool guardable = true;
-            std::vector<GuardPtr> guards;
-            for (std::size_t i = 0; i < count; ++i) {
-                const auto& candidate = group.candidates[next++];
-                only_name = i == 0 ? candidate.name : std::string{};
-                if (candidate.guard) guards.push_back(candidate.guard);
-                else guardable = false;
-                if (!combined.empty()) combined += '|';
-                if (classify) {
-                    groups->push_back(candidate.name);
-                    combined += "(" + candidate.expression + ")";
-                } else combined += candidate.expression;
+        if (adaptive) {
+            // Adaptive mode executes one compiled detector at a time inside each
+            // shard so steady_clock timings can be attributed per detector.
+            std::vector<Pattern> components;
+            std::vector<std::string> component_ids;
+            components.reserve(group.candidates.size());
+            component_ids.reserve(group.candidates.size());
+            for (const auto& candidate : group.candidates) {
+                const auto offset = static_cast<unsigned>(groups->size());
+                if (classify) groups->push_back(candidate.name);
+                const auto expression = classify
+                    ? "(" + candidate.expression + ")"
+                    : candidate.expression;
+                Pattern component{compile(candidate.name, expression), groups, 1,
+                                  group.action, offset};
+                if (candidate.guard) component.guard = candidate.guard;
+                component.fast_scanner = fast_scanner_for(candidate.name);
+                component.estimated_cost = candidate.cost;
+                component.detector_id = "builtin:" + candidate.name;
+                component_ids.push_back(component.detector_id);
+                components.push_back(std::move(component));
             }
-            Pattern pattern{compile("builtins", combined), groups, count, group.action, offset};
-            if (guardable && !guards.empty()) pattern.guard = combine_guards(std::move(guards));
-            if (count == 1 && !only_name.empty()) pattern.fast_scanner = fast_scanner_for(only_name);
-            patterns.push_back(std::move(pattern));
+            std::vector<std::vector<std::size_t>> shards(group.shards);
+            std::vector<std::size_t> loads(group.shards, 0);
+            std::vector<std::size_t> order(group.candidates.size());
+            std::iota(order.begin(), order.end(), std::size_t{0});
+            std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+                if (group.candidates[a].cost != group.candidates[b].cost)
+                    return group.candidates[a].cost > group.candidates[b].cost;
+                return group.candidates[a].name < group.candidates[b].name;
+            });
+            for (const auto index : order) {
+                const auto chosen = static_cast<std::size_t>(
+                    std::min_element(loads.begin(), loads.end()) - loads.begin());
+                shards[chosen].push_back(index);
+                loads[chosen] += group.candidates[index].cost;
+            }
+            for (std::size_t shard = 0; shard < shards.size(); ++shard) {
+                auto& members = shards[shard];
+                std::sort(members.begin(), members.end(), [&](std::size_t a, std::size_t b) {
+                    return group.candidates[a].name < group.candidates[b].name;
+                });
+                AdaptiveShardLayout layout;
+                layout.action = group.action;
+                layout.key = "action:" + std::to_string(static_cast<int>(group.action)) +
+                             ":" + std::to_string(shard);
+                for (const auto index : members) {
+                    layout.detectors.push_back(component_ids[index]);
+                    adaptive_detectors.push_back(
+                        AdaptiveDetector{component_ids[index], std::move(components[index])});
+                }
+                adaptive_layouts.push_back(std::move(layout));
+            }
+            continue;
+        }
+        if (strategy == ParallelStrategy::lpt) {
+            std::vector<std::vector<const Candidate*>> shards(group.shards);
+            std::vector<std::size_t> loads(group.shards, 0);
+            std::vector<std::size_t> order(group.candidates.size());
+            std::iota(order.begin(), order.end(), std::size_t{0});
+            std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+                if (group.candidates[a].cost != group.candidates[b].cost)
+                    return group.candidates[a].cost > group.candidates[b].cost;
+                return group.candidates[a].name < group.candidates[b].name;
+            });
+            for (const auto index : order) {
+                const auto chosen = static_cast<std::size_t>(
+                    std::min_element(loads.begin(), loads.end()) - loads.begin());
+                shards[chosen].push_back(&group.candidates[index]);
+                loads[chosen] += group.candidates[index].cost;
+            }
+            for (auto& members : shards) {
+                std::sort(members.begin(), members.end(), [](const Candidate* a, const Candidate* b) {
+                    return a->name < b->name;
+                });
+                add_shard(group, members);
+            }
+        } else {
+            std::size_t next = 0;
+            for (std::size_t shard = 0; shard < group.shards; ++shard) {
+                const auto count = group.candidates.size() / group.shards +
+                    (shard < group.candidates.size() % group.shards ? 1 : 0);
+                std::vector<const Candidate*> members;
+                members.reserve(count);
+                for (std::size_t i = 0; i < count; ++i) members.push_back(&group.candidates[next++]);
+                add_shard(group, members);
+            }
         }
     }
     if (builtins.contains("credential") && credentials.enabled && !credentials.fields.empty()) {
@@ -310,6 +497,8 @@ Patterns build_patterns(const Json& config, bool classify,
         pattern.capture_count = 4;
         pattern.target_groups = {2, 3, 4};
         pattern.credential_pattern = true;
+        pattern.estimated_cost = builtin_cost("credential", {});
+        pattern.detector_id = "credential";
         if (builtin_allow.contains("credential"))
             pattern.exceptions = exceptions(builtin_allow.at("credential"), action);
         patterns.push_back(std::move(pattern));
@@ -335,6 +524,8 @@ Patterns build_patterns(const Json& config, bool classify,
         pattern.target_groups = rule.target_groups;
         pattern.guard = builtin_prefilter(name);
         pattern.fast_scanner = std::move(fast_scanner);
+        pattern.estimated_cost = builtin_cost(name, expression);
+        pattern.detector_id = "deterministic:" + name;
         if (builtin_allow.contains(name))
             pattern.exceptions = exceptions(builtin_allow.at(name), action);
         patterns.push_back(std::move(pattern));
@@ -352,6 +543,8 @@ Patterns build_patterns(const Json& config, bool classify,
         const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
         Pattern pattern{compile(name, expression), groups, 1, action, offset, exceptions(values, action)};
         pattern.guard = builtin_prefilter(name);
+        pattern.estimated_cost = builtin_cost(name, expression);
+        pattern.detector_id = "allowlist:" + name;
         patterns.push_back(std::move(pattern));
     }
     for (const auto& [name, values] : custom_allow.items()) {
@@ -360,15 +553,25 @@ Patterns build_patterns(const Json& config, bool classify,
     for (const auto& [name, rule] : custom.items()) {
         if (name.empty()) throw std::invalid_argument("Expected a rule name");
         if (rule.is_string()) {
-            patterns.push_back({compile(name, rule.get_ref<const std::string&>()), {}});
+            const auto& expression = rule.get_ref<const std::string&>();
+            Pattern pattern{compile(name, expression), {}};
+            pattern.estimated_cost = expression_cost(expression);
+            pattern.detector_id = "custom:" + name + ":" +
+                                  definition_digest(pattern.action, expression);
             if (custom_allow.contains(name))
-                patterns.back().exceptions = exceptions(custom_allow.at(name), PatternAction::mask);
+                pattern.exceptions = exceptions(custom_allow.at(name), PatternAction::mask);
+            patterns.push_back(std::move(pattern));
             continue;
         }
         if (rule.contains("source")) {
             if (rule.size() != 1) throw std::invalid_argument("Source rules only support reversible masking");
-            patterns.push_back({compile(name, source_expression(rule.at("source"))), {}});
-            if (custom_allow.contains(name)) patterns.back().exceptions = exceptions(custom_allow.at(name), PatternAction::mask);
+            const auto expression = source_expression(rule.at("source"));
+            Pattern pattern{compile(name, expression), {}};
+            pattern.estimated_cost = expression_cost(expression);
+            pattern.detector_id = "custom:" + name + ":" +
+                                  definition_digest(pattern.action, expression);
+            if (custom_allow.contains(name)) pattern.exceptions = exceptions(custom_allow.at(name), PatternAction::mask);
+            patterns.push_back(std::move(pattern));
             continue;
         }
         const bool literal = rule.contains("literal");
@@ -379,10 +582,71 @@ Patterns build_patterns(const Json& config, bool classify,
         if (!text.is_string()) throw std::invalid_argument("Expected a rule string");
         const auto& value = text.get_ref<const std::string&>();
         const auto action = pattern_action(rule.value("action", Json("mask")));
-        patterns.push_back({compile(name, literal ? RE2::QuoteMeta(value) : value), {}, 0, action});
-        if (custom_allow.contains(name)) patterns.back().exceptions = exceptions(custom_allow.at(name), action);
+        const auto expression = literal ? RE2::QuoteMeta(value) : value;
+        Pattern pattern{compile(name, expression), {}, 0, action};
+        pattern.estimated_cost = expression_cost(expression);
+        pattern.detector_id = "custom:" + name + ":" +
+                              definition_digest(pattern.action, expression);
+        if (custom_allow.contains(name)) pattern.exceptions = exceptions(custom_allow.at(name), action);
+        patterns.push_back(std::move(pattern));
+    }
+    if (adaptive) {
+        for (auto& pattern : patterns) {
+            auto id = pattern.detector_id;
+            AdaptiveShardLayout layout;
+            layout.key = "task:" + id;
+            layout.action = pattern.action;
+            layout.detectors.push_back(id);
+            adaptive_detectors.push_back(AdaptiveDetector{std::move(id), std::move(pattern)});
+            adaptive_layouts.push_back(std::move(layout));
+        }
+        if (adaptive_detectors.empty()) throw std::runtime_error("Enable at least one detector");
+        if (adaptive_weights) {
+            std::unordered_set<std::string> kept_detectors;
+            std::unordered_set<std::string> kept_shards;
+            kept_detectors.reserve(adaptive_detectors.size());
+            for (const auto& detector : adaptive_detectors)
+                kept_detectors.insert(detector.id);
+            for (const auto& layout : adaptive_layouts)
+                kept_shards.insert(layout.key);
+            adaptive_weights->prune_unknown(kept_detectors, kept_shards);
+        }
+        std::map<std::string_view, std::size_t> static_costs;
+        for (const auto& detector : adaptive_detectors)
+            static_costs[detector.id] = detector.pattern.estimated_cost;
+        auto layout_cost = [&](const AdaptiveShardLayout& layout) {
+            std::size_t total = 0;
+            for (const auto& id : layout.detectors) total += static_costs[id];
+            return total;
+        };
+        std::stable_sort(adaptive_layouts.begin(), adaptive_layouts.end(),
+                         [&](const AdaptiveShardLayout& a, const AdaptiveShardLayout& b) {
+                             return layout_cost(a) > layout_cost(b);
+                         });
+        Patterns flat;
+        flat.reserve(adaptive_detectors.size());
+        for (const auto& detector : adaptive_detectors) flat.push_back(detector.pattern);
+        bool has_guard = false;
+        for (const auto& pattern : flat)
+            if (pattern.guard) { has_guard = true; break; }
+        if (has_guard) {
+            auto index = std::make_shared<GuardIndex>(flat);
+            for (std::size_t i = 0; i < adaptive_detectors.size(); ++i) {
+                adaptive_detectors[i].pattern.guard_index = index;
+                adaptive_detectors[i].pattern.guard_slot = i;
+            }
+        }
+        auto scheduler = std::make_shared<AdaptiveScheduler>(
+            std::move(adaptive_detectors), std::move(adaptive_layouts),
+            std::move(adaptive_weights), AdaptiveOptions{}, groups);
+        return scheduler->export_patterns();
     }
     if (patterns.empty()) throw std::runtime_error("Enable at least one detector");
+    if (strategy == ParallelStrategy::lpt) {
+        std::stable_sort(patterns.begin(), patterns.end(), [](const Pattern& a, const Pattern& b) {
+            return a.estimated_cost > b.estimated_cost;
+        });
+    }
     bool has_guard = false;
     for (const auto& pattern : patterns)
         if (pattern.guard) { has_guard = true; break; }

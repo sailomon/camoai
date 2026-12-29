@@ -4,6 +4,7 @@
 #include "app/config.hpp"
 #include "app/config_parse.hpp"
 #include "detection/discovery.hpp"
+#include "detection/adaptive_weights.hpp"
 #include "detection/observation.hpp"
 #include "api/jobs.hpp"
 #include "detection/detection_cache.hpp"
@@ -39,11 +40,13 @@ std::string env(const char* name, const char* fallback = "") {
 
 } // namespace
 
-Config config_from_env(std::shared_ptr<WorkSharing> scheduler) {
-    return config_from_env(std::move(scheduler), false);
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler,
+                       std::shared_ptr<AdaptiveWeights> adaptive_weights) {
+    return config_from_env(std::move(scheduler), false, true, std::move(adaptive_weights));
 }
 
-Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bool persist_key) {
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bool persist_key,
+                       std::shared_ptr<AdaptiveWeights> adaptive_weights) {
     Json settings = Json::object();
     const auto path = env("CAMOAI_CONFIG");
     if (!path.empty()) settings = config_parse::load_settings_file(path.c_str());
@@ -366,8 +369,11 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bo
     const auto& management = config.management;
     const auto regex_shards = policy.workers->parallel_regex_enabled()
         ? policy.workers->max_workers_per_request() : 1u;
+    if (adaptive_weights) adaptive_weights = adaptive_weights->clone();
     policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() && management.audit && management.counts),
-                                          policy.credentials.get(), regex_shards);
+                                          policy.credentials.get(), regex_shards,
+                                          policy.workers->parallel_strategy(),
+                                          std::move(adaptive_weights));
     std::size_t builtin = 0, custom = 0;
     for (const auto& pattern : policy.patterns) {
         if (pattern.builtin_count) builtin += pattern.builtin_count;

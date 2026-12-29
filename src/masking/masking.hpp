@@ -5,6 +5,7 @@
 
 #include "core/constants.hpp"
 #include "detection/credential_matcher.hpp"
+#include "detection/parallel_strategy.hpp"
 #include "core/json_policy.hpp"
 #include "detection/literal_matcher.hpp"
 #include "ner/ner.hpp"
@@ -13,6 +14,7 @@
 #include <memory>
 #include <functional>
 #include "core/json.hpp"
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -47,6 +49,9 @@ struct PatternGuard {
 };
 
 class GuardIndex;
+class AdaptiveScheduler;
+class AdaptiveWeights;
+struct AdaptiveShard;
 
 struct Pattern {
     std::shared_ptr<const re2::RE2> expression;
@@ -66,9 +71,24 @@ struct Pattern {
     using FastScanner = std::function<void(std::string_view, std::string_view, std::vector<Detection>&)>;
     std::shared_ptr<const FastScanner> fast_scanner;
     bool credential_pattern = false;
+    std::size_t estimated_cost = 0;
+    // Stable identifier for adaptive measurements (survives shard rebuilds).
+    std::string detector_id;
+    // Adaptive shards execute measured per-detector components sequentially.
+    std::shared_ptr<const AdaptiveShard> adaptive_shard;
+    // Non-empty on patterns returned from pattern construction so Masking can
+    // attach to the scheduler; scheduler snapshots deliberately leave it null
+    // to avoid a reference cycle.
+    std::shared_ptr<AdaptiveScheduler> adaptive_scheduler;
     bool allows(std::string_view value) const {
         return exceptions && exceptions->contains(value);
     }
+};
+
+struct AdaptiveShard {
+    PatternAction action = PatternAction::mask;
+    std::string key;
+    std::vector<Pattern> detectors;
 };
 
 struct StringHash {
@@ -101,7 +121,9 @@ CredentialSettings load_credentials(const camo::Json& settings);
 
 Patterns load_patterns(const camo::Json& config, bool classify = false,
                        const CredentialSettings* credentials = nullptr,
-                       std::size_t regex_shards = 1);
+                       std::size_t regex_shards = 1,
+                       ParallelStrategy strategy = ParallelStrategy::serial,
+                       std::shared_ptr<AdaptiveWeights> adaptive_weights = {});
 const Patterns& default_patterns();
 Patterns extra_patterns(const camo::Json& rules);
 
@@ -166,6 +188,12 @@ public:
         for (const auto& pattern : patterns_) {
             if (pattern.credential_pattern && pattern.exceptions) {
                 credential_exceptions_ = pattern.exceptions;
+                break;
+            }
+        }
+        for (const auto& pattern : patterns_) {
+            if (pattern.adaptive_scheduler) {
+                adaptive_ = pattern.adaptive_scheduler;
                 break;
             }
         }
@@ -248,6 +276,10 @@ public:
     void restore_tokens(std::string_view text,
                         const std::function<void(std::size_t, std::size_t, std::string_view)>& emit);
 
+#ifdef CAMOAI_TEST_INTERNALS
+    std::shared_ptr<const Patterns> debug_active_patterns() const { return active_patterns(); }
+#endif
+
 private:
     std::string make_token(std::size_t index) const;
     std::string mapping_token(std::string_view match);
@@ -264,9 +296,18 @@ private:
                            const std::vector<Detection>& resolved);
     void apply_repeated_mentions(std::string_view text, std::vector<Detection>& spans) const;
     bool mentions_remembered(std::string_view text) const;
+    std::shared_ptr<const Patterns> active_patterns() const;
+
+    struct ActivePatternCache {
+        std::mutex mutex;
+        std::shared_ptr<const Patterns> snapshot;
+        std::shared_ptr<const Patterns> merged;
+    };
 
     std::shared_ptr<const re2::RE2> guard_;
     Patterns patterns_;
+    std::shared_ptr<AdaptiveScheduler> adaptive_;
+    std::shared_ptr<ActivePatternCache> active_cache_ = std::make_shared<ActivePatternCache>();
     Detector detector_;
     std::shared_ptr<DetectionCache> cache_;
     std::shared_ptr<WorkSharing> workers_;

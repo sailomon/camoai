@@ -22,8 +22,10 @@ const Patterns& default_patterns() {
 }
 
 Patterns load_patterns(const Json& config, bool classify, const CredentialSettings* credentials,
-                       std::size_t regex_shards) {
-    return build_patterns(config, classify, credentials, regex_shards);
+                       std::size_t regex_shards, ParallelStrategy strategy,
+                       std::shared_ptr<AdaptiveWeights> adaptive_weights) {
+    return build_patterns(config, classify, credentials, regex_shards, strategy,
+                          std::move(adaptive_weights));
 }
 
 Patterns extra_patterns(const Json& rules) {

@@ -428,7 +428,9 @@ std::string record_id_expression();
 
 Patterns build_patterns(const Json& config, bool classify = false,
                         const CredentialSettings* configured = nullptr,
-                        std::size_t regex_shards = 1);
+                        std::size_t regex_shards = 1,
+                        ParallelStrategy strategy = ParallelStrategy::serial,
+                        std::shared_ptr<AdaptiveWeights> adaptive_weights = {});
 
 inline std::string random_prefix() {
     std::random_device random;

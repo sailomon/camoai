@@ -15,6 +15,8 @@
 
 namespace camo {
 
+class AdaptiveWeights;
+
 enum class Operation { generate, count_tokens, compact, models };
 enum class SensitiveMode { mask, route };
 enum class Enforcement { enforce, shadow, passthrough };
@@ -117,7 +119,9 @@ std::vector<std::string> restart_required_changes(const ServerSettings& requeste
                                                   const Config& candidate);
 Json config_preview(const Config& config);
 
-Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {});
-Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bool persist_key = true);
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {},
+                       std::shared_ptr<AdaptiveWeights> adaptive_weights = {});
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bool persist_key = true,
+                       std::shared_ptr<AdaptiveWeights> adaptive_weights = {});
 
 } // namespace camo

@@ -10,6 +10,7 @@
 #include "app/config.hpp"
 #include "ops/management.hpp"
 #include "detection/work_sharing.hpp"
+#include "detection/adaptive_scheduler.hpp"
 #include "core/constants.hpp"
 
 #include <boost/asio/ip/tcp.hpp>
@@ -300,7 +301,17 @@ void serve(Config& config) {
             if (ec) return;
             arm();
             try {
-                auto next = std::make_shared<Config>(config_from_env(scheduler));
+                std::shared_ptr<AdaptiveWeights> weights;
+                {
+                    std::lock_guard lock(snapshot_mutex);
+                    for (const auto& pattern : snapshot->detection.patterns) {
+                        if (pattern.adaptive_scheduler && pattern.adaptive_scheduler->weights()) {
+                            weights = pattern.adaptive_scheduler->weights();
+                            break;
+                        }
+                    }
+                }
+                auto next = std::make_shared<Config>(config_from_env(scheduler, std::move(weights)));
                 if (const auto changes = restart_required_changes(requested, admin, parallelism, pseudonym_key, *next); !changes.empty()) {
                     std::string fields;
                     for (const auto& field : changes) fields += (fields.empty() ? "" : ", ") + field;

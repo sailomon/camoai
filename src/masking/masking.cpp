@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "core/constants.hpp"
+#include "detection/adaptive_scheduler.hpp"
 #include "detection/detection_cache.hpp"
 #include "detection/discovery.hpp"
 #include "masking/masking.hpp"
@@ -17,6 +18,8 @@
 #include "core/json.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -220,6 +223,37 @@ void Masking::check_tool(std::string_view text) const {
     }
 }
 
+std::shared_ptr<const Patterns> Masking::active_patterns() const {
+    if (!adaptive_) return {};
+    auto snapshot = adaptive_->load();
+    bool all_adaptive = !patterns_.empty();
+    for (const auto& pattern : patterns_) {
+        if (pattern.adaptive_scheduler != adaptive_) {
+            all_adaptive = false;
+            break;
+        }
+    }
+    if (all_adaptive && snapshot->size() == patterns_.size()) return snapshot;
+    auto cache = active_cache_;
+    std::lock_guard lock(cache->mutex);
+    if (cache->snapshot == snapshot && cache->merged)
+        return cache->merged;
+    auto merged = std::make_shared<Patterns>();
+    merged->reserve(patterns_.size() + snapshot->size());
+    std::size_t next = 0;
+    for (const auto& pattern : patterns_) {
+        if (pattern.adaptive_scheduler == adaptive_) {
+            if (next < snapshot->size()) merged->push_back((*snapshot)[next++]);
+            continue;
+        }
+        merged->push_back(pattern);
+    }
+    while (next < snapshot->size()) merged->push_back((*snapshot)[next++]);
+    cache->snapshot = snapshot;
+    cache->merged = merged;
+    return merged;
+}
+
 static bool has_pattern(std::string_view text, const Patterns& patterns_, bool relax_strict);
 
 bool Masking::contains_secret(std::string_view text, bool inspect_entities) const {
@@ -248,13 +282,15 @@ bool Masking::contains_secret(std::string_view text, bool inspect_entities) cons
     }
     if (mentions_remembered(text)) return true;
     if ((literal_count() || entropy_threshold) && !discover(*this, text, nullptr).empty()) return true;
-    if (patterns_.empty()) return false;
+    auto active = adaptive_ ? active_patterns() : nullptr;
+    const Patterns& active_patterns_ref = active ? *active : patterns_;
+    if (active_patterns_ref.empty()) return false;
     const bool relax_strict = privacy.relax_strict_detection;
-    if (has_pattern(text, patterns_, relax_strict)) return true;
+    if (has_pattern(text, active_patterns_ref, relax_strict)) return true;
     auto view = unicode_view(text);
     if (view.text.empty()) return false;
-    if (view.text != text && has_pattern(view.text, patterns_, relax_strict)) return true;
-    return view.compact() && has_pattern(view.text, patterns_, relax_strict);
+    if (view.text != text && has_pattern(view.text, active_patterns_ref, relax_strict)) return true;
+    return view.compact() && has_pattern(view.text, active_patterns_ref, relax_strict);
 }
 
 static bool has_pattern(std::string_view text, const Patterns& patterns_, bool relax_strict) {
@@ -264,8 +300,8 @@ static bool has_pattern(std::string_view text, const Patterns& patterns_, bool r
     GuardPassCache guards;
     std::vector<CredentialMatch> credential_matches;
     std::vector<Detection> fast_matches;
-    for (const auto& pattern : patterns_) {
-        if (!guards.passes(pattern, text) || pattern.action == PatternAction::flag) continue;
+    auto matches_pattern = [&](const Pattern& pattern) -> bool {
+        if (!guards.passes(pattern, text) || pattern.action == PatternAction::flag) return false;
         if (pattern.credential_scanner) {
             credential_matches.clear();
             pattern.credential_scanner->scan(text, guards.lowered(text), credential_matches);
@@ -274,7 +310,7 @@ static bool has_pattern(std::string_view text, const Patterns& patterns_, bool r
                 if (pattern.allows(value)) continue;
                 return true;
             }
-            continue;
+            return false;
         }
         if (pattern.fast_scanner) {
             fast_matches.clear();
@@ -285,7 +321,7 @@ static bool has_pattern(std::string_view text, const Patterns& patterns_, bool r
                 if (pattern.validate && !accepted(pattern.validate(text, span.start, span.end))) continue;
                 return true;
             }
-            continue;
+            return false;
         }
         const bool classified = pattern.groups && !pattern.groups->empty();
         const std::size_t capture_groups = pattern.capture_count ? pattern.capture_count :
@@ -322,6 +358,15 @@ static bool has_pattern(std::string_view text, const Patterns& patterns_, bool r
             if (pattern.validate && !accepted(pattern.validate(text, start, end))) continue;
             return true;
         }
+        return false;
+    };
+    for (const auto& pattern : patterns_) {
+        if (pattern.adaptive_shard) {
+            for (const auto& detector : pattern.adaptive_shard->detectors)
+                if (matches_pattern(detector)) return true;
+            continue;
+        }
+        if (matches_pattern(pattern)) return true;
     }
     return false;
 }
@@ -393,11 +438,28 @@ std::string Masking::mask_credential(std::string_view text) {
 }
 
 static Detections scan_patterns(std::string_view text, const Patterns& patterns_, const auto& workers_,
-                                 bool relax_strict) {
+                                 bool relax_strict, AdaptiveScheduler* adaptive) {
     GuardPassCache guards;
-    std::vector<unsigned char> guard_pass;
-    auto scan = [&](std::size_t slot, const auto& pattern, Detections& matches) {
-        if (slot < guard_pass.size() && !guard_pass[slot]) return;
+    std::vector<std::vector<unsigned char>> guard_pass(patterns_.size());
+    bool needs_lowered = false;
+    for (std::size_t i = 0; i < patterns_.size(); ++i) {
+        const auto& pattern = patterns_[i];
+        auto& slots = guard_pass[i];
+        if (pattern.adaptive_shard) {
+            const auto& detectors = pattern.adaptive_shard->detectors;
+            slots.reserve(detectors.size());
+            for (const auto& detector : detectors) {
+                slots.push_back(detector.guard && !guards.passes(detector, text) ? 0 : 1);
+                if (detector.credential_scanner || detector.fast_scanner) needs_lowered = true;
+            }
+        } else {
+            slots.push_back(pattern.guard && !guards.passes(pattern, text) ? 0 : 1);
+            if (pattern.credential_scanner || pattern.fast_scanner) needs_lowered = true;
+        }
+    }
+    // Pre-lowercase and evaluate guards before helper threads read the shared views.
+    if (needs_lowered) (void)guards.lowered(text);
+    auto scan_component = [&](const auto& pattern, Detections& matches) {
         auto accept = [&](Detection& span, std::size_t start, std::size_t end) {
             auto result = pattern.validate ? pattern.validate(text, start, end)
                                            : ValidationResult::accept();
@@ -507,26 +569,81 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
             record(match_start, cursor);
         }
     };
-    return [&] {
-        Detections matches;
-        guard_pass.assign(patterns_.size(), 1);
-        // Pre-lowercase and evaluate guards before helper threads read the shared views.
+    using Clock = std::chrono::steady_clock;
+    auto scan_task = [&](std::size_t index, Detections& output,
+                         std::vector<DetectorSample>& samples,
+                         std::chrono::nanoseconds& shard_duration, bool& timed) {
+        const auto& pattern = patterns_[index];
+        const auto& slots = guard_pass[index];
+        if (pattern.adaptive_shard) {
+            const auto& detectors = pattern.adaptive_shard->detectors;
+            const auto shard_start = Clock::now();
+            for (std::size_t j = 0; j < detectors.size(); ++j) {
+                if (j < slots.size() && !slots[j]) continue;
+                const auto start = Clock::now();
+                scan_component(detectors[j], output);
+                const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    Clock::now() - start);
+                if (adaptive && !detectors[j].detector_id.empty())
+                    samples.push_back(DetectorSample{detectors[j].detector_id, elapsed});
+            }
+            if (adaptive) {
+                shard_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    Clock::now() - shard_start);
+                timed = true;
+            }
+            return;
+        }
+        if (slots.empty() || !slots[0]) return;
+        scan_component(pattern, output);
+    };
+    Detections matches;
+    std::vector<std::vector<DetectorSample>> samples_per_task(patterns_.size());
+    std::vector<std::chrono::nanoseconds> shard_times(patterns_.size());
+    std::vector<unsigned char> shard_timed(patterns_.size(), 0);
+    if (workers_ && patterns_.size() > 1) {
+        std::vector<Detections> results(patterns_.size());
+        std::vector<std::size_t> costs;
+        if (workers_->parallel_strategy() != ParallelStrategy::serial) {
+            costs.reserve(patterns_.size());
+            for (const auto& pattern : patterns_) {
+                if (pattern.adaptive_shard && adaptive &&
+                    workers_->parallel_strategy() == ParallelStrategy::adaptive) {
+                    const double cost = adaptive->effective_shard_cost(*pattern.adaptive_shard);
+                    costs.push_back(static_cast<std::size_t>(std::max(1.0, cost)));
+                } else {
+                    costs.push_back(pattern.estimated_cost);
+                }
+            }
+        }
+        workers_->run(patterns_.size(), text.size(), false, [&](std::size_t i) {
+            bool timed = false;
+            scan_task(i, results[i], samples_per_task[i], shard_times[i], timed);
+            if (timed) shard_timed[i] = 1;
+        }, costs);
+        for (const auto& result : results) matches.insert(matches.end(), result.begin(), result.end());
+    } else {
         for (std::size_t i = 0; i < patterns_.size(); ++i) {
-            const auto& pattern = patterns_[i];
-            if (pattern.guard) guard_pass[i] = guards.passes(pattern, text) ? 1 : 0;
-            if (pattern.credential_scanner || pattern.fast_scanner) (void)guards.lowered(text);
+            bool timed = false;
+            scan_task(i, matches, samples_per_task[i], shard_times[i], timed);
+            if (timed) shard_timed[i] = 1;
         }
-        if (workers_ && patterns_.size() > 1) {
-            std::vector<Detections> results(patterns_.size());
-            workers_->run(patterns_.size(), text.size(), false, [&](std::size_t i) {
-                scan(i, patterns_[i], results[i]);
-            });
-            for (const auto& result : results) matches.insert(matches.end(), result.begin(), result.end());
-        } else {
-            for (std::size_t i = 0; i < patterns_.size(); ++i) scan(i, patterns_[i], matches);
+    }
+    if (adaptive) {
+        std::vector<DetectorSample> batch;
+        std::size_t sample_count = 0;
+        for (const auto& samples : samples_per_task) sample_count += samples.size();
+        batch.reserve(sample_count);
+        for (const auto& samples : samples_per_task)
+            batch.insert(batch.end(), samples.begin(), samples.end());
+        adaptive->record_samples(batch);
+        for (std::size_t i = 0; i < patterns_.size(); ++i) {
+            if (shard_timed[i] && patterns_[i].adaptive_shard)
+                adaptive->record_shard(patterns_[i].adaptive_shard->key, shard_times[i]);
         }
-        return matches;
-    }();
+        adaptive->maybe_rebalance();
+    }
+    return matches;
 }
 
 // Surnames are weaker evidence than complete entities. Keep them local to this text.
@@ -578,9 +695,12 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
                                              DetectionCounts* observed, bool remember) {
     DetectionCounts scratch;
     auto& observed_counts = observed ? *observed : scratch;
+    auto active = adaptive_ ? active_patterns() : nullptr;
+    const Patterns& scan_patterns_ref = active ? *active : patterns_;
     auto regex = [&] {
-        auto matches = scan_patterns(text, patterns_, workers_, privacy.relax_strict_detection);
-        if (patterns_.empty()) return matches;
+        auto matches = scan_patterns(text, scan_patterns_ref, workers_,
+                                     privacy.relax_strict_detection, adaptive_.get());
+        if (scan_patterns_ref.empty()) return matches;
         auto view = unicode_view(text);
         if (view.text.empty()) return matches;
         auto key = [](const Detection& d) {
@@ -588,7 +708,8 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
         };
         std::set<decltype(key(Detection{0, 1}))> seen;
         auto collect = [&] {
-            auto extra = scan_patterns(view.text, patterns_, workers_, privacy.relax_strict_detection);
+            auto extra = scan_patterns(view.text, scan_patterns_ref, workers_,
+                                       privacy.relax_strict_detection, adaptive_.get());
             if (extra.empty()) return;
             if (seen.empty()) for (const auto& d : matches) seen.insert(key(d));
             for (auto d : extra) {
@@ -623,8 +744,6 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
     for (const auto& span : spans) regex_spans.emplace_back(span.start, span.end);
     std::ranges::sort(regex_spans);
     auto count_resolved = [&](const Detections& resolved) {
-        const bool classified = !patterns_.empty() && patterns_.front().groups &&
-                                !patterns_.front().groups->empty();
         std::size_t regex_index = 0;
         for (const auto& span : resolved) {
             while (regex_index < regex_spans.size() && regex_spans[regex_index].second <= span.start)
@@ -634,8 +753,7 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
                 continue;
             if (regex_index >= regex_spans.size() || regex_spans[regex_index].first >= span.end) continue;
             ++observed_counts.regex;
-            if (classified && span.group)
-                ++observed_counts.types[patterns_.front().groups->at(span.group - 1)];
+            if (!span.label.empty()) ++observed_counts.types[span.label];
         }
     };
     auto merge_ner_observed = [&] {
