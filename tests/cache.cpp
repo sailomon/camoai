@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
+#include "detection/adaptive_scheduler.hpp"
 #include "detection/detection_cache.hpp"
 #include "masking/masking.hpp"
 #include "detection/work_sharing.hpp"
@@ -10,11 +11,21 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <re2/re2.h>
 #include <functional>
 #include <future>
+#include <limits>
+#include <memory>
 #include <mutex>
+#include <set>
+#include <span>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 using namespace std::chrono_literals;
@@ -120,6 +131,38 @@ void check_same_counts(const camo::DetectionCounts& a, const camo::DetectionCoun
     BOOST_CHECK(a.types == b.types);
 }
 
+struct TestScheduler {
+    std::shared_ptr<camo::AdaptiveScheduler> scheduler;
+    std::shared_ptr<camo::AdaptiveWeights> weights;
+};
+
+TestScheduler make_test_scheduler(
+    const std::vector<std::vector<std::pair<std::string, double>>>& shards,
+    camo::AdaptiveOptions options = {},
+    camo::PatternAction action = camo::PatternAction::mask) {
+    auto weights = std::make_shared<camo::AdaptiveWeights>();
+    std::vector<camo::AdaptiveDetector> detectors;
+    std::vector<camo::AdaptiveShardLayout> layout;
+    for (std::size_t i = 0; i < shards.size(); ++i) {
+        camo::AdaptiveShardLayout shard;
+        shard.action = action;
+        shard.key = "s" + std::to_string(i);
+        for (const auto& [name, weight] : shards[i]) {
+            camo::Pattern pattern;
+            pattern.action = action;
+            pattern.estimated_cost = static_cast<std::size_t>(weight);
+            detectors.push_back(camo::AdaptiveDetector{name, std::move(pattern)});
+            shard.detectors.push_back(name);
+            weights->inject_weight(name, weight);
+        }
+        layout.push_back(std::move(shard));
+    }
+    return TestScheduler{
+        std::make_shared<camo::AdaptiveScheduler>(
+            std::move(detectors), std::move(layout), weights, options),
+        std::move(weights)};
+}
+
 BOOST_AUTO_TEST_CASE(lru_expiry_and_negative_entries) {
     auto now = DetectionCache::Clock::now();
     DetectionCache cache(small_cache, [&] { return now; });
@@ -172,10 +215,632 @@ BOOST_AUTO_TEST_CASE(reject_invalid_settings) {
     }
     for (const auto& settings : std::vector<Json>{
         {{"mode","unknown"}}, {{"max_workers_per_request",5}}, {{"reserved_workers",4}},
-        {{"parallel_regex",true},{"unknown",true}}, {{"min_parallel_bytes",-1}}
+        {{"parallel_regex",true},{"unknown",true}}, {{"min_parallel_bytes",-1}},
+        {{"parallel_strategy","unknown"}}, {{"parallel_strategy",1}}
     }) {
         BOOST_CHECK_THROW(camo::WorkSharing(settings, 4), std::invalid_argument);
     }
+}
+
+BOOST_AUTO_TEST_CASE(parallel_strategy_dispatch_order) {
+    camo::WorkSharing serial(Json::object(), 1);
+    camo::WorkSharing lpt(Json{{"parallel_strategy","lpt"}}, 1);
+    camo::WorkSharing adaptive(Json{{"parallel_strategy","adaptive"}}, 1);
+    BOOST_CHECK(serial.parallel_strategy() == camo::ParallelStrategy::serial);
+    BOOST_CHECK(lpt.parallel_strategy() == camo::ParallelStrategy::lpt);
+    BOOST_CHECK(adaptive.parallel_strategy() == camo::ParallelStrategy::adaptive);
+    const std::vector<std::size_t> costs{1,4,2,3};
+    std::vector<std::size_t> order;
+    serial.run(costs.size(), 0, true, [&](std::size_t i) { order.push_back(i); }, costs);
+    BOOST_CHECK(order == (std::vector<std::size_t>{0,1,2,3}));
+    order.clear();
+    lpt.run(costs.size(), 0, true, [&](std::size_t i) { order.push_back(i); }, costs);
+    BOOST_CHECK(order == (std::vector<std::size_t>{1,3,2,0}));
+    order.clear();
+    adaptive.run(costs.size(), 0, true, [&](std::size_t i) { order.push_back(i); }, costs);
+    BOOST_CHECK(order == (std::vector<std::size_t>{1,3,2,0}));
+    order.clear();
+    const std::vector<std::size_t> ties{5,5,5};
+    lpt.run(ties.size(), 0, true, [&](std::size_t i) { order.push_back(i); }, ties);
+    BOOST_CHECK(order == (std::vector<std::size_t>{0,1,2}));
+    BOOST_CHECK_THROW(lpt.run(2, 0, true, [](std::size_t) {}, costs), std::invalid_argument);
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_weights_cold_start_and_clamping) {
+    camo::AdaptiveWeights weights(3, 0.5, 4.0);
+    BOOST_CHECK_CLOSE(weights.effective_weight("det", 123.0), 123.0, 0.001);
+    BOOST_CHECK(!weights.ready("det"));
+    weights.record_ns("det", 100.0);
+    weights.record_ns("det", 100.0);
+    BOOST_CHECK(!weights.ready("det"));
+    BOOST_CHECK_CLOSE(weights.effective_weight("det", 123.0), 123.0, 0.001);
+    weights.record_ns("det", 100.0);
+    BOOST_CHECK(weights.ready("det"));
+    BOOST_CHECK_EQUAL(weights.sample_count("det"), 3u);
+    BOOST_CHECK_CLOSE(weights.detector_ema("det"), 100.0, 0.001);
+    BOOST_CHECK_CLOSE(weights.effective_weight("det", 123.0), 100.0, 0.001);
+    // A single spike is clamped to 4x the current EMA before smoothing.
+    weights.record_ns("det", 100000.0);
+    BOOST_CHECK_CLOSE(weights.detector_ema("det"), 250.0, 0.001);
+    weights.record_shard_ns("shard", 50.0);
+    BOOST_CHECK_CLOSE(weights.shard_ema("shard"), 50.0, 0.001);
+    weights.inject_weight("seeded", 77.0);
+    BOOST_CHECK(weights.ready("seeded"));
+    BOOST_CHECK_CLOSE(weights.effective_weight("seeded", 1.0), 77.0, 0.001);
+    weights.reset();
+    BOOST_CHECK_EQUAL(weights.total_samples(), 0u);
+    BOOST_CHECK_CLOSE(weights.effective_weight("seeded", 9.0), 9.0, 0.001);
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_weights_reject_invalid_and_nonfinite_values) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    BOOST_CHECK_THROW(camo::AdaptiveWeights(3, 0.0, 4.0), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::AdaptiveWeights(3, 0.5, 0.5), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::AdaptiveWeights(3, nan, 4.0), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::AdaptiveWeights(3, 0.5, nan), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::AdaptiveWeights(3, 0.5, inf), std::invalid_argument);
+
+    camo::AdaptiveWeights weights(3, 0.5, 4.0);
+    BOOST_CHECK_THROW(weights.inject_weight("det", nan), std::invalid_argument);
+    BOOST_CHECK_THROW(weights.inject_weight("det", inf), std::invalid_argument);
+    BOOST_CHECK_THROW(weights.inject_weight("det", -inf), std::invalid_argument);
+    BOOST_CHECK_THROW(weights.inject_weight("det", -1.0), std::invalid_argument);
+    BOOST_CHECK(!weights.ready("det"));
+    BOOST_CHECK_EQUAL(weights.sample_count("det"), 0u);
+
+    weights.record_ns("det", nan);
+    weights.record_ns("det", inf);
+    weights.record_ns("det", -inf);
+    weights.record_shard_ns("shard", nan);
+    weights.record_shard_ns("shard", inf);
+    BOOST_CHECK_EQUAL(weights.sample_count("det"), 0u);
+    BOOST_CHECK_EQUAL(weights.detector_ema("det"), 0.0);
+    BOOST_CHECK_EQUAL(weights.shard_ema("shard"), 0.0);
+
+    for (int i = 0; i < 3; ++i) weights.record_ns("det", 10.0);
+    BOOST_CHECK(weights.ready("det"));
+    weights.record_ns("det", nan);
+    weights.record_ns("det", inf);
+    BOOST_CHECK_EQUAL(weights.sample_count("det"), 3u);
+    BOOST_CHECK_CLOSE(weights.detector_ema("det"), 10.0, 0.001);
+    BOOST_CHECK_CLOSE(weights.effective_weight("det", 123.0), 10.0, 0.001);
+
+    BOOST_CHECK_EQUAL(weights.effective_weight("cold", nan), 0.0);
+    BOOST_CHECK_EQUAL(weights.effective_weight("cold", inf), 0.0);
+    BOOST_CHECK_EQUAL(weights.effective_weight("cold", -inf), 0.0);
+    BOOST_CHECK_EQUAL(weights.effective_weight("cold", -5.0), 0.0);
+    BOOST_CHECK_CLOSE(weights.effective_weight("cold", 12.0), 12.0, 0.001);
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_scheduler_validates_layout_and_options) {
+    auto detector = [](std::string id, camo::PatternAction action = camo::PatternAction::mask) {
+        camo::Pattern pattern;
+        pattern.action = action;
+        pattern.estimated_cost = 1;
+        return camo::AdaptiveDetector{std::move(id), std::move(pattern)};
+    };
+    auto shard = [](std::string key, camo::PatternAction action, std::vector<std::string> ids) {
+        camo::AdaptiveShardLayout layout;
+        layout.key = std::move(key);
+        layout.action = action;
+        layout.detectors = std::move(ids);
+        return layout;
+    };
+    auto weights = std::make_shared<camo::AdaptiveWeights>();
+    const auto mask = camo::PatternAction::mask;
+    const auto redact = camo::PatternAction::redact;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    BOOST_CHECK_THROW(camo::AdaptiveScheduler({}, {}, weights), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::AdaptiveScheduler({}, {shard("s0", mask, {})}, weights),
+                      std::invalid_argument);
+    for (double hysteresis : {-0.1, 1.0, nan, inf}) {
+        camo::AdaptiveOptions options;
+        options.hysteresis = hysteresis;
+        BOOST_CHECK_THROW(
+            camo::AdaptiveScheduler({detector("a")}, {shard("s0", mask, {"a"})}, weights, options),
+            std::invalid_argument);
+    }
+    BOOST_CHECK_THROW(
+        camo::AdaptiveScheduler({detector("")}, {shard("s0", mask, {""})}, weights),
+        std::invalid_argument);
+    BOOST_CHECK_THROW(
+        camo::AdaptiveScheduler({detector("a"), detector("a")}, {shard("s0", mask, {"a"})}, weights),
+        std::invalid_argument);
+    BOOST_CHECK_THROW(
+        camo::AdaptiveScheduler({detector("a")}, {shard("", mask, {"a"})}, weights),
+        std::invalid_argument);
+    BOOST_CHECK_THROW(
+        camo::AdaptiveScheduler({detector("a"), detector("b")},
+                                {shard("s0", mask, {"a"}), shard("s0", mask, {"b"})}, weights),
+        std::invalid_argument);
+    BOOST_CHECK_THROW(
+        camo::AdaptiveScheduler({detector("a")}, {shard("s0", mask, {})}, weights),
+        std::invalid_argument);
+    BOOST_CHECK_THROW(
+        camo::AdaptiveScheduler({detector("a")}, {shard("s0", mask, {"missing"})}, weights),
+        std::invalid_argument);
+    BOOST_CHECK_THROW(
+        camo::AdaptiveScheduler({detector("a")}, {shard("s0", redact, {"a"})}, weights),
+        std::invalid_argument);
+    BOOST_CHECK_THROW(
+        camo::AdaptiveScheduler({detector("a"), detector("b")},
+                                {shard("s0", mask, {"a", "a"}), shard("s1", mask, {"b"})},
+                                weights),
+        std::invalid_argument);
+    BOOST_CHECK_THROW(
+        camo::AdaptiveScheduler({detector("a"), detector("b")}, {shard("s0", mask, {"a"})}, weights),
+        std::invalid_argument);
+
+    auto scheduler = std::make_shared<camo::AdaptiveScheduler>(
+        std::vector<camo::AdaptiveDetector>{detector("a"), detector("b", redact)},
+        std::vector<camo::AdaptiveShardLayout>{shard("s0", mask, {"a"}),
+                                               shard("s1", redact, {"b"})},
+        weights);
+    BOOST_CHECK(scheduler->shard_of("a") == 0u);
+    BOOST_CHECK(scheduler->shard_of("b") == 1u);
+    BOOST_CHECK(!scheduler->shard_of("missing").has_value());
+    BOOST_CHECK_EQUAL(scheduler->effective_detector_cost("missing"), 0.0);
+    BOOST_CHECK_EQUAL(scheduler->generation(), 1u);
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_scheduler_rebalance_rules) {
+    auto make = [](const std::vector<std::vector<std::pair<std::string, double>>>& shards,
+                   camo::AdaptiveOptions options = {}) {
+        return make_test_scheduler(shards, options);
+    };
+
+    {
+        auto test = make({{{"a", 60}, {"b", 30}, {"x", 10}}, {{"c", 10}}});
+        BOOST_CHECK(test.scheduler->maybe_rebalance(true));
+        BOOST_CHECK_EQUAL(test.scheduler->moves_committed(), 1u);
+        BOOST_CHECK_EQUAL(test.scheduler->generation(), 2u);
+        BOOST_CHECK(test.scheduler->shard_of("a") == 1u);
+    }
+    {
+        // The 80-cost destination would become the new maximum; the 10-cost
+        // destination is selected instead.
+        auto test = make({{{"a", 50}, {"x", 50}}, {{"b", 80}}, {{"c", 10}}});
+        BOOST_CHECK(test.scheduler->maybe_rebalance(true));
+        BOOST_CHECK(test.scheduler->shard_of("a") == 2u);
+        BOOST_CHECK(test.scheduler->shard_of("x") == 0u);
+    }
+    {
+        // No single move improves, but swapping the 55-cost detector with the
+        // 30-cost detector rebalances both shards.
+        auto test = make({{{"a", 55}, {"b", 45}}, {{"c", 30}, {"d", 20}}});
+        BOOST_CHECK(test.scheduler->maybe_rebalance(true));
+        BOOST_CHECK_EQUAL(test.scheduler->moves_committed(), 1u);
+        BOOST_CHECK(test.scheduler->shard_of("a") == 1u);
+        BOOST_CHECK(test.scheduler->shard_of("c") == 0u);
+    }
+    {
+        auto test = make({{{"a", 50}, {"b", 50}}, {{"c", 50}, {"d", 50}}});
+        BOOST_CHECK(!test.scheduler->maybe_rebalance(true));
+        BOOST_CHECK_EQUAL(test.scheduler->moves_committed(), 0u);
+        BOOST_CHECK_EQUAL(test.scheduler->generation(), 1u);
+    }
+    {
+        // 8% predicted max improvement is below the 12% hysteresis threshold.
+        auto test = make({{{"a", 92}, {"b", 8}}, {{"c", 20}}});
+        BOOST_CHECK(!test.scheduler->maybe_rebalance(true));
+        BOOST_CHECK_EQUAL(test.scheduler->moves_committed(), 0u);
+        camo::AdaptiveOptions no_hysteresis;
+        no_hysteresis.hysteresis = 0.0;
+        auto eager = make({{{"a", 92}, {"b", 8}}, {{"c", 20}}}, no_hysteresis);
+        BOOST_CHECK(eager.scheduler->maybe_rebalance(true));
+        BOOST_CHECK(eager.scheduler->shard_of("b") == 1u);
+    }
+    {
+        // Cooldown keeps the just-moved detector from moving again immediately,
+        // even after its measured weight changes.
+        auto no_cooldown = make({{{"a", 60}, {"b", 40}}, {{"c", 10}}, {{"d", 10}}},
+                                camo::AdaptiveOptions{0.12, 0, 48});
+        auto with_cooldown = make({{{"a", 60}, {"b", 40}}, {{"c", 10}}, {{"d", 10}}},
+                                  camo::AdaptiveOptions{0.12, 3, 48});
+        BOOST_REQUIRE(no_cooldown.scheduler->maybe_rebalance(true));
+        BOOST_REQUIRE(with_cooldown.scheduler->maybe_rebalance(true));
+        BOOST_REQUIRE(no_cooldown.scheduler->shard_of("b") == 1u);
+        BOOST_REQUIRE(with_cooldown.scheduler->shard_of("b") == 1u);
+        for (auto* test : {&no_cooldown, &with_cooldown}) {
+            test->weights->inject_weight("a", 60.0);
+            test->weights->inject_weight("b", 30.0);
+            test->weights->inject_weight("c", 50.0);
+            test->weights->inject_weight("d", 20.0);
+        }
+        BOOST_CHECK(no_cooldown.scheduler->maybe_rebalance(true));
+        BOOST_CHECK(with_cooldown.scheduler->maybe_rebalance(true));
+        BOOST_CHECK(no_cooldown.scheduler->shard_of("b") == 2u);
+        BOOST_CHECK(with_cooldown.scheduler->shard_of("b") == 1u);
+        BOOST_CHECK(with_cooldown.scheduler->shard_of("c") == 2u);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_samples_and_cache_hits) {
+    const auto options = Json::parse(R"({
+        "patterns":{"customer":{"regex":"CUST-[0-9]+","action":"mask"}}
+    })");
+    auto patterns = camo::load_patterns(options, false, nullptr, 4,
+                                        camo::ParallelStrategy::adaptive);
+    BOOST_REQUIRE(!patterns.empty());
+    auto scheduler = patterns.front().adaptive_scheduler;
+    BOOST_REQUIRE(scheduler);
+    camo::DetectionPolicy policy{patterns, {}, std::make_shared<DetectionCache>(small_cache), {}};
+    camo::Masking masking(policy);
+    const auto first = masking.mask("name@example.org CUST-12");
+    BOOST_CHECK(first.find("name@example.org") == std::string::npos);
+    const auto total_after_first = scheduler->weights()->total_samples();
+    const auto email_samples = scheduler->weights()->sample_count("builtin:email");
+    BOOST_CHECK_GT(total_after_first, 0u);
+    BOOST_CHECK_GT(email_samples, 0u);
+    // Detectors skipped by their guard must not record an execution sample.
+    BOOST_CHECK_EQUAL(scheduler->weights()->sample_count("builtin:openai"), 0u);
+    const auto second = masking.mask("name@example.org CUST-12");
+    BOOST_CHECK_EQUAL(second, first);
+    BOOST_CHECK_EQUAL(scheduler->weights()->total_samples(), total_after_first);
+    BOOST_CHECK_EQUAL(scheduler->weights()->sample_count("builtin:email"), email_samples);
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_scoped_extras_merge_with_snapshot) {
+    const auto options = Json::parse(R"({"patterns":{"customer":{"regex":"CUST-[0-9]+"}}})");
+    auto patterns = camo::load_patterns(options, true, nullptr, 4,
+                                        camo::ParallelStrategy::adaptive);
+    auto extras = camo::extra_patterns({{"scoped", {{"literal", "EXTRA-1"}}}});
+    patterns.insert(patterns.end(), extras.begin(), extras.end());
+    camo::Masking masking(patterns);
+    const auto masked = masking.mask("name@example.org CUST-1 EXTRA-1");
+    BOOST_CHECK(masked.find("name@example.org") == std::string::npos);
+    BOOST_CHECK(masked.find("CUST-1") == std::string::npos);
+    BOOST_CHECK(masked.find("EXTRA-1") == std::string::npos);
+    BOOST_CHECK(masking.restore(masked) == "name@example.org CUST-1 EXTRA-1");
+    BOOST_CHECK(masking.contains_secret("EXTRA-1"));
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_scheduler_pending_samples_and_concurrent_recording) {
+    camo::AdaptiveOptions options;
+    options.rebalance_interval = 3;
+    auto test = make_test_scheduler({{{"a", 60}, {"b", 40}}, {{"c", 10}}}, options);
+    const std::vector<camo::DetectorSample> two{
+        {"a", std::chrono::nanoseconds{15}},
+        {"b", std::chrono::nanoseconds{15}},
+    };
+    test.scheduler->record_samples(two);
+    BOOST_CHECK_EQUAL(test.scheduler->pending_sample_count(), 2u);
+    BOOST_CHECK(!test.scheduler->maybe_rebalance(false));
+    BOOST_CHECK_EQUAL(test.scheduler->pending_sample_count(), 2u);
+    BOOST_CHECK_EQUAL(test.scheduler->generation(), 1u);
+    const std::vector<camo::DetectorSample> one{{"c", std::chrono::nanoseconds{15}}};
+    test.scheduler->record_samples(one);
+    BOOST_CHECK_EQUAL(test.scheduler->pending_sample_count(), 3u);
+    BOOST_CHECK(test.scheduler->maybe_rebalance(false));
+    BOOST_CHECK_EQUAL(test.scheduler->pending_sample_count(), 0u);
+    BOOST_CHECK_EQUAL(test.scheduler->generation(), 2u);
+
+    auto forced = make_test_scheduler({{{"a", 60}, {"b", 40}}, {{"c", 10}}}, options);
+    forced.scheduler->record_samples(one);
+    BOOST_CHECK(!forced.scheduler->maybe_rebalance(false));
+    BOOST_CHECK_EQUAL(forced.scheduler->pending_sample_count(), 1u);
+    BOOST_CHECK(forced.scheduler->maybe_rebalance(true));
+    BOOST_CHECK_EQUAL(forced.scheduler->pending_sample_count(), 0u);
+
+    camo::AdaptiveOptions immediate;
+    immediate.rebalance_interval = 0;
+    auto eager = make_test_scheduler({{{"a", 60}, {"b", 40}}, {{"c", 10}}}, immediate);
+    BOOST_CHECK(eager.scheduler->maybe_rebalance(false));
+    BOOST_CHECK_EQUAL(eager.scheduler->pending_sample_count(), 0u);
+
+    auto single = make_test_scheduler({{{"a", 60}, {"b", 40}}}, options);
+    single.scheduler->record_samples(one);
+    BOOST_CHECK(!single.scheduler->maybe_rebalance(true));
+    BOOST_CHECK_EQUAL(single.scheduler->pending_sample_count(), 0u);
+
+    auto threaded = make_test_scheduler({{{"a", 60}, {"b", 40}}, {{"c", 10}}}, options);
+    std::atomic<bool> stop{false};
+    std::thread rebalancer([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            (void)threaded.scheduler->maybe_rebalance(false);
+            std::this_thread::yield();
+        }
+    });
+    std::vector<std::thread> recorders;
+    for (int t = 0; t < 4; ++t) {
+        recorders.emplace_back([&] {
+            for (int i = 0; i < 250; ++i) {
+                const camo::DetectorSample sample{"a", std::chrono::nanoseconds{15}};
+                threaded.scheduler->record_samples(std::span<const camo::DetectorSample>(&sample, 1));
+            }
+        });
+    }
+    for (auto& thread : recorders) thread.join();
+    stop = true;
+    rebalancer.join();
+    (void)threaded.scheduler->maybe_rebalance(false);
+    BOOST_CHECK_LT(threaded.scheduler->pending_sample_count(), 3u);
+    BOOST_CHECK_EQUAL(threaded.weights->sample_count("a"), 1003u);
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_patterns_contains_secret_and_mixed_order) {
+    const auto options = Json::parse(R"({"patterns":{"customer":{"regex":"CUST-[0-9]+"}}})");
+    const auto adaptive = camo::load_patterns(options, true, nullptr, 4,
+                                              camo::ParallelStrategy::adaptive);
+    camo::Masking adaptive_masking(adaptive);
+    BOOST_CHECK(adaptive_masking.contains_secret("name@example.org"));
+    BOOST_CHECK(adaptive_masking.contains_secret("CUST-12"));
+    BOOST_CHECK(!adaptive_masking.contains_secret("just some text"));
+
+    auto front = camo::extra_patterns({{"front", {{"literal", "FRONT-0"}}}});
+    auto back = camo::extra_patterns({{"back", {{"literal", "BACK-0"}}}});
+    camo::Patterns mixed;
+    mixed.insert(mixed.end(), front.begin(), front.end());
+    mixed.insert(mixed.end(), adaptive.begin(), adaptive.end());
+    mixed.insert(mixed.end(), back.begin(), back.end());
+    BOOST_REQUIRE(!mixed.empty());
+    BOOST_CHECK(mixed.front().adaptive_scheduler == nullptr);
+    BOOST_CHECK(mixed.back().adaptive_scheduler == nullptr);
+    camo::Masking masking(mixed);
+    const auto input = std::string{"name@example.org CUST-12 FRONT-0 BACK-0"};
+    const auto masked = masking.mask(input);
+    BOOST_CHECK(masked.find("name@example.org") == std::string::npos);
+    BOOST_CHECK(masked.find("CUST-12") == std::string::npos);
+    BOOST_CHECK(masked.find("FRONT-0") == std::string::npos);
+    BOOST_CHECK(masked.find("BACK-0") == std::string::npos);
+    BOOST_CHECK(masking.contains_secret("FRONT-0"));
+    BOOST_CHECK(masking.contains_secret("name@example.org"));
+    BOOST_CHECK(masking.contains_secret("BACK-0"));
+    BOOST_CHECK(masking.restore(masked) == input);
+    auto check_types = [](const camo::Patterns& patterns) {
+        camo::Masking counted(patterns);
+        counted.mask("name@example.org CUST-12 FRONT-0 BACK-0");
+        BOOST_CHECK_EQUAL(counted.counts.types.size(), 1u);
+        BOOST_CHECK_EQUAL(counted.counts.types.at("email"), 1u);
+    };
+    // Scoped/external extras may precede the adaptive snapshot.
+    check_types(mixed);
+    // Production ordering appends extras after the adaptive snapshot.
+    camo::Patterns trailing;
+    trailing.insert(trailing.end(), adaptive.begin(), adaptive.end());
+    trailing.insert(trailing.end(), front.begin(), front.end());
+    trailing.insert(trailing.end(), back.begin(), back.end());
+    check_types(trailing);
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_regex_shards_across_action_groups) {
+    const auto options = Json::parse(R"({
+        "builtin_actions":{"email":"redact","aws":"block","github":"flag"},
+        "patterns":{"customer":{"regex":"CUST-[0-9]+","action":"mask"}}
+    })");
+    const auto serial = camo::load_patterns(options, true);
+    std::set<int> serial_actions;
+    for (const auto& pattern : serial)
+        serial_actions.insert(static_cast<int>(pattern.action));
+    for (std::size_t shards : {1u, 4u, 8u, 64u}) {
+        const auto patterns = camo::load_patterns(options, true, nullptr, shards,
+                                                  camo::ParallelStrategy::adaptive);
+        BOOST_REQUIRE(!patterns.empty());
+        auto scheduler = patterns.front().adaptive_scheduler;
+        BOOST_REQUIRE(scheduler);
+        const auto layout = scheduler->shard_layout();
+        BOOST_REQUIRE_EQUAL(layout.size(), patterns.size());
+        std::set<std::string> keys;
+        std::set<std::string> detectors;
+        std::set<int> actions;
+        std::size_t total_detectors = 0;
+        for (const auto& shard : layout) {
+            BOOST_CHECK(!shard.key.empty());
+            BOOST_CHECK(keys.insert(shard.key).second);
+            BOOST_CHECK(!shard.detectors.empty());
+            actions.insert(static_cast<int>(shard.action));
+            total_detectors += shard.detectors.size();
+            for (const auto& id : shard.detectors)
+                BOOST_CHECK(detectors.insert(id).second);
+        }
+        BOOST_CHECK_LE(layout.size(), total_detectors);
+        for (const auto& pattern : patterns) {
+            BOOST_REQUIRE(pattern.adaptive_shard);
+            BOOST_CHECK(pattern.action == pattern.adaptive_shard->action);
+            for (const auto& detector : pattern.adaptive_shard->detectors)
+                BOOST_CHECK(detector.action == pattern.adaptive_shard->action);
+        }
+        BOOST_CHECK(actions == serial_actions);
+        BOOST_CHECK(actions.contains(static_cast<int>(camo::PatternAction::mask)));
+        BOOST_CHECK(actions.contains(static_cast<int>(camo::PatternAction::redact)));
+        BOOST_CHECK(actions.contains(static_cast<int>(camo::PatternAction::block)));
+        BOOST_CHECK(actions.contains(static_cast<int>(camo::PatternAction::flag)));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_scheduler_export_requires_shared_ownership) {
+    auto weights = std::make_shared<camo::AdaptiveWeights>();
+    auto make_detector = [](std::string id) {
+        camo::Pattern pattern;
+        pattern.action = camo::PatternAction::mask;
+        pattern.estimated_cost = 1;
+        return camo::AdaptiveDetector{std::move(id), std::move(pattern)};
+    };
+    camo::AdaptiveShardLayout layout;
+    layout.action = camo::PatternAction::mask;
+    layout.key = "s0";
+    layout.detectors = {"a"};
+    camo::AdaptiveScheduler stack({make_detector("a")}, {layout}, weights);
+    BOOST_CHECK_THROW(stack.export_patterns(), std::logic_error);
+
+    auto owned = make_test_scheduler({{{"a", 1}}});
+    auto exported = owned.scheduler->export_patterns();
+    BOOST_REQUIRE(!exported.empty());
+    BOOST_CHECK(exported.front().adaptive_scheduler == owned.scheduler);
+    BOOST_CHECK(exported.front().action == camo::PatternAction::mask);
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_rebalance_preserves_guard_and_scan_results) {
+    auto make_detector = [](std::string id, const std::string& expression, std::size_t cost,
+                            const std::string& literal) {
+        camo::Pattern pattern;
+        pattern.expression = std::make_shared<re2::RE2>(expression);
+        pattern.groups = std::make_shared<std::vector<std::string>>(
+            std::vector<std::string>{id});
+        pattern.builtin_count = 1;
+        pattern.capture_count = 1;
+        pattern.action = camo::PatternAction::mask;
+        pattern.estimated_cost = cost;
+        pattern.detector_id = id;
+        if (!literal.empty()) {
+            auto guard = std::make_shared<camo::PatternGuard>();
+            camo::GuardClause clause;
+            clause.literals = {literal};
+            guard->clauses.push_back(std::move(clause));
+            pattern.guard = std::move(guard);
+        }
+        return camo::AdaptiveDetector{std::move(id), std::move(pattern)};
+    };
+    auto make_layout = [](std::string key, std::vector<std::string> detectors) {
+        camo::AdaptiveShardLayout layout;
+        layout.key = std::move(key);
+        layout.action = camo::PatternAction::mask;
+        layout.detectors = std::move(detectors);
+        return layout;
+    };
+    auto weights = std::make_shared<camo::AdaptiveWeights>();
+    weights->inject_weight("a", 100.0);
+    weights->inject_weight("b", 50.0);
+    weights->inject_weight("c", 10.0);
+    std::vector<camo::AdaptiveDetector> detectors{
+        make_detector("a", "AAA-[0-9]+", 100, "AAA"),
+        make_detector("b", "BBB-[0-9]+", 50, "BBB"),
+        make_detector("c", "CCC-[0-9]+", 10, "CCC")};
+    std::vector<camo::AdaptiveShardLayout> layout{
+        make_layout("s0", {"a", "b"}), make_layout("s1", {"c"})};
+    auto scheduler = std::make_shared<camo::AdaptiveScheduler>(
+        std::move(detectors), std::move(layout), weights);
+    const auto patterns = scheduler->export_patterns();
+    BOOST_REQUIRE(scheduler->shard_of("b") == 0u);
+
+    const auto input = std::string{"AAA-1 BBB-2 CCC-3"};
+    std::string before;
+    std::size_t before_count = 0;
+    {
+        camo::Masking masking(patterns);
+        before = masking.mask(input);
+        before_count = masking.counts.masked;
+        BOOST_CHECK(masking.contains_secret(input));
+        BOOST_CHECK_EQUAL(masking.restore(before), input);
+    }
+    BOOST_CHECK_EQUAL(before_count, 3u);
+    BOOST_CHECK(before.find("AAA-1") == std::string::npos);
+    BOOST_CHECK(before.find("BBB-2") == std::string::npos);
+    BOOST_CHECK(before.find("CCC-3") == std::string::npos);
+
+    BOOST_REQUIRE(scheduler->maybe_rebalance(true));
+    BOOST_CHECK(scheduler->shard_of("b") == 1u);
+    BOOST_CHECK_GT(scheduler->generation(), 1u);
+
+    std::string after;
+    std::size_t after_count = 0;
+    {
+        camo::Masking masking(patterns);
+        after = masking.mask(input);
+        after_count = masking.counts.masked;
+        BOOST_CHECK(masking.contains_secret(input));
+        BOOST_CHECK_EQUAL(masking.restore(after), input);
+        for (const auto* secret : {"AAA-1", "BBB-2", "CCC-3"}) {
+            BOOST_CHECK(masking.contains_secret(secret));
+            BOOST_CHECK(masking.mask(secret).find(secret) == std::string::npos);
+        }
+    }
+    BOOST_CHECK_EQUAL(after_count, before_count);
+    BOOST_CHECK_EQUAL(after.size(), before.size());
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_active_pattern_cache_invalidates_on_rebalance) {
+    auto make_detector = [](std::string id, const std::string& expression, std::size_t cost) {
+        camo::Pattern pattern;
+        pattern.expression = std::make_shared<re2::RE2>(expression);
+        pattern.groups = std::make_shared<std::vector<std::string>>(
+            std::vector<std::string>{id});
+        pattern.builtin_count = 1;
+        pattern.capture_count = 1;
+        pattern.action = camo::PatternAction::mask;
+        pattern.estimated_cost = cost;
+        pattern.detector_id = id;
+        return camo::AdaptiveDetector{std::move(id), std::move(pattern)};
+    };
+    auto make_layout = [](std::string key, std::vector<std::string> detectors) {
+        camo::AdaptiveShardLayout layout;
+        layout.key = std::move(key);
+        layout.action = camo::PatternAction::mask;
+        layout.detectors = std::move(detectors);
+        return layout;
+    };
+    auto weights = std::make_shared<camo::AdaptiveWeights>();
+    weights->inject_weight("a", 100.0);
+    weights->inject_weight("b", 50.0);
+    weights->inject_weight("c", 10.0);
+    auto scheduler = std::make_shared<camo::AdaptiveScheduler>(
+        std::vector<camo::AdaptiveDetector>{
+            make_detector("a", "AAA-[0-9]+", 100),
+            make_detector("b", "BBB-[0-9]+", 50),
+            make_detector("c", "CCC-[0-9]+", 10)},
+        std::vector<camo::AdaptiveShardLayout>{
+            make_layout("s0", {"a", "b"}), make_layout("s1", {"c"})},
+        weights);
+    const auto adaptive = scheduler->export_patterns();
+    const auto extras = camo::extra_patterns({{"extra", {{"literal", "EXTRA-0"}}}});
+    camo::Patterns mixed;
+    mixed.insert(mixed.end(), extras.begin(), extras.end());
+    mixed.insert(mixed.end(), adaptive.begin(), adaptive.end());
+
+    camo::Masking masking(mixed);
+    camo::Masking copy(masking);
+    const auto input = std::string{"AAA-1 BBB-2 CCC-3 EXTRA-0"};
+    const auto first = masking.mask(input);
+    const auto copy_first = copy.mask(input);
+    BOOST_REQUIRE_EQUAL(masking.counts.masked, 4u);
+    BOOST_CHECK_EQUAL(copy.counts.masked, 4u);
+    BOOST_CHECK_EQUAL(masking.restore(first), input);
+    BOOST_CHECK_EQUAL(copy.restore(copy_first), input);
+    BOOST_CHECK(masking.contains_secret(input));
+    BOOST_CHECK(copy.contains_secret("BBB-2"));
+    const auto before_active = masking.debug_active_patterns();
+    BOOST_CHECK(before_active == copy.debug_active_patterns());
+
+    BOOST_REQUIRE(scheduler->maybe_rebalance(true));
+    BOOST_CHECK(scheduler->shard_of("b") == 1u);
+    const auto second = masking.mask(input);
+    const auto copy_second = copy.mask(input);
+    BOOST_CHECK(masking.debug_active_patterns() != before_active);
+    BOOST_CHECK(masking.debug_active_patterns() == copy.debug_active_patterns());
+    for (const auto* secret : {"AAA-1", "BBB-2", "CCC-3", "EXTRA-0"}) {
+        BOOST_CHECK(second.find(secret) == std::string::npos);
+        BOOST_CHECK(copy_second.find(secret) == std::string::npos);
+        BOOST_CHECK(masking.contains_secret(secret));
+        BOOST_CHECK(copy.contains_secret(secret));
+    }
+    BOOST_CHECK_EQUAL(masking.restore(second), input);
+    BOOST_CHECK_EQUAL(copy.restore(copy_second), input);
+    BOOST_CHECK_EQUAL(second.size(), first.size());
+    BOOST_CHECK_EQUAL(copy_second.size(), copy_first.size());
+}
+
+BOOST_AUTO_TEST_CASE(adaptive_builtin_allowlist_matches_serial) {
+    const auto options = Json::parse(R"({
+        "allowlist":{"builtin":{"email":["name@example.org"]}}
+    })");
+    const auto serial = camo::load_patterns(options, true);
+    const auto adaptive = camo::load_patterns(options, true, nullptr, 4,
+                                              camo::ParallelStrategy::adaptive);
+    const auto input = std::string{"name@example.org other@example.org"};
+    camo::Masking serial_masking(serial);
+    camo::Masking adaptive_masking(adaptive);
+    const auto serial_mask = serial_masking.mask(input);
+    const auto adaptive_mask = adaptive_masking.mask(input);
+    BOOST_CHECK(serial_mask.find("name@example.org") != std::string::npos);
+    BOOST_CHECK(adaptive_mask.find("name@example.org") != std::string::npos);
+    BOOST_CHECK(serial_mask.find("other@example.org") == std::string::npos);
+    BOOST_CHECK(adaptive_mask.find("other@example.org") == std::string::npos);
+    BOOST_CHECK_EQUAL(serial_masking.restore(serial_mask), input);
+    BOOST_CHECK_EQUAL(adaptive_masking.restore(adaptive_mask), input);
+    BOOST_CHECK_EQUAL(serial_masking.counts.masked, adaptive_masking.counts.masked);
 }
 
 BOOST_AUTO_TEST_CASE(expiration_during_unrelated_computation) {
@@ -388,21 +1053,29 @@ BOOST_AUTO_TEST_CASE(sharded_builtins_match_serial_detection) {
     };
     for (bool classify : {false, true}) {
         const auto serial = camo::load_patterns(options, classify);
-        for (std::size_t shards : {2u, 4u, 8u}) {
-            const auto split = camo::load_patterns(options, classify, nullptr, shards);
-            for (const auto& input : inputs) {
-                camo::Masking expected(serial);
-                camo::Masking actual(split);
-                const auto expected_text = expected.mask(input);
-                const auto actual_text = actual.mask(input);
-                BOOST_TEST(canonicalize_token_prefixes(actual_text) ==
-                           canonicalize_token_prefixes(expected_text));
-                BOOST_TEST(actual.restore(actual_text) == expected.restore(expected_text));
-                BOOST_TEST(actual.counts.masked == expected.counts.masked);
-                BOOST_TEST(actual.counts.redacted == expected.counts.redacted);
-                BOOST_CHECK(actual.counts.types == expected.counts.types);
-                BOOST_CHECK_THROW(actual.mask("AKIA0000000000000000"), camo::PolicyBlocked);
-                BOOST_CHECK_THROW(actual.mask("Project [A]+"), camo::PolicyBlocked);
+        for (auto strategy : {camo::ParallelStrategy::serial, camo::ParallelStrategy::lpt,
+                              camo::ParallelStrategy::adaptive}) {
+            for (std::size_t shards : {2u, 4u, 8u}) {
+                const auto split = camo::load_patterns(options, classify, nullptr, shards, strategy);
+                if (strategy == camo::ParallelStrategy::lpt) {
+                    for (std::size_t i = 1; i < split.size(); ++i) {
+                        BOOST_CHECK_GE(split[i - 1].estimated_cost, split[i].estimated_cost);
+                    }
+                }
+                for (const auto& input : inputs) {
+                    camo::Masking expected(serial);
+                    camo::Masking actual(split);
+                    const auto expected_text = expected.mask(input);
+                    const auto actual_text = actual.mask(input);
+                    BOOST_TEST(canonicalize_token_prefixes(actual_text) ==
+                               canonicalize_token_prefixes(expected_text));
+                    BOOST_TEST(actual.restore(actual_text) == expected.restore(expected_text));
+                    BOOST_TEST(actual.counts.masked == expected.counts.masked);
+                    BOOST_TEST(actual.counts.redacted == expected.counts.redacted);
+                    BOOST_CHECK(actual.counts.types == expected.counts.types);
+                    BOOST_CHECK_THROW(actual.mask("AKIA0000000000000000"), camo::PolicyBlocked);
+                    BOOST_CHECK_THROW(actual.mask("Project [A]+"), camo::PolicyBlocked);
+                }
             }
         }
     }

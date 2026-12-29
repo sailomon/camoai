@@ -3,10 +3,12 @@
 
 #include "integration_fixture.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string_view>
 #include <sys/stat.h>
 
@@ -550,6 +552,84 @@ BOOST_FIXTURE_TEST_CASE(management_reload_failure, Fixture) {
     proxy.reload(config);
     wait_for("reload_failures");
     BOOST_CHECK_EQUAL(local(send(input("NEW RULE"),"/v1/responses")).result_int(),403u);
+}
+
+BOOST_FIXTURE_TEST_CASE(adaptive_reload_in_flight, Fixture) {
+    Json config = Json::parse(R"({
+        "management":{"enabled":true},
+        "parallelism":{"parallel_strategy":"adaptive"},
+        "patterns":{"customer":"CUST-[0-9]+"},
+        "server":{"workers":4,"max_connections":16,"max_concurrent_requests":4},
+        "providers":{"mock":{}},
+        "default_provider":"mock","fallback_provider":"mock","gemini":"mock"
+    })");
+    config["providers"]["mock"]["base_url"] =
+        "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port()) + "/v1beta";
+    proxy.launch(config);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto input = [](std::string value) { return Json{{"model","mock"},{"input",value}}; };
+    auto stats = [&] {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, "/stats", 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        return Json::parse(receive(socket).body());
+    };
+    std::vector<std::string> originals{
+        "REQ-A a0@example.org CUST-1",
+        "REQ-B a1@example.org CUST-2",
+        "REQ-C a2@example.org CUST-3"};
+    std::vector<tcp::socket> clients;
+    clients.reserve(originals.size());
+    for (const auto& text : originals)
+        clients.push_back(send(input(text), "/v1/responses"));
+
+    std::vector<Exchange> upstream;
+    upstream.reserve(originals.size());
+    for (std::size_t i = 0; i < originals.size(); ++i)
+        upstream.emplace_back(listener);
+
+    config["patterns"]["customer"] = Json{{"regex","CUST2-[0-9]+"},{"action","mask"}};
+    proxy.reload(config);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while (stats().at("reloads") != 1 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    BOOST_REQUIRE_EQUAL(stats().at("reloads"), 1);
+    BOOST_CHECK_EQUAL(stats().at("reload_failures"), 0);
+
+    std::set<std::string> masked;
+    for (auto& exchange : upstream) {
+        const auto text = exchange.body.at("input").get<std::string>();
+        BOOST_CHECK(text.find("@example.org") == std::string::npos);
+        BOOST_CHECK(text.find("CUST-") == std::string::npos);
+        BOOST_CHECK(masked.insert(text).second);
+        exchange.reply(Json{{"output_text", text}}.dump());
+    }
+    std::vector<std::string> restored;
+    for (auto& client : clients) {
+        const auto response = receive(std::move(client));
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        restored.push_back(Json::parse(response.body()).at("output_text").get<std::string>());
+    }
+    auto expected = originals;
+    std::sort(restored.begin(), restored.end());
+    std::sort(expected.begin(), expected.end());
+    BOOST_CHECK_EQUAL_COLLECTIONS(restored.begin(), restored.end(), expected.begin(), expected.end());
+
+    auto updated = send(input("REQ-D a3@example.org CUST2-7 CUST-8"), "/v1/responses");
+    Exchange updated_upstream(listener);
+    const auto updated_text = updated_upstream.body.at("input").get<std::string>();
+    BOOST_CHECK(updated_text.find("@example.org") == std::string::npos);
+    BOOST_CHECK(updated_text.find("CUST2-7") == std::string::npos);
+    BOOST_CHECK(updated_text.find("CUST-8") != std::string::npos);
+    updated_upstream.reply(Json{{"output_text", updated_text}}.dump());
+    const auto updated_response = receive(std::move(updated));
+    BOOST_REQUIRE_EQUAL(updated_response.result_int(), 200u);
+    BOOST_CHECK_EQUAL(Json::parse(updated_response.body()).at("output_text").get<std::string>(),
+                      "REQ-D a3@example.org CUST2-7 CUST-8");
+    BOOST_CHECK_EQUAL(stats().at("reloads"), 1);
 }
 
 BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs, Fixture) {

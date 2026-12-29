@@ -803,6 +803,21 @@ if(BUILD_TESTING)
         idle_worker_helps_and_propagates_errors allowlist_is_exact_and_rule_scoped)
     add_core_group(cache_regex
         serial_paths_and_parallel_regex regex_policy_actions_survive_cache_and_overlaps)
+    add_core_group(cache_adaptive
+        parallel_strategy_dispatch_order
+        adaptive_weights_cold_start_and_clamping
+        adaptive_weights_reject_invalid_and_nonfinite_values
+        adaptive_scheduler_validates_layout_and_options
+        adaptive_scheduler_rebalance_rules
+        adaptive_samples_and_cache_hits
+        adaptive_scoped_extras_merge_with_snapshot
+        adaptive_scheduler_pending_samples_and_concurrent_recording
+        adaptive_patterns_contains_secret_and_mixed_order
+        adaptive_regex_shards_across_action_groups
+        adaptive_scheduler_export_requires_shared_ownership
+        adaptive_rebalance_preserves_guard_and_scan_results
+        adaptive_active_pattern_cache_invalidates_on_rebalance
+        adaptive_builtin_allowlist_matches_serial)
     add_core_group(cache_overlap
         ane_overlap_matches_serial_detection_and_counts
         ane_overlap_uses_dedicated_worker_and_only_enables_for_ane
@@ -1193,7 +1208,8 @@ if(BUILD_TESTING)
     add_integration_group(integration_dashboard local_dashboard dashboard_inspect_config_and_pagination management_endpoints)
     add_integration_group(integration_json_filter json_filter_value_types)
     add_integration_group(integration_management_profiles profiles_and_tool_guard)
-    add_integration_group(integration_management_profile_reload management_reload_in_flight)
+    add_integration_group(integration_management_profile_reload management_reload_in_flight
+        adaptive_reload_in_flight)
     add_integration_group(integration_management_reload_failure management_reload_failure)
     add_integration_group(integration_management_reload_reject reload_rejects_restart_only_changes)
     add_integration_group(integration_management_shutdown shutdown_drains_logs)

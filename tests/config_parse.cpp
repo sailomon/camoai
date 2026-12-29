@@ -5,6 +5,8 @@
 #include "app/config_parse.hpp"
 #include "core/json.hpp"
 #include "core/pseudonyms.hpp"
+#include "detection/adaptive_scheduler.hpp"
+#include "detection/work_sharing.hpp"
 
 #include <boost/test/unit_test.hpp>
 
@@ -19,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -399,6 +402,11 @@ BOOST_AUTO_TEST_CASE(config_parse_providers_gateway_and_issues) {
                                              {"projects", {"proj"}}, {"applications", {"app"}}}}}}}}
     };
     BOOST_CHECK(config_issue(valid).empty());
+    for (const char* strategy : {"serial", "lpt", "adaptive"}) {
+        Json with_strategy = valid;
+        with_strategy["parallelism"] = Json{{"parallel_strategy", strategy}};
+        BOOST_CHECK(config_issue(with_strategy).empty());
+    }
 }
 
 BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
@@ -456,7 +464,7 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
         {"json_context", {{"enabled", true}}},
         {"discovery", {{"enabled", true}}},
         {"tool_guard", {{"enabled", true}, {"patterns", {"secret"}}}},
-        {"parallelism", Json::object()},
+        {"parallelism", {{"parallel_strategy", "lpt"}}},
         {"cache", Json::object()},
         {"project_rules", {{"proj", {{"rule", {{"literal", "Alpha"}}}}}}},
         {"provider_rules", {{"p1", {{"rule", {{"literal", "Beta"}}}}},
@@ -488,6 +496,161 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
     BOOST_CHECK(config.pseudonym_key.has_value());
     BOOST_CHECK(config.enforcement == camo::Enforcement::shadow);
     BOOST_CHECK(config.sensitive_mode == camo::SensitiveMode::route);
+    BOOST_CHECK(config.detection.workers != nullptr);
+    BOOST_CHECK(config.detection.workers->parallel_strategy() == camo::ParallelStrategy::lpt);
+    full["parallelism"]["parallel_strategy"] = "adaptive";
+    env.set("CAMOAI_CONFIG", temp.file("adaptive.json", full));
+    auto adaptive_config = camo::config_from_env();
+    BOOST_REQUIRE(adaptive_config.detection.workers != nullptr);
+    BOOST_CHECK(adaptive_config.detection.workers->parallel_strategy() ==
+                camo::ParallelStrategy::adaptive);
+    BOOST_REQUIRE(!adaptive_config.detection.patterns.empty());
+    BOOST_REQUIRE(adaptive_config.detection.patterns.front().adaptive_scheduler != nullptr);
+    {
+        auto scheduler = adaptive_config.detection.patterns.front().adaptive_scheduler;
+        auto weights = scheduler->weights();
+        BOOST_REQUIRE(weights);
+        std::string custom_detector;
+        std::string custom_shard;
+        for (const auto& shard : scheduler->shard_layout()) {
+            if (shard.key.starts_with("task:custom:customer:")) custom_shard = shard.key;
+            for (const auto& id : shard.detectors)
+                if (id.starts_with("custom:customer:")) custom_detector = id;
+        }
+        BOOST_REQUIRE(!custom_detector.empty());
+        BOOST_REQUIRE(!custom_shard.empty());
+        weights->inject_weight("builtin:email", 4321.0, 9);
+        weights->inject_weight(custom_detector, 777.0, 5);
+        weights->record_shard_ns(custom_shard, 900.0);
+        weights->record_shard_ns(custom_shard, 900.0);
+        weights->record_shard_ns(custom_shard, 900.0);
+        BOOST_CHECK_GT(weights->shard_ema(custom_shard), 0.0);
+
+        auto reloaded = camo::config_from_env(nullptr, false, true, weights);
+        BOOST_REQUIRE(!reloaded.detection.patterns.empty());
+        auto reloaded_scheduler = reloaded.detection.patterns.front().adaptive_scheduler;
+        BOOST_REQUIRE(reloaded_scheduler);
+        BOOST_CHECK(reloaded_scheduler->weights() != weights);
+        BOOST_CHECK_EQUAL(reloaded_scheduler->weights()->sample_count("builtin:email"), 9u);
+        BOOST_CHECK_CLOSE(reloaded_scheduler->weights()->effective_weight("builtin:email", 1.0),
+                          4321.0, 0.001);
+        BOOST_CHECK_CLOSE(reloaded_scheduler->effective_detector_cost("builtin:email"),
+                          4321.0, 0.001);
+        BOOST_CHECK_EQUAL(reloaded_scheduler->weights()->sample_count(custom_detector), 5u);
+        BOOST_CHECK_CLOSE(reloaded_scheduler->weights()->shard_ema(custom_shard), 900.0, 0.001);
+
+        // Reloading a changed custom rule replaces its detector identity and
+        // drops stale EMA state for the old detector/shard.
+        Json changed = full;
+        changed["patterns"]["customer"] = "CUST2-[0-9]+";
+        env.set("CAMOAI_CONFIG", temp.file("adaptive-changed.json", changed));
+        auto changed_config = camo::config_from_env(nullptr, false, true, weights);
+        BOOST_REQUIRE(!changed_config.detection.patterns.empty());
+        auto changed_scheduler = changed_config.detection.patterns.front().adaptive_scheduler;
+        BOOST_REQUIRE(changed_scheduler);
+        std::string changed_detector;
+        std::string changed_shard;
+        for (const auto& shard : changed_scheduler->shard_layout()) {
+            for (const auto& id : shard.detectors)
+                if (id.starts_with("custom:customer:")) changed_detector = id;
+            if (shard.key.starts_with("task:custom:customer:")) changed_shard = shard.key;
+        }
+        BOOST_REQUIRE(!changed_detector.empty());
+        BOOST_CHECK_NE(changed_detector, custom_detector);
+        BOOST_CHECK(changed_shard != custom_shard);
+        BOOST_CHECK_EQUAL(changed_scheduler->weights()->sample_count(custom_detector), 0u);
+        BOOST_CHECK_EQUAL(changed_scheduler->weights()->shard_ema(custom_shard), 0.0);
+        BOOST_CHECK_EQUAL(changed_scheduler->weights()->sample_count(changed_detector), 0u);
+        BOOST_CHECK_EQUAL(changed_scheduler->weights()->shard_ema(changed_shard), 0.0);
+        BOOST_CHECK_EQUAL(changed_scheduler->weights()->sample_count("builtin:email"), 9u);
+        // The source weights stay untouched so transactional reloads never
+        // mutate the live configuration on failure.
+        BOOST_CHECK_EQUAL(weights->sample_count(custom_detector), 5u);
+        BOOST_CHECK_GT(weights->shard_ema(custom_shard), 0.0);
+
+        // Changing the action changes the detector identity as well: stale EMA
+        // for the old mask detector must not leak into the redact detector.
+        Json action_changed = full;
+        action_changed["patterns"]["customer"] =
+            Json{{"regex", "CUST2-[0-9]+"}, {"action", "redact"}};
+        action_changed["allowlist"] = Json::object();
+        env.set("CAMOAI_CONFIG", temp.file("adaptive-action.json", action_changed));
+        auto action_config = camo::config_from_env(nullptr, false, true,
+                                                   changed_scheduler->weights());
+        BOOST_REQUIRE(!action_config.detection.patterns.empty());
+        auto action_scheduler = action_config.detection.patterns.front().adaptive_scheduler;
+        BOOST_REQUIRE(action_scheduler);
+        std::string action_detector;
+        bool action_is_redact = false;
+        for (const auto& shard : action_scheduler->shard_layout())
+            for (const auto& id : shard.detectors)
+                if (id.starts_with("custom:customer:")) {
+                    action_detector = id;
+                    action_is_redact = shard.action == camo::PatternAction::redact;
+                }
+        BOOST_REQUIRE(!action_detector.empty());
+        BOOST_CHECK(action_is_redact);
+        BOOST_CHECK_NE(action_detector, changed_detector);
+        BOOST_CHECK_EQUAL(action_scheduler->weights()->sample_count(changed_detector), 0u);
+        BOOST_CHECK_EQUAL(action_scheduler->weights()->sample_count(action_detector), 0u);
+        BOOST_CHECK_EQUAL(action_scheduler->weights()->sample_count("builtin:email"), 9u);
+
+        // Allowlist changes keep the detector identity, so measured weights
+        // survive the reload while the new exception list takes effect.
+        Json allow_changed = full;
+        allow_changed["allowlist"]["custom"]["customer"] = Json::array({"CUST2-000000"});
+        env.set("CAMOAI_CONFIG", temp.file("adaptive-allow.json", allow_changed));
+        auto allow_config = camo::config_from_env(nullptr, false, true, weights);
+        BOOST_REQUIRE(!allow_config.detection.patterns.empty());
+        auto allow_scheduler = allow_config.detection.patterns.front().adaptive_scheduler;
+        BOOST_REQUIRE(allow_scheduler);
+        std::string allow_detector;
+        for (const auto& shard : allow_scheduler->shard_layout())
+            for (const auto& id : shard.detectors)
+                if (id.starts_with("custom:customer:")) allow_detector = id;
+        BOOST_CHECK_EQUAL(allow_detector, custom_detector);
+        BOOST_CHECK_EQUAL(allow_scheduler->weights()->sample_count(custom_detector), 5u);
+        BOOST_CHECK_CLOSE(allow_scheduler->weights()->shard_ema(custom_shard), 900.0, 0.001);
+
+        // Reloads clone weights transactionally while live scans keep using the
+        // previous immutable snapshot.
+        auto reload_weights = changed_scheduler->weights();
+        camo::Masking live(adaptive_config.detection);
+        std::atomic<bool> stop_scans{false};
+        std::atomic<bool> scan_ok{true};
+        std::thread scanner([&] {
+            while (!stop_scans.load(std::memory_order_relaxed)) {
+                const auto masked = live.mask("name@example.org CUST-12");
+                if (masked.find("name@example.org") != std::string::npos ||
+                    masked.find("CUST-12") != std::string::npos)
+                    scan_ok = false;
+            }
+        });
+        for (int i = 0; i < 20; ++i) {
+            env.set("CAMOAI_CONFIG", temp.file(i % 2 == 0 ? "adaptive.json" : "adaptive-changed.json",
+                                               i % 2 == 0 ? full : changed));
+            auto cfg = camo::config_from_env(nullptr, false, true, reload_weights);
+            BOOST_REQUIRE(!cfg.detection.patterns.empty());
+        }
+        stop_scans = true;
+        scanner.join();
+        BOOST_CHECK(scan_ok.load());
+        env.set("CAMOAI_CONFIG", temp.file("adaptive.json", full));
+
+        Json removed = full;
+        removed.erase("patterns");
+        removed["allowlist"] = Json::object();
+        env.set("CAMOAI_CONFIG", temp.file("adaptive-removed.json", removed));
+        auto removed_config = camo::config_from_env(nullptr, false, true,
+                                                    changed_scheduler->weights());
+        BOOST_REQUIRE(!removed_config.detection.patterns.empty());
+        auto removed_scheduler = removed_config.detection.patterns.front().adaptive_scheduler;
+        BOOST_REQUIRE(removed_scheduler);
+        BOOST_CHECK_EQUAL(removed_scheduler->weights()->sample_count(changed_detector), 0u);
+        BOOST_CHECK_EQUAL(removed_scheduler->weights()->shard_ema(changed_shard), 0.0);
+        BOOST_CHECK_EQUAL(removed_scheduler->weights()->sample_count("builtin:email"), 9u);
+        env.set("CAMOAI_CONFIG", temp.file("adaptive.json", full));
+    }
     BOOST_CHECK_EQUAL(config.applications.at("app").size(), 1u);
     BOOST_CHECK_EQUAL(config.projects.at("proj").size(), 1u);
     {
@@ -570,6 +733,13 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
                                                               Json{{"changed", true}},
                                                               config.pseudonym_key, config);
     BOOST_CHECK_EQUAL(parallelism_changes.front(), "parallelism");
+    auto strategy_changed = config.parallelism;
+    strategy_changed["parallel_strategy"] = "adaptive";
+    auto strategy_changes = camo::restart_required_changes(config.server, config.management,
+                                                           strategy_changed,
+                                                           config.pseudonym_key, config);
+    BOOST_CHECK_EQUAL(strategy_changes.size(), 1u);
+    BOOST_CHECK_EQUAL(strategy_changes.front(), "parallelism");
     auto pseudonym_changes = camo::restart_required_changes(config.server, config.management,
                                                             config.parallelism, std::nullopt, config);
     BOOST_CHECK_EQUAL(pseudonym_changes.front(), "pseudonyms");
@@ -653,6 +823,8 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
     check_error(with_provider({{"notifications", {{"interval_seconds", 0}}}}),
                 "Invalid notifications configuration");
     check_error({{"discovery", {{"enabled", true}}}}, "Discovery requires management authentication");
+    check_error({{"parallelism", {{"parallel_strategy", "random"}}}}, "parallel_strategy");
+    check_error({{"parallelism", {{"parallel_strategy", 1}}}}, "parallel_strategy");
     check_error({{"encoded", 5}}, "Invalid configuration value type");
     check_error({{"encoded", {{"max_depth", 0}}}}, "Invalid decoding limits");
     check_error({{"encoded", {{"enabled", false}, {"extra", true}}}}, "Unknown encoded option");
