@@ -1277,7 +1277,7 @@ if(BUILD_TESTING AND CAMOAI_AGENT_TESTS)
     add_test(NAME agents COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/agents.sh"
         $<TARGET_FILE:camoai> $<TARGET_FILE:camo_agent_provider>)
     # Extra CLI checks include provider retry delays for deliberate policy blocks.
-    set_tests_properties(agents PROPERTIES TIMEOUT 600)
+    set_tests_properties(agents PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
 
 # Ad-hoc sign every test executable with get-task-allow so macOS debugging and

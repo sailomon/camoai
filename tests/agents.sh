@@ -5,8 +5,21 @@
 set -euo pipefail
 proxy="$1"
 provider="$2"
+required_clis=(codex claude)
+if [[ "${CAMOAI_EXTRA_AGENT_TESTS:-0}" == 1 ]]; then
+    required_clis+=(cline gemini opencode aider)
+fi
+missing_clis=()
+for cli in "${required_clis[@]}"; do
+    if ! command -v "$cli" >/dev/null 2>&1; then
+        missing_clis+=("$cli")
+    fi
+done
+if (( ${#missing_clis[@]} )); then
+    echo "SKIP: missing required CLI(s): ${missing_clis[*]}" >&2
+    exit 77
+fi
 tmp=$(mktemp -d /tmp/camo23smoke.XXXXXXXX)
-
 mkdir "$tmp/work" "$tmp/home" "$tmp/codex"
 cd "$tmp/work"
 printf 'TEST_FILE_OK\n' > smoke@example.org
@@ -14,13 +27,25 @@ printf 'TEST_FILE_OK\n' > smoke@example.org
 mockpid=$!
 trap 'kill "$mockpid" ${proxypid:-} 2>/dev/null || true; rm -rf "$tmp"' EXIT
 for i in {1..100}; do test -s "$tmp/mock.log" && break; sleep 0.1; done
-port=$(head -1 "$tmp/mock.log")
+if ! test -s "$tmp/mock.log"; then
+    echo "mock provider wrote no log or port" >&2
+    exit 1
+fi
+port=$(head -n 1 "$tmp/mock.log")
+if ! [[ "$port" =~ ^[0-9]+$ ]]; then
+    echo "invalid mock provider port: '$port'" >&2
+    exit 1
+fi
 echo '{"patterns":{"deny":{"literal":"CAMO_DENY","action":"block"}},"management":{"enabled":true},"server":{"port":0},"providers":{"mock":{"base_url":"http://127.0.0.1:'"$port"'/v1"}},"default_provider":"mock","fallback_provider":"mock","gemini":"mock"}' > "$tmp/proxy.json"
 env -i CAMOAI_ADMIN_KEY=fixture CAMOAI_CONFIG="$tmp/proxy.json" XDG_STATE_HOME="$tmp/state" "$proxy" > "$tmp/proxy.log" &
 proxypid=$!
 for i in {1..100}; do test -s "$tmp/proxy.log" && break; sleep 0.1; done
+if ! test -s "$tmp/proxy.log"; then
+    echo "proxy wrote no log or URL" >&2
+    exit 1
+fi
 base=$(awk '{print $NF}' "$tmp/proxy.log")
-[[ "$base" == http://127.0.0.1:* ]]
+[[ "$base" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || { echo "invalid proxy URL: '$base'" >&2; exit 1; }
 cat > "$tmp/codex/config.toml" <<CONFIG
 model_provider="camoai"
 [model_providers.camoai]
@@ -65,7 +90,10 @@ if [[ "${CAMOAI_EXTRA_AGENT_TESTS:-0}" == 1 ]]; then
         echo "Checking $name file context and policy"
         run_client "$name" 'CAMO_READ Read smoke@example.org' >"$tmp/$name.read" 2>&1 || { tail -8 "$tmp/$name.read"; tail -6 "$tmp/mock.log"; exit 1; }
         grep -E 'Verified (\./)?smoke@example\.org' "$tmp/$name.read" || { tail -8 "$tmp/$name.read"; tail -6 "$tmp/mock.log"; exit 1; }
-        blocked_count() { curl -fsS --noproxy '*' -H 'Authorization: Bearer fixture' "$base/stats" | sed -E 's/.*"blocked":([0-9]+).*/\1/'; }
+        blocked_count() {
+            curl -fsS --noproxy '*' -H 'Authorization: Bearer fixture' "$base/stats" |
+                python3 -c 'import json, sys; value = json.load(sys.stdin)["blocked"]; assert isinstance(value, int) and not isinstance(value, bool); print(value)'
+        }
         before=$(blocked_count)
         run_client "$name" 'Test policy CAMO_DENY' >"$tmp/$name.deny" 2>&1 || true
         test "$(blocked_count)" -gt "$before" || { tail -5 "$tmp/$name.deny"; tail -4 "$tmp/mock.log"; exit 1; }
