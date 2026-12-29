@@ -4,6 +4,8 @@
 #include "proxy_process.hpp"
 #include "core/pseudonyms.hpp"
 #include <chrono>
+#include <exception>
+#include <mutex>
 #include <thread>
 #include <poll.h>
 #include <boost/beast/core.hpp>
@@ -55,10 +57,47 @@ BOOST_AUTO_TEST_CASE(websocket_shutdown) {
     socket.next_layer().connect(endpoint);
     socket.handshake("localhost","/v1/responses");
     std::vector<tcp::socket> pending;
+    std::vector<Json> received;
+    std::exception_ptr reader_failure;
+    std::mutex reader_mutex;
+    std::thread reader([&] {
+        try {
+            for (int i = 0; i < 3; ++i) {
+                pollfd ready{upstream.native_handle(), POLLIN, 0};
+                if (::poll(&ready, 1, 30000) <= 0 || !(ready.revents & POLLIN))
+                    throw std::runtime_error("Mock accept timed out");
+                auto provider = upstream.accept();
+                beast::flat_buffer buffer;
+                http::request<http::string_body> post;
+                { test::ReadDeadline deadline(provider.native_handle()); http::read(provider, buffer, post); }
+                auto body = Json::parse(post.body());
+                {
+                    std::lock_guard lock(reader_mutex);
+                    received.push_back(Json{{"target", std::string(post.target().data(), post.target().size())},
+                                            {"body", std::move(body)}});
+                    pending.push_back(std::move(provider));
+                }
+            }
+        } catch (...) {
+            std::lock_guard lock(reader_mutex);
+            reader_failure = std::current_exception();
+        }
+    });
+    const std::string input(32 * 1024, 'a');
     for (int i=0;i<3;++i) {
-        Json request={{"type","response.create"},{"model","mock"},{"input","demo"},{"stream_id",std::to_string(i)}};
+        Json request={{"type","response.create"},{"model","mock"},{"input",input},{"stream_id",std::to_string(i)}};
         socket.write(net::buffer(request.dump()));
-        pending.push_back(test::accept(upstream));
+    }
+    reader.join();
+    if (reader_failure) std::rethrow_exception(reader_failure);
+    BOOST_REQUIRE_EQUAL(received.size(), 3u);
+    for (const auto& item : received) {
+        BOOST_CHECK_EQUAL(item.at("target").get<std::string>(), "/v1/responses");
+        const auto& body = item.at("body");
+        BOOST_CHECK_EQUAL(body.at("stream").get<bool>(), true);
+        BOOST_CHECK(!body.contains("stream_id"));
+        BOOST_REQUIRE_EQUAL(body.at("input").size(), 1u);
+        BOOST_CHECK(body.at("input")[0].at("content") == input);
     }
     config["patterns"]={{"example","CODE-[0-9]+"}};
     process.reload(config);
