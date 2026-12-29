@@ -1,16 +1,19 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
-// node tests/soak.cjs ./build/camoai [seconds=7200] (requires Node 20+, ps and lsof)
-const {spawn,execFileSync} = require('node:child_process');
-const {once} = require('node:events');
-const fs = require('node:fs');
-const assert = require('node:assert/strict');
-const sleep = require('node:timers/promises').setTimeout;
+// node tests/soak.mjs ./build/camoai [seconds=7200] (requires Node 20+, ps and lsof)
+import {spawn,execFileSync} from 'node:child_process';
+import {once} from 'node:events';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {createServer} from 'node:http';
+import path from 'node:path';
+import os from 'node:os';
 const duration = Number(process.argv[3] ?? 7200);
 assert(Number.isSafeInteger(duration) && duration > 0);
 const maskedToken = /^CAMO_(?:[a-f0-9]{24}|[a-f0-9]{12}_[0-9a-f]{3})_$/;
-const mock = require('node:http').createServer(async (req,res) => {
+const mock = createServer(async (req,res) => {
   let body = '';
   for await (const chunk of req) body += chunk;
   const content = JSON.parse(body).messages[0].content;
@@ -29,7 +32,7 @@ function sample(pid) {
   return {rssKiB,threads,descriptors};
 }
 async function run() {
-  const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'camo-soak-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'camo-soak-'));
   let proxy;
   try {
     mock.listen(0,'127.0.0.1');
