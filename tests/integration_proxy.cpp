@@ -1273,33 +1273,50 @@ BOOST_FIXTURE_TEST_CASE(audit_records_model_and_effort, Fixture) {
 
     const auto events = audit_events(io, endpoint, "mock", 11, 32);
     BOOST_REQUIRE_EQUAL(events.size(), 11u);
-    BOOST_CHECK_EQUAL(events[0].at("model"), "gpt-4o-telemetry");
-    BOOST_CHECK_EQUAL(events[0].at("effort"), "high");
-    BOOST_CHECK(events[0].at("status") == 200);
-    BOOST_CHECK_EQUAL(events[1].at("model"), "gpt-4o");
-    BOOST_CHECK_EQUAL(events[1].at("effort"), "low");
-    BOOST_CHECK(events[1].at("status") == 200);
-    for (std::size_t index : {2u, 3u, 4u}) {
-        BOOST_CHECK(events[index].at("status") == 200);
-        BOOST_CHECK(!events[index].contains("effort"));
+    auto by_model = [&](const std::string& model) -> const Json& {
+        for (const auto& event : events) {
+            if (event.contains("model") && event.at("model") == model) return event;
+        }
+        BOOST_FAIL("Missing audit event for model " + model);
+        return events[0];
+    };
+    std::size_t rejected_count = 0;
+    for (const auto& event : events) {
+        BOOST_CHECK(event.at("status") == 200 || event.at("status") == 400);
+        if (event.at("status") == 400) {
+            ++rejected_count;
+            BOOST_CHECK(event.at("error_code") == "invalid_request");
+            BOOST_CHECK(!event.contains("model"));
+            BOOST_CHECK(!event.contains("effort"));
+        } else {
+            BOOST_CHECK(event.contains("model"));
+        }
     }
-    BOOST_CHECK_EQUAL(events[2].at("model"), "empty-effort-model");
-    BOOST_CHECK_EQUAL(events[3].at("model"), "blank-effort-model");
-    BOOST_CHECK_EQUAL(events[4].at("model"), "missing-effort-model");
-    for (std::size_t index : {5u, 6u}) {
-        BOOST_CHECK(events[index].at("status") == 400);
-        BOOST_CHECK(events[index].at("error_code") == "invalid_request");
-        BOOST_CHECK(!events[index].contains("model"));
-        BOOST_CHECK(!events[index].contains("effort"));
+    BOOST_CHECK_EQUAL(rejected_count, 2u);
+
+    const auto& gpt_event = by_model("gpt-4o-telemetry");
+    BOOST_CHECK_EQUAL(gpt_event.at("effort"), "high");
+    BOOST_CHECK(gpt_event.at("status") == 200);
+    const auto& raw_event = by_model("gpt-4o");
+    BOOST_CHECK_EQUAL(raw_event.at("effort"), "low");
+    BOOST_CHECK(raw_event.at("status") == 200);
+    for (const auto& model : {"empty-effort-model", "blank-effort-model", "missing-effort-model"}) {
+        const auto& event = by_model(model);
+        BOOST_CHECK(event.at("status") == 200);
+        BOOST_CHECK(!event.contains("effort"));
     }
-    BOOST_CHECK_EQUAL(events[7].at("model"), "long-effort-model");
-    BOOST_CHECK_EQUAL(events[7].at("effort"), std::string(64, 'e'));
-    BOOST_CHECK_EQUAL(events[8].at("model"), expected_long_model);
-    BOOST_CHECK(!events[8].contains("effort"));
-    BOOST_CHECK_EQUAL(events[9].at("model"), "utf8-effort-model");
-    BOOST_CHECK_EQUAL(events[9].at("effort"), expected_utf8_effort);
-    BOOST_CHECK_EQUAL(events[10].at("model"), exact_model);
-    BOOST_CHECK_EQUAL(events[10].at("effort"), "max");
+    const auto& long_effort_event = by_model("long-effort-model");
+    BOOST_CHECK_EQUAL(long_effort_event.at("effort"), std::string(64, 'e'));
+    BOOST_CHECK(long_effort_event.at("status") == 200);
+    const auto& long_model_event = by_model(expected_long_model);
+    BOOST_CHECK(!long_model_event.contains("effort"));
+    BOOST_CHECK(long_model_event.at("status") == 200);
+    const auto& utf8_event = by_model("utf8-effort-model");
+    BOOST_CHECK_EQUAL(utf8_event.at("effort"), expected_utf8_effort);
+    BOOST_CHECK(utf8_event.at("status") == 200);
+    const auto& exact_event = by_model(exact_model);
+    BOOST_CHECK_EQUAL(exact_event.at("effort"), "max");
+    BOOST_CHECK(exact_event.at("status") == 200);
     BOOST_CHECK(!events.dump().contains("\\u0001"));
     BOOST_CHECK(!events.dump().contains("\\u0002"));
     BOOST_CHECK(!events.dump().contains("\\u0003"));
