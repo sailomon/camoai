@@ -3,6 +3,7 @@
 
 #include "api/fast_response.hpp"
 #include "api/protocol.hpp"
+#include "core/constants.hpp"
 #include "core/pseudonyms.hpp"
 
 #include <boost/test/unit_test.hpp>
@@ -443,6 +444,12 @@ BOOST_AUTO_TEST_CASE(fast_response_enforces_restored_byte_limit) {
                                                       {"arguments", token}}}}})}}}}})}}
             .dump();
     };
+    auto make_content_body = [](const std::string& content) {
+        return Json{{"usage", {{"prompt_tokens", 2}, {"completion_tokens", 3}}},
+                    {"choices",
+                     Json::array({{{"message", {{"content", content}}}}})}}
+            .dump();
+    };
 
     Masking fast = keyed_masking(patterns);
     const auto token = fast.mask(secret);
@@ -453,12 +460,13 @@ BOOST_AUTO_TEST_CASE(fast_response_enforces_restored_byte_limit) {
 
     std::uint64_t input = 0;
     std::uint64_t output_tokens = 0;
-    std::string output;
+    std::string output = "previous-output";
     BOOST_CHECK_THROW(camo::restore_chat_response_fast(body, fast, input, output_tokens,
                                                        output),
                       std::length_error);
     BOOST_CHECK_EQUAL(input, 2u);
-    BOOST_CHECK(output.empty());
+    BOOST_CHECK_EQUAL(output_tokens, 0u);
+    BOOST_CHECK_EQUAL(output, "previous-output");
 
     std::uint64_t legacy_input = 0;
     std::uint64_t legacy_output = 0;
@@ -468,8 +476,167 @@ BOOST_AUTO_TEST_CASE(fast_response_enforces_restored_byte_limit) {
     BOOST_CHECK_EQUAL(output_tokens, legacy_output);
     BOOST_CHECK_THROW(camo::restore_response(parsed, legacy), std::length_error);
 
-    // Plain text restoration accounts for the raw secret length, so content
-    // repeated past the limit is rejected on both paths as well.
+    // Plain text restoration accounts for the raw secret byte length. Use
+    // multibyte UTF-8 secrets and check the exact boundary on both paths.
+    const auto utf8_patterns =
+        camo::load_patterns(Json::parse(R"({"patterns":{"utf8":"S[^ ]*"}})"));
+    auto utf8_secret = [](std::size_t size) {
+        std::string value = "S\xC3\xA9\xF0\x9F\x98\x80";
+        value.append(size - value.size(), 'x');
+        return value;
+    };
+    const std::string secret_a = utf8_secret(4096);
+    const std::string secret_b = utf8_secret(4095);
+    const std::string secret_c = utf8_secret(4097);
+    struct ContentCase {
+        const std::string* extra;
+        std::size_t copies;
+        bool accepted;
+        std::size_t total;
+    };
+    const std::vector<ContentCase> content_cases{
+        {&secret_b, 8191, true, camo::limits::max_restored_bytes - 1},
+        {nullptr, 8192, true, camo::limits::max_restored_bytes},
+        {&secret_c, 8191, false, camo::limits::max_restored_bytes + 1},
+    };
+    for (const auto& test : content_cases) {
+        Masking fast_utf8 = keyed_masking(utf8_patterns);
+        Masking legacy_utf8 = keyed_masking(utf8_patterns);
+        const auto token_a = fast_utf8.mask(secret_a);
+        BOOST_REQUIRE(token_a.starts_with("CAMO_"));
+        BOOST_REQUIRE_EQUAL(legacy_utf8.mask(secret_a), token_a);
+        std::string content;
+        content.reserve(test.copies * token_a.size() + token_a.size());
+        for (std::size_t i = 0; i < test.copies; ++i) content += token_a;
+        if (test.extra) {
+            const auto extra_token = fast_utf8.mask(*test.extra);
+            BOOST_REQUIRE(extra_token.starts_with("CAMO_"));
+            BOOST_REQUIRE_EQUAL(legacy_utf8.mask(*test.extra), extra_token);
+            content += extra_token;
+        }
+        const auto content_body = make_content_body(content);
+        std::uint64_t case_input = 0;
+        std::uint64_t case_output_tokens = 0;
+        std::string case_output = "previous-output";
+        if (!test.accepted) {
+            BOOST_CHECK_THROW(camo::restore_chat_response_fast(
+                                  content_body, fast_utf8, case_input, case_output_tokens,
+                                  case_output),
+                              std::length_error);
+            BOOST_CHECK_EQUAL(case_input, 2u);
+            BOOST_CHECK_EQUAL(case_output_tokens, 3u);
+            BOOST_CHECK_EQUAL(case_output, "previous-output");
+            auto legacy_body = camo::parse_json(content_body);
+            std::uint64_t legacy_case_input = 0;
+            std::uint64_t legacy_case_output = 0;
+            camo::capture_usage(legacy_body, legacy_case_input, legacy_case_output);
+            BOOST_CHECK_EQUAL(legacy_case_input, case_input);
+            BOOST_CHECK_EQUAL(legacy_case_output, case_output_tokens);
+            BOOST_CHECK_THROW(camo::restore_response(legacy_body, legacy_utf8),
+                              std::length_error);
+            continue;
+        }
+        BOOST_REQUIRE(camo::restore_chat_response_fast(content_body, fast_utf8, case_input,
+                                                       case_output_tokens,
+                                                       case_output) ==
+                      FastResponseResult::handled);
+        BOOST_CHECK_EQUAL(case_input, 2u);
+        BOOST_CHECK_EQUAL(case_output_tokens, 3u);
+        const auto fast_parsed = camo::parse_json(case_output);
+        const auto& restored = fast_parsed.at("choices")[0].at("message").at("content")
+                                   .get_ref<const std::string&>();
+        BOOST_CHECK_EQUAL(restored.size(), test.total);
+        BOOST_CHECK_EQUAL(restored.compare(0, secret_a.size(), secret_a), 0);
+        BOOST_CHECK(case_output.find("CAMO_") == std::string::npos);
+        std::uint64_t legacy_case_input = 0;
+        std::uint64_t legacy_case_output = 0;
+        const auto legacy_response =
+            legacy_restore(content_body, legacy_utf8, legacy_case_input, legacy_case_output);
+        BOOST_CHECK(fast_parsed == legacy_response);
+        BOOST_CHECK_EQUAL(case_input, legacy_case_input);
+        BOOST_CHECK_EQUAL(case_output_tokens, legacy_case_output);
+    }
+
+    // Encoded argument fragments account for the JSON-escaped secret size:
+    // control bytes expand sixfold and quotes twofold.
+    const auto escape_patterns = camo::load_patterns(Json::parse(
+        R"({"patterns":{"escapes":"\\x01+","quotes":"\"+","letters":"x+"}})"));
+    const std::string escaped_big(174'762, '\x01');
+    const std::string escaped_q64(64, '"');
+    const std::string escaped_q63(63, '"');
+    const std::string escaped_x1 = "x";
+    struct EncodedCase {
+        bool quotes64;
+        bool quotes63;
+        bool letter;
+        bool accepted;
+        std::size_t total;
+    };
+    const std::vector<EncodedCase> encoded_cases{
+        {false, true, true, true, camo::limits::max_restored_bytes - 1},
+        {true, false, false, true, camo::limits::max_restored_bytes},
+        {true, false, true, false, camo::limits::max_restored_bytes + 1},
+    };
+    for (const auto& test : encoded_cases) {
+        Masking fast_escaped = keyed_masking(escape_patterns);
+        Masking legacy_escaped = keyed_masking(escape_patterns);
+        const auto big_token = fast_escaped.mask(escaped_big);
+        BOOST_REQUIRE(big_token.starts_with("CAMO_"));
+        BOOST_REQUIRE_EQUAL(legacy_escaped.mask(escaped_big), big_token);
+        std::string arguments;
+        for (int i = 0; i < 32; ++i) arguments += big_token;
+        auto add_token = [&](const std::string& value) {
+            const auto masked = fast_escaped.mask(value);
+            BOOST_REQUIRE(masked.starts_with("CAMO_"));
+            BOOST_REQUIRE_EQUAL(legacy_escaped.mask(value), masked);
+            arguments += masked;
+        };
+        if (test.quotes64) add_token(escaped_q64);
+        if (test.quotes63) add_token(escaped_q63);
+        if (test.letter) add_token(escaped_x1);
+        const auto escaped_body = make_body(arguments);
+        std::uint64_t case_input = 0;
+        std::uint64_t case_output_tokens = 0;
+        std::string case_output = "previous-output";
+        if (!test.accepted) {
+            BOOST_CHECK_THROW(camo::restore_chat_response_fast(
+                                  escaped_body, fast_escaped, case_input, case_output_tokens,
+                                  case_output),
+                              std::length_error);
+            BOOST_CHECK_EQUAL(case_input, 2u);
+            BOOST_CHECK_EQUAL(case_output_tokens, 0u);
+            BOOST_CHECK_EQUAL(case_output, "previous-output");
+            auto legacy_body = camo::parse_json(escaped_body);
+            std::uint64_t legacy_case_input = 0;
+            std::uint64_t legacy_case_output = 0;
+            camo::capture_usage(legacy_body, legacy_case_input, legacy_case_output);
+            BOOST_CHECK_EQUAL(legacy_case_input, case_input);
+            BOOST_CHECK_EQUAL(legacy_case_output, case_output_tokens);
+            BOOST_CHECK_THROW(camo::restore_response(legacy_body, legacy_escaped),
+                              std::length_error);
+            continue;
+        }
+        BOOST_REQUIRE(camo::restore_chat_response_fast(escaped_body, fast_escaped, case_input,
+                                                       case_output_tokens,
+                                                       case_output) ==
+                      FastResponseResult::handled);
+        BOOST_CHECK_EQUAL(case_input, 2u);
+        BOOST_CHECK_EQUAL(case_output_tokens, 0u);
+        const auto fast_parsed = camo::parse_json(case_output);
+        const auto& restored = fast_parsed.at("choices")[0].at("message").at("tool_calls")[0]
+                                   .at("function").at("arguments").get_ref<const std::string&>();
+        BOOST_CHECK_EQUAL(restored.size(), test.total);
+        std::uint64_t legacy_case_input = 0;
+        std::uint64_t legacy_case_output = 0;
+        const auto legacy_response =
+            legacy_restore(escaped_body, legacy_escaped, legacy_case_input, legacy_case_output);
+        BOOST_CHECK(fast_parsed == legacy_response);
+        BOOST_CHECK_EQUAL(case_input, legacy_case_input);
+        BOOST_CHECK_EQUAL(case_output_tokens, legacy_case_output);
+    }
+
+    // Repeated content that crosses the raw byte limit leaves the output and
+    // usage reporting identical to the regular path.
     Masking repeated_fast = keyed_masking(patterns);
     const std::string smaller(1'048'577, '\x01');
     const auto smaller_token = repeated_fast.mask(smaller);
@@ -479,15 +646,23 @@ BOOST_AUTO_TEST_CASE(fast_response_enforces_restored_byte_limit) {
     std::string repeated_content;
     for (int i = 0; i < 33; ++i) repeated_content += smaller_token;
     const std::string repeated_body =
-        Json{{"choices", Json::array({{{"message", {{"content", repeated_content}}}}})}}
-            .dump();
+        make_content_body(repeated_content);
     std::uint64_t repeated_input = 0;
     std::uint64_t repeated_output_tokens = 0;
+    output = "previous-output";
     BOOST_CHECK_THROW(camo::restore_chat_response_fast(repeated_body, repeated_fast,
                                                        repeated_input,
                                                        repeated_output_tokens, output),
                       std::length_error);
+    BOOST_CHECK_EQUAL(repeated_input, 2u);
+    BOOST_CHECK_EQUAL(repeated_output_tokens, 3u);
+    BOOST_CHECK_EQUAL(output, "previous-output");
     auto repeated_legacy_body = camo::parse_json(repeated_body);
+    std::uint64_t repeated_legacy_input = 0;
+    std::uint64_t repeated_legacy_output = 0;
+    camo::capture_usage(repeated_legacy_body, repeated_legacy_input, repeated_legacy_output);
+    BOOST_CHECK_EQUAL(repeated_legacy_input, repeated_input);
+    BOOST_CHECK_EQUAL(repeated_legacy_output, repeated_output_tokens);
     BOOST_CHECK_THROW(camo::restore_response(repeated_legacy_body, repeated_legacy),
                       std::length_error);
 }
