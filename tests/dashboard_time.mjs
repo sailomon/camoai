@@ -3,10 +3,13 @@
 
 process.env.TZ = 'UTC';
 const FROZEN_NOW = 1700000000123;
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const source = fs.readFileSync(`${__dirname}/../src/ops/dashboard/dashboard.js`, 'utf8');
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import {fileURLToPath} from 'node:url';
+const dirname = path.dirname(fileURLToPath(import.meta.url));
+const source = fs.readFileSync(`${dirname}/../src/ops/dashboard/dashboard.js`, 'utf8');
 function element(tag) {
   return {
     tag, children: [], className: '', hidden: false, value: '', disabled: false,

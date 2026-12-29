@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Optional real-browser regressions. All requests stay on the test proxy's loopback origin.
-const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const {chromium} = require('playwright-core');
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {chromium} from 'playwright-core';
 
 function waitForProxyUrl(proxy, getStderr, timeoutMs) {
   return new Promise((resolve, reject) => {
@@ -39,7 +39,7 @@ function waitForProxyUrl(proxy, getStderr, timeoutMs) {
 
 async function run() {
   const binary = process.argv[2];
-  if (!binary) throw new Error('usage: dashboard_browser.cjs <path-to-camoai>');
+  if (!binary) throw new Error('usage: dashboard_browser.mjs <path-to-camoai>');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camo-browser-'));
   const file = path.join(dir,'config.json');
   fs.writeFileSync(file,JSON.stringify({management:{enabled:true,dashboard:true},
@@ -66,6 +66,7 @@ async function run() {
     await page.getByText('Invalid management key').waitFor();
     assert.equal(await page.isVisible('main'),false);
     await login('local-fixture');
+    await page.getByRole('button',{name:'Local console'}).click();
     await page.getByText('No entries on this page.').waitFor();
     await page.getByRole('button',{name:'Live logs'}).click();
     await page.getByText(/Refreshing every/).waitFor();
