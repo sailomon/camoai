@@ -21,6 +21,7 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -2059,6 +2060,28 @@ BOOST_AUTO_TEST_CASE(validator_digit_parsing_is_overflow_safe) {
     BOOST_CHECK(!camo::detail::validate_date_of_birth(trailing, 0, trailing.size()));
     const auto leading = huge + ".12.2020";
     BOOST_CHECK(!camo::detail::validate_date_of_birth(leading, 0, leading.size()));
+}
+
+BOOST_AUTO_TEST_CASE(date_of_birth_rejects_future_and_token_fragments) {
+    camo::Masking masking;
+    const auto tomorrow = std::chrono::sys_days{
+        std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())} + std::chrono::days{1};
+    const std::chrono::year_month_day date{tomorrow};
+    auto pad = [](int value) {
+        return std::string(value < 10 ? "0" : "") + std::to_string(value);
+    };
+    const auto future = std::to_string(static_cast<int>(date.year())) + "-" +
+        pad(static_cast<int>(static_cast<unsigned>(date.month()))) + "-" +
+        pad(static_cast<int>(static_cast<unsigned>(date.day())));
+    const auto future_text = "DOB: " + future + " stays untouched.";
+    BOOST_CHECK_EQUAL(masking.mask(future_text), future_text);
+    const auto valid_text = "DOB: 1990-01-01 is masked.";
+    BOOST_CHECK(masking.mask(valid_text) != valid_text);
+    BOOST_CHECK_EQUAL(masking.mask("v1.2.2024"), "v1.2.2024");
+    BOOST_CHECK_EQUAL(masking.mask("1999-01-01abc"), "1999-01-01abc");
+    const auto suffixed = masking.mask("dob 01.01.1990r.");
+    BOOST_CHECK(suffixed != "dob 01.01.1990r.");
+    BOOST_CHECK(suffixed.ends_with("r."));
 }
 
 #ifdef CAMOAI_WITH_ONNX

@@ -226,6 +226,16 @@
         "42",
         "1.2.3"
       ]
+    },
+    {
+      "id": "dob_version_and_suffix_lookalikes",
+      "category": "date_of_birth",
+      "text": "Release tag v1.2.2024 and build 1999-01-01abc stay untouched.",
+      "gold": [],
+      "unrelated": [
+        "v1.2.2024",
+        "1999-01-01abc"
+      ]
     }
   ]
 }
