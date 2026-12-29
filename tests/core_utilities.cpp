@@ -32,7 +32,6 @@ struct DefaultDetector final : camo::EntityDetector {
 BOOST_AUTO_TEST_CASE(ner_policy_types_and_detector_defaults) {
     camo::PolicyBlocked blocked;
     BOOST_CHECK_EQUAL(std::string(blocked.what()), "Request blocked by local policy");
-    BOOST_CHECK_THROW(throw camo::PolicyBlocked(), camo::PolicyBlocked);
 
     for (auto kind : {camo::ProtectedField::Kind::key, camo::ProtectedField::Kind::signed_history,
                       camo::ProtectedField::Kind::opaque, camo::ProtectedField::Kind::encoded,
