@@ -172,18 +172,38 @@ BOOST_AUTO_TEST_CASE(malformed_final_frame_is_not_completion) {
 }
 
 BOOST_AUTO_TEST_CASE(chat_stream_tolerates_malformed_tool_calls) {
-    Stream stream(Api::chat);
-    for (const auto& bad : Json::parse(R"([
-        {"choices":[{"index":0,"delta":{"tool_calls":{}}}]},
-        {"choices":[{"index":0,"delta":{"tool_calls":[null,{"index":"0"},{"index":-1},
-            {"index":999999},{"index":0,"function":"read"},{"index":0,"function":{"name":42}},
-            {"index":9223372036854775808},
-            {"index":0,"function":{"arguments":{}}}]}}]}
-    ])")) {
-        BOOST_CHECK_NO_THROW(stream.send(bad));
+    const std::vector<std::pair<std::string, std::string>> cases{
+        {R"({"choices":[{"index":0,"delta":{"tool_calls":{}}}]})",
+         R"({"choices":[{"index":0,"delta":{}}]})"},
+        {R"({"choices":[{"index":0,"delta":{"content":"kept","tool_calls":null}}]})",
+         R"({"choices":[{"index":0,"delta":{"content":"kept"}}]})"},
+        {R"({"choices":[{"index":0,"delta":{"tool_calls":[
+             null,{"index":"0"},{"index":-1},{"index":999999},
+             {"index":0,"function":"read"},{"index":0,"function":{"name":42}},
+             {"index":9223372036854775808},
+             {"index":0,"function":{"arguments":{}}}]}}]})",
+         R"({"choices":[{"index":0,"delta":{"tool_calls":[
+             {"index":0},{"index":0,"function":{}},{"index":0,"function":{}}]}}]})"},
+        {R"({"choices":[{"index":0,"delta":{"content":"sibling","tool_calls":[
+             null,{"index":"bad"},{"index":0.5},
+             {"index":2,"id":"call_2","type":"function","function":{"name":"search","arguments":"{\"q\":\"x\"}"}},
+             {"index":3,"function":{"name":7,"arguments":"part"}},
+             {"index":4,"function":[]}]}}]})",
+         R"({"choices":[{"index":0,"delta":{"content":"sibling","tool_calls":[
+             {"index":2,"id":"call_2","type":"function","function":{"name":"search","arguments":"{\"q\":\"x\"}"}},
+             {"index":3,"function":{"arguments":"part"}},{"index":4}]}}]})"},
+    };
+    for (const auto& [input, expected] : cases) {
+        BOOST_TEST_CONTEXT(input) {
+            Stream stream(Api::chat);
+            BOOST_CHECK_NO_THROW(stream.send(Json::parse(input)));
+            BOOST_REQUIRE_EQUAL(stream.events.size(), 1u);
+            const auto want = Json::parse(expected);
+            BOOST_CHECK_MESSAGE(stream.events[0] == want,
+                                "got " << stream.events[0].dump() << " expected " << want.dump());
+            BOOST_CHECK(!stream.decoder.done());
+        }
     }
-    BOOST_CHECK_EQUAL(stream.events.size(), 2u);
-    BOOST_CHECK(!stream.decoder.done());
 }
 
 BOOST_AUTO_TEST_CASE(stream_finalization_preserves_metadata_and_partial_text) {

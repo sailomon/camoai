@@ -82,6 +82,23 @@ std::string scalar_field(const Json& object, const char* key) {
     return {};
 }
 
+bool tool_index(const Json& tool, std::size_t& index) {
+    if (!tool.is_object() || !tool.contains("index")) return false;
+    const auto& value = tool.at("index");
+    if (!value.is_number_integer()) return false;
+    if (value.is_number_unsigned()) {
+        const auto raw = value.get<Json::number_unsigned_t>();
+        if (raw >= limits::max_pending_deltas) return false;
+        index = static_cast<std::size_t>(raw);
+        return true;
+    }
+    const auto raw = value.get<Json::number_integer_t>();
+    if (raw < 0 || static_cast<Json::number_unsigned_t>(raw) >= limits::max_pending_deltas)
+        return false;
+    index = static_cast<std::size_t>(raw);
+    return true;
+}
+
 } // namespace
 
 std::string normalize_telemetry_value(std::string_view value, std::size_t limit) {
@@ -422,6 +439,8 @@ void SseResponse::emit_json(const Json& chunk) {
 void SseResponse::flush_arguments(Pending& pending, Json& delta) {
     for (auto& [i, part] : pending.arguments) {
         if (part.empty()) continue;
+        if (!delta.contains("tool_calls") || !delta.at("tool_calls").is_array())
+            delta["tool_calls"] = Json::array();
         Json value = part;
         if (masking_.scoped()) restore_arguments(value, masking_, pending.names[i], true);
         delta["tool_calls"].push_back({{"index",i},{"function",{{"arguments",value}}}});
@@ -470,19 +489,34 @@ void SseResponse::process_event(std::string_view event_line, std::string_view da
             restore_delta(delta, "content", pending.content, final, masking_);
             restore_delta(delta, "refusal", pending.refusal, final, masking_);
         }
+        if (delta.contains("tool_calls")) {
+            auto& calls = delta.at("tool_calls");
+            if (!calls.is_array()) {
+                delta.erase("tool_calls");
+            } else {
+                Json kept = Json::array();
+                for (auto& tool : calls) {
+                    std::size_t i = 0;
+                    if (!tool_index(tool, i)) continue;
+                    if (tool.contains("function")) {
+                        auto& fn = tool.at("function");
+                        if (!fn.is_object()) {
+                            tool.erase("function");
+                        } else {
+                            if (fn.contains("name") && !fn.at("name").is_string()) fn.erase("name");
+                            if (fn.contains("arguments") && !fn.at("arguments").is_string())
+                                fn.erase("arguments");
+                        }
+                    }
+                    kept.push_back(std::move(tool));
+                }
+                calls = std::move(kept);
+            }
+        }
         if (delta.contains("tool_calls") && delta.at("tool_calls").is_array()) {
             for (auto& tool : delta.at("tool_calls")) {
-                if (!tool.is_object() || !tool.contains("index") || !tool.at("index").is_number_integer()) continue;
-                std::size_t i;
-                if (tool.at("index").is_number_unsigned()) {
-                    const auto raw = tool.at("index").get<Json::number_unsigned_t>();
-                    if (raw >= limits::max_pending_deltas) continue;
-                    i = static_cast<std::size_t>(raw);
-                } else {
-                    const auto raw = tool.at("index").get<Json::number_integer_t>();
-                    if (raw < 0 || static_cast<Json::number_unsigned_t>(raw) >= limits::max_pending_deltas) continue;
-                    i = static_cast<std::size_t>(raw);
-                }
+                std::size_t i = 0;
+                if (!tool_index(tool, i)) continue;
                 if (tool.contains("function") && tool.at("function").is_object()) {
                     auto& fn = tool.at("function");
                     if (fn.contains("name") && fn.at("name").is_string()) {
