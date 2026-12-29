@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -2062,6 +2063,64 @@ BOOST_AUTO_TEST_CASE(continuation_context_rejects_near_zero_probability) {
     BOOST_CHECK(!context.accept("I-LOC", .44, .9, 1.0, true, true));
     BOOST_CHECK(context.accept("B-LOC", .95, .9, 1.0, true, true));
     BOOST_CHECK(context.accept("I-LOC", .45, .9, 1.0, true, true));
+}
+
+BOOST_AUTO_TEST_CASE(continuation_context_edge_cases) {
+    using Context = ::camoai::detail::ContinuationContext;
+    {
+        Context context;
+        BOOST_CHECK(!context.accept("B-LOC", .95, .9, .15, false, true));
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("I-LOC", .89, .9, .15, true, true));
+        BOOST_CHECK(context.accept("I-LOC", .9, .9, .15, true, true));
+    }
+    {
+        Context context;
+        context.accept("B-LOC", .95, .9, .15, true, false);
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+    }
+    {
+        Context context;
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("E-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(context.accept("B-LOC", .95, .9, .15, true, true));
+        BOOST_CHECK(context.accept("E-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(context.accept("B-LOC", .95, .9, .15, true, true));
+        BOOST_CHECK(context.accept("E-LOC", .95, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+    }
+    {
+        Context context;
+        BOOST_CHECK(context.accept("B-LOC", .95, .9, .15, true, true));
+        BOOST_CHECK(context.accept("E-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(context.accept("B-LOC", .95, .9, .15, true, true));
+        BOOST_CHECK(context.accept("I-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+    }
+    {
+        Context context;
+        BOOST_CHECK(context.accept("B-LOC", .95, .9, .15, true, true));
+        BOOST_CHECK(context.accept("B-ORG", .95, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(context.accept("B-ORG", .95, .9, .15, true, true));
+        BOOST_CHECK(context.accept("I-ORG", .8, .9, .15, true, true));
+        BOOST_CHECK(context.accept("B-LOC", .95, .9, .15, true, true));
+        BOOST_CHECK(context.accept("O", .95, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+    }
+    {
+        Context context;
+        BOOST_CHECK(!context.accept("B-LOC", std::numeric_limits<double>::quiet_NaN(),
+            .9, .15, true, true));
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("B-LOC", std::numeric_limits<double>::infinity(),
+            .9, .15, true, true));
+        BOOST_CHECK(!context.accept("I-LOC", .8, .9, .15, true, true));
+        BOOST_CHECK(!context.accept("B-LOC", -std::numeric_limits<double>::infinity(),
+            .9, .15, true, true));
+    }
 }
 
 BOOST_AUTO_TEST_CASE(shadow_has_detection_counts_would_actions) {
