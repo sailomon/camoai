@@ -136,14 +136,45 @@ BOOST_AUTO_TEST_CASE(config_parse_validation_helpers) {
     BOOST_CHECK_THROW(camo::config_parse::parse_server(Json{{"port", -1}}), std::runtime_error);
     BOOST_CHECK_THROW(camo::config_parse::parse_server(Json{{"port", 70000}}), std::runtime_error);
     BOOST_CHECK_THROW(camo::config_parse::parse_server(Json{{"bogus", 1}}), std::runtime_error);
+    for (const auto& host : {Json("localhost"), Json("999.1.1.1"), Json(""), Json(5)}) {
+        BOOST_CHECK_THROW(camo::config_parse::parse_server(Json{{"host", host}}), std::runtime_error);
+    }
+    for (const auto& bad : {Json{{"keep_alive_timeout_seconds", 0u}},
+                            Json{{"keep_alive_max_requests", 10001u}},
+                            Json{{"upstream_max_attempts", 0u}},
+                            Json{{"upstream_max_attempts", 9u}},
+                            Json{{"upstream_retry_backoff_ms", 10001u}},
+                            Json{{"shutdown_grace_seconds", 601u}},
+                            Json{{"overload_retry_after_seconds", 3601u}}}) {
+        BOOST_CHECK_THROW(camo::config_parse::parse_server(bad), std::runtime_error);
+    }
+    auto defaults = camo::config_parse::parse_server(Json::object());
+    BOOST_CHECK_EQUAL(defaults.listen_address, "127.0.0.1");
+    BOOST_CHECK_EQUAL(defaults.keep_alive_timeout.count(), 15);
+    BOOST_CHECK_EQUAL(defaults.keep_alive_max_requests, 0u);
+    BOOST_CHECK_EQUAL(defaults.upstream_max_attempts, 4u);
+    BOOST_CHECK_EQUAL(defaults.upstream_retry_backoff_ms, 200u);
+    BOOST_CHECK_EQUAL(defaults.shutdown_grace_seconds, 0u);
+    BOOST_CHECK_EQUAL(defaults.overload_retry_after_seconds, 0u);
     auto server = camo::config_parse::parse_server(Json{
         {"port", 0u}, {"workers", 2u}, {"max_connections", 4u}, {"stream_workers", 1u},
         {"max_concurrent_requests", 2u}, {"upstream_timeout_seconds", 10u},
         {"connect_timeout_seconds", 5u}, {"client_timeout_seconds", 30u},
         {"max_header_bytes", 4096u}, {"max_request_bytes", 8192u},
-        {"max_response_bytes", 8192u}, {"max_sse_event_bytes", 8192u}});
+        {"max_response_bytes", 8192u}, {"max_sse_event_bytes", 8192u},
+        {"host", "0.0.0.0"}, {"keep_alive_timeout_seconds", 60u},
+        {"keep_alive_max_requests", 100u}, {"upstream_max_attempts", 8u},
+        {"upstream_retry_backoff_ms", 1000u}, {"shutdown_grace_seconds", 30u},
+        {"overload_retry_after_seconds", 60u}});
     BOOST_CHECK_EQUAL(server.port, 0);
     BOOST_CHECK_EQUAL(server.workers, 2u);
+    BOOST_CHECK_EQUAL(server.listen_address, "0.0.0.0");
+    BOOST_CHECK_EQUAL(server.keep_alive_timeout.count(), 60);
+    BOOST_CHECK_EQUAL(server.keep_alive_max_requests, 100u);
+    BOOST_CHECK_EQUAL(server.upstream_max_attempts, 8u);
+    BOOST_CHECK_EQUAL(server.upstream_retry_backoff_ms, 1000u);
+    BOOST_CHECK_EQUAL(server.shutdown_grace_seconds, 30u);
+    BOOST_CHECK_EQUAL(server.overload_retry_after_seconds, 60u);
 
     BOOST_CHECK_THROW(camo::config_parse::parse_management(Json::array()), std::invalid_argument);
     BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"buffer_size", 0}}), std::invalid_argument);
@@ -164,8 +195,9 @@ BOOST_AUTO_TEST_CASE(config_parse_validation_helpers) {
     BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"level", "debug"}}), std::invalid_argument);
     BOOST_CHECK_THROW(camo::config_parse::parse_management(
                           Json{{"enabled", true}, {"api_key_env", "bad-name"}}), std::invalid_argument);
-    BOOST_CHECK_THROW(camo::config_parse::parse_management(
-                          Json{{"enabled", true}, {"api_key_env", "CAMOAI_COV_MISSING"}}), std::invalid_argument);
+    auto default_management = camo::config_parse::parse_management(
+        Json{{"enabled", true}, {"api_key_env", "CAMOAI_COV_MISSING"}});
+    BOOST_CHECK_EQUAL(default_management.bearer, "Bearer camoai");
     env.set("CAMOAI_COV_BADKEY", "bad key!");
     BOOST_CHECK_THROW(camo::config_parse::parse_management(
                           Json{{"enabled", true}, {"api_key_env", "CAMOAI_COV_BADKEY"}}), std::invalid_argument);
@@ -431,7 +463,10 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
                     {"upstream_timeout_seconds", 10}, {"connect_timeout_seconds", 5},
                     {"client_timeout_seconds", 30}, {"max_header_bytes", 4096},
                     {"max_request_bytes", 8192}, {"max_response_bytes", 8192},
-                    {"max_sse_event_bytes", 8192}}},
+                    {"max_sse_event_bytes", 8192}, {"host", "0.0.0.0"},
+                    {"keep_alive_timeout_seconds", 42}, {"keep_alive_max_requests", 7},
+                    {"upstream_max_attempts", 6}, {"upstream_retry_backoff_ms", 25},
+                    {"shutdown_grace_seconds", 12}, {"overload_retry_after_seconds", 9}}},
         {"management", {{"enabled", true}, {"dashboard", true}, {"buffer_size", 100},
                         {"retention_minutes", 10}, {"max_streams", 2}, {"log_queue", 10},
                         {"log_bytes", 2048}, {"log_retention", 2}, {"log_console", false},
@@ -479,6 +514,13 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
     env.set("CAMOAI_CONFIG", temp.file("full.json", full));
     auto config = camo::config_from_env();
     BOOST_CHECK_EQUAL(config.server.port, 1234);
+    BOOST_CHECK_EQUAL(config.server.listen_address, "0.0.0.0");
+    BOOST_CHECK_EQUAL(config.server.keep_alive_timeout.count(), 42);
+    BOOST_CHECK_EQUAL(config.server.keep_alive_max_requests, 7u);
+    BOOST_CHECK_EQUAL(config.server.upstream_max_attempts, 6u);
+    BOOST_CHECK_EQUAL(config.server.upstream_retry_backoff_ms, 25u);
+    BOOST_CHECK_EQUAL(config.server.shutdown_grace_seconds, 12u);
+    BOOST_CHECK_EQUAL(config.server.overload_retry_after_seconds, 9u);
     BOOST_CHECK(config.routes.contains("/v1/chat/completions"));
     BOOST_CHECK(config.routes.contains("/v1/responses"));
     BOOST_CHECK(config.routes.contains("/v1/responses/compact"));
@@ -658,6 +700,14 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
     }
 
     auto preview = camo::config_preview(config);
+    BOOST_CHECK_EQUAL(preview.at("server").at("host"), "0.0.0.0");
+    BOOST_CHECK_EQUAL(preview.at("server").at("listen_address"), "0.0.0.0");
+    BOOST_CHECK_EQUAL(preview.at("server").at("keep_alive_timeout_seconds"), 42);
+    BOOST_CHECK_EQUAL(preview.at("server").at("keep_alive_max_requests"), 7);
+    BOOST_CHECK_EQUAL(preview.at("server").at("upstream_max_attempts"), 6);
+    BOOST_CHECK_EQUAL(preview.at("server").at("upstream_retry_backoff_ms"), 25);
+    BOOST_CHECK_EQUAL(preview.at("server").at("shutdown_grace_seconds"), 12);
+    BOOST_CHECK_EQUAL(preview.at("server").at("overload_retry_after_seconds"), 9);
     BOOST_CHECK_EQUAL(preview.at("enforcement"), "shadow");
     BOOST_CHECK_EQUAL(preview.at("sensitive_mode"), "route");
     BOOST_CHECK(preview.at("pseudonyms").at("key_configured").get<bool>());
@@ -723,6 +773,21 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
                                                          config.parallelism, config.pseudonym_key, config);
     BOOST_CHECK_EQUAL(server_changes.size(), 1u);
     BOOST_CHECK_EQUAL(server_changes.front(), "server");
+    std::vector<std::function<void(camo::ServerSettings&)>> server_modifiers{
+        [](camo::ServerSettings& s) { s.listen_address = "127.0.0.1"; },
+        [](camo::ServerSettings& s) { s.keep_alive_timeout = std::chrono::seconds(1); },
+        [](camo::ServerSettings& s) { s.keep_alive_max_requests = 1; },
+        [](camo::ServerSettings& s) { s.upstream_max_attempts = 1; },
+        [](camo::ServerSettings& s) { s.upstream_retry_backoff_ms = 1; },
+        [](camo::ServerSettings& s) { s.shutdown_grace_seconds = 1; },
+        [](camo::ServerSettings& s) { s.overload_retry_after_seconds = 1; }};
+    for (auto& change : server_modifiers) {
+        auto changed = config.server;
+        change(changed);
+        BOOST_CHECK_EQUAL(camo::restart_required_changes(changed, config.management,
+                                                         config.parallelism, config.pseudonym_key,
+                                                         config).front(), "server");
+    }
     auto changed_management = config.management;
     changed_management.logs = !changed_management.logs;
     auto management_changes = camo::restart_required_changes(config.server, changed_management,

@@ -49,6 +49,12 @@ struct ServerSettings {
     unsigned max_response_bytes;
     unsigned max_sse_event_bytes;
     std::string listen_address = defaults::loopback_address;
+    std::chrono::seconds keep_alive_timeout = std::chrono::seconds(defaults::keep_alive_timeout_seconds);
+    unsigned keep_alive_max_requests = defaults::keep_alive_max_requests;
+    unsigned upstream_max_attempts = defaults::upstream_max_attempts;
+    unsigned upstream_retry_backoff_ms = defaults::upstream_retry_backoff_ms;
+    unsigned shutdown_grace_seconds = defaults::shutdown_grace_seconds;
+    unsigned overload_retry_after_seconds = defaults::overload_retry_after_seconds;
 };
 
 struct ManagementSettings {
@@ -88,6 +94,7 @@ struct GatewaySettings {
 
 struct Config {
     ServerSettings server;
+    unsigned requested_port = defaults::port;
     std::map<std::string, Provider> routes;
     std::map<std::string, Provider> sensitive_routes;
     SensitiveMode sensitive_mode = SensitiveMode::mask;
@@ -118,8 +125,8 @@ std::vector<std::string> restart_required_changes(const ServerSettings& requeste
                                                   const std::optional<PseudonymKey>& pseudonym_key,
                                                   const Config& candidate);
 Json config_preview(const Config& config);
-Json editable_settings();
-Json save_settings_updates(const Json& updates);
+Json editable_settings(const Config& running);
+Json save_settings_updates(const Json& updates, const Config* running = nullptr);
 
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {},
                        std::shared_ptr<AdaptiveWeights> adaptive_weights = {});

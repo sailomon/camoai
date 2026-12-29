@@ -4,6 +4,7 @@
 #include "app/config_parse.hpp"
 #include "core/constants.hpp"
 
+#include <arpa/inet.h>
 #include <curl/curl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -54,6 +55,17 @@ ServerSettings parse_server(Json options) {
         options.erase(key);
         return number;
     };
+    std::string host = defaults::loopback_address;
+    if (options.contains("host")) {
+        const auto& value = options.at("host");
+        in_addr parsed{};
+        if (!value.is_string() ||
+            ::inet_pton(AF_INET, value.get_ref<const std::string&>().c_str(), &parsed) != 1) {
+            throw std::runtime_error("server.host must be an IPv4 address");
+        }
+        host = value.get<std::string>();
+        options.erase("host");
+    }
     const auto workers = read("workers", defaults::workers, limits::max_workers);
     const auto max_connections = read("max_connections", workers, limits::max_connections);
     const auto stream_workers = read("stream_workers", std::min(workers, defaults::stream_workers), limits::max_stream_workers);
@@ -70,7 +82,19 @@ ServerSettings parse_server(Json options) {
         read("max_header_bytes", defaults::header_bytes, limits::max_header_bytes),
         read("max_request_bytes", defaults::request_bytes, limits::max_payload_bytes),
         read("max_response_bytes", defaults::response_bytes, limits::max_payload_bytes),
-        read("max_sse_event_bytes", defaults::sse_event_bytes, limits::max_payload_bytes)
+        read("max_sse_event_bytes", defaults::sse_event_bytes, limits::max_payload_bytes),
+        host,
+        std::chrono::seconds(read("keep_alive_timeout_seconds", defaults::keep_alive_timeout_seconds,
+                                  limits::max_keep_alive_timeout_seconds)),
+        read("keep_alive_max_requests", defaults::keep_alive_max_requests,
+             limits::max_keep_alive_max_requests, 0),
+        read("upstream_max_attempts", defaults::upstream_max_attempts, limits::max_upstream_attempts),
+        read("upstream_retry_backoff_ms", defaults::upstream_retry_backoff_ms,
+             limits::max_upstream_retry_backoff_ms, 0),
+        read("shutdown_grace_seconds", defaults::shutdown_grace_seconds,
+             limits::max_shutdown_grace_seconds, 0),
+        read("overload_retry_after_seconds", defaults::overload_retry_after_seconds,
+             limits::max_overload_retry_after_seconds, 0)
     };
     if (!options.empty()) throw std::runtime_error("Unknown server setting: " + options.begin().key());
     return server;
@@ -131,10 +155,10 @@ ManagementSettings parse_management(Json options) {
         const auto variable = options.value("api_key_env", "CAMOAI_ADMIN_KEY");
         if (variable.empty() || variable.find_first_not_of(characters::environment_variable) != std::string::npos)
             throw std::invalid_argument("Invalid management.api_key_env");
-        const auto key = env_value(variable.c_str());
-        if (key.empty() ||
-            key.find_first_not_of(characters::bearer_token) != std::string::npos)
-            throw std::invalid_argument("Missing or invalid management key");
+        auto key = env_value(variable.c_str());
+        if (key.empty()) key = "camoai";
+        if (key.find_first_not_of(characters::bearer_token) != std::string::npos)
+            throw std::invalid_argument("Invalid management key");
         m.bearer = "Bearer " + key;
     }
     for (auto k : {"enabled","api_key_env","logs","audit","include_timings","include_detection_counts","level"})

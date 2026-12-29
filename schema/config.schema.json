@@ -12,6 +12,7 @@
       "description": "Listener, worker, timeout and payload limits. Restart required.",
       "additionalProperties": false,
       "properties": {
+        "host": {"type": "string", "description": "IPv4 address the HTTP listener binds to. Default 127.0.0.1 keeps it loopback-only; 0.0.0.0 listens on all interfaces."},
         "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "TCP port on the IPv4 listen address; 0 selects an ephemeral port."},
         "workers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "HTTP worker and connection count."},
         "max_connections": {"type": "integer", "minimum": 1, "maximum": 1024, "description": "Maximum accepted local connections before overload rejection."},
@@ -23,7 +24,13 @@
         "max_header_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576, "description": "Maximum request header bytes."},
         "max_request_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456, "description": "Maximum compressed and decoded request bytes."},
         "max_response_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456, "description": "Maximum buffered upstream JSON response bytes."},
-        "max_sse_event_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456, "description": "Maximum SSE line and event bytes."}
+        "max_sse_event_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456, "description": "Maximum SSE line and event bytes."},
+        "keep_alive_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "Idle timeout for parked keep-alive connections."},
+        "keep_alive_max_requests": {"type": "integer", "minimum": 0, "maximum": 10000, "description": "Maximum requests served per keep-alive connection; 0 allows unlimited requests."},
+        "upstream_max_attempts": {"type": "integer", "minimum": 1, "maximum": 8, "description": "Maximum upstream attempts for retryable model-list requests."},
+        "upstream_retry_backoff_ms": {"type": "integer", "minimum": 0, "maximum": 10000, "description": "Base delay in milliseconds between retryable upstream attempts; 0 disables delay."},
+        "shutdown_grace_seconds": {"type": "integer", "minimum": 0, "maximum": 600, "description": "Seconds to drain in-flight requests and streams after SIGINT or SIGTERM; 0 stops immediately."},
+        "overload_retry_after_seconds": {"type": "integer", "minimum": 0, "maximum": 3600, "description": "Retry-After seconds added to overload 503 responses; 0 omits the header."}
       }
     },
     "management": {

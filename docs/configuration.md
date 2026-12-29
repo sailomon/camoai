@@ -6,6 +6,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | Path | Constraints | Description |
 |---|---|---|
 | `server` | object, no extra keys | Listener, worker, timeout and payload limits. Restart required. |
+| `server.host` | string | IPv4 address the HTTP listener binds to. Default 127.0.0.1 keeps it loopback-only; 0.0.0.0 listens on all interfaces. |
 | `server.port` | integer, minimum: 0, maximum: 65535 | TCP port on the IPv4 listen address; 0 selects an ephemeral port. |
 | `server.workers` | integer, minimum: 1, maximum: 256 | HTTP worker and connection count. |
 | `server.max_connections` | integer, minimum: 1, maximum: 1024 | Maximum accepted local connections before overload rejection. |
@@ -18,6 +19,12 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `server.max_request_bytes` | integer, minimum: 1, maximum: 268435456 | Maximum compressed and decoded request bytes. |
 | `server.max_response_bytes` | integer, minimum: 1, maximum: 268435456 | Maximum buffered upstream JSON response bytes. |
 | `server.max_sse_event_bytes` | integer, minimum: 1, maximum: 268435456 | Maximum SSE line and event bytes. |
+| `server.keep_alive_timeout_seconds` | integer, minimum: 1, maximum: 3600 | Idle timeout for parked keep-alive connections. |
+| `server.keep_alive_max_requests` | integer, minimum: 0, maximum: 10000 | Maximum requests served per keep-alive connection; 0 allows unlimited requests. |
+| `server.upstream_max_attempts` | integer, minimum: 1, maximum: 8 | Maximum upstream attempts for retryable model-list requests. |
+| `server.upstream_retry_backoff_ms` | integer, minimum: 0, maximum: 10000 | Base delay in milliseconds between retryable upstream attempts; 0 disables delay. |
+| `server.shutdown_grace_seconds` | integer, minimum: 0, maximum: 600 | Seconds to drain in-flight requests and streams after SIGINT or SIGTERM; 0 stops immediately. |
+| `server.overload_retry_after_seconds` | integer, minimum: 0, maximum: 3600 | Retry-After seconds added to overload 503 responses; 0 omits the header. |
 | `management` | object, no extra keys | Authenticated local logs, audit, dashboard and notification settings. Restart required. |
 | `management.enabled` | boolean | Enable authenticated management endpoints. |
 | `management.api_key_env` | string, min length: 1, pattern: ^[A-Za-z0-9_]+$ | Environment variable holding the management bearer key. |

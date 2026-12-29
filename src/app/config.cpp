@@ -405,6 +405,7 @@ static Config build_config(Json settings, const std::string& path,
             config.sensitive_routes.emplace(key, std::move(sensitive));
         }
     }
+    config.requested_port = config.server.port;
     return config;
     } catch (const ConfigErrors&) {
         throw;
@@ -446,7 +447,201 @@ std::vector<std::string> restart_required_changes(const ServerSettings& requeste
     return changes;
 }
 
-Json editable_settings() {
+namespace {
+
+struct EditableSetting {
+    const char* key;
+    Json fallback;
+};
+
+const std::vector<EditableSetting>& editable_setting_table() {
+    static const std::vector<EditableSetting> table{
+        {"enforcement", Json("enforce")},
+        {"default_provider", Json("")},
+        {"sensitive_provider", Json("")},
+        {"sensitive_mode", Json("mask")},
+        {"fallback_provider", Json("")},
+        {"responses", Json("")},
+        {"messages", Json("")},
+        {"gemini", Json("")},
+        {"codex_models", Json::array()},
+        {"server.host", Json(defaults::loopback_address)},
+        {"server.port", Json(defaults::port)},
+        {"server.workers", Json(defaults::workers)},
+        {"server.max_connections", Json(defaults::workers)},
+        {"server.stream_workers", Json(std::min(defaults::workers, defaults::stream_workers))},
+        {"server.max_concurrent_requests", Json(std::min(defaults::workers, defaults::max_concurrent_requests))},
+        {"server.upstream_timeout_seconds", Json(defaults::upstream_timeout_seconds)},
+        {"server.connect_timeout_seconds", Json(defaults::connect_timeout_seconds)},
+        {"server.client_timeout_seconds", Json(defaults::client_timeout_seconds)},
+        {"server.max_header_bytes", Json(defaults::header_bytes)},
+        {"server.max_request_bytes", Json(defaults::request_bytes)},
+        {"server.max_response_bytes", Json(defaults::response_bytes)},
+        {"server.max_sse_event_bytes", Json(defaults::sse_event_bytes)},
+        {"server.keep_alive_timeout_seconds", Json(defaults::keep_alive_timeout_seconds)},
+        {"server.keep_alive_max_requests", Json(defaults::keep_alive_max_requests)},
+        {"server.upstream_max_attempts", Json(defaults::upstream_max_attempts)},
+        {"server.upstream_retry_backoff_ms", Json(defaults::upstream_retry_backoff_ms)},
+        {"server.shutdown_grace_seconds", Json(defaults::shutdown_grace_seconds)},
+        {"server.overload_retry_after_seconds", Json(defaults::overload_retry_after_seconds)},
+        {"cache.enabled", Json(true)},
+        {"cache.strategy", Json("lru")},
+        {"cache.negative_caching", Json(true)},
+        {"cache.single_flight", Json(true)},
+        {"cache.detectors.regex", Json(true)},
+        {"cache.detectors.ner", Json(true)},
+        {"cache.max_memory_mb", Json(defaults::cache_memory_mb)},
+        {"cache.max_entries", Json(defaults::cache_entries)},
+        {"cache.shards", Json(std::min(defaults::cache_entries, defaults::cache_shards))},
+        {"cache.ttl_seconds", Json(defaults::cache_ttl_seconds)},
+        {"cache.min_fragment_bytes", Json(defaults::min_fragment_bytes)},
+        {"parallelism.mode", Json("adaptive")},
+        {"parallelism.max_workers_per_request",
+         Json(std::min(defaults::workers, defaults::workers_per_request))},
+        {"parallelism.work_stealing", Json(true)},
+        {"parallelism.reserved_workers", Json(defaults::reserved_workers)},
+        {"parallelism.min_parallel_bytes", Json(defaults::min_parallel_bytes)},
+        {"parallelism.parallel_ner", Json(true)},
+        {"parallelism.parallel_regex", Json(true)},
+        {"parallelism.parallel_strategy", Json("serial")},
+        {"management.enabled", Json(false)},
+        {"management.dashboard", Json(false)},
+        {"management.logs", Json(true)},
+        {"management.audit", Json(true)},
+        {"management.include_timings", Json(true)},
+        {"management.include_detection_counts", Json(true)},
+        {"management.level", Json("info")},
+        {"management.buffer_size", Json(defaults::event_capacity)},
+        {"management.retention_minutes", Json(defaults::retention_minutes)},
+        {"management.max_streams", Json(defaults::stream_workers)},
+        {"management.log_console", Json(false)},
+        {"management.log_file", Json("")},
+        {"management.log_queue", Json(1024)},
+        {"management.log_bytes", Json(10485760)},
+        {"management.log_retention", Json(3)},
+        {"pseudonyms.enabled", Json(true)},
+        {"restore.text", Json(true)},
+        {"restore.arguments", Json(true)},
+        {"restore.tools", Json::object()},
+        {"restore.fields", Json::object()},
+        {"privacy.unknown_fields", Json("inspect")},
+        {"privacy.profile", Json("balanced")},
+        {"privacy.media", Json("inspect")},
+        {"privacy.repeated_mentions", Json(true)},
+        {"privacy.relax_strict_detection", Json(false)},
+        {"privacy.ocr.command", Json::array()},
+        {"privacy.ocr.timeout_ms", Json(5000)},
+        {"privacy.ocr.max_output_bytes", Json(1048576)},
+        {"entropy.enabled", Json(false)},
+        {"entropy.min_bits", Json(4.0)},
+        {"entropy.min_length", Json(24)},
+        {"credentials.fields", Json::array()},
+        {"credentials.additional_fields", Json::array()},
+        {"credentials.action", Json("redact")},
+        {"credentials.min_length", Json(3)},
+        {"json_context.enabled", Json(true)},
+        {"json_context.fields", Json::object()},
+        {"json_context.additional_fields", Json::object()},
+        {"jobs.enabled", Json(false)},
+        {"jobs.ttl_seconds", Json(900)},
+        {"jobs.capacity", Json(32)},
+        {"notifications.enabled", Json(false)},
+        {"notifications.target", Json("stderr")},
+        {"notifications.interval_seconds", Json(60)},
+        {"discovery.enabled", Json(false)},
+        {"discovery.workers", Json(2)},
+        {"discovery.mode", Json("observe")},
+        {"discovery.store_raw_values", Json(false)},
+        {"discovery.max_findings", Json(10000)},
+        {"discovery.max_queue_size", Json(64)},
+        {"discovery.retention_seconds", Json(86400)},
+        {"discovery.sampling_rate", Json(1.0)},
+        {"discovery.min_bits", Json(4.0)},
+        {"discovery.min_length", Json(24)},
+        {"discovery.detectors", Json::array({"personal_names","national_ids","bank_accounts","internal_ips","unknown_credentials","email","entropy"})},
+        {"discovery.candidate_patterns", Json::object()},
+        {"encoded.enabled", Json(false)},
+        {"encoded.max_depth", Json(3)},
+        {"encoded.max_decoded_bytes", Json(1048576)},
+        {"ner.model", Json("")},
+        {"ner.fallback_model", Json("")},
+        {"ner.backend", Json("auto")},
+        {"ner.vocab", Json("")},
+        {"ner.config", Json("")},
+        {"ner.tokenizer", Json("")},
+        {"ner.architecture", Json("")},
+        {"ner.labels", Json::object()},
+        {"ner.inputs", Json::object()},
+        {"ner.output", Json("")},
+        {"ner.outputs", Json::object()},
+        {"ner.threshold", Json(0.85)},
+        {"ner.max_tokens", Json(512)},
+        {"ner.intra_op_threads", Json(4)},
+        {"ner.default_action", Json("")},
+        {"ner.actions", Json::object()},
+        {"ner.continuation_margin", Json(0.0)},
+        {"ner.thresholds", Json::object()},
+        {"ner.recheck.enabled", Json(true)},
+        {"ner.recheck.max_fragments", Json(4)},
+        {"ner.recheck.context_chars", Json(128)},
+        {"ner.recheck.timeout_ms", Json(50)},
+        {"ner.recheck.margin", Json(0.1)},
+        {"ner.exceptions", Json::object()},
+        {"ner.verified_samples", Json::array()},
+        {"ner.models", Json::object()},
+        {"project_rules", Json::object()},
+        {"provider_rules", Json::object()},
+        {"application_rules", Json::object()},
+        {"disabled", Json::array()},
+        {"patterns", Json::object()},
+        {"builtin_actions", Json::object()},
+        {"allowlist.builtin", Json::object()},
+        {"allowlist.custom", Json::object()}
+    };
+    return table;
+}
+
+std::vector<std::string> setting_path(std::string_view path) {
+    std::vector<std::string> parts;
+    while (!path.empty()) {
+        const auto dot = path.find('.');
+        parts.emplace_back(path.substr(0, dot));
+        if (dot == std::string_view::npos) break;
+        path.remove_prefix(dot + 1);
+    }
+    return parts;
+}
+
+const Json* lookup_setting(const Json& settings, std::string_view path) {
+    const Json* current = &settings;
+    for (const auto& part : setting_path(path)) {
+        if (!current->is_object() || !current->contains(part)) return nullptr;
+        current = &current->at(part);
+    }
+    return current;
+}
+
+void assign_setting(Json& settings, std::string_view path, const Json& value) {
+    const auto parts = setting_path(path);
+    Json* current = &settings;
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+        if (!current->is_object()) throw std::invalid_argument("Invalid settings section for " + std::string(path));
+        if (!current->contains(parts[i])) {
+            if (value.is_null()) return;
+            (*current)[parts[i]] = Json::object();
+        }
+        current = &current->at(parts[i]);
+        if (!current->is_object())
+            throw std::invalid_argument(std::string(parts[i]) + " must be an object");
+    }
+    if (!current->is_object()) throw std::invalid_argument("Invalid settings section for " + std::string(path));
+    if (value.is_null()) current->erase(parts.back());
+    else (*current)[parts.back()] = value;
+}
+
+} // namespace
+
+Json editable_settings(const Config& running) {
     const auto path = env("CAMOAI_CONFIG");
     if (path.empty()) throw std::invalid_argument("CAMOAI_CONFIG is not set");
     const auto settings = config_parse::load_settings_file(path.c_str());
@@ -458,64 +653,66 @@ Json editable_settings() {
         return settings.at(section).at(key);
     };
     Json values = Json::object();
-    values["enforcement"] = value(nullptr, "enforcement", "enforce");
-    values["server.port"] = value("server", "port", defaults::port);
-    values["server.workers"] = value("server", "workers", defaults::workers);
-    values["server.upstream_timeout_seconds"] =
+    for (const auto& item : editable_setting_table()) {
+        if (const Json* found = lookup_setting(settings, item.key)) values[item.key] = *found;
+        else values[item.key] = item.fallback;
+    }
+    const auto configured_workers = value("server", "workers", defaults::workers);
+    const unsigned workers = configured_workers.is_number_unsigned()
+        ? configured_workers.get<unsigned>() : defaults::workers;
+    const auto configured_timeout =
         value("server", "upstream_timeout_seconds", defaults::upstream_timeout_seconds);
-    values["cache.enabled"] = value("cache", "enabled", true);
-    values["cache.max_memory_mb"] = value("cache", "max_memory_mb", defaults::cache_memory_mb);
-    values["cache.ttl_seconds"] = value("cache", "ttl_seconds", defaults::cache_ttl_seconds);
-    values["parallelism.mode"] = value("parallelism", "mode", "adaptive");
-    values["management.logs"] = value("management", "logs", true);
-    values["management.audit"] = value("management", "audit", true);
-    values["management.level"] = value("management", "level", "info");
-    values["management.log_file"] = value("management", "log_file", "");
-    return {{"values", std::move(values)}};
+    const unsigned timeout = configured_timeout.is_number_unsigned()
+        ? configured_timeout.get<unsigned>() : defaults::upstream_timeout_seconds;
+    values["server.max_connections"] = value("server", "max_connections", workers);
+    values["server.stream_workers"] =
+        value("server", "stream_workers", std::min(workers, defaults::stream_workers));
+    values["server.max_concurrent_requests"] =
+        value("server", "max_concurrent_requests", std::min(workers, defaults::max_concurrent_requests));
+    values["server.connect_timeout_seconds"] =
+        value("server", "connect_timeout_seconds", std::min(defaults::connect_timeout_seconds, timeout));
+    if (const auto host = env("CAMOAI_HOST"); !host.empty()) values["server.host"] = host;
+    if (const auto port = env("CAMOAI_PORT"); !port.empty()) {
+        unsigned parsed = 0;
+        const auto* first = port.data();
+        const auto* last = first + port.size();
+        const auto result = std::from_chars(first, last, parsed);
+        if (result.ec == std::errc{} && result.ptr == last) values["server.port"] = parsed;
+    }
+    const auto configured_entries = value("cache", "max_entries", defaults::cache_entries);
+    const unsigned entries = configured_entries.is_number_unsigned()
+        ? configured_entries.get<unsigned>() : defaults::cache_entries;
+    values["cache.shards"] = value("cache", "shards", std::min(entries, defaults::cache_shards));
+    values["parallelism.max_workers_per_request"] =
+        value("parallelism", "max_workers_per_request", std::min(workers, defaults::workers_per_request));
+    values["parallelism.reserved_workers"] = value(
+        "parallelism", "reserved_workers",
+        std::min(workers ? workers - 1 : 0u, defaults::reserved_workers));
+    Json restart_required = Json::array();
+    auto candidate = build_config(settings, path, nullptr, false, false, nullptr);
+    auto requested = running.server;
+    requested.port = running.requested_port;
+    for (const auto& change : restart_required_changes(
+             requested, running.management, running.parallelism,
+             running.pseudonym_key, candidate))
+        restart_required.push_back(change);
+    return {{"values", std::move(values)}, {"restart_required", std::move(restart_required)}};
 }
 
-Json save_settings_updates(const Json& updates) {
+Json save_settings_updates(const Json& updates, const Config* running) {
     if (!updates.is_object()) throw std::invalid_argument("Expected settings updates object");
     const auto path = env("CAMOAI_CONFIG");
     if (path.empty()) throw std::invalid_argument("CAMOAI_CONFIG is not set");
     const auto settings_before = config_parse::load_settings_file(path.c_str());
     auto settings = settings_before;
-    auto assign = [&](const char* section, const char* key, const Json& value) {
-        if (!section) {
-            if (value.is_null()) settings.erase(key);
-            else settings[key] = value;
-            return;
-        }
-        if (value.is_null()) {
-            if (settings.contains(section) && settings.at(section).is_object())
-                settings.at(section).erase(key);
-            return;
-        }
-        if (!settings.contains(section)) settings[section] = Json::object();
-        if (!settings.at(section).is_object())
-            throw std::invalid_argument(std::string(section) + " must be an object");
-        settings[section][key] = value;
-    };
-    static const std::set<std::string> editable{
-        "enforcement", "server.port", "server.workers", "server.upstream_timeout_seconds",
-        "cache.enabled", "cache.max_memory_mb", "cache.ttl_seconds",
-        "parallelism.mode", "management.logs", "management.audit",
-        "management.level", "management.log_file"
-    };
+    static const std::set<std::string> editable = [] {
+        std::set<std::string> keys;
+        for (const auto& item : editable_setting_table()) keys.emplace(item.key);
+        return keys;
+    }();
     for (const auto& [key, value] : updates.items()) {
         if (!editable.contains(key)) throw std::invalid_argument("Setting is not editable: " + key);
-        if (key == "enforcement") assign(nullptr, "enforcement", value);
-        else if (key == "server.port") assign("server", "port", value);
-        else if (key == "server.workers") assign("server", "workers", value);
-        else if (key == "server.upstream_timeout_seconds") assign("server", "upstream_timeout_seconds", value);
-        else if (key == "cache.enabled") assign("cache", "enabled", value);
-        else if (key == "cache.max_memory_mb") assign("cache", "max_memory_mb", value);
-        else if (key == "cache.ttl_seconds") assign("cache", "ttl_seconds", value);
-        else if (key == "parallelism.mode") assign("parallelism", "mode", value);
-        else if (key == "management.logs") assign("management", "logs", value);
-        else if (key == "management.audit") assign("management", "audit", value);
-        else if (key == "management.level") assign("management", "level", value);
-        else if (key == "management.log_file") assign("management", "log_file", value);
+        assign_setting(settings, key, value);
     }
     auto candidate = build_config(settings, path, nullptr, false, false, nullptr);
     auto baseline = build_config(settings_before, path, nullptr, false, false, nullptr);
@@ -544,7 +741,18 @@ Json save_settings_updates(const Json& updates) {
     if (changes.empty()) ::raise(SIGHUP);
     Json result = Json::object();
     result["saved"] = true;
-    result["restart_required"] = changes;
+    Json required = Json::array();
+    if (running) {
+        auto requested = running->server;
+        requested.port = running->requested_port;
+        for (const auto& change : restart_required_changes(
+                 requested, running->management, running->parallelism,
+                 running->pseudonym_key, candidate))
+            required.push_back(change);
+    } else {
+        for (const auto& change : changes) required.push_back(change);
+    }
+    result["restart_required"] = std::move(required);
     return result;
 }
 
@@ -598,7 +806,8 @@ Json config_preview(const Config& config) {
     const auto& privacy = config.detection.privacy;
     return {
         {"server", {
-            {"listen_address", config.server.listen_address}, {"port", config.server.port},
+            {"listen_address", config.server.listen_address}, {"host", config.server.listen_address},
+            {"port", config.server.port},
             {"workers", config.server.workers}, {"max_connections", config.server.max_connections},
             {"stream_workers", config.server.stream_workers},
             {"max_concurrent_requests", config.server.max_concurrent_requests},
@@ -608,7 +817,13 @@ Json config_preview(const Config& config) {
             {"max_header_bytes", config.server.max_header_bytes},
             {"max_request_bytes", config.server.max_request_bytes},
             {"max_response_bytes", config.server.max_response_bytes},
-            {"max_sse_event_bytes", config.server.max_sse_event_bytes}
+            {"max_sse_event_bytes", config.server.max_sse_event_bytes},
+            {"keep_alive_timeout_seconds", config.server.keep_alive_timeout.count()},
+            {"keep_alive_max_requests", config.server.keep_alive_max_requests},
+            {"upstream_max_attempts", config.server.upstream_max_attempts},
+            {"upstream_retry_backoff_ms", config.server.upstream_retry_backoff_ms},
+            {"shutdown_grace_seconds", config.server.shutdown_grace_seconds},
+            {"overload_retry_after_seconds", config.server.overload_retry_after_seconds}
         }},
         {"management", {
             {"enabled", !config.management.bearer.empty()}, {"bearer_configured", !config.management.bearer.empty()},
