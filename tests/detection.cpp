@@ -34,8 +34,10 @@ std::vector<Sample> reference_samples() {
              std::pair{"person@example.org", true}, std::pair{"DEV@EXAMPLE.ORG", true},
              std::pair{"postgres://demo:fixture@localhost/db", false}, std::pair{"Password=fixture-only", false},
              std::pair{"ghp_0123456789abcdefghijklmnop", false}, std::pair{"AKIA0123456789ABCDEF", false}}) {
-        for (std::string prefix : {"", "Contact: ", "\n", "\t", "日本語 ", "📂 ", "item = "})
-            corpus.push_back({"regex", prefix + entry.first, entry.first, entry.second});
+        for (std::string prefix : {"", "Contact: ", "\n", "\t", "日本語 ", "📂 ", "item = "}) {
+            const std::string suffix = entry.second ? std::string{} : std::string{" trailing"};
+            corpus.push_back({"regex", prefix + entry.first + suffix, entry.first, entry.second});
+        }
     }
     for (std::string value : {"plain text", "mail@localhost", "@example.org", "v1.2.3", "team@example.c",
                               "127.0.0.1", "import module", "AKIA1234", "request-id=123", "🌍", ""})
@@ -67,7 +69,7 @@ int main(int argc, char** argv) {
             std::find(selected.begin(), selected.end(), candidate) == selected.end()) continue;
         std::string mode = candidate;
         bool all = mode == "combined";
-        int tp = 0, fp = 0, fn = 0, wrong = 0, samples = 0;
+        int tp = 0, fp = 0, fn = 0, wrong = 0, imperfect_redactions = 0, samples = 0;
         Clock::duration elapsed{};
         for (auto& sample : corpus) {
             if (sample.kind == "regex" && !all && mode != "regex") continue;
@@ -83,6 +85,16 @@ int main(int argc, char** argv) {
                 elapsed += Clock::now() - start;
                 if (i) continue;
                 if (sample.reversible ? m.restore(masked) != sample.text : m.restore(masked) != masked) ++wrong;
+                if (!sample.reversible && !sample.secret.empty()) {
+                    const auto secret_pos = sample.text.find(sample.secret);
+                    if (secret_pos == std::string::npos) {
+                        ++imperfect_redactions;
+                    } else {
+                        const auto expected = sample.text.substr(0, secret_pos) + "[REDACTED]" +
+                                              sample.text.substr(secret_pos + sample.secret.size());
+                        imperfect_redactions += masked != expected;
+                    }
+                }
                 if (sample.secret.empty()) fp += masked != sample.text;
                 else if (masked.contains(sample.secret)) ++fn;
                 else ++tp;
@@ -93,9 +105,10 @@ int main(int argc, char** argv) {
             failed = true;
             continue;
         }
-        failed |= fp || fn || wrong;
+        failed |= fp || fn || wrong || imperfect_redactions;
         std::cout << camo::Json{{"detector",mode},{"samples",samples},{"precision",double(tp)/std::max(1,tp+fp)},
             {"recall",double(tp)/(tp+fn)},{"leaks",fn},{"false_positives",fp},{"incorrect_restorations",wrong},
+            {"imperfect_redactions",imperfect_redactions},
             {"mean_mask_us",std::chrono::duration<double,std::micro>(elapsed).count()/(samples*repeats)}}.dump() << '\n';
     }
     return failed;
