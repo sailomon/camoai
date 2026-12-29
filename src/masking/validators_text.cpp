@@ -24,6 +24,11 @@ bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_
             !((next == 'r' || next == 'R') && end + 1 < text.size() && text[end + 1] == '.'))
             return false;
     }
+    const auto today = std::chrono::year_month_day{
+        std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())};
+    const int this_year = static_cast<int>(today.year());
+    const int this_month = static_cast<int>(static_cast<unsigned>(today.month()));
+    const int this_day = static_cast<int>(static_cast<unsigned>(today.day()));
     const auto raw = text.substr(start, end - start);
     char separator = 0;
     for (auto c : raw)
@@ -51,22 +56,15 @@ bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_
         const int first = parse_digits(parts[0]);
         const int second = parse_digits(parts[1]);
         year = parse_digits(parts[2]);
-        if (parts[2].size() == 2) year += (2000 + year <= current_year() ? 2000 : 1900);
+        if (parts[2].size() == 2) year += (2000 + year <= this_year ? 2000 : 1900);
         if (valid_calendar_date(year, second, first)) {
             day = first; month = second;
         } else if (valid_calendar_date(year, first, second)) {
             day = second; month = first;
         } else return false;
     } else return false;
-    const int this_year = current_year();
     if (year < 1900 || year > this_year || !valid_calendar_date(year, month, day)) return false;
-    if (year == this_year) {
-        const auto today = std::chrono::year_month_day{
-            std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())};
-        const int this_month = static_cast<int>(static_cast<unsigned>(today.month()));
-        const int this_day = static_cast<int>(static_cast<unsigned>(today.day()));
-        if (month > this_month || (month == this_month && day > this_day)) return false;
-    }
+    if (year == this_year && (month > this_month || (month == this_month && day > this_day))) return false;
     return true;
 }
 
