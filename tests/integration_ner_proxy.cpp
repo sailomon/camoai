@@ -289,6 +289,8 @@ BOOST_AUTO_TEST_CASE(ner_privacy_profile_actions) {
     BOOST_CHECK_EQUAL(rules(""), 4u);
     BOOST_CHECK_EQUAL(rules("balanced", {{"actions", {{"PER", "allow"}, {"LOC", "mask"}}}}), 1u);
     BOOST_CHECK_EQUAL(rules("strict", {{"actions", {{"MISC", "mask"}}}}), 4u);
-    BOOST_CHECK_THROW(rules("invalid"), std::exception);
+    BOOST_CHECK_EXCEPTION(rules("invalid"), std::invalid_argument, [](const std::invalid_argument& error) {
+        return std::string(error.what()).contains("Unknown privacy profile");
+    });
 }
 #endif

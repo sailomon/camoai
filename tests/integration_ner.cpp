@@ -77,6 +77,19 @@ std::string ner_failure_message(const Json& options) {
     BOOST_FAIL("Expected NER configuration failure");
     return {};
 }
+
+template <typename Function>
+void expect_invalid_argument(Function&& function, std::string_view expected = {}) {
+    try {
+        function();
+        BOOST_FAIL("Expected std::invalid_argument");
+    } catch (const std::invalid_argument& error) {
+        if (!expected.empty())
+            BOOST_CHECK_MESSAGE(std::string(error.what()).contains(expected), error.what());
+    } catch (const std::exception& error) {
+        BOOST_FAIL(std::string("Unexpected exception type: ") + error.what());
+    }
+}
 } // namespace
 
 BOOST_AUTO_TEST_CASE(ner_contract_config_validation) {
@@ -88,7 +101,10 @@ BOOST_AUTO_TEST_CASE(ner_contract_config_validation) {
         Json change;
         std::string_view message;
     };
-    BOOST_CHECK_THROW(camo::load_ner(Json::array(), ""), std::invalid_argument);
+    BOOST_CHECK_EXCEPTION(camo::load_ner(Json::array(), ""), std::invalid_argument,
+        [](const std::invalid_argument& error) {
+            return std::string(error.what()).contains("Expected a ner object");
+        });
     const std::vector<InvalidCase> common_cases = {
         {{{"unknown", true}}, "Unknown ner option: unknown"},
         {{{"backend", "gpu"}}, "Unsupported ner.backend: gpu"},
@@ -314,7 +330,7 @@ BOOST_AUTO_TEST_CASE(ner_multiple_models_overlapping_predictions_and_unicode) {
     for (const auto& change : invalid) {
         auto options = common;
         options.update(change);
-        BOOST_TEST_CONTEXT(change.dump()) BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+        BOOST_TEST_CONTEXT(change.dump()) BOOST_CHECK_THROW(camo::load_ner(options, folder), std::invalid_argument);
     }
     for (const auto& invalid_tokenizer : {
              Json{{"tokenizer", {{"type", "unknown"}, {"path", folder + "/vocab.txt"}}}},
@@ -323,11 +339,11 @@ BOOST_AUTO_TEST_CASE(ner_multiple_models_overlapping_predictions_and_unicode) {
          }) {
         auto options = common;
         options.update(invalid_tokenizer);
-        BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+        BOOST_CHECK_THROW(camo::load_ner(options, folder), std::invalid_argument);
     }
     auto missing_model = common;
     missing_model.erase("tokenizer");
-    BOOST_CHECK_THROW(camo::load_ner(missing_model, folder), std::exception);
+    BOOST_CHECK_THROW(camo::load_ner(missing_model, folder), std::invalid_argument);
 }
 
 BOOST_AUTO_TEST_CASE(ner_unigram_tokenizer_unicode_offsets) {
@@ -380,7 +396,7 @@ BOOST_AUTO_TEST_CASE(ner_unigram_tokenizer_unicode_offsets) {
         output << unsupported.dump();
     }
     options["tokenizer"] = {{"type", "unigram"}, {"path", (directory / "bpe.json").string()}};
-    BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+    expect_invalid_argument([&] { camo::load_ner(options, folder); }, "Unsupported NER tokenizer model");
 }
 
 BOOST_AUTO_TEST_CASE(ner_unigram_standalone_metaspace_offsets) {
@@ -502,7 +518,7 @@ BOOST_AUTO_TEST_CASE(ner_coreml_backend_validation_and_fallback) {
          }) {
         auto options = base;
         options.update(change);
-        BOOST_TEST_CONTEXT(change.dump()) BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+        BOOST_TEST_CONTEXT(change.dump()) BOOST_CHECK_THROW(camo::load_ner(options, folder), std::invalid_argument);
     }
     {
         auto options = base;
@@ -525,9 +541,9 @@ BOOST_AUTO_TEST_CASE(ner_coreml_backend_validation_and_fallback) {
         auto options = base;
         options["model"] = folder + "/missing.mlpackage";
         options["fallback_model"] = folder + "/bad.bin";
-        BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+        BOOST_CHECK_THROW(camo::load_ner(options, folder), std::invalid_argument);
         options.erase("fallback_model");
-        BOOST_CHECK_THROW(camo::load_ner(options, folder), std::exception);
+        BOOST_CHECK_THROW(camo::load_ner(options, folder), std::invalid_argument);
     }
     {
         auto options = base;
@@ -619,7 +635,7 @@ BOOST_AUTO_TEST_CASE(ner_coreml_model_backends_and_shape) {
     {
         auto options = base;
         options["max_tokens"] = 128u;
-        BOOST_CHECK_THROW(camo::load_ner(options, ""), std::exception);
+        BOOST_CHECK_THROW(camo::load_ner(options, ""), std::invalid_argument);
     }
     {
         auto options = base;
