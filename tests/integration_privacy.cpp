@@ -45,6 +45,7 @@ BOOST_FIXTURE_TEST_CASE(privacy_unknown_fields_config, Fixture) {
     auto rejected = local(send(body, "/v1/responses"));
     BOOST_REQUIRE_EQUAL(rejected.result_int(), 400u);
     BOOST_CHECK(Json::parse(rejected.body()).at("error").at("code") == "invalid_request");
+    proxy.terminate_cleanly();
     test::ProxyProcess permissive;
     permissive.launch(base, root);
     endpoint = {net::ip::address_v4::loopback(), permissive.port()};
@@ -54,7 +55,6 @@ BOOST_FIXTURE_TEST_CASE(privacy_unknown_fields_config, Fixture) {
     upstream.reply(R"({"output":[]})");
     BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
     permissive.terminate_cleanly();
-    proxy.terminate_cleanly();
 }
 
 BOOST_FIXTURE_TEST_CASE(json_context_outbound_payload, Fixture) {
