@@ -28,6 +28,12 @@ int main(int argc, char** argv) try {
     } else if (argc == 1) {
         if (std::getenv("CAMOAI_CONFIG")) policy = camo::config_from_env({}, true, false).detection;
         else patterns = camo::default_patterns();
+    } else if (argc == 2 && std::string_view(argv[1]) == "--ner-available") {
+#ifdef CAMOAI_TEST_NER_AVAILABLE
+        return 0;
+#else
+        return 2;
+#endif
     } else if (argc == 3 && std::string_view(argv[1]) == "--ablate") {
         const std::string_view off(argv[2]);
         policy = camo::config_from_env({}, true, false).detection;
@@ -50,6 +56,9 @@ int main(int argc, char** argv) try {
         (void)camo::Masking(policy).mask(text, true);
     }
     return std::cin.bad() || !std::cout;
+} catch (const std::exception& error) {
+    std::cerr << "Span extraction failed: " << error.what() << "\n";
+    return 1;
 } catch (...) {
     std::cerr << "Span extraction failed\n";
     return 1;

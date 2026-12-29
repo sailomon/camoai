@@ -879,6 +879,9 @@ if(BUILD_TESTING)
 
     add_executable(camo_exact_spans tests/exact_spans.cpp ${CAMO_MASKING_SOURCES} src/app/config.cpp src/app/config_parse.cpp)
     target_compile_definitions(camo_exact_spans PRIVATE CAMOAI_TEST_SPANS)
+    if(CAMOAI_ONNXRUNTIME_ROOT)
+        target_compile_definitions(camo_exact_spans PRIVATE CAMOAI_TEST_NER_AVAILABLE)
+    endif()
     target_link_libraries(camo_exact_spans PRIVATE camo_core CURL::libcurl re2::re2 hwy::hwy Threads::Threads)
 
     add_executable(camo_property_tests tests/properties.cpp)

@@ -153,6 +153,10 @@ class AblationTests(unittest.TestCase):
         binary = Path(os.environ.get('CAMOAI_EXACT_SPANS',
                                      bench.ROOT / 'build/camo_exact_spans'))
         self.assertTrue(binary.is_file(), f'camo_exact_spans binary not found: {binary}')
+        probe = subprocess.run([binary, '--ner-available'],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if probe.returncode != 0:
+            self.skipTest('camo_exact_spans was built without ONNX Runtime')
         base = bench.config('all')
         spec = base['ner']['models']['privaite']
         required = [Path(spec['fallback_model']), Path(spec['config']),
