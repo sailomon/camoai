@@ -7,9 +7,199 @@
 #include "ner/ner_context.hpp"
 #include "masking/masking.hpp"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <unistd.h>
+
+namespace {
+struct NerContractAssets {
+    std::filesystem::path directory;
+    NerContractAssets() {
+        static std::atomic<unsigned> sequence{0};
+        directory = std::filesystem::temp_directory_path() /
+            ("camo-ner-contract-" + std::to_string(::getpid()) + "-" + std::to_string(sequence++));
+        std::filesystem::create_directories(directory);
+        static const std::string vocabulary =
+            "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nAlice\nLondon\nWarsaw\n";
+        {
+            std::ofstream output(directory / "vocab.txt");
+            output << vocabulary;
+        }
+        const Json config = {
+            {"model_type", "bert"},
+            {"max_position_embeddings", 256u},
+            {"pad_token_id", 0},
+            {"id2label", {
+                {"0", "O"}, {"1", "B-PER"}, {"2", "I-PER"}, {"3", "B-ORG"}, {"4", "I-ORG"},
+                {"5", "B-LOC"}, {"6", "I-LOC"}, {"7", "B-MISC"}, {"8", "I-MISC"}
+            }}
+        };
+        std::ofstream output(directory / "config.json");
+        output << config.dump();
+    }
+    ~NerContractAssets() {
+        std::error_code ec;
+        std::filesystem::remove_all(directory, ec);
+    }
+    std::string path(const char* name) const { return (directory / name).string(); }
+};
+
+struct StubNerDetector final : camo::EntityDetector {
+    enum class Mode { empty, unicode_boundary, failure } mode = Mode::empty;
+    void detect(std::string_view text, std::vector<camo::Detection>& matches) const override {
+        if (mode == Mode::failure) throw camo::InferenceFailed();
+        if (mode != Mode::unicode_boundary) return;
+        const auto position = text.find("Łódź");
+        if (position != std::string_view::npos) {
+            const auto end = text.find(' ', position);
+            if (end != std::string_view::npos)
+                matches.push_back({position, end, false, false, 0, 1.0f,
+                                   camo::DetectionSource::ner, false, "LOC"});
+        }
+    }
+};
+
+std::string ner_failure_message(const Json& options) {
+    const auto assets = NerContractAssets();
+    auto resolved = options;
+    if (!resolved.contains("model")) resolved["model"] = assets.path("missing.onnx");
+    if (!resolved.contains("vocab")) resolved["vocab"] = assets.path("vocab.txt");
+    if (!resolved.contains("config")) resolved["config"] = assets.path("config.json");
+    try {
+        camo::load_ner(resolved, "");
+    } catch (const std::invalid_argument& error) {
+        return error.what();
+    } catch (const std::exception& error) {
+        BOOST_FAIL(std::string("Unexpected exception type: ") + error.what());
+    }
+    BOOST_FAIL("Expected NER configuration failure");
+    return {};
+}
+} // namespace
+
+BOOST_AUTO_TEST_CASE(ner_contract_config_validation) {
+    const Json base = {
+        {"max_tokens", 32u}, {"threshold", 0.8}, {"intra_op_threads", 1},
+        {"actions", {{"PER", "mask"}, {"ORG", "redact"}, {"LOC", "block"}, {"MISC", "allow"}}}
+    };
+    struct InvalidCase {
+        Json change;
+        std::string_view message;
+    };
+    BOOST_CHECK_THROW(camo::load_ner(Json::array(), ""), std::invalid_argument);
+    const std::vector<InvalidCase> common_cases = {
+        {{{"unknown", true}}, "Unknown ner option: unknown"},
+        {{{"backend", "gpu"}}, "Unsupported ner.backend: gpu"},
+        {{{"backend", 1}}, "Expected ner.backend string"},
+        {{{"backend", ""}}, "Unsupported ner.backend: "},
+        {{{"fallback_model", ""}}, "Expected ner.fallback_model path"},
+        {{{"fallback_model", 7}}, "Expected ner.fallback_model path"},
+    };
+    for (const auto& item : common_cases) {
+        BOOST_TEST_CONTEXT(item.change.dump()) {
+            auto options = base;
+            options.update(item.change);
+            const auto message = ner_failure_message(options);
+            BOOST_CHECK_NE(message.find(item.message), std::string::npos);
+        }
+    }
+#ifdef CAMOAI_WITH_ONNX
+    const std::vector<InvalidCase> cases = {
+        {{{"actions", {{"PER", "invalid"}}}}, "Unknown NER action"},
+        {{{"actions", {{"UNKNOWN", "mask"}}}}, "Unknown NER label: UNKNOWN"},
+        {{{"exceptions", {{"UNKNOWN", Json::array({"a"})}}}}, "Unknown NER exception category"},
+        {{{"exceptions", {{"LOC", "a"}}}}, "Expected 1-1024 exceptions"},
+        {{{"exceptions", {{"LOC", Json::array({"a b"})}}}}, "single words"},
+        {{{"exceptions", {{"LOC", Json::array({"a", "a"})}}}}, "Invalid or duplicate NER exception"},
+        {{{"exceptions", {{"MISC", Json::array({"a"})}}}}, "active NER category"},
+        {{{"continuation_margin", -0.1}}, "continuation_margin between 0 and 1"},
+        {{{"thresholds", {{"LOC", -0.1}}}}, "NER threshold between 0 and 1"},
+        {{{"thresholds", {{"UNKNOWN", 0.8}}}}, "Unknown NER threshold category"},
+        {{{"thresholds", Json::array()}}, "Expected ner.thresholds object"},
+        {{{"max_tokens", 4u}}, "Invalid NER options"},
+        {{{"max_tokens", 1.5}}, "Expected an integer ner.max_tokens"},
+        {{{"threshold", 1.1}}, "Invalid NER options"},
+        {{{"intra_op_threads", 0}}, "intra_op_threads from 1 to 64"},
+        {{{"intra_op_threads", 65}}, "intra_op_threads from 1 to 64"},
+        {{{"vocab", "missing.txt"}}, "Cannot open NER vocabulary"}
+    };
+    for (const auto& item : cases) {
+        BOOST_TEST_CONTEXT(item.change.dump()) {
+            auto options = base;
+            options.update(item.change);
+            const auto message = ner_failure_message(options);
+            BOOST_TEST_CONTEXT(item.change.dump() << " actual=" << message)
+            BOOST_CHECK_NE(message.find(item.message), std::string::npos);
+        }
+    }
+    for (const auto& change : {Json{{"backend", "ane"}}, Json{{"fallback_model", "fallback.onnx"}}}) {
+        BOOST_TEST_CONTEXT(change.dump()) {
+            auto options = base;
+            options.update(change);
+            const auto message = ner_failure_message(options);
+            BOOST_CHECK(!message.empty());
+        }
+    }
+    {
+        auto options = base;
+        options["model"] = "missing.bin";
+        const auto message = ner_failure_message(options);
+        BOOST_CHECK_NE(message.find("Unsupported NER model type"), std::string::npos);
+    }
+    {
+        auto options = base;
+        options["max_tokens"] = 8u;
+        const auto message = ner_failure_message(options);
+        BOOST_CHECK_NE(message.find("Cannot load NER ONNX model"), std::string::npos);
+        options["max_tokens"] = 512u;
+        const auto message_upper = ner_failure_message(options);
+        BOOST_CHECK_NE(message_upper.find("NER max_tokens exceeds model position limit"),
+                       std::string::npos);
+        options["max_tokens"] = 513u;
+        const auto message_overflow = ner_failure_message(options);
+        BOOST_CHECK_NE(message_overflow.find("Invalid NER options"), std::string::npos);
+    }
+#endif
+}
+
+BOOST_AUTO_TEST_CASE(ner_contract_stub_detector_paths) {
+    camo::DetectionPolicy policy;
+    policy.patterns.clear();
+    auto detector = std::make_shared<StubNerDetector>();
+    policy.detector = detector;
+    camo::Masking masking(policy);
+
+    detector->mode = StubNerDetector::Mode::empty;
+    BOOST_CHECK_EQUAL(masking.mask("No entities here."), "No entities here.");
+    BOOST_CHECK_EQUAL(masking.mask(""), "");
+    BOOST_CHECK_EQUAL(masking.counts.ner, 0u);
+
+    detector->mode = StubNerDetector::Mode::unicode_boundary;
+    const std::string text = "🙂 Łódź — ok";
+    const auto masked = masking.mask(text);
+    BOOST_CHECK(masked.starts_with("🙂 "));
+    BOOST_CHECK(masked.ends_with(" — ok"));
+    BOOST_CHECK(!masked.contains("Łódź"));
+    BOOST_CHECK_NE(masked.find("CAMO_"), std::string::npos);
+    BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    std::vector<camo::Detection> detected;
+    masking.mask(text, true, &detected);
+    BOOST_REQUIRE(!detected.empty());
+    for (const auto& span : detected) {
+        BOOST_CHECK_LE(span.start, span.end);
+        BOOST_CHECK_LE(span.end, text.size());
+        if (span.start < text.size())
+            BOOST_CHECK((static_cast<unsigned char>(text[span.start]) & 0xC0) != 0x80);
+        if (span.end < text.size())
+            BOOST_CHECK((static_cast<unsigned char>(text[span.end]) & 0xC0) != 0x80);
+    }
+
+    detector->mode = StubNerDetector::Mode::failure;
+    BOOST_CHECK_THROW(masking.mask("Alice"), camo::InferenceFailed);
+    BOOST_CHECK_EQUAL(masking.mask("Alice", false, nullptr), "Alice");
+}
 
 #ifdef CAMOAI_TEST_NER_DIR
 BOOST_FIXTURE_TEST_CASE(ner_multilingual_verified_metrics, Fixture) {

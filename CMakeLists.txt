@@ -1135,6 +1135,18 @@ if(BUILD_TESTING)
     set_tests_properties(integration_notifications PROPERTIES TIMEOUT ${http_timeout}
         FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     set(CAMOAI_TEST_NER_DIR "" CACHE PATH "Optional Xenova/bert-base-NER test fixture")
+    if(CAMOAI_ONNXRUNTIME_ROOT)
+        target_include_directories(camo_integration_tests SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
+        target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_WITH_ONNX)
+        if(CAMO_COREML_LIBS)
+            target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_WITH_COREML)
+        endif()
+    endif()
+    add_test(NAME ner_contracts COMMAND camo_integration_tests
+        --run_test=ner_contract_config_validation:ner_contract_stub_detector_paths
+        -- $<TARGET_FILE:camoai>)
+    set_tests_properties(ner_contracts PROPERTIES TIMEOUT ${http_timeout}
+        FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     if(CAMOAI_ONNXRUNTIME_ROOT AND CAMOAI_TEST_NER_DIR)
         target_compile_definitions(camo_integration_tests PRIVATE CAMOAI_TEST_NER_DIR="${CAMOAI_TEST_NER_DIR}")
         if(CAMO_COREML_LIBS)
@@ -1176,6 +1188,7 @@ if(BUILD_TESTING)
             --run_test=${ner_filter}
             -- $<TARGET_FILE:camoai>)
         set_tests_properties(ner_regressions PROPERTIES TIMEOUT ${http_timeout}
+            LABELS "ner_model"
             FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
         if(coremml_test_env)
             set_tests_properties(ner_regressions PROPERTIES ENVIRONMENT "${coremml_test_env}")
