@@ -3,10 +3,8 @@
 
 #pragma once
 #include <chrono>
-#include <cstdio>
 #include <memory>
 #include <mutex>
-#include <syslog.h>
 
 namespace camo {
 struct Notifications {
@@ -52,12 +50,6 @@ struct Notifications {
     }
     std::shared_ptr<Limiter> limiter = process_limiter();
 
-    bool emit(Kind kind) const {
-        if (!enabled || !limiter->acquire(kind, interval_seconds)) return false;
-        const char* message = kind == Kind::blocked ? "CamoAI: request blocked by policy" : "CamoAI: local detector failed";
-        if (system_log) syslog(LOG_WARNING,"%s",message);
-        else std::fprintf(stderr,"%s\n",message);
-        return true;
-    }
+    bool emit(Kind kind) const;
 };
 }

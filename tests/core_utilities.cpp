@@ -4,12 +4,14 @@
 #include "core/json.hpp"
 #include "core/json_filter.hpp"
 #include "core/notifications.hpp"
+#include "core/test_hooks.hpp"
 #include "ner/ner.hpp"
 
 #include <boost/test/unit_test.hpp>
 
 #include <chrono>
 #include <map>
+#include <syslog.h>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -234,8 +236,22 @@ BOOST_AUTO_TEST_CASE(notifications_copy_move_limiter_and_emit) {
     auto second = camo::Notifications::process_limiter();
     BOOST_CHECK(first == second);
 
+    std::vector<std::pair<int, std::string>> syslog_entries;
+    camo::detail::set_syslog_sink([&](int priority, std::string_view message) {
+        syslog_entries.emplace_back(priority, std::string(message));
+    });
+    struct ClearSyslogSink {
+        ~ClearSyslogSink() { camo::detail::set_syslog_sink({}); }
+    } clear_syslog_sink;
+
     camo::Notifications syslog_notify(std::make_shared<camo::Notifications::Limiter>());
     syslog_notify.enabled = true;
     syslog_notify.system_log = true;
     BOOST_CHECK(syslog_notify.emit(camo::Notifications::Kind::detection));
+    BOOST_CHECK(syslog_notify.emit(camo::Notifications::Kind::blocked));
+    BOOST_REQUIRE_EQUAL(syslog_entries.size(), 2u);
+    BOOST_CHECK_EQUAL(syslog_entries[0].first, LOG_WARNING);
+    BOOST_CHECK_EQUAL(syslog_entries[0].second, "CamoAI: local detector failed");
+    BOOST_CHECK_EQUAL(syslog_entries[1].first, LOG_WARNING);
+    BOOST_CHECK_EQUAL(syslog_entries[1].second, "CamoAI: request blocked by policy");
 }

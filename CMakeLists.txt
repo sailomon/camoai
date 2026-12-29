@@ -563,7 +563,7 @@ set(CAMO_MEDIA_SOURCES
     src/masking/media_codec.cpp
     src/masking/media_binary.cpp
     src/masking/media_ocr.cpp)
-add_library(camo_core STATIC src/api/adapters.cpp src/masking/encoded.cpp ${CAMO_MEDIA_SOURCES} src/detection/observation.cpp src/detection/discovery.cpp src/api/compression.cpp ${CAMO_MASKING_SOURCES} src/api/protocol.cpp src/api/fast_response.cpp src/api/native.cpp src/api/streaming.cpp ${CAMO_NER_SOURCES} src/core/pseudonyms.cpp src/core/test_hooks.cpp
+add_library(camo_core STATIC src/api/adapters.cpp src/masking/encoded.cpp ${CAMO_MEDIA_SOURCES} src/detection/observation.cpp src/detection/discovery.cpp src/api/compression.cpp ${CAMO_MASKING_SOURCES} src/api/protocol.cpp src/api/fast_response.cpp src/api/native.cpp src/api/streaming.cpp ${CAMO_NER_SOURCES} src/core/pseudonyms.cpp src/core/notifications.cpp src/core/test_hooks.cpp
     src/detection/detection_cache.cpp src/detection/work_sharing.cpp
     src/detection/adaptive_weights.cpp src/detection/adaptive_scheduler.cpp)
 target_link_libraries(camo_core PRIVATE ${CAMO_YAML_TARGET})
