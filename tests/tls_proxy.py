@@ -20,18 +20,29 @@ class ProxyServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         try:
-            tls = self.server.context.wrap_socket(self.request, server_side=True)
+            tls = self.server.context.wrap_socket(
+                self.request, server_side=True, do_handshake_on_connect=False)
+        except (OSError, ssl.SSLError):
+            self.request.close()
+            return
+        try:
+            tls.do_handshake()
         except (OSError, ssl.SSLError):
             # Flush the fatal alert with a FIN and drain pending client input.
             # Closing with unread data would send a TCP RST on Linux, which can
             # discard the alert before the peer reads it.
+            descriptor = tls.detach()
+            raw = socket.socket(fileno=descriptor)
             try:
-                self.request.shutdown(socket.SHUT_WR)
-                self.request.settimeout(0.5)
-                while self.request.recv(65536):
+                raw.shutdown(socket.SHUT_WR)
+                raw.settimeout(0.5)
+                while raw.recv(65536):
                     pass
             except OSError:
                 pass
+            finally:
+                raw.close()
+                tls.close()
             return
         try:
             backend = socket.create_connection(("127.0.0.1", self.server.backend_port))

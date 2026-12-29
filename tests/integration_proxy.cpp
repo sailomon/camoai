@@ -132,17 +132,32 @@ BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
     auto health = [&] {
         return local(send({}, "/healthz", "", "application/json", http::verb::get, true));
     };
-    BOOST_REQUIRE_EQUAL(health().result_int(), 200u);
+    tcp::socket connection(io);
+    connection.connect(endpoint);
+    auto send_on_connection = [&](http::verb method, std::string path, Json body, bool close) {
+        Request request{method, path, 11};
+        request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+        request.set(http::field::authorization, "Bearer ignored");
+        request.set(http::field::content_type, "application/json");
+        if (close) request.set(http::field::connection, "close");
+        if (method == http::verb::post) request.body() = body.dump();
+        request.prepare_payload();
+        http::write(connection, request);
+    };
+    // Reuse the connection for the held request so closing the health check
+    // cannot race releasing the single connection slot.
+    send_on_connection(http::verb::get, "/healthz", {}, false);
+    BOOST_REQUIRE_EQUAL(receive(connection).result_int(), 200u);
     // Gate the request on the mock provider so the proxy connection is
     // provably accepted and occupies the single connection slot while request
     // concurrency (up to 2) is still available.
-    auto held = send(prompt(), chat, "", "application/json", http::verb::post, true);
+    send_on_connection(http::verb::post, chat, prompt(), true);
     Exchange upstream(listener);
     auto rejected = health();
     BOOST_REQUIRE_EQUAL(rejected.result_int(), 503u);
     BOOST_CHECK_EQUAL(Json::parse(rejected.body()).at("error").at("code"), "overloaded");
     upstream.complete(upstream.token());
-    auto completed = receive(held);
+    auto completed = receive(connection);
     BOOST_REQUIRE_EQUAL(completed.result_int(), 200u);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     unsigned status = 0;
