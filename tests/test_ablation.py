@@ -120,16 +120,89 @@ class AblationTests(unittest.TestCase):
             self.assertEqual(Path(spec['tokenizer']['path']), (base / 'models/tokenizer.json').resolve())
             self.assertEqual(spec['verified_samples'], samples)
 
+    def _run_ablate(self, binary, variant, requests, config=None):
+        env = {}
+        with tempfile.TemporaryDirectory() as directory:
+            if config is not None:
+                path = Path(directory) / 'config.json'
+                path.write_text(json.dumps(config))
+                env['CAMOAI_CONFIG'] = str(path)
+            result = subprocess.run(
+                [binary, '--ablate', variant], env=env, check=True,
+                input=''.join(json.dumps(request) + '\n' for request in requests),
+                text=True, capture_output=True)
+        outputs = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(len(outputs), sum(map(len, requests)))
+        return outputs
+
     def test_pattern_partition_without_model(self):
         binary = Path(os.environ.get('CAMOAI_EXACT_SPANS',
                                      bench.ROOT / 'build/camo_exact_spans'))
         if not binary.exists():
             self.skipTest('build camo_exact_spans for this check')
-        for variant, expected in [('all', True), ('regex', False)]:
-            result = subprocess.run([binary, '--ablate', variant], env={}, check=True,
-                                    input='["dev@example.org"]\n',
-                                    text=True, capture_output=True)
-            self.assertEqual([bool(json.loads(line)) for line in result.stdout.splitlines()], [expected])
+        requests = [['dev@example.org']]
+        self.assertEqual(self._run_ablate(binary, 'all', requests),
+                         [[[0, 15, 'mask']]])
+        self.assertEqual(self._run_ablate(binary, 'regex', requests), [[]])
+
+    def test_ablate_variants_change_expected_spans(self):
+        binary = Path(os.environ.get('CAMOAI_EXACT_SPANS',
+                                     bench.ROOT / 'build/camo_exact_spans'))
+        if not binary.exists():
+            self.skipTest('build camo_exact_spans for this check')
+        base = bench.config('all')
+        spec = base['ner']['models']['privaite']
+        required = [Path(spec['fallback_model']), Path(spec['config']),
+                    Path(spec['tokenizer']['path'])]
+        if not all(path.exists() for path in required):
+            self.skipTest('privaite model assets are not available')
+        requests = [
+            ['dev@example.org'],
+            ['Reviewed by Ada Thompson in London.'],
+            ['My name is Jan Kowalski.', 'Kowalski.cpp', 'Kowalskiego.cpp'],
+        ]
+        self.assertEqual(self._run_ablate(binary, 'all', requests, base), [
+            [[0, 15, 'mask']],
+            [[12, 15, 'mask'], [16, 24, 'mask'], [28, 34, 'mask']],
+            [[11, 14, 'mask'], [15, 23, 'mask']],
+            [[0, 8, 'mask']],
+            [[0, 11, 'mask']],
+        ])
+        self.assertEqual(
+            self._run_ablate(binary, 'model', requests, bench.config('model')),
+            [[[0, 15, 'mask']], [], [], [], []])
+        self.assertEqual(
+            self._run_ablate(binary, 'recheck', requests, bench.config('recheck')),
+            [
+                [[0, 15, 'mask']],
+                [[12, 15, 'mask'], [28, 34, 'mask']],
+                [[11, 14, 'mask'], [15, 23, 'mask']],
+                [[0, 8, 'mask']],
+                [[0, 11, 'mask']],
+            ])
+        isolated = bench.config('all')
+        isolated['ner']['models']['privaite']['recheck']['enabled'] = False
+        self.assertEqual(self._run_ablate(binary, 'all', requests, isolated), [
+            [[0, 15, 'mask']],
+            [[12, 15, 'mask'], [28, 34, 'mask']],
+            [[11, 14, 'mask'], [15, 23, 'mask']],
+            [[0, 8, 'mask']],
+            [[0, 11, 'mask']],
+        ])
+        self.assertEqual(self._run_ablate(binary, 'repeated', requests, isolated), [
+            [[0, 15, 'mask']],
+            [[12, 15, 'mask'], [28, 34, 'mask']],
+            [[11, 14, 'mask'], [15, 23, 'mask']],
+            [],
+            [],
+        ])
+        self.assertEqual(self._run_ablate(binary, 'inflection', requests, isolated), [
+            [[0, 15, 'mask']],
+            [[12, 15, 'mask'], [28, 34, 'mask']],
+            [[11, 14, 'mask'], [15, 23, 'mask']],
+            [[0, 8, 'mask']],
+            [],
+        ])
 
 
 if __name__ == '__main__':
