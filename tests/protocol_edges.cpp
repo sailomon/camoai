@@ -379,17 +379,33 @@ BOOST_AUTO_TEST_CASE(gemini_stream_metadata_tools_and_finish) {
     chunk["candidates"][0]["index"] = camo::choice_limit;
     BOOST_CHECK_THROW(stream.send(chunk), std::invalid_argument);
     Stream malformed(Api::gemini);
-    for (const auto& bad : Json::parse(R"([
-        {"candidates":{}},{"candidates":[1]},{"candidates":[{"content":"bad"}]},
-        {"candidates":[{"content":{"parts":{}}}]},
-        {"candidates":[{"content":{"parts":[{"text":42}]}}]},
-        {"candidates":[{"finishReason":"STOP","content":"bad"}]},
-        {"candidates":[{"index":null}]},{"candidates":[{"index":"0"}]},
-        {"candidates":[{"index":-1}]},{"candidates":[{"index":0.5}]}
-    ])")) {
-        BOOST_CHECK_NO_THROW(malformed.send(bad));
+    const std::vector<std::pair<std::string, std::string>> malformed_cases{
+        {R"({"candidates":{}})", "{}"},
+        {R"({"candidates":{},"usageMetadata":{"totalTokenCount":2}})",
+         R"({"usageMetadata":{"totalTokenCount":2}})"},
+        {R"({"candidates":[1]})", R"({"candidates":[]})"},
+        {R"({"candidates":[{"content":"bad"}]})", R"({"candidates":[{}]})"},
+        {R"({"candidates":[{"content":{"parts":{}}}]})",
+         R"({"candidates":[{"content":{}}]})"},
+        {R"({"candidates":[{"content":{"parts":[{"text":42}]}}]})",
+         R"({"candidates":[{"content":{"parts":[]}}]})"},
+        {R"({"candidates":[{"finishReason":"STOP","content":"bad"}]})",
+         R"({"candidates":[{"finishReason":"STOP"}]})"},
+        {R"({"candidates":[{"index":null}]})", R"({"candidates":[]})"},
+        {R"({"candidates":[{"index":"0"}]})", R"({"candidates":[]})"},
+        {R"({"candidates":[{"index":-1}]})", R"({"candidates":[]})"},
+        {R"({"candidates":[{"index":0.5}]})", R"({"candidates":[]})"},
+        {R"({"candidates":[{"content":{"parts":[{"text":"ok"},{"text":42},{"text":42,"thought":true},7]},"finishReason":"STOP","safetyRatings":{"x":1}},7,{"index":"bad","content":{"parts":[{"text":"drop"}]}}]})",
+         R"({"candidates":[{"content":{"parts":[{"text":"ok"},{"thought":true}]},"finishReason":"STOP","safetyRatings":{"x":1}}]})"},
+    };
+    for (const auto& [input, expected] : malformed_cases) {
+        BOOST_TEST_CONTEXT(input) {
+            BOOST_CHECK_NO_THROW(malformed.send(Json::parse(input)));
+            BOOST_REQUIRE_EQUAL(malformed.events.size(), 1u);
+            BOOST_CHECK_EQUAL(malformed.events[0].dump(), expected);
+            malformed.events.clear();
+        }
     }
-    BOOST_CHECK_EQUAL(malformed.events.size(), 10u);
     Stream broken_flush(Api::gemini);
     broken_flush.masking.mask("owner@example.org");
     broken_flush.send({{"candidates", Json::array({{{"content", {{"parts", Json::array({{{"text", "CAMO"}}})}}}}})}});
