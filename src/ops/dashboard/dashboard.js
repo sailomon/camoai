@@ -7,31 +7,117 @@ const TABS=[
  {name:'Metrics',path:'/metrics',renderer:'raw'},
  {name:'Discovery',path:'/discovery/findings',renderer:'findings',list:true},
  {name:'Recommendations',path:'/discovery/recommendations',renderer:'recommendations'},
- {name:'Inspector',path:null,renderer:'inspector'},
- {name:'Config',path:'/config',renderer:'config'}
+ {name:'Inspector',path:null,renderer:'inspector'}
 ];
 const store={get(){try{return sessionStorage.getItem('camoai_admin_key')||''}catch(e){return''}},set(v){try{sessionStorage.setItem('camoai_admin_key',v)}catch(e){}},remove(){try{sessionStorage.removeItem('camoai_admin_key')}catch(e){}}};
-let key=store.get(), tab=0, generation=0;
+const DEFAULT_KEY='camoai';
+let key=store.get(), tab=0, generation=0, autoLogin=false, view='dashboard';
+const VIEW_KEY='camoai_view';
+const VIEWS=['dashboard','console','settings'];
+const START_VIEW_KEY='camoai_start_view';
+const START_VIEWS=['last','dashboard','console','settings'];
+let startView='last';
+try{const savedStart=localStorage.getItem(START_VIEW_KEY);if(START_VIEWS.includes(savedStart))startView=savedStart}catch(e){}
+try{const savedView=startView==='last'?localStorage.getItem(VIEW_KEY):startView;if(VIEWS.includes(savedView))view=savedView}catch(e){}
+const SETTINGS_GROUPS_KEY='camoai_settings_groups';
+const THEME_KEY='camoai_theme';
+let pendingRestart=[], restartPrimed=false;
+function updateRestartIndicator(restart){
+ pendingRestart=Array.isArray(restart)?restart.filter(item=>typeof item==='string'):[];
+ const btn=$('#restart-required');
+ if(!btn)return;
+ btn.hidden=!pendingRestart.length;
+ if(pendingRestart.length){
+  const text='Restart required to apply: '+pendingRestart.join(', ')+'. Restart CamoAI outside the dashboard.';
+  btn.title=text;
+  if(typeof btn.setAttribute==='function'){btn.setAttribute('aria-label',text)}
+ }else{
+  btn.title='Restart required';if(typeof btn.setAttribute==='function')btn.setAttribute('aria-label','Restart required');
+ }
+}
+function resolvedTheme(theme){
+ if(theme==='dark'||theme==='light')return theme;
+ try{if(typeof matchMedia==='function'&&matchMedia('(prefers-color-scheme: dark)').matches)return 'dark'}catch(e){}
+ return 'light';
+}
+function currentTheme(){return document.documentElement&&document.documentElement.dataset&&document.documentElement.dataset.theme==='dark'?'dark':'light'}
+function applyTheme(theme,save){
+ if(theme!=='light'&&theme!=='dark'&&theme!=='system')theme='system';
+ const resolved=resolvedTheme(theme);
+ if(document.documentElement){document.documentElement.dataset.theme=resolved}
+ if(save){try{localStorage.setItem(THEME_KEY,theme)}catch(e){}}
+ const btn=$('#theme-toggle');
+ if(btn){const next=resolved==='dark'?'light':'dark',label='Switch to '+next+' theme';if(typeof btn.setAttribute==='function'){btn.setAttribute('aria-label',label);btn.title=label}}
+}
+try{const savedTheme=localStorage.getItem(THEME_KEY);applyTheme(savedTheme==='dark'||savedTheme==='light'||savedTheme==='system'?savedTheme:'system',false)}catch(e){applyTheme('system',false)}
+if(typeof matchMedia==='function'){try{matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{try{const saved=localStorage.getItem(THEME_KEY);if(!saved||saved==='system')applyTheme('system',false)}catch(e){applyTheme('system',false)}})}catch(e){}}
+if(!key&&typeof fetch==='function'){key=DEFAULT_KEY;autoLogin=true}
 const PAGE_OPTIONS=[10,25,50,100,250];
+const PAGE_KEY='camoai_page_size';
 let page=0, pageSize=25, eventMode='', wouldDecision='';
 const filterState={}, metaField={}, metaQuery={}; let lastData=null;
-try{const saved=Number(localStorage.getItem('camoai_page_size'));if(PAGE_OPTIONS.includes(saved))pageSize=saved}catch(e){}
+try{const rawPage=localStorage.getItem(PAGE_KEY);if(rawPage!==null){const saved=Number(rawPage);if(PAGE_OPTIONS.includes(saved))pageSize=saved}}catch(e){}
 function resetPaging(){page=0}
-const IDLE_MS=15*60*1000; let deadline=0, idleTimer=0, statsTimer=0, refreshTimer=0, refreshMs=2000;
+const IDLE_KEY='camoai_idle_minutes';
+let idleMinutes=15;
+try{const rawIdle=localStorage.getItem(IDLE_KEY);if(rawIdle!==null){const saved=Number(rawIdle);if(Number.isInteger(saved)&&saved>=0&&saved<=15)idleMinutes=saved}}catch(e){}
+const IDLE_MAX_MINUTES=15;
+let deadline=0, idleTimer=0, statsTimer=0, refreshTimer=0, refreshMs=2000;
+const REFRESH_KEY='camoai_refresh_ms';
 const REFRESH_OPTIONS=[0,1000,2000,5000,10000,30000];
-try{const saved=Number(localStorage.getItem('camoai_refresh_ms'));if(REFRESH_OPTIONS.includes(saved))refreshMs=saved}catch(e){}
-function touch(){if(key)deadline=Date.now()+IDLE_MS}
+try{const rawRefresh=localStorage.getItem(REFRESH_KEY);if(rawRefresh!==null){const saved=Number(rawRefresh);if(REFRESH_OPTIONS.includes(saved))refreshMs=saved}}catch(e){}
+function idleMs(){return idleMinutes*60*1000}
+function touch(){if(key&&idleMinutes>0)deadline=Date.now()+idleMs()}
 function stopStats(){if(statsTimer)clearInterval(statsTimer);statsTimer=0}
 function startStats(){stopStats();if(!key||!refreshMs)return;
- statsTimer=setInterval(async()=>{if(!key)return;try{const stats=await api('/stats');if(key){renderCards(stats);const current=TABS[tab];if(current.renderer!=='inspector')$('#status').textContent=statusLabel(stats,current.refresh?refreshLabel():'')}}catch(e){}},refreshMs)}
+ statsTimer=setInterval(async()=>{if(!key)return;try{const stats=await api('/stats');if(!key)return;if(view==='dashboard'){renderCards(stats);$('#status').textContent=statusLabel(stats,refreshLabel())}else if(view==='settings'){$('#status').textContent=statusLabel(stats)+' · Settings'}else{const current=TABS[tab];if(current.renderer!=='inspector')$('#status').textContent=statusLabel(stats,current.refresh?refreshLabel():'')}}catch(e){}},refreshMs)}
 function stopIdle(){if(idleTimer)clearInterval(idleTimer);if(refreshTimer)clearTimeout(refreshTimer);refreshTimer=0;stopStats();idleTimer=0;$('#idle').hidden=true}
 function refreshLabel(){return refreshMs?'Refreshing every '+(refreshMs/1000)+' s':'Auto-refresh off'}
 function formatUptime(seconds){if(typeof seconds!=='number'||!Number.isFinite(seconds)||seconds<0)return 'brak danych';const total=Math.floor(seconds);const d=Math.floor(total/86400),h=Math.floor(total%86400/3600),m=Math.floor(total%3600/60),s=total%60;const parts=[];if(d)parts.push(d+'d');if(d||h)parts.push(h+'h');if(d||h||m)parts.push(m+'m');parts.push(s+'s');return parts.join(' ')}
 function statusLabel(stats,extra){const uptime=formatUptime(stats&&stats.uptime_seconds);return 'Updated '+new Date().toLocaleTimeString()+' · '+(uptime==='brak danych'?uptime:'Up '+uptime)+(extra?' · '+extra:'')}
-function startIdle(){deadline=Date.now()+IDLE_MS;$('#idle').hidden=false;$('#idle').textContent='Session expires in 15:00';if(idleTimer)return;
- idleTimer=setInterval(()=>{const left=deadline-Date.now();if(left<=0){disconnect('Signed out after 15 minutes of inactivity');return}
- const s=Math.ceil(left/1000);$('#idle').textContent='Session expires in '+String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},250);
- startStats()}
+function idleLabel(){const s=Math.ceil((deadline-Date.now())/1000);return 'Session expires in '+String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+function startIdle(){
+ if(idleMinutes>0){
+  deadline=Date.now()+idleMs();
+  $('#idle').hidden=false;$('#idle').textContent='Session expires in '+String(idleMinutes).padStart(2,'0')+':00';
+  if(!idleTimer)idleTimer=setInterval(()=>{if(idleMinutes<=0){$('#idle').hidden=true;return}const left=deadline-Date.now();if(left<=0){disconnect('Signed out after '+idleMinutes+' minutes of inactivity');return}$('#idle').textContent=idleLabel()},250);
+ }else{
+  if(idleTimer){clearInterval(idleTimer);idleTimer=0}
+  deadline=0;$('#idle').hidden=true;
+ }
+ startStats();
+}
+function setIdleMinutes(value){
+ if(!Number.isInteger(value)||value<0||value>IDLE_MAX_MINUTES)return;
+ idleMinutes=value;try{localStorage.setItem(IDLE_KEY,String(idleMinutes))}catch(e){}
+ if(key)startIdle();
+}
+function applyRefreshMs(value){
+ value=Number(value);
+ if(!REFRESH_OPTIONS.includes(value))return;
+ refreshMs=value;try{localStorage.setItem(REFRESH_KEY,String(refreshMs))}catch(e){}
+ if($('#interval'))$('#interval').value=String(refreshMs);
+ startStats();
+ if(refreshTimer){clearTimeout(refreshTimer);refreshTimer=0}
+ const pageRefresh=view==='console'&&TABS[tab].refresh;
+ if(key&&pageRefresh&&refreshMs)refresh();
+ else if(pageRefresh&&!refreshMs)$('#status').textContent='Auto-refresh off';
+ else if(view==='dashboard')$('#status').textContent=statusLabel(lastStats,refreshLabel());
+}
+function applyPageSize(value){
+ value=Number(value);
+ if(!PAGE_OPTIONS.includes(value))return;
+ pageSize=value;try{localStorage.setItem(PAGE_KEY,String(pageSize))}catch(e){}
+ if($('#page-size'))$('#page-size').value=String(pageSize);
+ resetPaging();
+ if(key&&view!=='settings')refresh();
+}
+function applyStartView(value){
+ if(!START_VIEWS.includes(value))return;
+ startView=value;try{localStorage.setItem(START_VIEW_KEY,startView)}catch(e){}
+}
+function applyThemePreference(value){if(value==='light'||value==='dark'||value==='system')applyTheme(value,true)}
+function themePreference(){try{const saved=localStorage.getItem(THEME_KEY);return saved==='light'||saved==='dark'||saved==='system'?saved:'system'}catch(e){return 'system'}}
 if(typeof addEventListener==='function')for(const ev of ['pointerdown','pointermove','keydown','wheel','touchstart'])addEventListener(ev,touch,{passive:true});
 function node(parent,tag,text){const n=document.createElement(tag); n.textContent=text; parent.append(n); return n}
 const PROVIDER_ICONS={
@@ -53,12 +139,12 @@ function providerCell(td,name){const kind=providerKind(name);
  if(typeof span.setAttribute==='function'){span.setAttribute('role','img');span.setAttribute('aria-label',name)}
  span.innerHTML=PROVIDER_ICONS[kind];td.append(span);
 }
-function disconnect(message){generation++; key=''; store.remove(); stopIdle(); resetPaging(); for(const k in filterState)delete filterState[k]; lastData=null; $('main').hidden=true; $('form').hidden=false; $('#logout').hidden=true; panel.replaceChildren(); $('#cards').replaceChildren(); $('#status').textContent=message}
+function disconnect(message){generation++; autoLogin=false; key=''; store.remove(); stopIdle(); resetPaging(); for(const k in filterState)delete filterState[k]; lastData=null; restartPrimed=false; updateRestartIndicator([]); $('main').hidden=true; $('form').hidden=false; $('#logout').hidden=true; if($('#default-password-warning'))$('#default-password-warning').hidden=true; panel.replaceChildren(); $('#cards').replaceChildren(); $('#status').textContent=message}
 async function api(path,method='GET',body){
  const options={method,headers:{Authorization:'Bearer '+key},cache:'no-store',redirect:'error',credentials:'omit'};
  if(body!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
  const r=await fetch(path,options);
- if(!r.ok)throw Error(r.status===401?'Invalid management key':`HTTP ${r.status} · Check whether this feature is enabled`);
+ if(!r.ok){let message=r.status===401?'Invalid management key':`HTTP ${r.status} · Check whether this feature is enabled`;try{const data=await r.json();if(data&&data.error){const detail=typeof data.error==='string'?data.error:(data.error.message||'');if(detail&&r.status!==401)message=detail}}catch(e){}throw Error(message)}
  return path==='/metrics'?r.text():r.json();
 }
 const CARD_LABELS=[
@@ -232,11 +318,11 @@ function openChart(k){
  document.addEventListener('keydown',modalKey);
  const info=buildCharts(svg,groups,W,H);
  const format=(value,u)=>u==='%'?fmtPct(value):fmt(value);
- if(info.minRaw<0)svg.append(svgNode('line',{x1:0,x2:W,y1:info.zeroY.toFixed(1),y2:info.zeroY.toFixed(1),stroke:'#b7c9c4','stroke-width':'1','stroke-dasharray':'3 4','vector-effect':'non-scaling-stroke'}));
- const cross=svgNode('line',{y1:0,y2:H,stroke:'#11594f','stroke-width':'1','stroke-dasharray':'4 3',opacity:'0.7','vector-effect':'non-scaling-stroke',display:'none'});
+ if(info.minRaw<0)svg.append(svgNode('line',{x1:0,x2:W,y1:info.zeroY.toFixed(1),y2:info.zeroY.toFixed(1),stroke:'#b7c9c4','stroke-width':'1','stroke-dasharray':'3 4','vector-effect':'non-scaling-stroke',class:'zero-line'}));
+ const cross=svgNode('line',{y1:0,y2:H,stroke:'#11594f','stroke-width':'1','stroke-dasharray':'4 3',opacity:'0.7','vector-effect':'non-scaling-stroke',display:'none',class:'cross-line'});
  svg.append(cross);
  const dots=info.groups.map(g=>{
-  const dot=svgNode('circle',{r:'4.5',fill:g.color,stroke:'white','stroke-width':'1.5',display:'none'});
+  const dot=svgNode('circle',{r:'4.5',fill:g.color,stroke:'white','stroke-width':'1.5',display:'none',class:'chart-dot'});
   svg.append(dot);return dot;
  });
  const total=Math.max(0,...groups.map(g=>g.series.length));
@@ -600,9 +686,407 @@ function rowKey(row){
  return JSON.stringify(row);
 }
 function eventDate(row){return new Date(row.timestamp??(row.first_seen*1000))}
-function renderConfig(data){
- node(panel,'small','Effective configuration · read-only, secrets hidden');
- node(panel,'pre',JSON.stringify(data??null,null,2));
+const SETTINGS_GROUPS=[
+ {title:'General',fields:[
+  {key:'enforcement',label:'Enforcement',kind:'select',options:[['enforce','Enforce'],['shadow','Shadow'],['passthrough','Passthrough']],hint:'Applies immediately.',info:'Controls how detected sensitive data is handled. enforce: block, mask, redact or route sensitive traffic. shadow: forward original traffic unchanged while recording the would-be decision. passthrough: forward requests without inspection.'},
+  {key:'browser.session_timeout_minutes',label:'Session timeout (min)',kind:'number',min:0,max:15,scope:'browser',read:()=>idleMinutes,write:setIdleMinutes,hint:'Browser only · 0 = never sign out.',info:'Idle sign-out timeout for this browser tab session. Allowed: integer 0–15 minutes; 0 disables automatic sign-out. Stored in browser localStorage, not in CAMOAI_CONFIG.'},
+  {key:'browser.theme',label:'Theme',kind:'select',options:[['system','System'],['light','Light'],['dark','Dark']],scope:'browser',read:themePreference,write:applyThemePreference,hint:'Browser only · System follows the OS preference.',info:'Dashboard color theme preference. system follows the OS dark-mode setting; light and dark force the theme. Stored in browser localStorage, not in CAMOAI_CONFIG.'},
+  {key:'browser.default_view',label:'Default view',kind:'select',options:[['last','Last used'],['dashboard','Dashboard'],['console','Local console'],['settings','Settings']],scope:'browser',read:()=>startView,write:applyStartView,hint:'Browser only · Last keeps the previous view.',info:'View opened when the dashboard loads. last restores the last used view; dashboard, console or settings always starts on that view. Stored in browser localStorage, not in CAMOAI_CONFIG.'},
+  {key:'browser.auto_refresh_ms',label:'Default auto-refresh',kind:'select',options:[['0','Off'],['1000','Every 1 s'],['2000','Every 2 s'],['5000','Every 5 s'],['10000','Every 10 s'],['30000','Every 30 s']],scope:'browser',read:()=>refreshMs,write:applyRefreshMs,hint:'Browser only · Applies immediately.',info:'Default auto-refresh interval for dashboard status and live lists. off disables scheduled refresh. Stored in browser localStorage, not in CAMOAI_CONFIG.'},
+  {key:'browser.page_size',label:'List page size',kind:'select',options:[['10','10'],['25','25'],['50','50'],['100','100'],['250','250']],scope:'browser',read:()=>pageSize,write:applyPageSize,hint:'Browser only · Applies immediately.',info:'Number of rows requested per page for list views. Stored in browser localStorage, not in CAMOAI_CONFIG.'}
+ ]},
+ {title:'Server',fields:[
+  {key:'server.host',label:'Server host',kind:'text',placeholder:'127.0.0.1',hint:'IPv4 address. Restart required.',info:'IPv4 address the HTTP listener binds to. Default 127.0.0.1 keeps it loopback-only; 0.0.0.0 listens on all interfaces. Restart required.'},
+  {key:'server.port',label:'Server port',kind:'number',min:0,max:65535,hint:'Restart required.'},
+  {key:'server.workers',label:'Server workers',kind:'number',min:1,max:256,hint:'Restart required.',info:'Number of HTTP worker threads and connection slots. Allowed: integer 1–256. Restart required.'},
+  {key:'server.max_connections',label:'Max connections',kind:'number',min:1,max:1024,hint:'Restart required.',info:'Maximum accepted local connections before overload rejection. Allowed: integer 1–1024. Restart required.'},
+  {key:'server.stream_workers',label:'Stream workers',kind:'number',min:1,max:64,hint:'Restart required.',info:'Dedicated I/O workers for long-lived SSE streams. Allowed: integer 1–64. Restart required.'},
+  {key:'server.max_concurrent_requests',label:'Max concurrent requests',kind:'number',min:1,max:256,hint:'Restart required. Cannot exceed Server workers.',info:'Shared processing slots for routed requests. Allowed: integer 1–256, capped at Server workers. Restart required.'},
+  {key:'server.max_header_bytes',label:'Max header bytes',kind:'number',min:1,max:1048576,hint:'Restart required.',info:'Maximum size of request headers in bytes. Allowed: integer 1–1048576. Restart required.'},
+  {key:'server.max_request_bytes',label:'Max request bytes',kind:'number',min:1,max:268435456,hint:'Restart required.',info:'Maximum compressed and decoded request body size in bytes. Allowed: integer 1–268435456. Restart required.'},
+  {key:'server.max_response_bytes',label:'Max response bytes',kind:'number',min:1,max:268435456,hint:'Restart required.',info:'Maximum buffered upstream JSON response size in bytes. Allowed: integer 1–268435456. Restart required.'},
+  {key:'server.max_sse_event_bytes',label:'Max SSE event bytes',kind:'number',min:1,max:268435456,hint:'Restart required.',info:'Maximum SSE line and event size in bytes. Allowed: integer 1–268435456. Restart required.'},
+  {key:'server.keep_alive_timeout_seconds',label:'Keep-alive timeout (s)',kind:'number',min:1,max:3600,hint:'Restart required.',info:'Idle timeout for an open keep-alive connection before it is closed, in seconds. Allowed: integer 1–3600. Restart required.'},
+  {key:'server.keep_alive_max_requests',label:'Keep-alive max requests',kind:'number',min:0,max:10000,hint:'0 = unlimited. Restart required.',info:'Maximum requests served on one keep-alive connection before closing it. Allowed: integer 0–10000; 0 means unlimited. Restart required.'},
+  {key:'server.upstream_max_attempts',label:'Upstream max attempts',kind:'number',min:1,max:8,hint:'Restart required.',info:'Maximum upstream attempts for retryable failures, including the first attempt. Allowed: integer 1–8. Restart required.'},
+  {key:'server.upstream_retry_backoff_ms',label:'Upstream retry backoff (ms)',kind:'number',min:0,max:10000,hint:'Restart required. Doubles each retry.',info:'Base delay before the first upstream retry, in milliseconds; each following retry doubles it. Allowed: integer 0–10000; 0 disables the delay. Restart required.'},
+  {key:'server.shutdown_grace_seconds',label:'Shutdown grace (s)',kind:'number',min:0,max:600,hint:'Restart required.',info:'Seconds to let in-flight requests finish after a shutdown signal before forcing exit. Allowed: integer 0–600; 0 stops immediately. Restart required.'},
+  {key:'server.overload_retry_after_seconds',label:'Overload Retry-After (s)',kind:'number',min:0,max:3600,hint:'0 disables the header. Restart required.',info:'Value of the Retry-After header returned with overload HTTP 503 responses. Allowed: integer 0–3600; 0 omits the header. Restart required.'}
+ ]},
+ {title:'Timeouts',fields:[
+  {key:'server.upstream_timeout_seconds',label:'Upstream timeout (s)',kind:'number',min:1,max:86400,hint:'Restart required.',info:'Timeout for each upstream transfer attempt in seconds. Allowed: integer 1–86400. Restart required.'},
+  {key:'server.connect_timeout_seconds',label:'Connect timeout (s)',kind:'number',min:1,max:86400,hint:'Restart required. Cannot exceed Upstream timeout.',info:'Timeout for connecting to an upstream provider in seconds. Allowed: integer 1–86400, capped at Upstream timeout. Restart required.'},
+  {key:'server.client_timeout_seconds',label:'Client timeout (s)',kind:'number',min:1,max:86400,hint:'Restart required.',info:'Read and write timeout for local clients in seconds. Allowed: integer 1–86400. Restart required.'}
+ ]},
+ {title:'Cache',fields:[
+  {key:'cache.enabled',label:'Cache',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Enable the in-memory detection cache. Enabled: cache detector results; Disabled: scan every request. Reloaded without restart.'},
+  {key:'cache.negative_caching',label:'Negative caching',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Cache scans that completed with no sensitive matches. Enabled: no-match results are cached; Disabled: empty results are recomputed. Reloaded without restart.'},
+  {key:'cache.single_flight',label:'Single-flight coalescing',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Coalesce concurrent identical scans. Enabled: one computation is shared by all waiting requests; Disabled: each request computes independently. Reloaded without restart.'},
+  {key:'cache.max_memory_mb',label:'Cache memory (MB)',kind:'number',min:1,max:65536,info:'Estimated memory budget for cached entries in MB, including index overhead. Allowed: integer 1–65536. Reloaded without restart.'},
+  {key:'cache.max_entries',label:'Cache max entries',kind:'number',min:1,max:10000000,info:'Maximum total number of cached entries, divided across shards. Allowed: integer 1–10000000. Reloaded without restart.'},
+  {key:'cache.shards',label:'Cache shards',kind:'number',min:1,max:1024,hint:'Capped at Cache max entries.',info:'Number of independently locked cache partitions; more shards reduce contention. Allowed: integer 1–1024, capped at Cache max entries. Reloaded without restart.'},
+  {key:'cache.ttl_seconds',label:'Cache TTL (s)',kind:'number',min:1,max:31536000,info:'How long a cache entry remains valid, in seconds. Allowed: integer 1–31536000. Reloaded without restart.'},
+  {key:'cache.min_fragment_bytes',label:'Cache min fragment bytes',kind:'number',min:0,max:268435456,info:'Minimum fragment size admitted to regex scanning cache; NER fields are cached regardless. Allowed: integer 0–268435456. Reloaded without restart.'},
+  {key:'cache.strategy',label:'Cache strategy',kind:'select',options:[['lru','LRU']],info:'Cache eviction strategy. Only lru is supported. Reloaded without restart.'},
+  {key:'cache.detectors.regex',label:'Cache regex detections',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Cache regex detections. Enabled: regex results are reused; Disabled: regex detectors run on every request. Reloaded without restart.'},
+  {key:'cache.detectors.ner',label:'Cache NER detections',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Cache NER detections. Enabled: NER results are reused; Disabled: NER detectors run on every request. Reloaded without restart.'}
+ ]},
+ {title:'Parallelism',fields:[
+  {key:'parallelism.mode',label:'Parallelism mode',kind:'select',options:[['adaptive','Adaptive'],['fixed','Fixed'],['disabled','Disabled']],hint:'Restart required.',info:'How detector work is shared across workers. adaptive: distribute work using the byte threshold; fixed: distribute work without the threshold (requires Work stealing); disabled: scan serially in one worker per request. Restart required.'},
+  {key:'parallelism.max_workers_per_request',label:'Max workers per request',kind:'number',min:1,max:256,hint:'Restart required. Cannot exceed Server workers.',info:'Maximum workers that may process one request, including its owner. Allowed: integer 1–256, capped at Server workers. Restart required.'},
+  {key:'parallelism.work_stealing',label:'Work stealing',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Allow idle workers to take tasks from another request. Enabled: workers help other requests; Disabled: workers only process their own request (fixed mode requires Enabled). Restart required.'},
+  {key:'parallelism.reserved_workers',label:'Reserved workers',kind:'number',min:0,max:255,hint:'Restart required. Must be below Server workers.',info:'Workers kept available for accepting and serving HTTP requests. Allowed: integer 0–255, must be below Server workers. Restart required.'},
+  {key:'parallelism.parallel_strategy',label:'Parallel strategy',kind:'select',options:[['serial','Serial'],['lpt','LPT'],['adaptive','Adaptive']],hint:'Restart required.',info:'Order and balancing of detector execution. serial: preserve alphabetical detector order, count-based shards and in-order dispatch. lpt: run highest-cost detectors and shards first and balance cost across workers. adaptive: measure detector time in per-detector shards and rebalance at runtime using EMA weights, hysteresis and cooldowns (cold start uses lpt). Restart required.'},
+  {key:'parallelism.min_parallel_bytes',label:'Min parallel bytes',kind:'number',min:0,max:268435456,hint:'Restart required.',info:'Adaptive scheduling threshold in bytes. Work is shared only for payloads above this size. Restart required.'},
+  {key:'parallelism.parallel_ner',label:'Parallel NER',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Distribute NER windows across workers. Enabled: NER windows may run on parallel workers; Disabled: NER runs within the owning worker. Restart required.'},
+  {key:'parallelism.parallel_regex',label:'Parallel regex',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Distribute independent regex expressions, including sharded built-in detector groups. Enabled: regex work is shared across workers; Disabled: regex runs in one worker. Restart required.'}
+ ]},
+ {title:'Management',fields:[
+  {key:'management.logs',label:'Management logs',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Retain request logs in memory for the dashboard console. Enabled: keep recent request events; Disabled: do not retain them. Restart required.'},
+  {key:'management.audit',label:'Management audit',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Retain privacy audit decisions in memory for the dashboard. Enabled: keep audit records; Disabled: do not store them. Restart required.'},
+  {key:'management.include_timings',label:'Include timings',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Include duration, processing, upstream attempt and retry/backoff timing fields in records. Enabled: include timings; Disabled: omit them. Restart required.'},
+  {key:'management.log_console',label:'Management log console',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Write one JSON metadata log line per routed request to stderr. Enabled: log to stderr; Disabled: no stderr output. Restart required.'},
+  {key:'management.level',label:'Management log level',kind:'select',options:[['info','Info'],['warn','Warning']],hint:'Restart required.',info:'Minimum log level for console/file output and in-memory history. info: include informational events and warnings; warn: only warnings. Restart required.'},
+  {key:'management.log_file',label:'Log file path',kind:'text',placeholder:'/absolute/path/camoai.log',hint:'Absolute path or empty. Restart required.',info:'Absolute path to a private JSON log file. Empty disables file logging. The parent directory must be writable; log bytes and retention control rotation. Restart required.'},
+  {key:'management.enabled',label:'Management enabled',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Enable authenticated management endpoints. Enabled: dashboard, logs and audit endpoints are served; Disabled: management endpoints are unavailable. Restart required.'},
+  {key:'management.dashboard',label:'Management dashboard',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required. Requires Management enabled.',info:'Serve the local browser dashboard and protect metrics. Enabled: dashboard is served when management is enabled; Disabled: dashboard is unavailable. Restart required.'},
+  {key:'management.include_detection_counts',label:'Include detection counts',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Include detector counts in audit records. Enabled: per-detector counts are stored; Disabled: counts are omitted. Restart required.'},
+  {key:'management.buffer_size',label:'Buffer size',kind:'number',min:1,max:100000,hint:'Restart required.',info:'Retained log and audit entry capacity. Allowed: integer 1–100000. Restart required.'},
+  {key:'management.retention_minutes',label:'Retention minutes',kind:'number',min:1,max:10080,hint:'Restart required.',info:'Retention window for in-memory records in minutes. Allowed: integer 1–10080. Restart required.'},
+  {key:'management.max_streams',label:'Max streams',kind:'number',min:1,max:32,hint:'Restart required.',info:'Maximum live management and discovery streams. Allowed: integer 1–32. Restart required.'},
+  {key:'management.log_queue',label:'Log queue',kind:'number',min:1,max:100000,hint:'Restart required.',info:'Bounded asynchronous log queue length. Allowed: integer 1–100000. Restart required.'},
+  {key:'management.log_bytes',label:'Log bytes',kind:'number',min:1,max:1073741824,hint:'Restart required. Minimum 1024 when log file is set.',info:'Log rotation size threshold in bytes; at least 1024 when a log file is configured. Allowed: integer 1–1073741824. Restart required.'},
+  {key:'management.log_retention',label:'Log retention',kind:'number',min:1,max:100,hint:'Restart required.',info:'Number of rotated log archives to retain. Allowed: integer 1–100. Restart required.'}
+ ]},
+ {title:'Routing',fields:[
+  {key:'default_provider',label:'Default provider',kind:'text',info:'Provider alias for /v1/chat/completions. Empty uses the built-in default route.'},
+  {key:'sensitive_provider',label:'Sensitive provider',kind:'text',info:'Provider alias for requests that masked or redacted detected PII; clean requests use the normal route.'},
+  {key:'sensitive_mode',label:'Sensitive mode',kind:'select',options:[['mask','Mask'],['route','Route']],info:'How sensitive requests are sent to sensitive_provider: mask detected PII before forwarding (default) or route the raw request without masking or response restoration.'},
+  {key:'fallback_provider',label:'Fallback provider',kind:'text',info:'Provider alias used for omitted responses and messages mappings.'},
+  {key:'responses',label:'Responses provider',kind:'text',info:'Provider alias for /v1/responses routes.'},
+  {key:'messages',label:'Messages provider',kind:'text',info:'Provider alias for /v1/messages routes.'},
+  {key:'gemini',label:'Gemini provider',kind:'text',info:'Provider alias for Gemini routes.'},
+  {key:'codex_models',label:'Codex models',kind:'json',hint:'JSON array of objects with a slug field.',info:'Local Codex model catalog metadata. JSON array; each entry needs a slug string.'},
+  {key:'disabled',label:'Disabled detectors',kind:'json',hint:'JSON array of detector names.',info:'Built-in detector names to disable. JSON array of strings.'}
+ ]},
+ {title:'Pseudonyms & Restore',fields:[
+  {key:'pseudonyms.enabled',label:'Pseudonyms enabled',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],hint:'Restart required.',info:'Use stable HMAC pseudonyms (default true). Enabled: repeated values map to stable tokens; Disabled: fresh per-request tokens. Restart required.'},
+  {key:'restore.text',label:'Restore text',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Restore tokens in text fields. Enabled: response text tokens are reverted to original values; Disabled: tokens remain.'},
+  {key:'restore.arguments',label:'Restore arguments',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Restore tokens in tool arguments. Enabled: tokenized tool arguments are reverted; Disabled: tokens remain.'},
+  {key:'restore.tools',label:'Restore tools',kind:'json',hint:'JSON object mapping tool name to true/false.',info:'Per-tool argument restoration switch. JSON object of tool name to boolean.'},
+  {key:'restore.fields',label:'Restore fields',kind:'json',hint:'JSON object mapping tool name to an object of field name to true/false.',info:'Per-tool, per-field restoration switches. JSON object of tool name to field-to-boolean object.'}
+ ]},
+ {title:'Privacy',fields:[
+  {key:'privacy.unknown_fields',label:'Unknown fields',kind:'select',options:[['inspect','Inspect'],['reject','Reject']],info:'Inspect unknown fields recursively (inspect) or reject them with HTTP 400 (reject).'},
+  {key:'privacy.profile',label:'Privacy profile',kind:'select',options:[['balanced','Balanced'],['strict','Strict'],['maximum','Maximum']],info:'Default NER action policy for direct and indirect identifiers; explicit ner.actions and ner.default_action override it. balanced: standard policy; strict: stricter policy; maximum: most restrictive policy.'},
+  {key:'privacy.media',label:'Media handling',kind:'select',options:[['inspect','Inspect'],['reject','Reject'],['strip','Strip']],info:'Handling for multimodal media parts. inspect: pass media after textual metadata and payload redaction, strip media when sensitive content cannot be rewritten; reject: return HTTP 400; strip: remove all media parts.'},
+  {key:'privacy.repeated_mentions',label:'Repeated mentions',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Reuse high-confidence entity matches within one request across fields and repeated tool results. Enabled: reuse matches; Disabled: detect each mention independently.'},
+  {key:'privacy.relax_strict_detection',label:'Relax strict detection',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Mask checksum-shaped identifier candidates even when checksum validation fails. Enabled: mask shape-only candidates; Disabled: flag them for review and leave text unchanged.'},
+  {key:'privacy.ocr.command',label:'OCR command',kind:'json',hint:'JSON array of command arguments; include {input}.',info:'OCR argument array; at least one argument must contain the {input} temporary file placeholder. Executed without a shell. Required whenever OCR settings are used.'},
+  {key:'privacy.ocr.timeout_ms',label:'OCR timeout (ms)',kind:'number',min:100,max:60000,info:'OCR process timeout in milliseconds. Allowed: integer 100–60000.'},
+  {key:'privacy.ocr.max_output_bytes',label:'OCR max output bytes',kind:'number',min:1,max:16777216,info:'Maximum OCR stdout bytes accepted before removing raster media fail-closed. Allowed: integer 1–16777216.'}
+ ]},
+ {title:'Entropy & Discovery',fields:[
+  {key:'entropy.enabled',label:'Entropy detection',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Enable the Shannon entropy heuristic for mixed-case ASCII tokens. Enabled: scan tokens; Disabled: skip entropy detection.'},
+  {key:'entropy.min_bits',label:'Entropy min bits',kind:'float',step:'any',min:0,max:6.1,exclusiveMin:true,info:'Minimum Shannon entropy in bits per character. Must be greater than 0 and at most 6.1.'},
+  {key:'entropy.min_length',label:'Entropy min length',kind:'number',min:1,max:256,info:'Minimum token length for entropy scanning. Allowed: integer 1–256.'},
+  {key:'discovery.enabled',label:'Discovery enabled',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Enable Discovery endpoints and asynchronous sampling. Enabled: sample outbound requests; Disabled: discovery is off.'},
+  {key:'discovery.workers',label:'Discovery workers',kind:'number',min:1,max:8,info:'Parallel discovery scan workers; defaults to up to two background threads. Allowed: integer 1–8.'},
+  {key:'discovery.mode',label:'Discovery mode',kind:'select',options:[['observe','Observe']],hint:'Only observe is supported.',info:'Discovery operating mode. observe: record masked request findings without modification.'},
+  {key:'discovery.store_raw_values',label:'Store raw values',kind:'boolean',options:[['false','False (never stored)']],hint:'Always false; raw values are never stored.',info:'Raw values are never stored; this must remain false.'},
+  {key:'discovery.max_findings',label:'Discovery max findings',kind:'number',min:1,max:100000,info:'Maximum unique findings retained. Allowed: integer 1–100000.'},
+  {key:'discovery.max_queue_size',label:'Discovery max queue',kind:'number',min:1,max:4096,info:'Maximum queued masked requests. Allowed: integer 1–4096.'},
+  {key:'discovery.retention_seconds',label:'Discovery retention (s)',kind:'number',min:1,max:2592000,info:'Finding retention in seconds. Allowed: integer 1–2592000.'},
+  {key:'discovery.sampling_rate',label:'Discovery sampling rate',kind:'float',step:'any',min:0,max:1,exclusiveMin:true,info:'Outbound request sampling rate. Must be greater than 0 and at most 1.'},
+  {key:'discovery.min_bits',label:'Discovery min bits',kind:'float',step:'any',min:0,max:6.1,exclusiveMin:true,info:'Entropy threshold for discovery. Must be greater than 0 and at most 6.1.'},
+  {key:'discovery.min_length',label:'Discovery min length',kind:'number',min:1,max:256,info:'Minimum entropy token length for discovery. Allowed: integer 1–256.'},
+  {key:'discovery.detectors',label:'Discovery detectors',kind:'json',hint:'JSON array: personal_names, national_ids, bank_accounts, internal_ips, unknown_credentials, email, entropy.',info:'Enabled discovery detector names. Defaults to all built-in discovery detectors. JSON array of names.'},
+  {key:'discovery.candidate_patterns',label:'Discovery candidate patterns',kind:'json',hint:'JSON object mapping pattern name to RE2 pattern.',info:'Candidate RE2 patterns (up to 2048 UTF-8 bytes each) evaluated without activation. JSON object.'}
+ ]},
+ {title:'Jobs & Notifications',fields:[
+  {key:'jobs.enabled',label:'Background jobs enabled',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Enable background Responses jobs. Enabled: jobs are stored; Disabled: background jobs are unavailable.'},
+  {key:'jobs.ttl_seconds',label:'Job TTL (s)',kind:'number',min:1,max:86400,info:'Job mapping lifetime in seconds. Allowed: integer 1–86400.'},
+  {key:'jobs.capacity',label:'Job capacity',kind:'number',min:1,max:1024,info:'Maximum stored job mappings. Allowed: integer 1–1024.'},
+  {key:'notifications.enabled',label:'Notifications enabled',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Enable rate-limited local policy and detector notifications. Enabled: send notifications; Disabled: suppress them.'},
+  {key:'notifications.target',label:'Notification target',kind:'select',options:[['stderr','Stderr'],['syslog','Syslog']],info:'Notification sink. stderr: write to stderr; syslog: send to the local syslog service.'},
+  {key:'notifications.interval_seconds',label:'Notification interval (s)',kind:'number',min:1,max:86400,info:'Minimum interval per notification kind in seconds. Allowed: integer 1–86400.'}
+ ]},
+ {title:'Encoded & Credentials',fields:[
+  {key:'encoded.enabled',label:'Encoded guard enabled',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Enable recursive base64, percent and JSON inspection. Enabled: decode and inspect nested content; Disabled: skip encoded content.'},
+  {key:'encoded.max_depth',label:'Encoded max depth',kind:'number',min:1,max:6,info:'Maximum decoding depth. Allowed: integer 1–6.'},
+  {key:'encoded.max_decoded_bytes',label:'Encoded max decoded bytes',kind:'number',min:1,max:16777216,info:'Decoded byte budget per request. Allowed: integer 1–16777216.'},
+  {key:'credentials.fields',label:'Credential fields',kind:'json',hint:'JSON array of field names.',info:'Exact case-insensitive credential field names, replacing the default list. JSON array of 1–256 names.'},
+  {key:'credentials.additional_fields',label:'Credential additional fields',kind:'json',hint:'JSON array of field names.',info:'Additional credential field names appended to the defaults. JSON array of 1–256 names.'},
+  {key:'credentials.action',label:'Credential action',kind:'select',options:[['mask','Mask'],['redact','Redact'],['block','Block'],['flag','Flag']],info:'Action for context-detected credential values. mask: replace with reversible token; redact: remove value; block: reject request; flag: record detection without changing text.'},
+  {key:'credentials.min_length',label:'Credential min length',kind:'number',min:1,max:256,info:'Minimum value length for a credential field match. Allowed: integer 1–256.'}
+ ]},
+ {title:'JSON Context',fields:[
+  {key:'json_context.enabled',label:'JSON context enabled',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Enable JSON-context field detection. Enabled: inspect named fields and paths; Disabled: clears the fields.'},
+  {key:'json_context.fields',label:'JSON context fields',kind:'json',hint:'JSON object mapping field group to aliases/paths/action.',info:'Named field groups replacing the default date_of_birth/address policy. JSON object.'},
+  {key:'json_context.additional_fields',label:'JSON context additional fields',kind:'json',hint:'JSON object mapping field group to aliases/paths/action.',info:'Field groups appended to or merged with the defaults or configured fields. JSON object.'}
+ ]},
+ {title:'Rules & Allowlist',fields:[
+  {key:'patterns',label:'Custom patterns',kind:'json',hint:'JSON object mapping pattern name to rule.',info:'Named custom regex, literal or source rules. JSON object of rule entries.'},
+  {key:'project_rules',label:'Project rules',kind:'json',hint:'JSON object mapping scope name to rules.',info:'Named project rule maps selected with /projects/<name>. JSON object.'},
+  {key:'provider_rules',label:'Provider rules',kind:'json',hint:'JSON object mapping scope name to rules.',info:'Provider-scoped rule maps. JSON object.'},
+  {key:'application_rules',label:'Application rules',kind:'json',hint:'JSON object mapping scope name to rules.',info:'Application-scoped rule maps selected with /apps/<name>. JSON object.'},
+  {key:'builtin_actions',label:'Builtin actions',kind:'json',hint:'JSON object mapping built-in detector name to action.',info:'Per-built-in action overrides. secret built-ins default to redact, email/PII to mask. flag records detections without changing text.'},
+  {key:'allowlist.builtin',label:'Allowlist builtin',kind:'json',hint:'JSON object mapping detector name to array of values.',info:'Allowlisted built-in matches. JSON object of detector name to string array.'},
+  {key:'allowlist.custom',label:'Allowlist custom',kind:'json',hint:'JSON object mapping pattern name to array of values.',info:'Allowlisted custom matches. JSON object of pattern name to string array.'}
+ ]},
+ {title:'NER',fields:[
+  {key:'ner.model',label:'NER model',kind:'text',info:'ONNX or Core ML model path relative to configuration.'},
+  {key:'ner.fallback_model',label:'Fallback model',kind:'text',info:'Optional ONNX CPU fallback model path relative to configuration.'},
+  {key:'ner.backend',label:'NER backend',kind:'select',options:[['auto','Auto'],['ane','ANE'],['cpu','CPU']],info:'Inference backend preference. auto: prefers Core ML ANE on macOS and falls back to CPU; ane: prefers ANE with CPU fallback; cpu: forces CPU.'},
+  {key:'ner.vocab',label:'NER vocab',kind:'text',info:'WordPiece vocabulary path.'},
+  {key:'ner.config',label:'NER config',kind:'text',info:'Model metadata JSON path providing model_type and id2label.'},
+  {key:'ner.tokenizer',label:'NER tokenizer',kind:'json',hint:'JSON string path or tokenizer object.',info:'Tokenizer configuration. JSON string path or object with type and vocab/path/file.'},
+  {key:'ner.architecture',label:'NER architecture',kind:'select',options:[['token_classification','token_classification'],['bert','bert'],['bert_token_classification','bert_token_classification'],['xlmr','xlmr'],['xlm-r','xlm-r'],['xlm-roberta','xlm-roberta'],['roberta','roberta'],['deberta','deberta'],['deberta-v2','deberta-v2'],['openai_privacy_filter','openai_privacy_filter']],info:'Tokenizer-classification architecture compatibility family.'},
+  {key:'ner.labels',label:'NER labels',kind:'json',hint:'JSON array of labels or contiguous id-to-label object.',info:'Explicit ordered token labels (array or contiguous id map), overriding id2label metadata.'},
+  {key:'ner.inputs',label:'NER inputs',kind:'json',hint:'JSON object mapping input_ids/attention_mask/token_type_ids to ONNX tensor names.',info:'Optional role-to-tensor mapping for ONNX model inputs. JSON object.'},
+  {key:'ner.output',label:'NER output',kind:'text',info:'ONNX logits output tensor name; defaults to the first output.'},
+  {key:'ner.outputs',label:'NER outputs',kind:'json',hint:'JSON object mapping output role to tensor name.',info:'Named ONNX output mapping. JSON object.'},
+  {key:'ner.threshold',label:'NER threshold',kind:'float',step:'any',min:0,max:1,info:'Default per-token confidence threshold. Allowed: number 0–1.'},
+  {key:'ner.max_tokens',label:'NER max tokens',kind:'number',min:8,max:512,info:'Token window size including special tokens. Allowed: integer 8–512.'},
+  {key:'ner.intra_op_threads',label:'NER intra-op threads',kind:'number',min:1,max:64,info:'ONNX intra-op threads for local NER inference; defaults to up to four. Allowed: integer 1–64.'},
+  {key:'ner.default_action',label:'NER default action',kind:'select',options:[['allow','Allow'],['mask','Mask'],['redact','Redact'],['block','Block']],info:'Action for unlisted entity classes. allow: leave text; mask: reversible token; redact: remove value; block: reject request.'},
+  {key:'ner.actions',label:'NER actions',kind:'json',hint:'JSON object mapping category name to action.',info:'Per-category NER actions. JSON object of category to allow, mask, redact or block.'},
+  {key:'ner.continuation_margin',label:'NER continuation margin',kind:'float',step:'any',min:0,max:1,info:'Threshold reduction for same-category continuations after a confident token. Allowed: number 0–1.'},
+  {key:'ner.thresholds',label:'NER thresholds',kind:'json',hint:'JSON object mapping category name to threshold.',info:'Per-category confidence thresholds. JSON object of category to number 0–1.'},
+  {key:'ner.recheck.enabled',label:'NER recheck enabled',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Enable the bounded recheck pass for low-confidence NER fragments with surrounding context. Enabled: run recheck; Disabled: skip it.'},
+  {key:'ner.recheck.max_fragments',label:'NER recheck max fragments',kind:'number',min:0,max:64,info:'Maximum low-confidence fragments rechecked per window. Allowed: integer 0–64.'},
+  {key:'ner.recheck.context_chars',label:'NER recheck context chars',kind:'number',min:16,max:2048,info:'Surrounding context characters included per recheck fragment. Allowed: integer 16–2048.'},
+  {key:'ner.recheck.timeout_ms',label:'NER recheck timeout (ms)',kind:'number',min:1,max:5000,info:'Wall-clock budget for recheck work; late fragments are discarded and timeout keeps first-pass decisions. Allowed: integer 1–5000.'},
+  {key:'ner.recheck.margin',label:'NER recheck margin',kind:'float',step:'any',min:0,max:0.5,exclusiveMin:true,info:'Confidence band below the active threshold considered uncertain. Must be greater than 0 and at most 0.5.'},
+  {key:'ner.exceptions',label:'NER exceptions',kind:'json',hint:'JSON object mapping category name to array of exact words.',info:'Exact case-sensitive tokenizer word exceptions per active category. JSON object.'},
+  {key:'ner.verified_samples',label:'NER verified samples',kind:'json',hint:'JSON array of {text, word, category, expected, language} objects.',info:'Reviewed word/category samples evaluated locally at model load. JSON array.'},
+  {key:'ner.models',label:'NER models',kind:'json',hint:'JSON object mapping model name to model configuration.',info:'Named local NER models combined into one detector. JSON object.'}
+ ]}
+];
+SETTINGS_GROUPS.sort((a,b)=>a.title==='General'?-1:b.title==='General'?1:a.title.localeCompare(b.title));
+const SETTINGS_FIELDS=SETTINGS_GROUPS.flatMap(group=>group.fields);
+function renderSettings(data){
+ panel.replaceChildren();
+ updateRestartIndicator(data&&data.restart_required);
+ restartPrimed=true;
+ const values=(data&&data.values)||{};
+ node(panel,'small','Editable configuration · saves to CAMOAI_CONFIG, secrets and password are hidden');
+ const form=node(panel,'form','');form.className='settings-form';
+ const controls={},initial={},labels={},searchable=[],fieldGroups={};
+ const fieldDirty=field=>{
+  const raw=controls[field.key].value, base=initial[field.key];
+  if(raw===base)return false;
+  if(field.kind==='number'||field.kind==='float'){
+   if(raw.trim()===''||base.trim()==='')return true;
+   const value=Number(raw), baseValue=Number(base);
+   return !Number.isFinite(value)||!Number.isFinite(baseValue)||value!==baseValue;
+  }
+  if(field.kind==='json'){
+   try{return JSON.stringify(JSON.parse(raw))!==JSON.stringify(JSON.parse(base))}catch(e){return true}
+  }
+  return true;
+ };
+ const searchWrap=node(form,'div','');searchWrap.className='settings-search';
+ const search=document.createElement('input');search.type='search';search.className='settings-search-input';
+ search.placeholder='Search settings by name or group (e.g. cache, timeout, workers)';
+ search.autocomplete='off';search.spellcheck=false;
+ search.setAttribute('aria-label','Search settings');searchWrap.append(search);
+ const suggestions=node(searchWrap,'div','');suggestions.className='settings-suggestions';suggestions.hidden=true;
+ const hideSuggestions=()=>{suggestions.hidden=true;suggestions.replaceChildren()};
+ const focusField=key=>{
+  const control=controls[key];if(!control)return;
+  hideSuggestions();search.value='';
+  const groupDetails=fieldGroups[key];
+  if(groupDetails&&!groupDetails.open){groupDetails.open=true;if(typeof groupDetails.ontoggle==='function')groupDetails.ontoggle()}
+  if(typeof control.focus==='function')control.focus();
+  if(typeof control.scrollIntoView==='function')control.scrollIntoView({block:'center',behavior:'smooth'});
+ };
+ const showSuggestions=query=>{
+  const q=query.trim().toLowerCase();
+  if(!q){hideSuggestions();return}
+  const matches=searchable.filter(item=>[item.field.key,item.field.label,item.group].some(text=>String(text).toLowerCase().includes(q))).slice(0,8);
+  suggestions.replaceChildren();
+  if(!matches.length){
+   const empty=node(suggestions,'div','No matching settings');empty.className='settings-suggestion-empty';suggestions.hidden=false;return;
+  }
+  for(const item of matches){
+   const suggestion=node(suggestions,'button','');suggestion.type='button';suggestion.className='settings-suggestion';
+   node(suggestion,'strong',item.field.key);node(suggestion,'span',item.field.label+' · '+item.group);
+   if(item.field.info){const info=node(suggestion,'span',item.field.info);info.className='settings-suggestion-info'}
+   suggestion.onmousedown=e=>e.preventDefault();
+   suggestion.onclick=()=>focusField(item.field.key);
+  }
+  suggestions.hidden=false;
+ };
+ search.oninput=()=>showSuggestions(search.value);
+ search.onkeydown=e=>{
+  if(e.key==='Escape'){hideSuggestions();return}
+  if(e.key==='Enter'){
+   e.preventDefault();
+   const first=suggestions.querySelector&&suggestions.querySelector('button.settings-suggestion');
+   if(first&&typeof first.click==='function')first.click();else showSuggestions(search.value);
+  }
+ };
+ search.onblur=()=>hideSuggestions();
+ let savedGroups={};
+try{const raw=localStorage.getItem(SETTINGS_GROUPS_KEY);const parsed=raw?JSON.parse(raw):null;if(parsed&&typeof parsed==='object')savedGroups=parsed}catch(e){}
+ const groups=[];
+ let updateSaveButton=()=>{};
+ const updateDirty=track=>{
+  const dirty=track.fields.some(field=>fieldDirty(field));
+  track.saveButton.hidden=!dirty;
+  updateSaveButton();
+ };
+ for(const groupDefinition of SETTINGS_GROUPS){
+  const group=node(form,'details','');group.className='settings-group';
+  group.open=savedGroups[groupDefinition.title]===undefined?true:Boolean(savedGroups[groupDefinition.title]);
+  const summary=node(group,'summary','');summary.className='settings-group-title';
+  node(summary,'strong',groupDefinition.title);
+  const groupSave=node(summary,'button','');groupSave.type='button';groupSave.className='settings-group-save';groupSave.hidden=true;
+  groupSave.title='Save '+groupDefinition.title+' changes';groupSave.setAttribute('aria-label',groupSave.title);
+  const disk=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  disk.setAttribute('viewBox','0 0 24 24');disk.setAttribute('aria-hidden','true');
+  for(const d of ['M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z','M7 3v6h8V3M7 21v-7h10v7']){
+   const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',d);disk.append(path);
+  }
+  groupSave.append(disk);
+  groupSave.onmousedown=e=>e.stopPropagation();
+  groupSave.onclick=async e=>{e.preventDefault();e.stopPropagation();await saveFields(track.fields,groupSave,track.title)};
+  const count=node(summary,'span',String(groupDefinition.fields.length)+' settings');count.className='settings-group-count';
+  const grid=node(group,'div','');grid.className='settings-fields';
+  const track={title:groupDefinition.title,details:group,fields:groupDefinition.fields,saveButton:groupSave};
+  groups.push(track);
+  group.ontoggle=()=>{
+   const state={};
+   for(const item of groups)state[item.title]=Boolean(item.details.open);
+   try{localStorage.setItem(SETTINGS_GROUPS_KEY,JSON.stringify(state))}catch(e){}
+  };
+  for(const field of groupDefinition.fields){
+   const baseLabelClass=field.kind==='json'?'settings-field settings-field-wide':'settings-field';
+   const label=node(grid,'label','');label.className=field.scope==='browser'?baseLabelClass+' settings-field-browser':baseLabelClass;
+   const labelText=node(label,'span','');labelText.className='settings-field-label';node(labelText,'span',field.label);
+   if(field.scope==='browser'){
+    const badge=node(labelText,'span','Browser-local');badge.className='settings-local-badge';
+   }
+   if(field.info){
+    const info=document.createElement('span');info.className='settings-info';info.textContent='i';info.tabIndex=0;info.setAttribute('role','note');
+    info.setAttribute('data-tooltip',field.info);info.setAttribute('aria-label',field.label+' information: '+field.info);
+    info.onmousedown=e=>{e.preventDefault();e.stopPropagation()};info.onclick=e=>{e.preventDefault();e.stopPropagation()};
+    labelText.append(info);
+   }
+   let control;
+   if(field.kind==='select'||field.kind==='boolean'){
+    control=document.createElement('select');
+    for(const [value,text] of field.options){const option=document.createElement('option');option.value=String(value);option.textContent=text;control.append(option)}
+    const current=field.scope==='browser'?field.read():values[field.key];control.value=String(current===undefined||current===null?field.options[0][0]:current);
+    if(control.value==='')control.value=String(field.options[0][0]);
+   }else if(field.kind==='json'){
+    control=document.createElement('textarea');
+    control.className='settings-json';
+    if(field.placeholder)control.placeholder=field.placeholder;
+    const current=values[field.key];
+    control.value=current===undefined||current===null?'':JSON.stringify(current,null,2);
+   }else{
+    control=document.createElement('input');
+    control.type=(field.kind==='number'||field.kind==='float')?'number':'text';
+    if(field.kind==='float')control.step=field.step||'any';
+    if(field.min!==undefined)control.min=String(field.min);
+    if(field.max!==undefined)control.max=String(field.max);
+    if(field.placeholder)control.placeholder=field.placeholder;
+    const current=field.scope==='browser'?field.read():values[field.key];control.value=current===undefined||current===null?'':String(current);
+   }
+   controls[field.key]=control;initial[field.key]=String(control.value);labels[field.key]=label;label.append(control);fieldGroups[field.key]=group;
+   control.oninput=()=>updateDirty(track);control.onchange=()=>updateDirty(track);
+   if(field.hint){
+    const hint=node(label,'small',field.hint);
+    if(field.scope==='browser')hint.className='settings-local-hint';
+   }
+   searchable.push({field,group:groupDefinition.title});
+  }
+ }
+ const note=node(form,'p','The management password cannot be changed from the dashboard. Change it manually outside the UI (management.api_key_env in the configuration file/environment) and restart CamoAI.');
+ note.className='settings-note';
+ const actions=node(form,'div','');actions.className='settings-actions';
+ const save=node(actions,'button','Save changes');save.type='submit';save.disabled=true;
+ updateSaveButton=()=>{save.disabled=!groups.some(track=>track.fields.some(field=>fieldDirty(field)))};
+ const result=node(actions,'span','');result.className='settings-result';
+ const collectUpdates=(fields)=>{
+  const updates={},localUpdates={};
+  for(const field of fields){
+   const control=controls[field.key];
+   const target=field.scope==='browser'?localUpdates:updates;
+   if(field.kind==='boolean'){
+    if(control.value!==initial[field.key])target[field.key]=control.value==='true';
+    continue;
+   }
+   if(!fieldDirty(field))continue;
+   if(field.kind==='number'||field.kind==='float'){
+    const value=Number(control.value);
+    if(control.value.trim()===''||!Number.isFinite(value)){result.textContent=(field.kind==='number'?'Enter a whole number for ':'Enter a number for ')+field.label;return null}
+    if(field.kind==='number'&&!Number.isInteger(value)){result.textContent='Enter a whole number for '+field.label;return null}
+    if(field.exclusiveMin&&value<=field.min){result.textContent=field.label+' must be greater than '+field.min+'.';return null}
+    if(field.exclusiveMax&&value>=field.max){result.textContent=field.label+' must be less than '+field.max+'.';return null}
+    if((field.min!==undefined&&value<field.min)||(field.max!==undefined&&value>field.max)){
+     const low=field.min===undefined?'-∞':field.min+(field.exclusiveMin?' (exclusive)':'');
+     const high=field.max===undefined?'∞':field.max+(field.exclusiveMax?' (exclusive)':'');
+     result.textContent=field.label+' must be between '+low+' and '+high+'.';return null
+    }
+    target[field.key]=value;
+    continue;
+   }
+   if(field.kind==='json'){
+    let parsed;
+    try{parsed=JSON.parse(control.value)}catch(e){result.textContent='Invalid JSON for '+field.label+': '+e.message;return null}
+    if(parsed===null){result.textContent='Invalid JSON for '+field.label+': value cannot be null.';return null}
+    target[field.key]=parsed;
+    continue;
+   }
+   if(control.value===''&&initial[field.key]!==''){target[field.key]=null;continue}
+   target[field.key]=control.value;
+   continue;
+  }
+  return {updates,localUpdates};
+ };
+ const saveFields=async(fields,trigger,scope)=>{
+  const collected=collectUpdates(fields);
+  if(!collected)return;
+  const {updates,localUpdates}=collected;
+  const serverKeys=Object.keys(updates),localKeys=Object.keys(localUpdates);
+  if(!serverKeys.length&&!localKeys.length){result.textContent='No changes to save.';return}
+  trigger.disabled=true;result.textContent='Saving…';
+  try{
+   let response=null;
+   if(serverKeys.length){
+    response=await api('/settings','POST',updates);
+    for(const field of fields){
+     if(field.scope==='browser'||!Object.prototype.hasOwnProperty.call(updates,field.key))continue;
+     const control=controls[field.key];
+     if(field.kind==='number'||field.kind==='float')control.value=String(Number(control.value));
+     if(field.kind==='json')control.value=JSON.stringify(updates[field.key],null,2);
+     initial[field.key]=String(control.value);
+    }
+   }
+   for(const field of fields){
+    if(field.scope!=='browser'||!Object.prototype.hasOwnProperty.call(localUpdates,field.key))continue;
+    field.write(localUpdates[field.key]);
+    const control=controls[field.key];
+    if(field.kind==='number'||field.kind==='float')control.value=String(Number(control.value));
+    initial[field.key]=String(control.value);
+   }
+   for(const track of groups)updateDirty(track);
+   if(serverKeys.length){
+    updateRestartIndicator(response&&response.restart_required);
+    const restart=Array.isArray(response&&response.restart_required)?response.restart_required:[];
+    const prefix=scope?'Saved '+scope+' group. ':'Saved. ';
+    result.textContent=restart.length?prefix+'Restart CamoAI to apply: '+restart.join(', ')+'.'
+     :(scope?'Saved '+scope+' group and reloaded.':'Saved and reloaded.');
+   }else{
+    result.textContent=scope?'Saved '+scope+' in this browser.':'Saved in this browser.';
+   }
+  }catch(err){result.textContent=err.message}
+  finally{trigger.disabled=false;updateSaveButton()}
+ };
+ form.onsubmit=async e=>{e.preventDefault();await saveFields(SETTINGS_FIELDS,save)};
 }
 function listQuery(){
  const parts=['limit='+pageSize,'page='+(page+1)];
@@ -618,7 +1102,6 @@ function show(data,g){
  const current=TABS[tab], renderer=current.renderer;
  if(renderer==='raw'){node(panel,'pre',data??'');return}
  if(renderer==='recommendations'){renderRecommendations(data);return}
- if(renderer==='config'){renderConfig(data);return}
  data=data||{};
  const rows=data.events||data.findings||[];
  const facets=data.facets||{};
@@ -653,12 +1136,46 @@ function show(data,g){
  const pages=Math.max(1,Number(data.pages)>0?Number(data.pages):Math.ceil((Number(data.total)||rows.length||1)/pageSize));
  pagerButtons(panel,{pages,onGo:p=>{page=p;refresh()}});
 }
+function applyViewControls(){
+ const titles={dashboard:'Dashboard',console:'Local console',settings:'Settings'};
+ for(const [selector,name] of [['#view-dashboard','dashboard'],['#view-console','console'],['#view-settings','settings']]){
+  const button=$(selector);if(button)button.classList.toggle('active',view===name);
+ }
+ const dashboard=view==='dashboard', consoleView=view==='console', settings=view==='settings';
+ for(const [selector,visible] of [['#refresh',!settings],['#cards',dashboard],['#console-nav',consoleView],['section',consoleView||settings]]){
+  const el=$(selector);if(el)el.hidden=!visible;
+ }
+ for(const el of document.querySelectorAll('.dashboard-only'))el.hidden=!dashboard;
+ for(const el of document.querySelectorAll('.console-only'))el.hidden=!consoleView;
+ if($('#view-title'))$('#view-title').textContent=' / '+(titles[view]||'Dashboard');
+}
+function setView(next){
+ if(!VIEWS.includes(next)||view===next)return;
+ view=next;
+ try{localStorage.setItem(VIEW_KEY,view)}catch(e){}
+ if(next!=='dashboard'){lastData=null;panel.textContent='Loading…'}
+ if(next==='console')resetPaging();
+ refresh();
+}
 async function refresh(){const g=++generation;
  if(refreshTimer){clearTimeout(refreshTimer);refreshTimer=0}
  try{const stats=await api('/stats');if(g!==generation)return;
+ autoLogin=false;
+ const defaultPassword=key===DEFAULT_KEY;
+ if($('#default-password-warning'))$('#default-password-warning').hidden=!defaultPassword;
  $('main').hidden=false;$('form').hidden=true;$('#logout').hidden=false;if(!idleTimer)startIdle();
- renderCards(stats);
+ if(!restartPrimed&&view!=='settings'){restartPrimed=true;api('/settings').then(data=>{if(key)updateRestartIndicator(data&&data.restart_required)}).catch(()=>{})}
+ applyViewControls();
  tabs.forEach((b,i)=>b.classList.toggle('active',i===tab));
+ if(view==='settings'){
+  const data=await api('/settings');if(g!==generation)return;
+  renderSettings(data);$('#status').textContent=statusLabel(stats)+' · Settings';
+  return;
+ }
+ if(view==='dashboard'){
+  renderCards(stats);$('#status').textContent=statusLabel(stats,refreshLabel());
+  return;
+ }
  const current=TABS[tab];
  if(current.renderer==='inspector'){if(!panel.querySelector('textarea'))renderInspector();$('#status').textContent='Inspector · dry run, nothing is sent upstream';return}
  if(current.renderer==='categories'){renderCategories(stats);$('#status').textContent=statusLabel(stats);return}
@@ -667,18 +1184,25 @@ async function refresh(){const g=++generation;
  const pages=Math.max(1,Number(data.pages)||1);
  if(current.list&&page>=pages){page=pages-1;return refresh()}
  show(data,g);$('#status').textContent=statusLabel(stats,current.refresh?refreshLabel():'');
- }catch(e){if(g!==generation)return;if($('main').hidden||e.message==='Invalid management key')return disconnect(e.message);panel.textContent=e.message}
+ }catch(e){if(g!==generation)return;
+  if(autoLogin&&e.message==='Invalid management key'){autoLogin=false;key='';store.remove();$('#status').textContent='Enter your management key to inspect local activity.';return}
+  if($('main').hidden||e.message==='Invalid management key')return disconnect(e.message);panel.textContent=e.message}
  if(TABS[tab].refresh&&refreshMs)refreshTimer=setTimeout(()=>{refreshTimer=0;if(g===generation)refresh()},refreshMs);
 }
 tabs.forEach((b,i)=>{const current=TABS[i];if(!current)return;b.textContent=current.name;b.onclick=()=>{tab=i;resetPaging();lastData=null;panel.textContent='Loading…';refresh()}});
 $('form').onsubmit=e=>{e.preventDefault();key=$('input').value;$('input').value='';store.set(key);refresh()};
 $('#logout').onclick=()=>disconnect('Logged out');
-$('#interval').onchange=e=>{refreshMs=Number(e.target.value)||0;try{localStorage.setItem('camoai_refresh_ms',String(refreshMs))}catch(err){}startStats();if(refreshTimer){clearTimeout(refreshTimer);refreshTimer=0}if(key&&TABS[tab].refresh&&refreshMs)refresh();else if(TABS[tab].refresh)$('#status').textContent='Auto-refresh off'};
-$('#window').onchange=e=>{windowMs=Number(e.target.value)||300000;try{localStorage.setItem('camoai_chart_window',String(windowMs))}catch(err){}if(lastStats)renderCards(lastStats)};
+$('#interval').onchange=e=>applyRefreshMs(Number(e.target.value)||0);
+$('#window').onchange=e=>{windowMs=Number(e.target.value)||300000;try{localStorage.setItem('camoai_chart_window',String(windowMs))}catch(err){}if(lastStats&&view==='dashboard')renderCards(lastStats)};
 if($('#interval'))$('#interval').value=String(refreshMs);
 if($('#window'))$('#window').value=String(windowMs);
-if($('#page-size')){$('#page-size').value=String(pageSize);$('#page-size').onchange=e=>{const value=Number(e.target.value);if(!PAGE_OPTIONS.includes(value))return;pageSize=value;try{localStorage.setItem('camoai_page_size',String(pageSize))}catch(err){}resetPaging();if(key)refresh()}}
+if($('#page-size')){$('#page-size').value=String(pageSize);$('#page-size').onchange=e=>{const value=Number(e.target.value);if(PAGE_OPTIONS.includes(value))applyPageSize(value)}}
 if($('#mode-filter'))$('#mode-filter').onchange=e=>{eventMode=e.target.value;resetPaging();if(key)refresh()};
 if($('#would-filter'))$('#would-filter').onchange=e=>{wouldDecision=e.target.value;resetPaging();if(key)refresh()};
-$('#now').onclick=()=>{if(!key)return;refresh()};
-if(key)refresh();
+if($('#now'))$('#now').onclick=()=>{if(!key)return;refresh()};
+$('#view-dashboard').onclick=()=>setView('dashboard');
+if($('#view-console'))$('#view-console').onclick=()=>setView('console');
+if($('#view-settings'))$('#view-settings').onclick=()=>setView('settings');
+if($('#theme-toggle'))$('#theme-toggle').onclick=()=>{const next=currentTheme()==='dark'?'light':'dark';applyTheme(next,true)};
+if($('#restart-required'))$('#restart-required').onclick=()=>{if(pendingRestart.length)$('#status').textContent='Restart required to apply: '+pendingRestart.join(', ')+'. Restart CamoAI outside the dashboard.'};
+if(key&&typeof fetch==='function')refresh();
