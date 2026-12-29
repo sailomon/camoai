@@ -205,6 +205,16 @@ if [ -z "$expected" ]; then
     echo "No checksum entry for $asset in SHA256SUMS" >&2
     exit 1
 fi
+case "$expected" in
+    *[!0-9a-fA-F]*)
+        echo "Invalid checksum entry for $asset in SHA256SUMS" >&2
+        exit 1
+        ;;
+esac
+if [ "${#expected}" -ne 64 ]; then
+    echo "Invalid checksum entry for $asset in SHA256SUMS" >&2
+    exit 1
+fi
 
 (
     cd "$tmpdir"

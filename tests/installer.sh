@@ -34,6 +34,29 @@ run_expect_status() {
     fi
 }
 
+run_expect_failure() {
+    name=$1
+    shift
+    status=0
+    "$@" >"$tmpdir/$name.out" 2>"$tmpdir/$name.err" || status=$?
+    if [ "$status" -eq 0 ]; then
+        fail "$name: expected failure, got exit 0"
+    fi
+}
+
+write_checksums() {
+    checksum_dir=$1
+    checksum_file=$2
+    (
+        cd "$checksum_dir"
+        if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "./$checksum_file" > SHA256SUMS
+        else
+            shasum -a 256 "./$checksum_file" > SHA256SUMS
+        fi
+    )
+}
+
 run_expect_status 0 help "$installer" --help
 grep -q "Usage:" "$tmpdir/help.out" || fail "help output is missing Usage"
 
@@ -104,19 +127,17 @@ printf 'notice\n' > "$bundle_dir/NOTICE"
 printf 'running\n' > "$bundle_dir/RUNNING.md"
 
 tar -czf "$asset_dir/$asset" -C "$tmpdir/bundle" "$bundle_name"
-(
-    cd "$asset_dir"
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "./$asset" > SHA256SUMS
-    else
-        shasum -a 256 "./$asset" > SHA256SUMS
-    fi
-)
+write_checksums "$asset_dir" "$asset"
 
 sim="$tmpdir/install-sim.sh"
 sed "s#https://github.com/\$REPO/releases/download/\$tag#file://${release_root}/\$tag#" \
     "$installer" > "$sim"
 chmod 755 "$sim"
+grep -qF "file://${release_root}/\$tag" "$sim" ||
+    fail "installer URL substitution did not inject the local release root"
+if grep -qF 'https://github.com/$REPO/releases/download/$tag' "$sim"; then
+    fail "installer URL substitution left the GitHub download URL intact"
+fi
 
 prefix="$tmpdir/prefix"
 run_expect_status 0 install env CAMOAI_VERSION="$version" CAMOAI_PREFIX="$prefix" sh "$sim"
@@ -132,12 +153,165 @@ run_expect_status 0 reinstall sh "$sim" --version "$version" --prefix "$prefix"
 output=$("$prefix/bin/camoai" again)
 [ "$output" = "camoai-stub again" ] || fail "wrapper failed after reinstall: $output"
 
+run_expect_status 2 invalid-version env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$tmpdir/invalid-version-prefix" \
+    sh "$sim" --version not-a-version
+grep -q "Invalid version: not-a-version" "$tmpdir/invalid-version.err" ||
+    fail "invalid version was not rejected clearly"
+
+home_dir="$tmpdir/home"
+mkdir -p "$home_dir"
+run_expect_status 0 default-prefix env -u CAMOAI_PREFIX -u CAMOAI_VERSION \
+    HOME="$home_dir" sh "$sim" --version "$version"
+[ -x "$home_dir/.local/bin/camoai" ] ||
+    fail "default prefix wrapper was not installed"
+output=$("$home_dir/.local/bin/camoai" default)
+[ "$output" = "camoai-stub default" ] ||
+    fail "default prefix wrapper output mismatch: $output"
+[ -f "$home_dir/.local/lib/camoai/LICENSE" ] ||
+    fail "default prefix bundle license was not installed"
+
+printf 'stale file\n' > "$prefix/lib/camoai/stale.txt"
+upgrade_version=0.2.0
+upgrade_tag="v$upgrade_version"
+upgrade_bundle_name="camoai-${upgrade_version}-${platform}-${arch}"
+upgrade_asset="${upgrade_bundle_name}.tar.gz"
+upgrade_asset_dir="$release_root/$upgrade_tag"
+upgrade_bundle_dir="$tmpdir/upgrade-bundle/$upgrade_bundle_name"
+mkdir -p "$upgrade_asset_dir" "$upgrade_bundle_dir/bin" "$upgrade_bundle_dir/lib"
+cat > "$upgrade_bundle_dir/bin/camoai" <<'STUB2'
+#!/bin/sh
+echo "camoai-stub-v2 $*"
+STUB2
+chmod 755 "$upgrade_bundle_dir/bin/camoai"
+printf 'v2 library\n' > "$upgrade_bundle_dir/lib/libcamoai-v2.txt"
+printf 'license v2\n' > "$upgrade_bundle_dir/LICENSE"
+printf 'notice v2\n' > "$upgrade_bundle_dir/NOTICE"
+tar -czf "$upgrade_asset_dir/$upgrade_asset" -C "$tmpdir/upgrade-bundle" "$upgrade_bundle_name"
+write_checksums "$upgrade_asset_dir" "$upgrade_asset"
+run_expect_status 0 upgrade sh "$sim" --version "$upgrade_version" --prefix "$prefix"
+output=$("$prefix/bin/camoai" upgraded)
+[ "$output" = "camoai-stub-v2 upgraded" ] ||
+    fail "upgrade did not replace the existing binary: $output"
+[ -f "$prefix/lib/camoai/lib/libcamoai-v2.txt" ] ||
+    fail "upgrade did not install new bundle libraries"
+grep -q "license v2" "$prefix/lib/camoai/LICENSE" ||
+    fail "upgrade did not replace bundle files"
+[ ! -e "$prefix/lib/camoai/stale.txt" ] ||
+    fail "upgrade left stale files in the existing prefix"
+
+fakebin="$tmpdir/fakebin"
+mkdir -p "$fakebin"
+cat > "$fakebin/uname" <<'FAKEUNAME'
+#!/bin/sh
+case "$1" in
+    -s) echo Linux ;;
+    -m) echo riscv64 ;;
+    *) exec /usr/bin/uname "$@" ;;
+esac
+FAKEUNAME
+chmod 755 "$fakebin/uname"
+run_expect_status 1 unsupported-arch env PATH="$fakebin:$PATH" \
+    CAMOAI_VERSION="$version" CAMOAI_PREFIX="$tmpdir/unsupported-arch-prefix" sh "$sim"
+grep -q "Unsupported architecture for linux: riscv64" "$tmpdir/unsupported-arch.err" ||
+    fail "unsupported architecture was not rejected clearly"
+
 printf '0000000000000000000000000000000000000000000000000000000000000000  ./%s\n' \
     "$asset" > "$asset_dir/SHA256SUMS"
 bad_prefix="$tmpdir/bad-prefix"
-run_expect_status 1 bad-checksum env CAMOAI_VERSION="$version" CAMOAI_PREFIX="$bad_prefix" sh "$sim"
+run_expect_status 1 bad-checksum env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$bad_prefix" sh "$sim"
 grep -q "Checksum verification failed" "$tmpdir/bad-checksum.err" ||
     fail "checksum mismatch was not reported"
-[ ! -e "$bad_prefix/bin/camoai" ] || fail "installer wrote files despite checksum mismatch"
+[ ! -e "$bad_prefix" ] || fail "installer created prefix despite checksum mismatch"
+
+write_checksums "$asset_dir" "$asset"
+printf '0000000000000000000000000000000000000000000000000000000000000000  ./other.tar.gz\n' \
+    > "$asset_dir/SHA256SUMS"
+missing_entry_prefix="$tmpdir/missing-entry-prefix"
+run_expect_status 1 missing-checksum-entry env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$missing_entry_prefix" sh "$sim"
+grep -qF "No checksum entry for $asset in SHA256SUMS" \
+    "$tmpdir/missing-checksum-entry.err" ||
+    fail "missing checksum entry was not reported"
+[ ! -e "$missing_entry_prefix" ] ||
+    fail "installer created prefix without a checksum entry"
+
+printf 'not-a-sha  ./%s\n' "$asset" > "$asset_dir/SHA256SUMS"
+malformed_prefix="$tmpdir/malformed-prefix"
+run_expect_status 1 malformed-checksum env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$malformed_prefix" sh "$sim"
+grep -qF "Invalid checksum entry for $asset in SHA256SUMS" \
+    "$tmpdir/malformed-checksum.err" ||
+    fail "malformed checksum manifest was not reported"
+[ ! -e "$malformed_prefix" ] ||
+    fail "installer created prefix with a malformed checksum manifest"
+
+write_checksums "$asset_dir" "$asset"
+mv "$asset_dir/$asset" "$tmpdir/$asset.missing"
+missing_tarball_prefix="$tmpdir/missing-tarball-prefix"
+run_expect_failure missing-tarball env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$missing_tarball_prefix" sh "$sim"
+[ ! -e "$missing_tarball_prefix" ] ||
+    fail "installer created prefix without a tarball"
+mv "$tmpdir/$asset.missing" "$asset_dir/$asset"
+
+mv "$asset_dir/SHA256SUMS" "$tmpdir/SHA256SUMS.missing"
+missing_manifest_prefix="$tmpdir/missing-manifest-prefix"
+run_expect_failure missing-checksum-file env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$missing_manifest_prefix" sh "$sim"
+[ ! -e "$missing_manifest_prefix" ] ||
+    fail "installer created prefix without SHA256SUMS"
+mv "$tmpdir/SHA256SUMS.missing" "$asset_dir/SHA256SUMS"
+
+if [ "$arch" = arm64 ]; then
+    other_arch=x86_64
+else
+    other_arch=arm64
+fi
+wrong_bundle_name="camoai-${version}-${platform}-${other_arch}"
+wrong_bundle_dir="$tmpdir/wrong-bundle/$wrong_bundle_name"
+wrong_release_root="$tmpdir/wrong-release"
+wrong_asset_dir="$wrong_release_root/$tag"
+mkdir -p "$wrong_asset_dir" "$wrong_bundle_dir/bin" "$wrong_bundle_dir/lib"
+cat > "$wrong_bundle_dir/bin/camoai" <<'STUBWRONG'
+#!/bin/sh
+echo "wrong-arch-stub $*"
+STUBWRONG
+chmod 755 "$wrong_bundle_dir/bin/camoai"
+printf 'wrong arch library\n' > "$wrong_bundle_dir/lib/libwrong.txt"
+tar -czf "$wrong_asset_dir/$asset" -C "$tmpdir/wrong-bundle" "$wrong_bundle_name"
+write_checksums "$wrong_asset_dir" "$asset"
+wrong_sim="$tmpdir/install-sim-wrong-arch.sh"
+sed "s#https://github.com/\$REPO/releases/download/\$tag#file://${wrong_release_root}/\$tag#" \
+    "$installer" > "$wrong_sim"
+chmod 755 "$wrong_sim"
+wrong_prefix="$tmpdir/wrong-arch-prefix"
+run_expect_status 1 wrong-arch env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$wrong_prefix" sh "$wrong_sim"
+grep -qF "Archive $asset does not contain bin/camoai" "$tmpdir/wrong-arch.err" ||
+    fail "wrong-architecture archive was not rejected"
+[ ! -e "$wrong_prefix" ] || fail "installer wrote prefix from wrong-architecture archive"
+
+file_prefix="$tmpdir/prefix-is-file"
+: > "$file_prefix"
+run_expect_failure invalid-prefix env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$file_prefix/install" sh "$sim"
+[ ! -e "$file_prefix/install" ] ||
+    fail "installer created files under a non-directory prefix"
+
+readonly_parent="$tmpdir/readonly-parent"
+mkdir -p "$readonly_parent"
+chmod 0555 "$readonly_parent"
+readonly_prefix="$readonly_parent/prefix"
+if [ "$(id -u)" -ne 0 ]; then
+    run_expect_failure readonly-prefix env CAMOAI_VERSION="$version" \
+        CAMOAI_PREFIX="$readonly_prefix" sh "$sim"
+    [ ! -e "$readonly_prefix" ] ||
+        fail "installer wrote files into an unwritable prefix"
+else
+    echo "Skipping read-only prefix installer check as root"
+fi
+chmod 0755 "$readonly_parent"
 
 echo "installer tests passed"
