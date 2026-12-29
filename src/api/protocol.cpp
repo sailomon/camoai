@@ -197,11 +197,13 @@ Json parse_json(std::string_view input) {
 
 bool mask_request(Json& request, Masking& masking) {
     require(request.is_object());
+    require(request.contains("model") && request.at("model").is_string());
     const auto& model = request.at("model").get_ref<const std::string&>();
     require(!model.empty() && model.size() <= limits::max_model_name_bytes &&
             model.find_first_not_of(camo::characters::model_name) == std::string::npos);
     masking.protect_field(model,ProtectedField::Kind::identifier);
 
+    require(request.contains("messages"));
     auto& messages = request.at("messages");
     require(messages.is_array() && !messages.empty());
     const bool streaming = request.contains("stream") && flag(request.at("stream"));
@@ -253,6 +255,7 @@ bool mask_request(Json& request, Masking& masking) {
     bool media_only = false;
     for (auto& message : messages) {
         require(message.is_object());
+        require(message.contains("role") && message.at("role").is_string());
         const auto& role = message.at("role");
         require(allowed_role(role) || role == "tool");
         for (const auto& [key, field] : message.items()) {
@@ -268,7 +271,7 @@ bool mask_request(Json& request, Masking& masking) {
             for (auto& part : content) {
                 require(part.is_object() && part.contains("type") && part.at("type").is_string());
                 if (part.at("type") == "text") {
-                    require(part.at("text").is_string());
+                    require(part.contains("text") && part.at("text").is_string());
                     kept.push_back(part);
                 } else if (media_part_type(part)) {
                     saw_media = true;

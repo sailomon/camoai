@@ -11,6 +11,7 @@
 #include <random>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -198,6 +199,98 @@ BOOST_AUTO_TEST_CASE(blocked_and_invalid_inputs_never_escape) {
     Masking blocked(deny);
     Json blocked_body{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "DENY"}}})}};
     BOOST_CHECK_THROW(camo::mask_request(blocked_body, blocked), camo::PolicyBlocked);
+
+    const Json valid{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}};
+    std::vector<std::pair<std::string, Json>> malformed;
+    malformed.emplace_back("non-object request", Json::array());
+    {
+        auto body = valid;
+        body.erase("model");
+        malformed.emplace_back("missing model", std::move(body));
+    }
+    {
+        auto body = valid;
+        body["model"] = 1;
+        malformed.emplace_back("non-string model", std::move(body));
+    }
+    {
+        auto body = valid;
+        body["model"] = "";
+        malformed.emplace_back("empty model", std::move(body));
+    }
+    {
+        auto body = valid;
+        body["model"] = "bad model";
+        malformed.emplace_back("invalid model characters", std::move(body));
+    }
+    {
+        auto body = valid;
+        body["model"] = std::string(camo::limits::max_model_name_bytes + 1, 'a');
+        malformed.emplace_back("oversized model", std::move(body));
+    }
+    {
+        auto body = valid;
+        body.erase("messages");
+        malformed.emplace_back("missing messages", std::move(body));
+    }
+    malformed.emplace_back("messages not array", Json{{"model", "mock"}, {"messages", Json::object()}});
+    malformed.emplace_back("messages empty", Json{{"model", "mock"}, {"messages", Json::array()}});
+    malformed.emplace_back("message not object", Json{{"model", "mock"}, {"messages", Json::array({"hello"})}});
+    malformed.emplace_back("missing role", Json{{"model", "mock"}, {"messages", Json::array({{{"content", "hello"}}})}});
+    malformed.emplace_back("non-string role", Json{{"model", "mock"}, {"messages", Json::array({{{"role", 1}, {"content", "hello"}}})}});
+    malformed.emplace_back("unknown role", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "unknown"}, {"content", "hello"}}})}});
+    malformed.emplace_back("non-string content", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", 1}}})}});
+    malformed.emplace_back("missing content", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}}})}});
+    malformed.emplace_back("content part not object", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", Json::array({"hello"})}}})}});
+    malformed.emplace_back("part missing type", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", Json::array({{{"text", "hello"}}})}}})}});
+    malformed.emplace_back("part non-string type", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", Json::array({{{"type", 1}}})}}})}});
+    malformed.emplace_back("text part non-string text", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", Json::array({{{"type", "text"}, {"text", 1}}})}}})}});
+    malformed.emplace_back("text part missing text", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", Json::array({{{"type", "text"}}})}}})}});
+    malformed.emplace_back("unknown request field", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "person@example.org"}}})}, {"unknown", true}});
+    malformed.emplace_back("tools not array", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}, {"tools", Json::object()}});
+    malformed.emplace_back("tools empty", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}, {"tools", Json::array()}});
+    malformed.emplace_back("non-boolean stream", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}, {"stream", "true"}});
+    malformed.emplace_back("stream options without stream", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}, {"stream_options", Json::object()}});
+    malformed.emplace_back("invalid stream option", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}, {"stream", true}, {"stream_options", {{"include_usage", 1}}}});
+    {
+        Json stop = Json::array();
+        for (std::size_t i = 0; i <= camo::limits::max_stop_sequences; ++i) stop.push_back("x");
+        malformed.emplace_back("too many stops", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}, {"stop", std::move(stop)}});
+    }
+    malformed.emplace_back("non-string stop", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}, {"stop", Json::array({1})}});
+    malformed.emplace_back("n out of range", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}, {"n", 0}});
+    malformed.emplace_back("non-integer n", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}, {"n", "1"}});
+    malformed.emplace_back("unknown message field", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}, {"extra", true}}})}});
+    malformed.emplace_back("tool_calls not array", Json{{"model", "mock"}, {"messages", Json::array({{{"role", "assistant"}, {"content", "hello"}, {"tool_calls", Json::object()}}})}});
+
+    for (const auto& [label, body] : malformed) {
+        BOOST_TEST_CONTEXT(label) {
+            Masking masking;
+            Json copy = body;
+            bool rejected = false;
+            std::string error;
+            try {
+                camo::mask_request(copy, masking);
+            } catch (const camo::PolicyBlocked& e) {
+                rejected = true;
+                error = e.what();
+            } catch (const std::invalid_argument& e) {
+                rejected = true;
+                error = e.what();
+            } catch (const std::exception& e) {
+                BOOST_ERROR(std::string("unexpected exception type: ") + e.what());
+            }
+            BOOST_CHECK(rejected);
+            BOOST_CHECK(error.find("person@example.org") == std::string::npos);
+        }
+    }
+    {
+        std::string deep;
+        for (int i = 0; i < 40; ++i) deep.push_back('[');
+        deep += "1";
+        for (int i = 0; i < 40; ++i) deep.push_back(']');
+        BOOST_CHECK_THROW(camo::parse_json(deep), std::invalid_argument);
+    }
     struct Blocking final : camo::EntityDetector {
         void detect(std::string_view, std::vector<camo::Detection>&) const override {
             throw camo::PolicyBlocked();
