@@ -34,6 +34,14 @@ extendedKeyUsage=clientAuth
 subjectKeyIdentifier=hash
 authorityKeyIdentifier=keyid,issuer
 """
+NO_CLIENT_AUTH_EXTENSIONS = """basicConstraints=CA:FALSE
+keyUsage=digitalSignature
+extendedKeyUsage=serverAuth
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer
+"""
+NEGATIVE_CERTS = (
+    "wrong_ca_client", "expired_client", "no_client_auth")
 
 
 def _openssl(*arguments):
@@ -48,11 +56,11 @@ def generate(directory):
     """Write a CA, localhost server and client key pair into directory."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    paths = {
-        name: directory / name
-        for name in ("ca.pem", "ca.key", "server.pem", "server.key",
-                     "client.pem", "client.key")
-    }
+    names = ["ca.pem", "ca.key", "other_ca.pem", "other_ca.key",
+             "server.pem", "server.key", "client.pem", "client.key"]
+    for prefix in NEGATIVE_CERTS:
+        names.extend((f"{prefix}.pem", f"{prefix}.key"))
+    paths = {name: directory / name for name in names}
 
     def request(prefix, subject):
         csr = directory / f"{prefix}.csr"
@@ -61,24 +69,35 @@ def generate(directory):
                  "-subj", subject)
         return csr
 
-    def sign(prefix, csr, extensions, serial, self_signed=False):
+    def sign(prefix, csr, extensions, serial, *, ca="ca",
+             self_signed=False, days=CERT_DAYS):
         extfile = directory / f"{prefix}.ext"
         extfile.write_text(extensions, encoding="utf-8")
         try:
-            authority = (["-signkey", str(paths[f"{prefix}.key"])] if self_signed
-                         else ["-CA", str(paths["ca.pem"]),
-                               "-CAkey", str(paths["ca.key"])])
+            authority = (["-signkey", str(paths[f"{ca}.key"])] if self_signed
+                         else ["-CA", str(paths[f"{ca}.pem"]),
+                               "-CAkey", str(paths[f"{ca}.key"])])
             _openssl("x509", "-req", "-in", str(csr), *authority,
                      "-set_serial", serial, "-out", str(paths[f"{prefix}.pem"]),
-                     "-days", CERT_DAYS, "-extfile", str(extfile))
+                     "-days", days, "-extfile", str(extfile))
         finally:
             extfile.unlink(missing_ok=True)
             csr.unlink(missing_ok=True)
 
     sign("ca", request("ca", CA_SUBJECT), CA_EXTENSIONS, "1", self_signed=True)
+    sign("other_ca", request("other_ca", "/CN=CamoAI Other Root CA"),
+         CA_EXTENSIONS, "10", ca="other_ca", self_signed=True)
     sign("server", request("server", SERVER_SUBJECT), SERVER_EXTENSIONS, "2")
     sign("client", request("client", CLIENT_SUBJECT), CLIENT_EXTENSIONS, "3")
-    for key in (paths["ca.key"], paths["server.key"], paths["client.key"]):
+    sign("wrong_ca_client", request("wrong_ca_client", "/CN=wrong-ca-client"),
+         CLIENT_EXTENSIONS, "11", ca="other_ca")
+    sign("expired_client", request("expired_client", "/CN=expired-client"),
+         CLIENT_EXTENSIONS, "12", days="-1")
+    sign("no_client_auth", request("no_client_auth", "/CN=no-client-auth"),
+         NO_CLIENT_AUTH_EXTENSIONS, "13")
+    for key in (paths["ca.key"], paths["other_ca.key"], paths["server.key"],
+                paths["client.key"],
+                *(paths[f"{prefix}.key"] for prefix in NEGATIVE_CERTS)):
         key.chmod(0o600)
     return paths
 

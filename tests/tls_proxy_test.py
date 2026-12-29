@@ -37,14 +37,23 @@ def start_proxy(certs, backend_port):
     return process, int(line[len(prefix):])
 
 
-def client_context(certs, present_client_certificate=True):
+def client_context(certs, client_name="client"):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_verify_locations(cafile=str(certs["ca.pem"]))
-    if present_client_certificate:
-        context.load_cert_chain(certfile=str(certs["client.pem"]),
-                                keyfile=str(certs["client.key"]))
+    if client_name is not None:
+        context.load_cert_chain(certfile=str(certs[f"{client_name}.pem"]),
+                                keyfile=str(certs[f"{client_name}.key"]))
     return context
+
+
+REJECTED_CLIENTS = (
+    (None, {"TLSV13_ALERT_CERTIFICATE_REQUIRED",
+            "SSLV3_ALERT_HANDSHAKE_FAILURE"}),
+    ("wrong_ca_client", {"TLSV1_ALERT_UNKNOWN_CA"}),
+    ("expired_client", {"SSLV3_ALERT_CERTIFICATE_EXPIRED"}),
+    ("no_client_auth", {"SSLV3_ALERT_UNSUPPORTED_CERTIFICATE"}),
+)
 
 
 def test_mutual_tls_forwarding(certs):
@@ -84,6 +93,7 @@ def test_mutual_tls_forwarding(certs):
                     response.extend(chunk)
         assert b"200 OK" in response and response.endswith(b"ok"), response
         thread.join(timeout=60)
+        assert not thread.is_alive(), "Backend handler thread did not exit"
         assert received, "Backend did not receive the forwarded request"
         assert (f"Host: 127.0.0.1:{backend_port}\r\n").encode() in received[0]
     finally:
@@ -91,29 +101,31 @@ def test_mutual_tls_forwarding(certs):
         process.wait(timeout=60)
 
 
-def test_missing_client_certificate_rejected(certs):
+def test_rejected_client_certificate(certs, client_name, expected_alerts):
     backend = socket.create_server(("127.0.0.1", 0))
-    backend.settimeout(0.5)
     backend_port = backend.getsockname()[1]
     process, port = start_proxy(certs, backend_port)
+    label = client_name or "no certificate"
     try:
-        context = client_context(certs, present_client_certificate=False)
-        failed = False
+        context = client_context(certs, client_name=client_name)
+        failure = None
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=60) as raw:
+            with socket.create_connection(("127.0.0.1", port), timeout=30) as raw:
                 with context.wrap_socket(raw, server_hostname="localhost") as tls:
                     tls.sendall(
                         b"GET /ping HTTP/1.1\r\nHost: provider.example.test\r\n"
                         b"Connection: close\r\n\r\n")
                     tls.recv(4096)
-        except (ssl.SSLError, ConnectionError):
-            failed = True
-        assert failed, "TLS proxy accepted a client without a certificate"
-        try:
-            backend.accept().close()
-            raise AssertionError("Backend was contacted without mutual TLS")
-        except socket.timeout:
-            pass
+        except ssl.SSLError as error:
+            failure = error
+        assert failure is not None, f"TLS proxy accepted client {label}"
+        assert failure.reason in expected_alerts, (
+            f"Unexpected TLS failure for client {label}: {failure!r}")
+        ready, _, _ = select.select([backend], [], [], 3.0)
+        if ready:
+            connection, _ = backend.accept()
+            connection.close()
+            raise AssertionError(f"Backend was contacted for client {label}")
     finally:
         process.terminate()
         process.wait(timeout=60)
@@ -124,7 +136,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="camoai-tls-") as directory:
         certs = generate(directory)
         test_mutual_tls_forwarding(certs)
-        test_missing_client_certificate_rejected(certs)
+        for client_name, expected_alerts in REJECTED_CLIENTS:
+            test_rejected_client_certificate(
+                certs, client_name, expected_alerts)
     print("TLS proxy test passed")
     return 0
 
