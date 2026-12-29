@@ -1808,6 +1808,12 @@ BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
     const auto dated = "DOB: 1990-01-015";
     const auto masked_date = masking.mask(dated);
     BOOST_CHECK(masked_date != dated);
+    BOOST_CHECK(!masked_date.contains("1990"));
+    BOOST_CHECK(masked_date.starts_with("DOB: CAMO_"));
+    BOOST_CHECK(masked_date.ends_with("5"));
+    BOOST_CHECK_EQUAL(masked_date.find("CAMO_"), 5u);
+    BOOST_CHECK_EQUAL(masked_date.rfind("CAMO_"), 5u);
+    BOOST_CHECK(!masked_date.contains("1990-01-01"));
     BOOST_CHECK_EQUAL(masking.restore(masked_date), dated);
     for (const auto* date : {"dobis 1990-01-01", "dobwas 1990-01-01"}) {
         const auto masked = masking.mask(date);
