@@ -121,34 +121,31 @@ BOOST_FIXTURE_TEST_CASE(encoded_response_keys, Fixture) {
 
 BOOST_FIXTURE_TEST_CASE(connection_limit_is_distinct, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
-    proxy.launch({{"server", {{"workers", 2}, {"max_connections", 1}, {"max_concurrent_requests", 1}, {"stream_workers", 1}}}},
+    proxy.launch({{"disabled", {"aws"}},
+                  {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
+                  {"providers", {{"mock", {{"base_url", root + "/v1"}, {"api_key_env", "FIRST_KEY"}}}}},
+                  {"default_provider", "mock"}, {"fallback_provider", "mock"},
+                  {"server", {{"workers", 2}, {"max_connections", 1}, {"max_concurrent_requests", 2}}}},
                  root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
-    const std::string partial = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n";
     auto health = [&] {
-        return local(send({}, "/healthz", "", "application/json", http::verb::get, true)).result_int();
+        return local(send({}, "/healthz", "", "application/json", http::verb::get, true));
     };
+    BOOST_REQUIRE_EQUAL(health().result_int(), 200u);
+    // Gate the request on the mock provider so the proxy connection is
+    // provably accepted and occupies the single connection slot while request
+    // concurrency (up to 2) is still available.
+    auto held = send(prompt(), chat, "", "application/json", http::verb::post, true);
+    Exchange upstream(listener);
+    auto rejected = health();
+    BOOST_REQUIRE_EQUAL(rejected.result_int(), 503u);
+    BOOST_CHECK_EQUAL(Json::parse(rejected.body()).at("error").at("code"), "overloaded");
+    upstream.complete(upstream.token());
+    auto completed = receive(held);
+    BOOST_REQUIRE_EQUAL(completed.result_int(), 200u);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     unsigned status = 0;
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    tcp::socket idle(io);
-    // The health probe can race with the idle socket for the single connection
-    // slot. If the probe wins, the idle socket is rejected instead, so give the
-    // accepting worker a head start and keep retrying until the idle socket is
-    // the one holding the slot.
-    for (;;) {
-        idle = tcp::socket(io);
-        idle.connect(endpoint);
-        net::write(idle, net::buffer(partial));
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
-        while ((status = health()) != 503u && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        if (status == 503u || std::chrono::steady_clock::now() >= deadline) break;
-        idle.close();
-    }
-    BOOST_CHECK_EQUAL(status, 503u);
-    idle.close();
-    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while ((status = health()) != 200u && std::chrono::steady_clock::now() < deadline)
+    while ((status = health().result_int()) != 200u && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     BOOST_CHECK_EQUAL(status, 200u);
     proxy.terminate_cleanly();
