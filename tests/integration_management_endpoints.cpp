@@ -344,6 +344,10 @@ BOOST_FIXTURE_TEST_CASE(local_routes_and_limits, Fixture) {
         const auto error = Json::parse(response.body()).at("error");
         BOOST_CHECK_EQUAL(error.at("code").get<std::string>(), code);
         BOOST_CHECK_EQUAL(error.at("message").get<std::string>(), message);
+        for (auto value : {secret, first_key, std::string("admin-key"), std::string("CAMO_")})
+            BOOST_CHECK(response.body().find(value) == std::string::npos);
+        BOOST_CHECK(response.body().find("provider detail") == std::string::npos);
+        BOOST_CHECK(response.body().find("sensitive provider message") == std::string::npos);
     };
     BOOST_CHECK_EQUAL(local(send(prompt(), chat, "https://example.net")).result_int(), 403u);
     expect_error(local(send(prompt(), chat, "", "text/plain")), 415u, "unsupported_media_type",
@@ -387,8 +391,23 @@ BOOST_FIXTURE_TEST_CASE(local_routes_and_limits, Fixture) {
     auto slow = send(prompt("slow"));
     Exchange delayed(listener);
     expect_error(receive(slow), 504u, "upstream_timeout", "Upstream timed out");
-    BOOST_CHECK(recorded("upstream_timeout").at("status") == 504);
-    BOOST_CHECK(recorded("invalid_upstream_response").at("status") == 502);
+    auto partial_body = send(prompt("body-timeout"));
+    Exchange stalled(listener);
+    stalled.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 256\r\n\r\n"
+                  "{\"choices\":[{\"message\":{\"content\":\"provider detail " + secret + "\"}}]");
+    expect_error(receive(partial_body), 504u, "upstream_timeout", "Upstream timed out");
+    boost::system::error_code ignored;
+    stalled.socket.shutdown(tcp::socket::shutdown_both, ignored);
+    stalled.socket.close(ignored);
+    const auto timeout_failure = recorded("upstream_timeout");
+    BOOST_CHECK(timeout_failure.at("status") == 504);
+    const auto invalid_response = recorded("invalid_upstream_response");
+    BOOST_CHECK(invalid_response.at("status") == 502);
+    for (const auto* event : {&timeout_failure, &invalid_response}) {
+        for (auto value : {secret, first_key, std::string("admin-key"), std::string("CAMO_")})
+            BOOST_CHECK(event->dump().find(value) == std::string::npos);
+        BOOST_CHECK(event->dump().find("provider detail") == std::string::npos);
+    }
     BOOST_CHECK(recorded("invalid_request").at("status") == 400);
     auto unavailable = send();
     Exchange(listener).reply("sensitive provider message", 503);
@@ -396,6 +415,13 @@ BOOST_FIXTURE_TEST_CASE(local_routes_and_limits, Fixture) {
     const auto failure = recorded("upstream_http");
     BOOST_CHECK(failure.at("status") == 503);
     BOOST_CHECK(failure.dump().find("sensitive") == std::string::npos);
+    for (auto value : {secret, first_key, std::string("admin-key"), std::string("CAMO_")})
+        BOOST_CHECK(failure.dump().find(value) == std::string::npos);
+    const auto failure_log = recorded("upstream_http", "/logs");
+    BOOST_CHECK(failure_log.at("request_id") == failure.at("request_id"));
+    BOOST_CHECK(failure_log.dump().find("sensitive") == std::string::npos);
+    for (auto value : {secret, first_key, std::string("admin-key"), std::string("CAMO_")})
+        BOOST_CHECK(failure_log.dump().find(value) == std::string::npos);
     check_chat();
     check_stream(true);
     check_errors();

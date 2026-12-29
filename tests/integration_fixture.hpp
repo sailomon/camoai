@@ -215,6 +215,18 @@ struct Fixture {
         return events.back();
     }
 
+    Json admin_events(std::string target) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{http::verb::get, target, 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        http::write(socket, request);
+        const auto response = receive(socket);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body()).at("events");
+    }
+
     void check_chat() {
         auto first = send();
         Exchange a(listener);
@@ -312,20 +324,88 @@ struct Fixture {
     }
 
     void check_errors() {
+        auto leaks = [&](const std::string& text) {
+            for (auto value : {secret, first_key, std::string("admin-key"), std::string("CAMO_")})
+                if (text.find(value) != std::string::npos) return true;
+            return text.find("provider detail") != std::string::npos;
+        };
+        auto check_error = [&](const Response& response, unsigned status, const char* code, const char* message) {
+            BOOST_CHECK_EQUAL(response.result_int(), status);
+            const auto error = Json::parse(response.body()).at("error");
+            BOOST_CHECK_EQUAL(error.at("code").get<std::string>(), code);
+            BOOST_CHECK_EQUAL(error.at("message").get<std::string>(), message);
+            BOOST_CHECK(!leaks(response.body()));
+        };
         check_truncated_event();
-        auto limited = send(prompt("rate-limited"));
-        Exchange(listener).reply(R"({"error":{"message":"provider detail"}})", 429);
-        const auto error = receive(limited);
-        BOOST_TEST(error.result_int() == 429u);
-        BOOST_CHECK(error.body().find("provider detail") == std::string::npos);
+        const std::string provider_error = "provider detail " + secret + " " + first_key;
+        for (const unsigned status : {401u, 403u, 429u, 500u}) {
+            auto request = send(prompt("upstream-error"));
+            Exchange(listener).reply(Json{{"error", {{"message", provider_error}}}}.dump(), status);
+            check_error(receive(request), status, "upstream_http", "Upstream rejected the request");
+        }
+        auto empty = send();
+        Exchange(listener).reply("", 200, "application/json");
+        check_error(receive(empty), 502u, "invalid_upstream_response", "Invalid upstream response");
+        auto malformed = send();
+        Exchange(listener).reply(R"({"choices":[)", 200, "application/json");
+        check_error(receive(malformed), 502u, "invalid_upstream_response", "Invalid upstream response");
+        auto dropped = send(prompt("mock", true));
+        {
+            Exchange upstream(listener);
+            boost::system::error_code ignored;
+            upstream.socket.shutdown(tcp::socket::shutdown_both, ignored);
+            upstream.socket.close(ignored);
+        }
+        check_error(receive(dropped), 502u, "upstream_transport",
+                    "Upstream connection or transfer failed");
+        auto stream_drop = send(prompt("mock", true));
+        {
+            Exchange upstream(listener);
+            const auto id = upstream.token();
+            const std::string headers =
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n";
+            upstream.write(headers + frame("before " + id.substr(0, 12)));
+            boost::system::error_code ignored;
+            upstream.socket.shutdown(tcp::socket::shutdown_both, ignored);
+            upstream.socket.close(ignored);
+        }
+        const auto truncated = receive(stream_drop);
+        BOOST_CHECK_EQUAL(truncated.result_int(), 200u);
+        BOOST_CHECK(truncated.body().find("Upstream stream interrupted") != std::string::npos);
+        BOOST_CHECK(truncated.body().find("[DONE]") == std::string::npos);
+        BOOST_CHECK(!leaks(truncated.body()));
         auto redirect = send(prompt("redirect"));
         Exchange(listener).reply("", 307);
-        BOOST_CHECK_EQUAL(receive(redirect).result_int(), 502u);
+        check_error(receive(redirect), 502u, "invalid_upstream_response", "Invalid upstream response");
         auto broken = send(prompt("broken", true));
         Exchange(listener).reply(frame("fragment"), 200, "text/event-stream");
         const auto partial = receive(broken);
         BOOST_CHECK(partial.body().find("Upstream stream interrupted") != std::string::npos);
         BOOST_CHECK(partial.body().find("[DONE]") == std::string::npos);
+        BOOST_CHECK(!leaks(partial.body()));
+        Json audit_errors;
+        wait_until("upstream http audit events", [&] {
+            audit_errors = admin_events("/audit?error_code=upstream_http&limit=100");
+            return audit_errors.size() >= 4;
+        }, [&] { return "events=" + audit_errors.dump(); });
+        Json log_errors;
+        wait_until("upstream http log events", [&] {
+            log_errors = admin_events("/logs?error_code=upstream_http&limit=100");
+            return log_errors.size() >= 4;
+        }, [&] { return "events=" + log_errors.dump(); });
+        for (const auto* events : {&audit_errors, &log_errors}) {
+            for (const auto& event : *events) BOOST_CHECK(!leaks(event.dump()));
+        }
+        for (const auto& event : audit_errors) BOOST_CHECK(event.at("decision") == "failed");
+        for (const auto& event : log_errors) {
+            BOOST_CHECK(event.at("level") == "warn");
+            BOOST_CHECK(event.at("message") == "Request failed");
+        }
+        const auto failure = recorded("upstream_http");
+        const auto failure_log = recorded("upstream_http", "/logs");
+        BOOST_CHECK_EQUAL(failure_log.at("request_id"), failure.at("request_id"));
+        BOOST_CHECK(!leaks(failure.dump()));
+        BOOST_CHECK(!leaks(failure_log.dump()));
     }
 
     void check_providers(bool gateway) {
