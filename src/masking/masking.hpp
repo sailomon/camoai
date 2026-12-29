@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/constants.hpp"
+#include "detection/credential_matcher.hpp"
 #include "detection/parallel_strategy.hpp"
 #include "core/json_policy.hpp"
 #include "detection/literal_matcher.hpp"
@@ -66,8 +67,13 @@ struct Pattern {
     std::shared_ptr<const PatternGuard> guard;
     std::shared_ptr<const GuardIndex> guard_index;
     std::size_t guard_slot = 0;
+    std::shared_ptr<const CredentialScanner> credential_scanner;
+    bool credential_pattern = false;
     using FastScanner = std::function<void(std::string_view, std::string_view, std::vector<Detection>&)>;
     std::shared_ptr<const FastScanner> fast_scanner;
+    using Splitter = std::function<void(std::string_view, std::size_t, std::size_t,
+                                       std::vector<Detection>&)>;
+    std::shared_ptr<const Splitter> splitter;
     std::size_t estimated_cost = 0;
     // Stable identifier for adaptive measurements (survives shard rebuilds).
     std::string detector_id;
@@ -106,7 +112,18 @@ private:
     std::shared_ptr<const Impl> impl_;
 };
 
+struct CredentialSettings {
+    std::set<std::string, std::less<>> fields;
+    PatternAction action = PatternAction::mask;
+    std::size_t min_length = 3;
+    bool enabled = true;
+    bool matches(std::string_view key) const;
+};
+CredentialSettings default_credentials();
+CredentialSettings load_credentials(const camo::Json& settings);
+
 Patterns load_patterns(const camo::Json& config, bool classify = false,
+                       const CredentialSettings* credentials = nullptr,
                        std::size_t regex_shards = 1,
                        ParallelStrategy strategy = ParallelStrategy::serial,
                        std::shared_ptr<AdaptiveWeights> adaptive_weights = {});
@@ -129,6 +146,7 @@ struct JsonContextSettings {
 };
 JsonContextSettings default_json_context();
 JsonContextSettings load_json_context(const camo::Json& settings);
+std::shared_ptr<const CredentialSettings> shared_default_credentials();
 std::shared_ptr<const JsonContextSettings> shared_default_json_context();
 
 struct DetectionPolicy {
@@ -136,6 +154,7 @@ struct DetectionPolicy {
     Detector detector;
     std::shared_ptr<DetectionCache> cache;
     std::shared_ptr<WorkSharing> workers;
+    std::shared_ptr<const CredentialSettings> credentials;
     std::shared_ptr<const JsonContextSettings> json_context;
     std::function<void(class Masking&)> initialize;
     PrivacySettings privacy;
@@ -163,7 +182,14 @@ public:
     explicit Masking(const Patterns& patterns = default_patterns(), Detector detector = {},
                      std::optional<PseudonymKey> key = {}, std::string scope = {})
         : patterns_(patterns), detector_(std::move(detector)), key_(key), scope_(std::move(scope)) {
+        credentials_ = shared_default_credentials();
         json_context_ = shared_default_json_context();
+        for (const auto& pattern : patterns_) {
+            if (pattern.credential_pattern && pattern.exceptions) {
+                credential_exceptions_ = pattern.exceptions;
+                break;
+            }
+        }
         for (const auto& pattern : patterns_) {
             if (pattern.adaptive_scheduler) {
                 adaptive_ = pattern.adaptive_scheduler;
@@ -177,6 +203,7 @@ public:
         cache_ = policy.cache;
         workers_ = policy.workers;
         privacy = policy.privacy;
+        if (policy.credentials) credentials_ = policy.credentials;
         if (policy.json_context) json_context_ = policy.json_context;
     }
     mutable DetectionCounts counts;
@@ -200,6 +227,9 @@ public:
     bool shadow() const { return shadow_; }
     void rescope(std::string& payload, std::string scope);
     bool contains_secret(std::string_view text, bool inspect_entities = true) const;
+    bool is_credential_field(std::string_view key) const;
+    PatternAction credential_action() const { return credentials_ ? credentials_->action : PatternAction::mask; }
+    std::string mask_credential(std::string_view text);
     bool is_mapped_token(std::string_view text) const;
     std::string mask_context(std::string_view text, PatternAction action, std::string_view name);
     const JsonContextField* json_context_field(std::string_view key,
@@ -270,7 +300,9 @@ private:
     Detector detector_;
     std::shared_ptr<DetectionCache> cache_;
     std::shared_ptr<WorkSharing> workers_;
+    std::shared_ptr<const CredentialSettings> credentials_;
     std::shared_ptr<const JsonContextSettings> json_context_;
+    std::shared_ptr<const Pattern::Exceptions> credential_exceptions_;
     std::string prefix_;
     std::vector<std::string> secrets_;
     std::optional<PseudonymKey> key_;

@@ -270,9 +270,20 @@ static bool has_pattern(std::string_view text, const Patterns& patterns_, bool r
         return result.valid || (relax_strict && result.shape_only);
     };
     GuardPassCache guards;
+    std::vector<CredentialMatch> credential_matches;
     std::vector<Detection> fast_matches;
     auto matches_pattern = [&](const Pattern& pattern) -> bool {
         if (!guards.passes(pattern, text) || pattern.action == PatternAction::flag) return false;
+        if (pattern.credential_scanner) {
+            credential_matches.clear();
+            pattern.credential_scanner->scan(text, guards.lowered(text), credential_matches);
+            for (const auto& entry : credential_matches) {
+                const auto value = text.substr(entry.value_start, entry.value_end - entry.value_start);
+                if (pattern.allows(value)) continue;
+                return true;
+            }
+            return false;
+        }
         if (pattern.fast_scanner) {
             fast_matches.clear();
             (*pattern.fast_scanner)(text, guards.lowered(text), fast_matches);
@@ -332,6 +343,10 @@ static bool has_pattern(std::string_view text, const Patterns& patterns_, bool r
     return false;
 }
 
+bool Masking::is_credential_field(std::string_view key) const {
+    return credentials_ && credentials_->matches(key);
+}
+
 std::string Masking::mask_context(std::string_view text, PatternAction action, std::string_view name) {
     if (text.empty() || is_mapped_token(text)) return std::string(text);
     if (action == PatternAction::flag) {
@@ -361,6 +376,39 @@ std::string Masking::mask_context(std::string_view text, PatternAction action, s
     return mapping_token(text);
 }
 
+std::string Masking::mask_credential(std::string_view text) {
+    if (text.empty() || text == "[REDACTED]" || is_mapped_token(text) ||
+        (credential_exceptions_ && credential_exceptions_->contains(text)) ||
+        (credentials_ && text.size() < credentials_->min_length))
+        return std::string(text);
+    const auto action = credential_action();
+    if (action == PatternAction::flag) {
+        ++counts.regex;
+        ++counts.types["credential"];
+        if (shadow_) ++counts.would_flagged; else ++counts.flagged;
+        return std::string(text);
+    }
+    if (action == PatternAction::block) {
+        if (shadow_) {
+            ++counts.regex;
+            ++counts.types["credential"];
+            ++counts.would_blocked;
+            return std::string(text);
+        }
+        throw PolicyBlocked();
+    }
+    ++counts.regex;
+    ++counts.types["credential"];
+    if (action == PatternAction::redact) {
+        if (shadow_) { ++counts.would_redacted; return std::string(text); }
+        ++counts.redacted;
+        return "[REDACTED]";
+    }
+    if (shadow_) { ++counts.would_masked; return std::string(text); }
+    ++counts.masked;
+    return mapping_token(text);
+}
+
 static Detections scan_patterns(std::string_view text, const Patterns& patterns_, const auto& workers_,
                                  bool relax_strict, AdaptiveScheduler* adaptive) {
     GuardPassCache guards;
@@ -374,11 +422,11 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
             slots.reserve(detectors.size());
             for (const auto& detector : detectors) {
                 slots.push_back(detector.guard && !guards.passes(detector, text) ? 0 : 1);
-                if (detector.fast_scanner) needs_lowered = true;
+                if (detector.credential_scanner || detector.fast_scanner) needs_lowered = true;
             }
         } else {
             slots.push_back(pattern.guard && !guards.passes(pattern, text) ? 0 : 1);
-            if (pattern.fast_scanner) needs_lowered = true;
+            if (pattern.credential_scanner || pattern.fast_scanner) needs_lowered = true;
         }
     }
     // Pre-lowercase and evaluate guards before helper threads read the shared views.
@@ -433,7 +481,21 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
             }
             if (pattern.allows(target)) return;
             Detection span{start, end};
-            if (!accept(span, start, end)) return;
+            if (!accept(span, start, end)) {
+                if (pattern.splitter) {
+                    std::vector<Detection> pieces;
+                    (*pattern.splitter)(text, match_start, match_end, pieces);
+                    for (auto piece : pieces) {
+                        if (piece.end <= piece.start) continue;
+                        const auto sub = std::string_view(text.data() + piece.start,
+                                                          piece.end - piece.start);
+                        if (pattern.allows(sub)) continue;
+                        if (!accept(piece, piece.start, piece.end)) continue;
+                        matches.push_back(piece);
+                    }
+                }
+                return;
+            }
             matches.push_back(span);
             auto& stored = matches.back();
             if (classified) {
@@ -446,6 +508,26 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
                 }
             }
         };
+        if (pattern.credential_scanner) {
+            std::vector<CredentialMatch> credential_matches;
+            pattern.credential_scanner->scan(text, guards.lowered(text), credential_matches);
+            for (const auto& entry : credential_matches) {
+                if (pattern.allows(std::string_view(text.data() + entry.value_start,
+                                                    entry.value_end - entry.value_start))) continue;
+                auto& span = matches.emplace_back(entry.value_start, entry.value_end);
+                if (pattern.action == PatternAction::flag) span.flag = true;
+                else {
+                    span.redact = pattern.action == PatternAction::redact;
+                    span.block = pattern.action == PatternAction::block;
+                }
+                span.source = DetectionSource::context;
+                if (classified) {
+                    span.group = pattern.group_offset + 1;
+                    span.label = pattern.groups->at(span.group - 1);
+                }
+            }
+            return;
+        }
         if (pattern.fast_scanner) {
             std::vector<Detection> candidates;
             (*pattern.fast_scanner)(text, guards.lowered(text), candidates);

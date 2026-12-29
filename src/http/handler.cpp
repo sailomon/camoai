@@ -102,7 +102,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     client.version = request.version();
     const bool allow_keep_alive = request.keep_alive() && request.version() == 11;
     const bool dashboard_action = config.management.dashboard && request.method() == http::verb::post &&
-        (request.target() == "/inspect" ||
+        (request.target() == "/inspect" || request.target() == "/settings" ||
          (request.target().starts_with("/discovery/findings/") && request.target().ends_with("/dismiss")));
     if (request.count(http::field::host) != 1 || !routing::local_host(request[http::field::host], config.server.port) ||
         (request.count(http::field::origin) != 0 && !(dashboard_action &&
@@ -142,6 +142,47 @@ void handle_request(const std::shared_ptr<Client>& connection,
         }
         client.keep_alive = allow_keep_alive && parser.is_done();
         routes::handle_inspect(connection, config, parser.get().body());
+        return;
+    }
+    if (config.management.dashboard && request.target() == "/settings") {
+        client.keep_alive = false;
+        const bool post = request.method() == http::verb::post;
+        if ((post && request.version() != 11) || request.count(http::field::expect) != 0)
+            return client.error(post ? errors::unsupported_http : errors::method_not_allowed);
+        if (request.count(http::field::authorization) != 1 ||
+            !management.authorized(request[http::field::authorization]))
+            return client.error(errors::unauthorized);
+        if (!post) {
+            if (request.method() != http::verb::get) return client.error(errors::method_not_allowed);
+            client.keep_alive = allow_keep_alive && parser.is_done();
+            try {
+                client.reply(http::status::ok, editable_settings());
+            } catch (const std::exception& error) {
+                client.reply(http::status::bad_request, {{"error", error.what()}});
+            }
+            return;
+        }
+        if (request.count(http::field::content_type) != 1 ||
+            !routing::media_is(request[http::field::content_type], "application/json") ||
+            request.count(http::field::content_encoding) != 0)
+            return client.error(errors::unsupported_media_type);
+        const auto read_settings = client.run([&](auto done) {
+            http::async_read(client.stream, buffer, parser, done);
+        });
+        if (read_settings) {
+            if (read_settings == http::error::body_limit) client.error(errors::body_too_large);
+            else client.error(errors::invalid_body);
+            return;
+        }
+        client.keep_alive = allow_keep_alive && parser.is_done();
+        const auto body = Json::parse(parser.get().body(), nullptr, false);
+        if (body.is_discarded() || !body.is_object())
+            return client.reply(http::status::bad_request, {{"error", "Expected a settings JSON object"}});
+        try {
+            client.reply(http::status::ok, save_settings_updates(body));
+        } catch (const std::exception& error) {
+            client.reply(http::status::bad_request, {{"error", error.what()}});
+        }
         return;
     }
     if (request.method() == http::verb::get && request.target() == "/metrics") {

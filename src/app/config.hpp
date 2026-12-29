@@ -118,6 +118,8 @@ std::vector<std::string> restart_required_changes(const ServerSettings& requeste
                                                   const std::optional<PseudonymKey>& pseudonym_key,
                                                   const Config& candidate);
 Json config_preview(const Config& config);
+Json editable_settings();
+Json save_settings_updates(const Json& updates);
 
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {},
                        std::shared_ptr<AdaptiveWeights> adaptive_weights = {});

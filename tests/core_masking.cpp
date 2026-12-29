@@ -270,7 +270,7 @@ BOOST_AUTO_TEST_CASE(masking) {
             "email": "mask", "private_key": "mask", "openai": "mask", "aws": "mask",
             "github": "mask", "gitlab": "mask", "azure": "mask", "google": "mask",
             "stripe": "mask", "connection_string": "mask", "github_pat": "mask",
-            "slack": "mask", "jwt": "mask"
+            "slack": "mask", "jwt": "mask", "credential": "mask"
         }
     })"));
     camo::Masking masking(reversible);
@@ -1791,16 +1791,19 @@ BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
     camo::Masking masking;
     const auto hex_ipv6 = masking.mask("host abcd::cafe");
     BOOST_CHECK(!hex_ipv6.contains("abcd::cafe"));
-    const auto dated = "DOB: 1990-01-015";
+    const auto dated = "DOB: 1990-01-019";
     const auto masked_date = masking.mask(dated);
-    BOOST_CHECK(masked_date != dated);
-    BOOST_CHECK(!masked_date.contains("1990"));
-    BOOST_CHECK(masked_date.starts_with("DOB: CAMO_"));
-    BOOST_CHECK(masked_date.ends_with("5"));
-    BOOST_CHECK_EQUAL(masked_date.find("CAMO_"), 5u);
-    BOOST_CHECK_EQUAL(masked_date.rfind("CAMO_"), 5u);
-    BOOST_CHECK(!masked_date.contains("1990-01-01"));
-    BOOST_CHECK_EQUAL(masking.restore(masked_date), dated);
+    BOOST_CHECK_EQUAL(masked_date, dated);
+    const auto dated_prefix = "DOB: 1990-01-01 stays masked";
+    const auto masked_prefix = masking.mask(dated_prefix);
+    BOOST_CHECK(masked_prefix != dated_prefix);
+    BOOST_CHECK(!masked_prefix.contains("1990"));
+    BOOST_CHECK(masked_prefix.starts_with("DOB: CAMO_"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_prefix), dated_prefix);
+    BOOST_CHECK_EQUAL(masking.mask("01.01.19909"), "01.01.19909");
+    BOOST_CHECK_EQUAL(masking.mask("01/01/19905"), "01/01/19905");
+    BOOST_CHECK_EQUAL(masking.mask("1990-01-019"), "1990-01-019");
+    BOOST_CHECK_EQUAL(masking.mask("1990/01/015"), "1990/01/015");
     for (const auto* date : {"dobis 1990-01-01", "dobwas 1990-01-01"}) {
         const auto masked = masking.mask(date);
         BOOST_CHECK(masked != date);
@@ -2173,12 +2176,27 @@ BOOST_AUTO_TEST_CASE(date_of_birth_rejects_future_and_token_fragments) {
     BOOST_CHECK(masking.mask(valid_text) != valid_text);
     BOOST_CHECK_EQUAL(masking.mask("v1.2.2024"), "v1.2.2024");
     BOOST_CHECK_EQUAL(masking.mask("1999-01-01abc"), "1999-01-01abc");
+    BOOST_CHECK_EQUAL(masking.mask("1990-01-019"), "1990-01-019");
+    BOOST_CHECK_EQUAL(masking.mask("31.12.19909"), "31.12.19909");
     BOOST_CHECK_EQUAL(masking.mask("_1990-01-01"), "_1990-01-01");
     BOOST_CHECK_EQUAL(masking.mask("1990-01-01_"), "1990-01-01_");
     BOOST_CHECK_EQUAL(masking.mask("11990-01-01"), "11990-01-01");
     const auto suffixed = masking.mask("dob 01.01.1990r.");
     BOOST_CHECK(suffixed != "dob 01.01.1990r.");
     BOOST_CHECK(suffixed.ends_with("r."));
+
+    // Scanner must stay linear on long digit runs rather than rescanning suffixes.
+    auto elapsed_ms = [&](std::size_t digits) {
+        const auto input = "1990-01-01 " + std::string(digits, '7');
+        const auto begin = std::chrono::steady_clock::now();
+        (void)masking.mask(input);
+        return std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - begin).count();
+    };
+    const auto small_ms = elapsed_ms(40'000);
+    const auto large_ms = elapsed_ms(160'000);
+    BOOST_CHECK_LT(large_ms, 1000.0);
+    BOOST_CHECK_LT(large_ms, std::max(small_ms * 8.0, 50.0));
 }
 
 BOOST_AUTO_TEST_CASE(ner_extend_span_respects_digit_boundaries) {

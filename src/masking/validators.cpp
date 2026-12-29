@@ -753,6 +753,33 @@ bool validate_phone(std::string_view text, std::size_t start, std::size_t end) {
     return true;
 }
 
+std::vector<std::pair<std::size_t, std::size_t>> split_phone_candidates(
+        std::string_view text, std::size_t start, std::size_t end) {
+    std::vector<std::pair<std::size_t, std::size_t>> result;
+    auto split = [&](auto&& self, std::size_t begin, std::size_t limit) -> void {
+        while (limit > begin && std::isspace(static_cast<unsigned char>(text[limit - 1]))) --limit;
+        if (limit <= begin) return;
+        if (validate_phone(text, begin, limit)) {
+            result.emplace_back(begin, limit);
+            return;
+        }
+        for (std::size_t position = begin + 1; position < limit; ++position) {
+            const auto next = static_cast<unsigned char>(text[position]);
+            if (std::isdigit(next) == 0 && next != '+') continue;
+            if (std::isspace(static_cast<unsigned char>(text[position - 1])) == 0) continue;
+            auto left_end = position;
+            while (left_end > begin &&
+                   std::isspace(static_cast<unsigned char>(text[left_end - 1]))) --left_end;
+            if (left_end <= begin || !validate_phone(text, begin, left_end)) continue;
+            result.emplace_back(begin, left_end);
+            self(self, position, limit);
+            return;
+        }
+    };
+    split(split, start, end);
+    return result;
+}
+
 bool validate_uuid(std::string_view text, std::size_t start, std::size_t end) {
     if (!token_boundaries(text, start, end)) return false;
     if (start && text[start - 1] == '-') return false;

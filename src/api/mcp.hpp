@@ -17,11 +17,19 @@ inline bool is_mcp_media(const Json& node) {
 }
 
 inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned depth,
-                             bool data_object, bool& saw_media, std::vector<std::string>& path) {
+                             bool data_object, bool& saw_media, std::vector<std::string>& path,
+                             bool credential_context = false) {
     if (depth > 64) throw std::invalid_argument("MCP nesting limit");
     if (node.is_string()) {
         auto& text = node.get_ref<std::string&>();
-        text = masking.mask(text);
+        if (credential_context) {
+            const auto protected_value = masking.mask_credential(text);
+            text = protected_value != text ? protected_value : masking.mask(text);
+        } else text = masking.mask(text);
+    } else if (node.is_number() && credential_context) {
+        const auto raw = node.dump();
+        const auto protected_value = masking.mask_credential(raw);
+        if (protected_value != raw) node = protected_value;
     } else if (node.is_structured()) {
         if (!masking.shadow() && is_mcp_media(node)) throw std::invalid_argument("Unsupported MCP binary content");
         if (node.is_array()) {
@@ -38,7 +46,8 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
                 }
                 path.push_back(std::to_string(index));
                 struct Pop { std::vector<std::string>& path; ~Pop() { path.pop_back(); } } pop{path};
-                inspect_mcp_impl(item, masking, result, depth + 1, data_object, saw_media, path);
+                inspect_mcp_impl(item, masking, result, depth + 1, data_object, saw_media, path,
+                                 credential_context);
                 kept.push_back(std::move(item));
             }
             node = std::move(kept);
@@ -57,6 +66,15 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
             if (!masking.shadow() && !data_object && masking.privacy.unknown_fields == PrivacySettings::UnknownFields::reject &&
                 !json_policy::known_field(key))
                 throw std::invalid_argument("Unsupported MCP field");
+            const bool nested_credential = credential_context || masking.is_credential_field(key);
+            if ((value.is_string() || value.is_number()) && nested_credential) {
+                const auto raw = value.is_string() ? value.get<std::string>() : value.dump();
+                const auto protected_value = masking.mask_credential(raw);
+                if (protected_value != raw) {
+                    value = protected_value;
+                    continue;
+                }
+            }
             path.push_back(key);
             struct Pop { std::vector<std::string>& path; ~Pop() { path.pop_back(); } } pop{path};
             if ((data_object || result) && (value.is_string() || value.is_number())) {
@@ -81,12 +99,13 @@ inline void inspect_mcp_impl(Json& node, Masking& masking, bool result, unsigned
                     }
                     std::vector<std::string> embedded_path;
                     inspect_mcp_impl(embedded, masking, result, depth + 1, true, saw_media,
-                                     embedded_path);
+                                     embedded_path, nested_credential);
                     value = embedded.dump();
                     continue;
                 }
             }
-            inspect_mcp_impl(value, masking, result, depth + 1, nested, saw_media, path);
+            inspect_mcp_impl(value, masking, result, depth + 1, nested, saw_media, path,
+                             nested_credential);
         }
         for (const auto& key : erase_keys) node.erase(key);
     }

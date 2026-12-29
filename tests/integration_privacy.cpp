@@ -57,6 +57,110 @@ BOOST_FIXTURE_TEST_CASE(privacy_unknown_fields_config, Fixture) {
     permissive.terminate_cleanly();
 }
 
+BOOST_FIXTURE_TEST_CASE(credential_context_outbound_payload, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+                  {"default_provider", "mock"},
+                  {"credentials", {{"additional_fields", {"custom_secret"}}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    const std::string smtp = "AbCdEfGhIjKlMn";
+    const std::string presented = "presented-value-1234567890";
+    const std::string custom = "CustomValue123";
+    Json body = prompt("mock");
+    Json argument_object = {{"smtp_secret", smtp}, {"safe", "ok"}};
+    Json result_object = {{"presented_key", presented}, {"safe", "ok"}};
+    Json tool_call = {
+        {"id", "call_1"}, {"type", "function"},
+        {"function", {{"name", "save"}, {"arguments", argument_object.dump()}}}
+    };
+    Json assistant_message = {
+        {"role", "assistant"}, {"content", nullptr}, {"tool_calls", Json::array({tool_call})}
+    };
+    body["messages"] = Json::array({
+        Json{{"role", "user"}, {"content", "presented_key=" + presented + " smtp_secret=" + smtp +
+                                " custom_secret=" + custom + " token_count=42 password_policy=strong"}},
+        assistant_message,
+        Json{{"role", "tool"}, {"tool_call_id", "call_1"}, {"content", result_object.dump()}}
+    });
+    auto client = send(body);
+    Exchange upstream(listener);
+    const auto outbound = upstream.body.dump();
+    BOOST_CHECK(!outbound.contains(smtp));
+    BOOST_CHECK(!outbound.contains(presented));
+    BOOST_CHECK(!outbound.contains(custom));
+    BOOST_CHECK(outbound.contains("token_count=42"));
+    BOOST_CHECK(outbound.contains("password_policy=strong"));
+    const auto args = Json::parse(upstream.body.at("messages").at(1).at("tool_calls").at(0).at("function").at("arguments").get<std::string>());
+    BOOST_CHECK(args.at("smtp_secret") == "[REDACTED]");
+    BOOST_CHECK(args.at("safe") == "ok");
+    const auto result = Json::parse(upstream.body.at("messages").at(2).at("content").get<std::string>());
+    BOOST_CHECK(result.at("presented_key") == "[REDACTED]");
+    BOOST_CHECK(result.at("safe") == "ok");
+    upstream.reply(R"({"choices":[{"message":{"role":"assistant","content":"ok"}}]})");
+    BOOST_CHECK_EQUAL(receive(client).result_int(), 200u);
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(credential_redaction_json_sse_tools, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
+                  {"default_provider", "mock"}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    const std::string smtp = "AbCdEfGhIjKlMn";
+    const std::string presented = "presented-value-1234567890";
+    const std::string db_password = "SyntheticDbPass123";
+    const std::string log_line = "presented_key=" + presented + " smtp_secret=" + smtp +
+        " dsn=postgresql://bench:" + db_password + "@db.example.invalid:5432/app";
+
+    Json body = prompt("mock");
+    Json arguments = {{"presented_key", presented}, {"smtp_secret", smtp}, {"safe", "ok"}};
+    Json tool_call = {{"id", "call_cred_1"}, {"type", "function"},
+                      {"function", {{"name", "save"}, {"arguments", arguments.dump()}}}};
+    Json result = {{"dsn", "postgresql://bench:" + db_password + "@db.example.invalid:5432/app"},
+                   {"safe", "ok"}};
+    body["messages"] = Json::array({
+        Json{{"role", "user"}, {"content", log_line}},
+        Json{{"role", "assistant"}, {"content", nullptr}, {"tool_calls", Json::array({tool_call})}},
+        Json{{"role", "tool"}, {"tool_call_id", "call_cred_1"}, {"content", result.dump()}}
+    });
+    auto json_client = send(body);
+    Exchange json_upstream(listener);
+    const auto json_outbound = json_upstream.body.dump();
+    for (const auto* secret_value : {presented.c_str(), smtp.c_str(), db_password.c_str()})
+        BOOST_CHECK(!json_outbound.contains(secret_value));
+    BOOST_CHECK(json_outbound.contains("[REDACTED]"));
+    const auto sent_args = Json::parse(json_upstream.body.at("messages").at(1).at("tool_calls").at(0).at("function").at("arguments").get<std::string>());
+    BOOST_CHECK(sent_args.at("presented_key") == "[REDACTED]");
+    BOOST_CHECK(sent_args.at("smtp_secret") == "[REDACTED]");
+    BOOST_CHECK(sent_args.at("safe") == "ok");
+    const auto sent_result = Json::parse(json_upstream.body.at("messages").at(2).at("content").get<std::string>());
+    BOOST_CHECK(sent_result.at("dsn") == "[REDACTED]");
+    BOOST_CHECK(sent_result.at("safe") == "ok");
+    json_upstream.reply(R"({"choices":[{"message":{"role":"assistant","content":"ok"}}]})");
+    BOOST_CHECK_EQUAL(receive(json_client).result_int(), 200u);
+
+    Json stream_body = prompt("mock", true);
+    stream_body["messages"] = Json::array({
+        Json{{"role", "user"}, {"content", log_line}}
+    });
+    auto stream_client = send(stream_body);
+    Exchange stream_upstream(listener);
+    const auto stream_outbound = stream_upstream.body.dump();
+    for (const auto* secret_value : {presented.c_str(), smtp.c_str(), db_password.c_str()})
+        BOOST_CHECK(!stream_outbound.contains(secret_value));
+    BOOST_CHECK(stream_outbound.contains("[REDACTED]"));
+    const std::string headers =
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n";
+    stream_upstream.write(headers + Fixture::frame("Result: [REDACTED]") +
+                          Fixture::frame("", "stop") + "data: [DONE]\n\n");
+    const auto stream_response = receive(stream_client);
+    BOOST_CHECK_EQUAL(stream_response.result_int(), 200u);
+    BOOST_CHECK(stream_response.body().find("[REDACTED]") != std::string::npos);
+    for (const auto* secret_value : {presented.c_str(), smtp.c_str(), db_password.c_str()})
+        BOOST_CHECK(stream_response.body().find(secret_value) == std::string::npos);
+    proxy.terminate_cleanly();
+}
+
 BOOST_FIXTURE_TEST_CASE(json_context_outbound_payload, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     proxy.launch({{"providers", {{"mock", {{"base_url", root + "/v1"}}}}},

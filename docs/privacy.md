@@ -413,6 +413,41 @@ setting, or unknown detector stops startup. Use patterns that consume text.
 A zero-width match during masking causes HTTP 400. Each additional pattern
 adds a scan of the input.
 
+### Context-based credential fields
+
+The built-in `credential` detector recognizes passwords, tokens and secrets by
+field name in logs, assignments, JSON and tool output. It matches exact,
+case-insensitive field names at a word boundary followed by `=`, `:`, `:=` or
+`=>`; quoted values are unwrapped so masking preserves quoting. The same field
+names are also applied to string and numeric JSON values, including decoded
+tool arguments and results, without rewriting keys or surrounding structure.
+Unrelated lookalikes such as `token_count`, `password_policy` and `public_key`
+do not match.
+
+Configure the field list, minimum matched value length and action with
+`credentials`. `fields` replaces the default list; `additional_fields` appends
+to it. The built-in `credential` name also works in `disabled`,
+`builtin_actions` and `allowlist.builtin`; an explicit action in
+`builtin_actions.credential` overrides `credentials.action`. The default action
+for context-detected credentials is `redact`.
+
+```json
+{
+  "credentials": {
+    "additional_fields": ["mail_password", "webhook_signing_secret"],
+    "min_length": 6,
+    "action": "redact"
+  }
+}
+```
+
+Default fields cover common password, secret, token, API key, authorization,
+cookie, PIN, CVV/CVC and security-code names, including `presented_key`,
+`smtp_secret`, `account_pin`, `credit_card_security_code`, `otp_secret_key`,
+`backup_api_key` and `http_cookie`. The default minimum value length is 3; see
+[secret-format coverage](secret-detection.md) for the expanded formats and
+benign lookalikes.
+
 ### Prose dates of birth
 
 Without JSON field hints, deterministic built-ins cover free-text numeric dates
@@ -585,14 +620,16 @@ a built-in and assigning it an action at the same time fails startup.
 
 ### Credential redaction defaults and migration
 
-Detected secrets are redacted irreversibly by default. This covers
+Detected credentials are redacted irreversibly by default. This covers
 `private_key`, `openai`, `aws`, `github`, `github_pat`, `gitlab`, `azure`,
 `google`, `api_key`, `cookie_header`, `stripe`, `connection_string`, `slack`,
 `jwt`, `bearer`, `atlassian`, `azure_ad_secret`, `teams_webhook`, `sendgrid`,
 `shopify`, `digitalocean`, `notion`, `linear`, `hashicorp`, `postman`, `square`,
 `databricks`, `grafana`, `docker`, `doppler`, `onepassword`, `mailchimp`,
-`groq`, `perplexity` and `mapbox`, including database URI passwords and tool
-arguments or results. Their values are replaced with `[REDACTED]` and never enter the
+`groq`, `perplexity`, `mapbox` and the context-based `credential` detector,
+including `presented_key`, database URI passwords and `SMTP_secret`/
+`smtp_secret` values in JSON, SSE requests, tool arguments and tool results.
+Their values are replaced with `[REDACTED]` and never enter the
 request/local reversal map, so a provider response or streamed delta cannot
 restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
 `ipv6`, `mac_address`, `bic_swift`, `vin`, `imei`, `iccid`, `payment_card`,
@@ -622,15 +659,47 @@ migrate by accepting redaction, or opt in explicitly (for example):
     "connection_string": "mask",
     "slack": "mask",
     "jwt": "mask",
-    "bearer": "mask"
-  }
+    "bearer": "mask",
+    "atlassian": "mask",
+    "azure_ad_secret": "mask",
+    "teams_webhook": "mask",
+    "sendgrid": "mask",
+    "shopify": "mask",
+    "digitalocean": "mask",
+    "notion": "mask",
+    "linear": "mask",
+    "hashicorp": "mask",
+    "postman": "mask",
+    "square": "mask",
+    "databricks": "mask",
+    "grafana": "mask",
+    "docker": "mask",
+    "doppler": "mask",
+    "onepassword": "mask",
+    "mailchimp": "mask",
+    "groq": "mask",
+    "perplexity": "mask",
+    "mapbox": "mask",
+    "credential": "mask"
+  },
+  "credentials": {"action": "mask"}
 }
 ```
 
-Allowlist exceptions require a mask action, so allowlisting a secret
-built-in also requires its explicit mask override. When a secret detector
-overlaps another detector with `mask`, redaction wins over the union; blocking
-wins over both.
+Allowlist exceptions require a mask action, so allowlisting a credential
+built-in also requires its explicit mask override. When a credential overlaps
+another detector with `mask`, redaction wins over the union; blocking wins over
+both.
+
+The `tool_guard` configuration section and the `record_id`, `payment_code`,
+`prose_secret` and legacy identifier detectors were removed. Delete `tool_guard`
+from existing configuration files and remove those detector names from
+`disabled`, `builtin_actions` and `allowlist.builtin`; unknown configuration
+fields are rejected at startup. Custom `json_context` field groups can still
+protect organization-specific identifiers. The explicit
+`credentials.fields`, `credentials.additional_fields`, `credentials.action` and
+`credentials.min_length` options remain valid and can be used to customize the
+context-based credential detector.
 
 ## Exact exceptions
 

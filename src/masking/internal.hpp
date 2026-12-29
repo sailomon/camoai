@@ -387,8 +387,10 @@ bool valid_calendar_date(int year, int month, int day);
 int parse_digits(std::string_view value);
 bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t end);
 bool validate_azure_ad_secret(std::string_view text, std::size_t start, std::size_t end);
+bool validate_docker_token(std::string_view text, std::size_t start, std::size_t end);
 bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end);
 bool validate_phone(std::string_view text, std::size_t start, std::size_t end);
+std::vector<std::pair<std::size_t, std::size_t>> split_phone_candidates(std::string_view text, std::size_t start, std::size_t end);
 bool validate_uuid(std::string_view text, std::size_t start, std::size_t end);
 bool validate_ipv4(std::string_view text, std::size_t start, std::size_t end);
 bool validate_ipv6(std::string_view text, std::size_t start, std::size_t end);
@@ -410,6 +412,7 @@ bool validate_crypto_wallet(std::string_view text, std::size_t start, std::size_
 std::string date_of_birth_expression();
 
 Patterns build_patterns(const Json& config, bool classify = false,
+                        const CredentialSettings* configured = nullptr,
                         std::size_t regex_shards = 1,
                         ParallelStrategy strategy = ParallelStrategy::serial,
                         std::shared_ptr<AdaptiveWeights> adaptive_weights = {});

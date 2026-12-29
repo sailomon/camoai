@@ -135,6 +135,7 @@ class IndependentEvaluatorTests(unittest.TestCase):
                     {"start": 5, "end": 11, "label": "email", "action": "mask"},
                     {"start": 12, "end": 14, "label": "email", "action": "mask"},
                 ],
+                preview="CAMO_aaa_ CAMO_aaa_ CAMO_aaa_",
                 masked=3,
             )},
         )
@@ -185,6 +186,32 @@ class IndependentEvaluatorTests(unittest.TestCase):
         self.assertEqual(report["classes"]["person"]["tp"], 2)
         self.assertEqual(report["classes"]["person"]["precision"], 1.0)
         self.assertEqual(report["classes"]["person"]["recall"], 1.0)
+
+    def test_labeled_spans_must_match_real_preview(self):
+        # A regression in substitution must not pass when labeled spans claim protection.
+        with self.assertRaisesRegex(RuntimeError, "labeled spans do not match preview"):
+            evaluate_case(
+                ["en\t[person:Anna]\n"],
+                {"Anna": response(
+                    "Anna", preview="Anna", masked=1,
+                    spans=[{"start": 0, "end": 4, "label": "person", "action": "mask"}],
+                )},
+            )
+
+    def test_adjacent_labeled_spans_allow_merged_preview_replacements(self):
+        report = evaluate_case(
+            ["en\t[person:\u017ban][person:Jan]\n"],
+            {"\u017banJan": response(
+                "\u017banJan",
+                spans=[
+                    {"start": 0, "end": 4, "label": "person", "action": "mask"},
+                    {"start": 4, "end": 7, "label": "person", "action": "mask"},
+                ],
+                preview="CAMO_aaa_CAMO_aaa_",
+                masked=2,
+            )},
+        )
+        self.assertEqual(report["scores"]["total"], {"tp": 2, "fp": 0, "fn": 0})
 
     def test_utf8_character_boundary_is_validated(self):
         # Offsets inside a multibyte character are rejected instead of silently shifting spans.

@@ -216,6 +216,17 @@ def semantic_errors(config):
             errors.append("discovery.candidate_patterns has an invalid name")
         if isinstance(pattern, str) and len(pattern.encode("utf-8")) > 2048:
             errors.append("discovery.candidate_patterns value exceeds 2048 UTF-8 bytes")
+    credentials = config.get("credentials") if isinstance(config.get("credentials"), dict) else {}
+    seen_fields: set[str] = set()
+    for key in ("fields", "additional_fields"):
+        values = credentials.get(key)
+        if isinstance(values, list):
+            for value in values:
+                if isinstance(value, str):
+                    normalized = value.lower()
+                    if normalized in seen_fields:
+                        errors.append("credentials contains duplicate field names ignoring case")
+                    seen_fields.add(normalized)
     ner = config.get("ner") if isinstance(config.get("ner"), dict) else {}
     exceptions = ner.get("exceptions") if isinstance(ner.get("exceptions"), dict) else {}
     for words in exceptions.values():

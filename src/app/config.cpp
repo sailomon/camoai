@@ -14,9 +14,13 @@
 
 #include <arpa/inet.h>
 #include <curl/curl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
+#include <csignal>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
@@ -45,11 +49,9 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler,
     return config_from_env(std::move(scheduler), false, true, std::move(adaptive_weights));
 }
 
-Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bool persist_key,
-                       std::shared_ptr<AdaptiveWeights> adaptive_weights) {
-    Json settings = Json::object();
-    const auto path = env("CAMOAI_CONFIG");
-    if (!path.empty()) settings = config_parse::load_settings_file(path.c_str());
+static Config build_config(Json settings, const std::string& path,
+                           std::shared_ptr<WorkSharing> scheduler, bool classify, bool persist_key,
+                           std::shared_ptr<AdaptiveWeights> adaptive_weights) {
     if (auto issues = config_parse::collect_issues(settings); !issues.empty())
         throw ConfigErrors(std::move(issues));
     try {
@@ -248,6 +250,8 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bo
         settings.erase("privacy");
     }
     policy.initialize = [rules](Masking& masking) { masking.restore_rules = rules; };
+    policy.credentials = std::make_shared<CredentialSettings>(load_credentials(settings));
+    settings.erase("credentials");
     policy.json_context = std::make_shared<JsonContextSettings>(load_json_context(settings));
     settings.erase("json_context");
     configure_discovery(settings, std::filesystem::path(path).parent_path(), policy);
@@ -367,7 +371,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bo
         ? policy.workers->max_workers_per_request() : 1u;
     if (adaptive_weights) adaptive_weights = adaptive_weights->clone();
     policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() && management.audit && management.counts),
-                                          regex_shards,
+                                          policy.credentials.get(), regex_shards,
                                           policy.workers->parallel_strategy(),
                                           std::move(adaptive_weights));
     std::size_t builtin = 0, custom = 0;
@@ -411,6 +415,15 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bo
     }
 }
 
+Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bool persist_key,
+                       std::shared_ptr<AdaptiveWeights> adaptive_weights) {
+    Json settings = Json::object();
+    const auto path = env("CAMOAI_CONFIG");
+    if (!path.empty()) settings = config_parse::load_settings_file(path.c_str());
+    return build_config(std::move(settings), path, std::move(scheduler), classify, persist_key,
+                        std::move(adaptive_weights));
+}
+
 ConfigErrors::ConfigErrors(std::vector<std::string> issues) : invalid_argument([&] {
     std::string message;
     for (const auto& issue : issues) {
@@ -431,6 +444,108 @@ std::vector<std::string> restart_required_changes(const ServerSettings& requeste
     if (candidate.parallelism != parallelism) changes.emplace_back("parallelism");
     if (candidate.pseudonym_key != pseudonym_key) changes.emplace_back("pseudonyms");
     return changes;
+}
+
+Json editable_settings() {
+    const auto path = env("CAMOAI_CONFIG");
+    if (path.empty()) throw std::invalid_argument("CAMOAI_CONFIG is not set");
+    const auto settings = config_parse::load_settings_file(path.c_str());
+    auto value = [&](const char* section, const char* key, Json fallback) {
+        if (!section) return settings.contains(key) ? settings.at(key) : std::move(fallback);
+        if (!settings.contains(section) || !settings.at(section).is_object() ||
+            !settings.at(section).contains(key))
+            return std::move(fallback);
+        return settings.at(section).at(key);
+    };
+    Json values = Json::object();
+    values["enforcement"] = value(nullptr, "enforcement", "enforce");
+    values["server.port"] = value("server", "port", defaults::port);
+    values["server.workers"] = value("server", "workers", defaults::workers);
+    values["server.upstream_timeout_seconds"] =
+        value("server", "upstream_timeout_seconds", defaults::upstream_timeout_seconds);
+    values["cache.enabled"] = value("cache", "enabled", true);
+    values["cache.max_memory_mb"] = value("cache", "max_memory_mb", defaults::cache_memory_mb);
+    values["cache.ttl_seconds"] = value("cache", "ttl_seconds", defaults::cache_ttl_seconds);
+    values["parallelism.mode"] = value("parallelism", "mode", "adaptive");
+    values["management.logs"] = value("management", "logs", true);
+    values["management.audit"] = value("management", "audit", true);
+    values["management.level"] = value("management", "level", "info");
+    values["management.log_file"] = value("management", "log_file", "");
+    return {{"values", std::move(values)}};
+}
+
+Json save_settings_updates(const Json& updates) {
+    if (!updates.is_object()) throw std::invalid_argument("Expected settings updates object");
+    const auto path = env("CAMOAI_CONFIG");
+    if (path.empty()) throw std::invalid_argument("CAMOAI_CONFIG is not set");
+    const auto settings_before = config_parse::load_settings_file(path.c_str());
+    auto settings = settings_before;
+    auto assign = [&](const char* section, const char* key, const Json& value) {
+        if (!section) {
+            if (value.is_null()) settings.erase(key);
+            else settings[key] = value;
+            return;
+        }
+        if (value.is_null()) {
+            if (settings.contains(section) && settings.at(section).is_object())
+                settings.at(section).erase(key);
+            return;
+        }
+        if (!settings.contains(section)) settings[section] = Json::object();
+        if (!settings.at(section).is_object())
+            throw std::invalid_argument(std::string(section) + " must be an object");
+        settings[section][key] = value;
+    };
+    static const std::set<std::string> editable{
+        "enforcement", "server.port", "server.workers", "server.upstream_timeout_seconds",
+        "cache.enabled", "cache.max_memory_mb", "cache.ttl_seconds",
+        "parallelism.mode", "management.logs", "management.audit",
+        "management.level", "management.log_file"
+    };
+    for (const auto& [key, value] : updates.items()) {
+        if (!editable.contains(key)) throw std::invalid_argument("Setting is not editable: " + key);
+        if (key == "enforcement") assign(nullptr, "enforcement", value);
+        else if (key == "server.port") assign("server", "port", value);
+        else if (key == "server.workers") assign("server", "workers", value);
+        else if (key == "server.upstream_timeout_seconds") assign("server", "upstream_timeout_seconds", value);
+        else if (key == "cache.enabled") assign("cache", "enabled", value);
+        else if (key == "cache.max_memory_mb") assign("cache", "max_memory_mb", value);
+        else if (key == "cache.ttl_seconds") assign("cache", "ttl_seconds", value);
+        else if (key == "parallelism.mode") assign("parallelism", "mode", value);
+        else if (key == "management.logs") assign("management", "logs", value);
+        else if (key == "management.audit") assign("management", "audit", value);
+        else if (key == "management.level") assign("management", "level", value);
+        else if (key == "management.log_file") assign("management", "log_file", value);
+    }
+    auto candidate = build_config(settings, path, nullptr, false, false, nullptr);
+    auto baseline = build_config(settings_before, path, nullptr, false, false, nullptr);
+    auto changes = restart_required_changes(baseline.server, baseline.management, baseline.parallelism,
+                                            baseline.pseudonym_key, candidate);
+    static std::atomic_uint sequence{0};
+    const auto temporary = path + ".tmp." + std::to_string(::getpid()) + "." +
+                           std::to_string(sequence.fetch_add(1));
+    struct stat original{};
+    const bool had_original = ::stat(path.c_str(), &original) == 0;
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        if (!file) throw std::runtime_error("Cannot write CAMOAI_CONFIG");
+        file << settings.dump(2) << '\n';
+        file.flush();
+        if (!file) {
+            ::unlink(temporary.c_str());
+            throw std::runtime_error("Cannot write CAMOAI_CONFIG");
+        }
+    }
+    const auto mode = had_original ? (original.st_mode & 0777) : 0600;
+    if (::chmod(temporary.c_str(), mode) != 0 || ::rename(temporary.c_str(), path.c_str()) != 0) {
+        ::unlink(temporary.c_str());
+        throw std::runtime_error("Cannot replace CAMOAI_CONFIG");
+    }
+    if (changes.empty()) ::raise(SIGHUP);
+    Json result = Json::object();
+    result["saved"] = true;
+    result["restart_required"] = changes;
+    return result;
 }
 
 Json config_preview(const Config& config) {

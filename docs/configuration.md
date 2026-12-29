@@ -237,6 +237,11 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `encoded.enabled` | boolean | Enable recursive base64, percent and JSON inspection. |
 | `encoded.max_depth` | integer, minimum: 1, maximum: 6 | Maximum decoding depth. |
 | `encoded.max_decoded_bytes` | integer, minimum: 1, maximum: 16777216 | Decoded byte budget per request. |
+| `credentials` | object, no extra keys | Context-based credential field detection in logs, assignments, JSON and tool output. |
+| `credentials.fields` | array, minimum items: 1, maximum items: 256, unique items: True | Exact case-insensitive credential field names, replacing the default list. |
+| `credentials.additional_fields` | array, minimum items: 1, maximum items: 256, unique items: True | Additional credential field names appended to the defaults. |
+| `credentials.action` | string, enum: mask, redact, block, flag | Action for context-detected credential values. |
+| `credentials.min_length` | integer, minimum: 1, maximum: 256 | Minimum value length for a credential field match. |
 | `json_context` | object, no extra keys | Field-path and alias policy for PII in nested JSON, serialized tool arguments and results. |
 | `json_context.enabled` | boolean | Enable JSON-context field detection; false clears the fields. |
 | `json_context.fields` | object, extra keys: value | Named field groups replacing the default date_of_birth/address policy. |

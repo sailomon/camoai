@@ -533,6 +533,7 @@ set(CAMO_MASKING_SOURCES
     src/masking/validators_text.cpp
     src/masking/builtin_patterns.cpp
     src/masking/guard_index.cpp
+    src/masking/credentials.cpp
     src/masking/json_context.cpp
     src/masking/repeated_mentions.cpp)
 set(CAMOAI_ONNXRUNTIME_ROOT "" CACHE PATH "Optional ONNX Runtime distribution")
@@ -776,8 +777,10 @@ if(BUILD_TESTING)
         config_parse_validation_helpers config_parse_providers_gateway_and_issues
         config_from_env_sections_overrides_and_errors config_pseudonym_defaults_and_key_files)
     add_core_group(credentials
+        credential_context_detection credentials_redacted_by_default_with_explicit_overrides
         secret_format_fixture prose_pii_fixture multilingual_local_pii_fixture
-        deterministic_pii_detection gateway_credential_fingerprint_is_keyed)
+        deterministic_pii_detection vendor_secret_boundary_regressions
+        phone_pair_split_matches_individual_masks gateway_credential_fingerprint_is_keyed)
     add_core_group(context
         json_context_field_paths_aliases_and_protocol_ids
         stable_pseudonyms_are_scoped_and_request_local inflected_repeated_mentions
@@ -1088,13 +1091,13 @@ if(BUILD_TESTING)
         if(NOT CAMOAI_NODE)
             message(FATAL_ERROR "Dashboard browser tests require Node.js")
         endif()
-        add_test(NAME dashboard_browser COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_browser.cjs $<TARGET_FILE:camoai>)
+        add_test(NAME dashboard_browser COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_browser.mjs $<TARGET_FILE:camoai>)
         set_tests_properties(dashboard_browser PROPERTIES TIMEOUT 180)
     endif()
     if(CAMOAI_NODE)
-        add_test(NAME dashboard_time COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_time.cjs)
+        add_test(NAME dashboard_time COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_time.mjs)
         set_tests_properties(dashboard_time PROPERTIES ENVIRONMENT "TZ=UTC;LANG=C;LC_ALL=C")
-        add_test(NAME dashboard_tabs COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_tabs.cjs)
+        add_test(NAME dashboard_tabs COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_tabs.mjs)
     endif()
 
     add_executable(camo_bench tests/benchmark.cpp)
@@ -1243,6 +1246,8 @@ if(BUILD_TESTING)
     add_integration_group(integration_limits_routes local_routes_and_limits)
     add_integration_group(integration_privacy_secret_source secret_source_failure_is_a_stable_503)
     add_integration_group(integration_privacy_unknown_fields privacy_unknown_fields_config)
+    add_integration_group(integration_privacy_credentials credential_context_outbound_payload
+        credential_redaction_json_sse_tools)
     add_integration_group(integration_privacy_json_context json_context_outbound_payload)
     add_integration_group(integration_protocol_tool_blocks responses_tool_result_block_lists_are_checked)
     add_integration_group(integration_gateway_auth gateway_auth_scopes_and_management gateway_limits_and_leases)

@@ -55,7 +55,7 @@ endfunction()
 
 set(config_validation_groups
     server_capacity server_logging_config privacy_profiles privacy_media privacy_ocr
-    json_context providers_sensitive providers_sensitive_aggregation
+    credentials_json json_context providers_sensitive providers_sensitive_aggregation
     gateway_basics gateway_scopes ner_backend)
 if(DEFINED GROUP AND NOT GROUP IN_LIST config_validation_groups)
     message(FATAL_ERROR "Unknown config validation group: ${GROUP}")
@@ -149,9 +149,18 @@ validate_error([[{"privacy":{"ocr":{"command":["tesseract","{input}"],"timeout_m
 validate_error([[{"privacy":{"ocr":{"command":["tesseract","{input}"],"extra":1}}}]] "Unknown privacy.ocr setting")
 endif()
 
+group_enabled(credentials_json)
+if(enabled)
+validate([[{"credentials":{"fields":["smtp_secret","presented_key"],"action":"redact","min_length":6}}]] 0)
+validate([[{"credentials":{"fields":[]}}]] 2)
+validate([[{"credentials":{"fields":["bad field"]}}]] 2)
+validate([[{"credentials":{"action":"skip"}}]] 2)
+validate([[{"credentials":{"min_length":0}}]] 2)
+validate([[{"credentials":{"unknown":true}}]] 2)
+endif()
+
 group_enabled(json_context)
 if(enabled)
-validate_error([[{"credentials":{"fields":["smtp_secret","presented_key"],"action":"redact","min_length":6}}]] "Unknown configuration field: credentials")
 validate([[{"json_context":{"enabled":true,"fields":{"record_id":{"aliases":["recordId"],"paths":["records[*].id"],"action":"mask"}},"additional_fields":{"dob":["dateOfBirth"]}}}]] 0)
 validate_error([[{"json_context":{"fields":{"x":{"paths":["bad path"]}}}}]] "Invalid JSON context path")
 validate_error([[{"json_context":{"fields":{"x":{"action":"skip"}}}}]] "Expected mask, redact, flag or block")

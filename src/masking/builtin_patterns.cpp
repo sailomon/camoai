@@ -90,7 +90,7 @@ std::size_t builtin_cost(std::string_view name, std::string_view expression) {
 } // namespace
 
 Patterns build_patterns(const Json& config, bool classify,
-                        std::size_t regex_shards,
+                        const CredentialSettings* configured, std::size_t regex_shards,
                         ParallelStrategy strategy,
                         std::shared_ptr<AdaptiveWeights> adaptive_weights) {
     std::map<std::string, std::string> builtins = {
@@ -122,7 +122,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"square", R"(\b(?:sq0atp-|sq0csp-|EAAA)[A-Za-z0-9_-]{22,60})"},
         {"databricks", R"(\bdapi[a-f0-9]{32}(?:-\d)?\b)"},
         {"grafana", R"(\bglsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8}\b)"},
-        {"docker", R"(\bdckr_pat_[A-Za-z0-9_-]{27}\b)"},
+        {"docker", {}},
         {"doppler", R"(\bdp\.(?:pt|st|ct)\.[A-Za-z0-9]{43}\b)"},
         {"onepassword", R"(\bops_eyJ[A-Za-z0-9+/]{250,}={0,3})"},
         {"mailchimp", R"(\b[a-fA-F0-9]{32}-us\d{1,2}\b)"},
@@ -147,6 +147,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"ssn", {}},
         {"bearer", {}},
         {"date_of_birth", {}},
+        {"credential", {}},
         {"filesystem_path", {}},
         {"crypto_wallet", {}},
         {"de_steuer_id", {}},
@@ -192,6 +193,8 @@ Patterns build_patterns(const Json& config, bool classify,
                attribute + "\\b(?:=[^;\\r\\n]*)?))";
     }();
     std::map<std::string, Deterministic> deterministic = {
+        {"docker", {R"(\bdckr_pat_[A-Za-z0-9_-]{27})",
+                    validate_docker_token, PatternAction::redact}},
         {"azure_ad_secret", {R"([A-Za-z0-9_~.]{3}\dQ~[A-Za-z0-9_~.-]{31,34})",
                              validate_azure_ad_secret, PatternAction::redact}},
         {"uuid", {
@@ -252,6 +255,7 @@ Patterns build_patterns(const Json& config, bool classify,
             throw std::runtime_error("Unknown or repeated disabled detector");
         }
     }
+    const auto credentials = configured ? *configured : default_credentials();
     const auto actions = config.value("builtin_actions", Json::object());
     if (!actions.is_object()) throw std::invalid_argument("Expected a builtin_actions object");
     for (const auto& [name, value] : actions.items()) {
@@ -288,7 +292,7 @@ Patterns build_patterns(const Json& config, bool classify,
     for (auto action : {PatternAction::mask, PatternAction::redact, PatternAction::block, PatternAction::flag}) {
         ActionGroup group{action, {}};
         for (const auto& [name, pattern] : builtins) {
-            if (deterministic.contains(name)) continue;
+            if (name == "credential" || deterministic.contains(name)) continue;
             const auto selected = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
             if (selected != action || builtin_allow.contains(name)) continue;
             group.candidates.push_back({name, pattern, builtin_prefilter(name), builtin_cost(name, pattern)});
@@ -481,6 +485,23 @@ Patterns build_patterns(const Json& config, bool classify,
             }
         }
     }
+    if (builtins.contains("credential") && credentials.enabled && !credentials.fields.empty()) {
+        const auto action = actions.contains("credential")
+            ? pattern_action(actions.at("credential")) : credentials.action;
+        const auto offset = static_cast<unsigned>(groups->size());
+        if (classify) groups->push_back("credential");
+        Pattern pattern{nullptr, groups, 1, action, offset};
+        pattern.credential_scanner = std::make_shared<CredentialScanner>(
+            credentials.fields, credentials.min_length);
+        pattern.capture_count = 4;
+        pattern.target_groups = {2, 3, 4};
+        pattern.credential_pattern = true;
+        pattern.estimated_cost = builtin_cost("credential", {});
+        pattern.detector_id = "credential";
+        if (builtin_allow.contains("credential"))
+            pattern.exceptions = exceptions(builtin_allow.at("credential"), action);
+        patterns.push_back(std::move(pattern));
+    }
     for (const auto& [name, rule] : deterministic) {
         if (!builtins.contains(name)) continue;
         const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : rule.default_action;
@@ -502,6 +523,15 @@ Patterns build_patterns(const Json& config, bool classify,
         pattern.target_groups = rule.target_groups;
         pattern.guard = builtin_prefilter(name);
         pattern.fast_scanner = std::move(fast_scanner);
+        if (name == "phone") {
+            pattern.splitter = std::make_shared<Pattern::Splitter>(
+                [](std::string_view text, std::size_t start, std::size_t end,
+                   std::vector<Detection>& out) {
+                    for (const auto& [piece_start, piece_end] :
+                         split_phone_candidates(text, start, end))
+                        out.emplace_back(piece_start, piece_end);
+                });
+        }
         pattern.estimated_cost = builtin_cost(name, expression);
         pattern.detector_id = "deterministic:" + name;
         if (builtin_allow.contains(name))
@@ -511,7 +541,7 @@ Patterns build_patterns(const Json& config, bool classify,
     // Isolate rules with exceptions so an allowed match cannot hide another detector.
     for (const auto& [name, values] : builtin_allow.items()) {
         if (!builtins.contains(name)) throw std::invalid_argument("Unknown allowlisted built-in");
-        if (deterministic.contains(name)) continue;
+        if (name == "credential" || deterministic.contains(name)) continue;
         const auto offset = static_cast<unsigned>(groups->size());
         auto expression = builtins.at(name);
         if (classify) {

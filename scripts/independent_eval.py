@@ -196,6 +196,20 @@ def evaluate(binary, split, shard=None, expect_ner=None):
         if has_labels:
             if len(predicted) != result['masked'] + result['redacted']:
                 raise RuntimeError('labeled spans do not match masked and redacted counts')
+            aligned, alignment = _align_masked_spans_detailed(text, result['preview'])
+            if alignment.get('fallback'):
+                raise RuntimeError('mask alignment used fallback diff')
+            merged = alignment.get('merged', 0)
+            if merged:
+                merged_groups += merged
+                merged_cases += 1
+            preview_spans = {(a, b) for a, b, _ in aligned}
+            predicted_chars = {i for start, end, _ in predicted for i in range(start, end)}
+            preview_chars = {i for start, end in preview_spans for i in range(start, end)}
+            if predicted_chars != preview_chars:
+                raise RuntimeError('labeled spans do not match preview')
+            if len(preview_spans) != result['masked'] + result['redacted'] - merged:
+                raise RuntimeError('ambiguous mask alignment')
         else:
             aligned, alignment = _align_masked_spans_detailed(text, result['preview'])
             if alignment.get('fallback'):

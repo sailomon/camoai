@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
+#include "api/mcp.hpp"
 #include "api/protocol.hpp"
 #include "core/credential_fingerprint.hpp"
 
@@ -13,6 +14,122 @@
 #include <vector>
 
 using camo::Json;
+
+BOOST_AUTO_TEST_CASE(credential_context_detection) {
+    camo::Masking masking;
+    const auto smtp = "AbCdEfGhIjKlMn";
+    const auto presented = "presented-value-1234567890";
+    const auto text = std::string(
+        "presented_key=") + presented + " smtp_secret=" + smtp +
+        " password_policy=strong token_count=42 public_key=visible "
+        "\"smtp_secret\": \"quoted-secret\"";
+    const auto masked = masking.mask(text);
+    BOOST_CHECK(!masked.contains(smtp));
+    BOOST_CHECK(!masked.contains(presented));
+    BOOST_CHECK(!masked.contains("quoted-secret"));
+    BOOST_CHECK(masked.contains("password_policy=strong"));
+    BOOST_CHECK(masked.contains("token_count=42"));
+    BOOST_CHECK(masked.contains("public_key=visible"));
+    BOOST_CHECK(masked.contains("presented_key=[REDACTED]"));
+    BOOST_CHECK(masked.contains("smtp_secret=[REDACTED]"));
+    BOOST_CHECK(masked.contains("\"smtp_secret\": \"[REDACTED]\""));
+    BOOST_CHECK(masking.restore(masked) == masked);
+
+    const auto credentials = std::make_shared<camo::CredentialSettings>(camo::load_credentials(Json{
+        {"credentials", {{"fields", Json::array({"smtp_secret", "custom_token"})}, {"min_length", 6}}}
+    }));
+    const auto patterns = camo::load_patterns(Json::object(), false, credentials.get());
+    camo::DetectionPolicy policy;
+    policy.patterns = patterns;
+    policy.credentials = credentials;
+    camo::Masking configured(policy);
+    BOOST_CHECK(configured.mask("custom_token=abcdef") == "custom_token=[REDACTED]");
+    BOOST_CHECK(configured.mask("custom_token=abc") == "custom_token=abc");
+    BOOST_CHECK(configured.mask("api_key=abcdef") == "api_key=abcdef");
+
+    Json native = Json::parse(R"({
+        "model":"mock",
+        "messages":[{"role":"user","content":"hello"}],
+        "tools":[{"type":"function","function":{"name":"read"}}]
+    })");
+    camo::Masking default_masking;
+    camo::mask_request(native, default_masking);
+    Json call = Json::parse(R"({"model":"mock","input":[{"type":"function_call","arguments":"{\"smtp_secret\":\"AbCdEfGhIjKlMn\",\"safe\":\"ok\"}"}]})");
+    BOOST_CHECK(!camo::mask_native(call, default_masking, camo::Api::responses));
+    const auto outbound = call.dump();
+    BOOST_CHECK(!outbound.contains(smtp));
+    BOOST_CHECK(outbound.contains("smtp_secret"));
+    BOOST_CHECK(outbound.contains("safe"));
+    const auto args = Json::parse(call["input"][0]["arguments"].get<std::string>());
+    BOOST_CHECK(args["smtp_secret"] == "[REDACTED]");
+    BOOST_CHECK(args["safe"] == "ok");
+    camo::restore_native(call, default_masking);
+    const auto restored = Json::parse(call["input"][0]["arguments"].get<std::string>());
+    BOOST_CHECK(restored["smtp_secret"] == "[REDACTED]");
+}
+
+BOOST_AUTO_TEST_CASE(credentials_redacted_by_default_with_explicit_overrides) {
+    camo::Masking defaults;
+    const std::string smtp = "AbCdEfGhIjKlMn";
+    const std::string presented = "presented-value-1234567890";
+    const std::string db_password = "SyntheticDbPass123";
+    const std::string text = "presented_key=" + presented + " smtp_secret=" + smtp +
+        " dsn=postgresql://bench:" + db_password + "@db.example.invalid:5432/app "
+        "AKIA0000000000000000";
+    const auto masked = defaults.mask(text);
+    for (const auto* secret_value : {presented.c_str(), smtp.c_str(), db_password.c_str(),
+             "AKIA0000000000000000"})
+        BOOST_CHECK(!masked.contains(secret_value));
+    BOOST_CHECK(masked.contains("[REDACTED]"));
+    BOOST_CHECK(masked.contains("presented_key=[REDACTED]"));
+    BOOST_CHECK(masked.contains("smtp_secret=[REDACTED]"));
+    BOOST_CHECK(masked.find("CAMO_") == std::string::npos);
+    BOOST_CHECK(defaults.restore(masked) == masked);
+    const auto mail_token = defaults.mask("alice@example.org");
+    BOOST_CHECK(mail_token.starts_with("CAMO_"));
+    BOOST_CHECK(defaults.restore(mail_token) == "alice@example.org");
+
+    Json tool_body = Json::parse(R"({
+        "model": "mock",
+        "messages": [
+            {"role": "user", "content": "save"},
+            {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function",
+             "function": {"name": "save", "arguments": "{\"presented_key\":\"presented-value-1234567890\",\"smtp_secret\":\"AbCdEfGhIjKlMn\",\"safe\":\"ok\"}"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "{\"dsn\":\"postgresql://bench:SyntheticDbPass123@db.example.invalid:5432/app\",\"safe\":\"ok\"}"}
+        ]
+    })");
+    camo::Masking tool_masking;
+    camo::mask_request(tool_body, tool_masking);
+    const auto outbound = tool_body.dump();
+    for (const auto* secret_value : {presented.c_str(), smtp.c_str(), db_password.c_str()})
+        BOOST_CHECK(!outbound.contains(secret_value));
+    BOOST_CHECK(outbound.contains("[REDACTED]"));
+    const auto arguments = Json::parse(tool_body["messages"][1]["tool_calls"][0]["function"]["arguments"].get<std::string>());
+    BOOST_CHECK(arguments.at("presented_key") == "[REDACTED]");
+    BOOST_CHECK(arguments.at("smtp_secret") == "[REDACTED]");
+    BOOST_CHECK(arguments.at("safe") == "ok");
+    const auto tool_result = Json::parse(tool_body["messages"][2]["content"].get<std::string>());
+    BOOST_CHECK(tool_result.at("dsn") == "[REDACTED]");
+    BOOST_CHECK(tool_result.at("safe") == "ok");
+    BOOST_CHECK(tool_masking.restore(outbound) == outbound);
+
+    const auto credentials = std::make_shared<camo::CredentialSettings>(camo::load_credentials(Json::parse(R"({
+        "credentials": {"action": "mask"}
+    })")));
+    const auto pattern_config = Json::parse(R"({
+        "builtin_actions": {"connection_string": "mask", "credential": "mask", "aws": "mask"}
+    })");
+    camo::DetectionPolicy policy;
+    policy.patterns = camo::load_patterns(pattern_config, false, credentials.get());
+    policy.credentials = credentials;
+    camo::Masking reversible(policy);
+    const auto restored = reversible.mask(text);
+    BOOST_CHECK(restored.contains("CAMO_"));
+    BOOST_CHECK(!restored.contains(presented));
+    BOOST_CHECK(!restored.contains(smtp));
+    BOOST_CHECK(!restored.contains(db_password));
+    BOOST_CHECK(reversible.restore(restored) == text);
+}
 
 BOOST_AUTO_TEST_CASE(secret_format_fixture) {
     std::ifstream input(std::string(CAMOAI_TEST_FIXTURES_DIR) + "/secret_formats.json");
@@ -182,6 +299,38 @@ BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
     camo::Masking disabled_masking(disabled);
     BOOST_CHECK_EQUAL(disabled_masking.mask("call +1-415-555-0134 from 203.0.113.10"),
                       "call +1-415-555-0134 from 203.0.113.10");
+}
+
+BOOST_AUTO_TEST_CASE(vendor_secret_boundary_regressions) {
+    auto repeat = [](char c, std::size_t n) { return std::string(n, c); };
+
+    const std::string docker = "dckr_pat_" + repeat('A', 26) + "-";
+    const std::string azure = "abc1Q~" + repeat('A', 34);
+    camo::Masking masking;
+    BOOST_CHECK_EQUAL(masking.mask(docker), "[REDACTED]");
+    BOOST_CHECK_EQUAL(masking.mask(docker + " tail"), "[REDACTED] tail");
+    BOOST_CHECK_EQUAL(masking.mask("\"" + docker + "\""), "\"[REDACTED]\"");
+    BOOST_CHECK_EQUAL(masking.mask(docker + "Z"), docker + "Z");
+
+    BOOST_CHECK_EQUAL(masking.mask(azure), "[REDACTED]");
+    BOOST_CHECK_EQUAL(masking.mask(azure + "."), "[REDACTED].");
+    BOOST_CHECK_EQUAL(masking.mask(azure + ". tail"), "[REDACTED]. tail");
+    BOOST_CHECK_EQUAL(masking.mask(azure + ".extra"), azure + ".extra");
+    BOOST_CHECK_EQUAL(masking.mask("x" + azure), "x" + azure);
+}
+
+BOOST_AUTO_TEST_CASE(phone_pair_split_matches_individual_masks) {
+    const auto key = camo::parse_pseudonym_key(std::string(64, 'a'));
+    camo::Masking masking(camo::default_patterns(), {}, key, "phone-pair");
+    const std::string first = "+14155552671";
+    const std::string second = "00442071234567";
+    const auto masked_first = masking.mask(first);
+    const auto masked_second = masking.mask(second);
+    BOOST_CHECK(masked_first.starts_with("CAMO_"));
+    BOOST_CHECK(masked_second.starts_with("CAMO_"));
+    BOOST_CHECK_NE(masked_first, masked_second);
+    BOOST_CHECK_EQUAL(masking.mask(first + " " + second), masked_first + " " + masked_second);
+    BOOST_CHECK_EQUAL(masking.mask(first + " 90210"), masked_first + " 90210");
 }
 
 BOOST_AUTO_TEST_CASE(gateway_credential_fingerprint_is_keyed) {

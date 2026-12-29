@@ -18,7 +18,7 @@ bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_
     if (start > 0 && word(static_cast<unsigned char>(text[start - 1]))) return false;
     if (end < text.size()) {
         const auto next = static_cast<unsigned char>(text[end]);
-        if (next == '_') return false;
+        if (next == '_' || std::isdigit(next) != 0) return false;
         if (std::isalpha(next) != 0 &&
             !((next == 'r' || next == 'R') && end + 1 < text.size() && text[end + 1] == '.'))
             return false;
@@ -70,6 +70,25 @@ bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_
 bool validate_azure_ad_secret(std::string_view text, std::size_t start, std::size_t end) {
     auto token = [](unsigned char c) {
         return std::isalnum(c) != 0 || c == '_' || c == '~' || c == '.' || c == '-';
+    };
+    if (start > 0 && token(static_cast<unsigned char>(text[start - 1]))) return false;
+    if (end == text.size()) return true;
+    const auto next = static_cast<unsigned char>(text[end]);
+    if (!token(next)) return true;
+    // Sentence punctuation may follow a maximum-length secret, but only when it
+    // is not the start of a longer token continuation (for example ".extra").
+    if (next == '.') {
+        if (end + 1 == text.size()) return true;
+        const auto after = static_cast<unsigned char>(text[end + 1]);
+        return std::isspace(after) != 0 || after == '"' || after == '\'' ||
+               after == ')' || after == ']' || after == '}';
+    }
+    return false;
+}
+
+bool validate_docker_token(std::string_view text, std::size_t start, std::size_t end) {
+    auto token = [](unsigned char c) {
+        return std::isalnum(c) != 0 || c == '_' || c == '-';
     };
     return (start == 0 || !token(static_cast<unsigned char>(text[start - 1]))) &&
            (end == text.size() || !token(static_cast<unsigned char>(text[end])));

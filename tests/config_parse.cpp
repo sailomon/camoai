@@ -337,7 +337,7 @@ BOOST_AUTO_TEST_CASE(config_parse_providers_gateway_and_issues) {
                     .find("Invalid setting value type") != std::string::npos);
     BOOST_CHECK(config_issue(Json{{"privacy", "bad"}}).find("privacy:") != std::string::npos);
     BOOST_CHECK(config_issue(Json{{"gateway", "bad"}}).find("gateway:") != std::string::npos);
-    BOOST_CHECK(config_issue(Json{{"credentials", 5}}).find("Unknown configuration field") != std::string::npos);
+    BOOST_CHECK(config_issue(Json{{"credentials", 5}}).find("credentials:") != std::string::npos);
     BOOST_CHECK(config_issue(Json{{"json_context", 5}}).find("json_context:") != std::string::npos);
     BOOST_CHECK(config_issue(Json{{"providers", Json::object()}})
                     .find("Expected named providers") != std::string::npos);
@@ -460,6 +460,7 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
                      {"repeated_mentions", true},
                      {"ocr", {{"command", {"ocr", "{input}"}}, {"timeout_ms", 500},
                               {"max_output_bytes", 1000}}}}},
+        {"credentials", {{"fields", {"api_key"}}}},
         {"json_context", {{"enabled", true}}},
         {"discovery", {{"enabled", true}}},
         {"parallelism", {{"parallel_strategy", "lpt"}}},
