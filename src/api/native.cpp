@@ -314,6 +314,8 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
         type == "response.completed" || type == "response.incomplete" || type == "response.failed";
     const bool error = type == "error" || type == "response.failed";
     if (error) {
+        fragments_.clear();
+        names_.clear();
         send(chunk, event);
         done_ = true;
         return;
@@ -413,6 +415,10 @@ void SseResponse::native_event(std::string_view event, std::string_view data) {
                 names_.erase(slot);
             }
         }
+    }
+    if (terminal) {
+        fragments_.clear();
+        names_.clear();
     }
     send(chunk, event);
     if (terminal) done_ = true;

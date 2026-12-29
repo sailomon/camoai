@@ -21,13 +21,13 @@ struct Stream {
     std::vector<Json> events;
     camo::SseResponse decoder;
 
-    explicit Stream(Api api)
+    explicit Stream(Api api, std::size_t event_limit = camo::defaults::sse_event_bytes)
         : decoder(masking,
                   [this](std::string_view frame) {
                       if (frame.starts_with("data: {"))
                           events.push_back(Json::parse(frame.substr(6)));
                   },
-                  api) {}
+                  api, event_limit) {}
 
     void send(const Json& chunk) { decoder.feed("data: " + chunk.dump() + "\n\n"); }
 };
@@ -455,7 +455,7 @@ BOOST_AUTO_TEST_CASE(native_pending_fragments_are_isolated_by_output) {
     Stream stream(Api::responses);
     stream.masking.mask("owner@example.org");
     stream.send({{"type", "response.mcp_call_arguments.delta"}, {"delta", "CAMO"}});
-    for (const auto& event : Json::parse(R"([
+    const auto passthrough = Json::parse(R"([
         {"type":"response.created"},
         {"type":"response.output_text.delta"},
         {"type":"response.output_text.delta","delta":{}},
@@ -463,29 +463,103 @@ BOOST_AUTO_TEST_CASE(native_pending_fragments_are_isolated_by_output) {
         {"type":"response.output_text.done"},
         {"type":"response.mcp_call_arguments.done","content_index":1},
         {"type":"response.mcp_call_arguments.done","summary_index":1}
-    ])"))
+    ])");
+    for (const auto& event : passthrough)
         stream.send(event);
     BOOST_REQUIRE_EQUAL(stream.events.size(), 8u);
+    BOOST_CHECK(stream.events[0] == Json::parse(R"({"type":"response.mcp_call_arguments.delta","delta":""})"));
+    for (std::size_t i = 0; i < passthrough.size(); ++i)
+        BOOST_CHECK(stream.events[i + 1] == passthrough[i]);
     stream.send({{"type", "response.output_item.done"}, {"output_index", 0}});
     BOOST_REQUIRE_EQUAL(stream.events.size(), 10u);
-    BOOST_CHECK(stream.events[8].at("delta") == "CAMO");
+    BOOST_CHECK(stream.events[8] == Json::parse(R"({"type":"response.mcp_call_arguments.delta","delta":"CAMO"})"));
+    BOOST_CHECK(stream.events[9] == Json::parse(R"({"type":"response.output_item.done","output_index":0})"));
     stream.send({{"type", "response.incomplete"}});
+    BOOST_REQUIRE_EQUAL(stream.events.size(), 11u);
+    BOOST_CHECK(stream.events[10] == Json::parse(R"({"type":"response.incomplete"})"));
     BOOST_CHECK(stream.decoder.done());
+    stream.send({{"type", "response.completed"}});
+    BOOST_CHECK_EQUAL(stream.events.size(), 11u);
     Stream failed(Api::responses);
     failed.send({{"type", "response.failed"}});
     BOOST_CHECK(failed.decoder.done());
+
+    Stream scoped(Api::responses);
+    scoped.masking.restore_rules.fields["Read"]["private"] = false;
+    const std::string secret = "owner@example.org";
+    const auto token = scoped.masking.mask(secret);
+    const auto args = Json{{"public", token}, {"private", token}}.dump();
+    scoped.send({{"type", "response.output_item.added"}, {"output_index", 0}, {"item", {{"name", "Read"}}}});
+    scoped.send({{"type", "response.output_item.added"}, {"output_index", 1}, {"item", {{"name", "Read"}}}});
+    scoped.send({{"type", "response.function_call_arguments.delta"}, {"output_index", 1}, {"delta", args}});
+    scoped.send({{"type", "response.function_call_arguments.delta"}, {"output_index", 0}, {"delta", args}});
+    BOOST_REQUIRE_EQUAL(scoped.events.size(), 4u);
+    BOOST_CHECK(scoped.events[2].at("delta") == "");
+    BOOST_CHECK(scoped.events[3].at("delta") == "");
+    BOOST_CHECK_EQUAL(scoped.decoder.buffered_bytes(), 8u + 2 * args.size());
+    scoped.send({{"type", "response.output_item.done"}, {"output_index", 1}});
+    BOOST_REQUIRE_EQUAL(scoped.events.size(), 6u);
+    BOOST_CHECK_EQUAL(scoped.events[4].at("type").get<std::string>(), "response.function_call_arguments.delta");
+    BOOST_CHECK_EQUAL(scoped.events[4].at("output_index").get<unsigned>(), 1u);
+    const auto restored1 = Json::parse(scoped.events[4].at("delta").get<std::string>());
+    BOOST_CHECK(restored1.at("public") == secret);
+    BOOST_CHECK(restored1.at("private") == token);
+    BOOST_CHECK(scoped.events[5] == Json::parse(R"({"type":"response.output_item.done","output_index":1})"));
+    BOOST_CHECK_EQUAL(scoped.decoder.buffered_bytes(), 4u + args.size());
+    scoped.send({{"type", "response.output_item.done"}, {"output_index", 1}});
+    BOOST_REQUIRE_EQUAL(scoped.events.size(), 7u);
+    BOOST_CHECK(scoped.events[6] == Json::parse(R"({"type":"response.output_item.done","output_index":1})"));
+    BOOST_CHECK_EQUAL(scoped.decoder.buffered_bytes(), 4u + args.size());
+    scoped.send({{"type", "response.output_item.done"}, {"output_index", 0}});
+    BOOST_REQUIRE_EQUAL(scoped.events.size(), 9u);
+    BOOST_CHECK_EQUAL(scoped.events[7].at("output_index").get<unsigned>(), 0u);
+    const auto restored0 = Json::parse(scoped.events[7].at("delta").get<std::string>());
+    BOOST_CHECK(restored0.at("public") == secret);
+    BOOST_CHECK(restored0.at("private") == token);
+    BOOST_CHECK(scoped.events[8] == Json::parse(R"({"type":"response.output_item.done","output_index":0})"));
+    BOOST_CHECK_EQUAL(scoped.decoder.buffered_bytes(), 0u);
+    scoped.send({{"type", "response.completed"}});
+    BOOST_REQUIRE_EQUAL(scoped.events.size(), 10u);
+    BOOST_CHECK(scoped.events[9] == Json::parse(R"({"type":"response.completed"})"));
+    BOOST_CHECK(scoped.decoder.done());
+
+    Stream ordered(Api::responses);
+    ordered.masking.mask("owner@example.org");
+    ordered.send({{"type", "response.output_text.delta"}, {"output_index", 1}, {"content_index", 0}, {"delta", "CAMO"}});
+    ordered.send({{"type", "response.output_text.delta"}, {"output_index", 0}, {"content_index", 0}, {"delta", "CAMO"}});
+    BOOST_REQUIRE_EQUAL(ordered.events.size(), 2u);
+    BOOST_CHECK(ordered.events[0].at("delta") == "");
+    BOOST_CHECK(ordered.events[1].at("delta") == "");
+    ordered.send({{"type", "response.completed"}});
+    BOOST_REQUIRE_EQUAL(ordered.events.size(), 5u);
+    BOOST_CHECK_EQUAL(ordered.events[2].at("output_index").get<unsigned>(), 0u);
+    BOOST_CHECK(ordered.events[2].at("delta") == "CAMO");
+    BOOST_CHECK_EQUAL(ordered.events[3].at("output_index").get<unsigned>(), 1u);
+    BOOST_CHECK(ordered.events[3].at("delta") == "CAMO");
+    BOOST_CHECK(ordered.events[4] == Json::parse(R"({"type":"response.completed"})"));
+    BOOST_CHECK(ordered.decoder.done());
 }
 
 BOOST_AUTO_TEST_CASE(native_stream_limits_unresolved_fragments) {
     Stream stream(Api::responses);
-    stream.masking.mask("owner@example.org");
+    stream.masking.restore_rules.fields["Read"]["private"] = false;
     auto delta = [&](std::size_t index) {
-        stream.send({{"type", "response.output_text.delta"}, {"output_index", index}, {"delta", "CAMO"}});
+        stream.send({{"type", "response.function_call_arguments.delta"}, {"output_index", index}, {"delta", "x"}});
     };
     for (std::size_t i = 0; i < camo::limits::max_pending_deltas; ++i)
         delta(i);
+    BOOST_CHECK_EQUAL(stream.decoder.buffered_bytes(), camo::limits::max_pending_deltas);
     BOOST_CHECK_THROW(delta(camo::limits::max_pending_deltas), std::length_error);
     BOOST_CHECK_EQUAL(stream.events.size(), camo::limits::max_pending_deltas);
+    BOOST_CHECK_EQUAL(stream.decoder.buffered_bytes(), 0u);
+    BOOST_CHECK(!stream.decoder.done());
+    stream.send({{"type", "response.output_item.done"}, {"output_index", 0}});
+    BOOST_REQUIRE_EQUAL(stream.events.size(), camo::limits::max_pending_deltas + 1);
+    BOOST_CHECK(stream.events.back() == Json::parse(R"({"type":"response.output_item.done","output_index":0})"));
+    stream.send({{"type", "response.completed"}});
+    BOOST_REQUIRE_EQUAL(stream.events.size(), camo::limits::max_pending_deltas + 2);
+    BOOST_CHECK(stream.events.back() == Json::parse(R"({"type":"response.completed"})"));
+    BOOST_CHECK(stream.decoder.done());
 }
 
 BOOST_AUTO_TEST_CASE(messages_flush_only_at_matching_stop_or_terminal) {
@@ -495,10 +569,103 @@ BOOST_AUTO_TEST_CASE(messages_flush_only_at_matching_stop_or_terminal) {
     stream.send({{"type", "content_block_delta"}, {"index", 1}, {"delta", {{"thinking", "opaque"}}}});
     stream.send({{"type", "content_block_stop"}, {"index", 1}});
     BOOST_REQUIRE_EQUAL(stream.events.size(), 3u);
+    const auto first_events = Json::parse(R"([
+        {"type":"content_block_delta","index":0,"delta":{"text":""}},
+        {"type":"content_block_delta","index":1,"delta":{"thinking":"opaque"}},
+        {"type":"content_block_stop","index":1}
+    ])");
+    for (std::size_t i = 0; i < first_events.size(); ++i)
+        BOOST_CHECK(stream.events[i] == first_events[i]);
     stream.send({{"type", "message_stop"}});
     BOOST_REQUIRE_EQUAL(stream.events.size(), 5u);
-    BOOST_CHECK(stream.events[3].at("delta").at("text") == "CAMO");
+    BOOST_CHECK(stream.events[3] == Json::parse(R"({"type":"content_block_delta","index":0,"delta":{"text":"CAMO"}})"));
+    BOOST_CHECK(stream.events[4] == Json::parse(R"({"type":"message_stop"})"));
     BOOST_CHECK(stream.decoder.done());
+    stream.send({{"type", "message_stop"}});
+    BOOST_CHECK_EQUAL(stream.events.size(), 5u);
+
+    Stream stops(Api::messages);
+    stops.masking.restore_rules.fields["Read"]["private"] = false;
+    const std::string secret = "owner@example.org";
+    const auto token = stops.masking.mask(secret);
+    const auto args = Json{{"public", token}, {"private", token}}.dump();
+    auto start = [&](unsigned index) {
+        stops.send({{"type", "content_block_start"}, {"index", index}, {"content_block", {{"name", "Read"}}}});
+    };
+    auto partial = [&](unsigned index) {
+        stops.send({{"type", "content_block_delta"}, {"index", index}, {"delta", {{"partial_json", args}}}});
+    };
+    start(0);
+    start(1);
+    partial(0);
+    partial(1);
+    BOOST_CHECK_EQUAL(stops.decoder.buffered_bytes(), 8u + 2 * args.size());
+    stops.send({{"type", "content_block_stop"}, {"index", 2}});
+    BOOST_REQUIRE_EQUAL(stops.events.size(), 5u);
+    BOOST_CHECK(stops.events[4] == Json::parse(R"({"type":"content_block_stop","index":2})"));
+    BOOST_CHECK_EQUAL(stops.decoder.buffered_bytes(), 8u + 2 * args.size());
+    stops.send({{"type", "content_block_stop"}, {"index", 1}});
+    BOOST_REQUIRE_EQUAL(stops.events.size(), 7u);
+    BOOST_CHECK_EQUAL(stops.events[5].at("type").get<std::string>(), "content_block_delta");
+    BOOST_CHECK_EQUAL(stops.events[5].at("index").get<unsigned>(), 1u);
+    const auto restored1 = Json::parse(stops.events[5].at("delta").at("partial_json").get<std::string>());
+    BOOST_CHECK(restored1.at("public") == secret);
+    BOOST_CHECK(restored1.at("private") == token);
+    BOOST_CHECK(stops.events[6] == Json::parse(R"({"type":"content_block_stop","index":1})"));
+    BOOST_CHECK_EQUAL(stops.decoder.buffered_bytes(), 4u + args.size());
+    stops.send({{"type", "content_block_stop"}, {"index", 1}});
+    BOOST_REQUIRE_EQUAL(stops.events.size(), 8u);
+    BOOST_CHECK(stops.events[7] == Json::parse(R"({"type":"content_block_stop","index":1})"));
+    BOOST_CHECK_EQUAL(stops.decoder.buffered_bytes(), 4u + args.size());
+    stops.send({{"type", "message_stop"}});
+    BOOST_REQUIRE_EQUAL(stops.events.size(), 10u);
+    BOOST_CHECK_EQUAL(stops.events[8].at("index").get<unsigned>(), 0u);
+    const auto restored0 = Json::parse(stops.events[8].at("delta").at("partial_json").get<std::string>());
+    BOOST_CHECK(restored0.at("public") == secret);
+    BOOST_CHECK(restored0.at("private") == token);
+    BOOST_CHECK(stops.events[9] == Json::parse(R"({"type":"message_stop"})"));
+    BOOST_CHECK_EQUAL(stops.decoder.buffered_bytes(), 0u);
+    BOOST_CHECK(stops.decoder.done());
+
+    Stream limited(Api::messages, 512);
+    limited.masking.restore_rules.fields["Read"]["private"] = false;
+    const auto limited_token = limited.masking.mask(secret);
+    const auto limited_args = Json{{"public", limited_token}, {"private", limited_token}}.dump();
+    limited.send({{"type", "content_block_start"}, {"index", 0}, {"content_block", {{"name", "Read"}}}});
+    const std::string chunk(180, 'a');
+    limited.send({{"type", "content_block_delta"}, {"index", 0}, {"delta", {{"partial_json", chunk}}}});
+    limited.send({{"type", "content_block_delta"}, {"index", 0}, {"delta", {{"partial_json", chunk}}}});
+    BOOST_CHECK_EQUAL(limited.decoder.buffered_bytes(), 4u + 2 * chunk.size());
+    BOOST_CHECK_THROW(
+        limited.send({{"type", "content_block_delta"}, {"index", 0}, {"delta", {{"partial_json", chunk}}}}),
+        std::length_error);
+    BOOST_CHECK_EQUAL(limited.events.size(), 3u);
+    BOOST_CHECK_EQUAL(limited.decoder.buffered_bytes(), 0u);
+    BOOST_CHECK(!limited.decoder.done());
+    limited.send({{"type", "content_block_start"}, {"index", 0}, {"content_block", {{"name", "Read"}}}});
+    limited.send({{"type", "content_block_delta"}, {"index", 0}, {"delta", {{"partial_json", limited_args}}}});
+    limited.send({{"type", "content_block_stop"}, {"index", 0}});
+    BOOST_REQUIRE_EQUAL(limited.events.size(), 7u);
+    BOOST_CHECK(limited.events[4].at("delta").at("partial_json") == "");
+    const auto recovered = Json::parse(limited.events[5].at("delta").at("partial_json").get<std::string>());
+    BOOST_CHECK(recovered.at("public") == secret);
+    BOOST_CHECK(recovered.at("private") == limited_token);
+    BOOST_CHECK(limited.events[6] == Json::parse(R"({"type":"content_block_stop","index":0})"));
+    BOOST_CHECK_EQUAL(limited.decoder.buffered_bytes(), 0u);
+    limited.send({{"type", "message_stop"}});
+    BOOST_REQUIRE_EQUAL(limited.events.size(), 8u);
+    BOOST_CHECK(limited.decoder.done());
+
+    Stream errored(Api::responses);
+    errored.masking.restore_rules.fields["Read"]["private"] = false;
+    errored.send({{"type", "response.output_item.added"}, {"output_index", 0}, {"item", {{"name", "Read"}}}});
+    errored.send({{"type", "response.function_call_arguments.delta"}, {"output_index", 0}, {"delta", "{\"a\":1}"}});
+    BOOST_CHECK_GT(errored.decoder.buffered_bytes(), 0u);
+    errored.send({{"type", "response.failed"}});
+    BOOST_REQUIRE_EQUAL(errored.events.size(), 3u);
+    BOOST_CHECK(errored.events[2] == Json::parse(R"({"type":"response.failed"})"));
+    BOOST_CHECK_EQUAL(errored.decoder.buffered_bytes(), 0u);
+    BOOST_CHECK(errored.decoder.done());
 }
 
 BOOST_AUTO_TEST_CASE(request_telemetry_extracts_protocol_fields) {
