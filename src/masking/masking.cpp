@@ -42,11 +42,6 @@ namespace camo {
 using namespace detail;
 
 namespace {
-std::mutex& re2_mutex() {
-    static std::mutex mutex;
-    return mutex;
-}
-
 // Single dedicated worker for ANE NER overlap. Keeping one worker avoids
 // oversubscribing the CPU regex/worker pool and matches ANE serialization.
 class NerExecutor {
@@ -122,10 +117,11 @@ struct PendingNerTask {
     ~PendingNerTask() { wait(); }
 };
 
+// RE2 objects are immutable and thread-safe: concurrent Match calls rely on
+// RE2's internal synchronisation, so scanning can run in parallel.
 bool match_expression(const re2::RE2& expression, std::string_view text,
                       std::size_t start, std::size_t end, re2::RE2::Anchor anchor,
                       std::string_view* submatch, int submatches) {
-    std::lock_guard lock(re2_mutex());
     return expression.Match(text, start, end, anchor, submatch, submatches);
 }
 } // namespace
@@ -503,13 +499,17 @@ static Detections scan_patterns(std::string_view text, const Patterns& patterns_
         std::vector<std::size_t> costs;
         if (workers_->parallel_strategy() != ParallelStrategy::serial) {
             costs.reserve(patterns_.size());
-            for (const auto& pattern : patterns_) {
+            for (std::size_t i = 0; i < patterns_.size(); ++i) {
+                const auto& pattern = patterns_[i];
                 if (pattern.adaptive_shard && adaptive &&
                     workers_->parallel_strategy() == ParallelStrategy::adaptive) {
                     const double cost = adaptive->effective_shard_cost(*pattern.adaptive_shard);
                     costs.push_back(static_cast<std::size_t>(std::max(1.0, cost)));
                 } else {
-                    costs.push_back(pattern.estimated_cost);
+                    // Guard-failing shards return immediately; only rank active work.
+                    const auto& slots = guard_pass[i];
+                    const bool skipped = !slots.empty() && !slots[0];
+                    costs.push_back(skipped ? 1 : pattern.estimated_cost);
                 }
             }
         }
@@ -563,7 +563,6 @@ static void document_surnames(std::string_view text, const Detections& entities,
         const auto full = text.substr(d.start, d.end - d.start);
         std::string_view surname;
         {
-            std::lock_guard lock(re2_mutex());
             if (!RE2::FullMatch(full, full_name, &surname) || RE2::FullMatch(surname, common)) continue;
         }
         auto [it, inserted] = names.try_emplace(surname, Candidate{full, d.confidence, d.redact, d.label});

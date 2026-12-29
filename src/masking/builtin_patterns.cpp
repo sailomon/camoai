@@ -57,27 +57,32 @@ std::size_t expression_cost(std::string_view expression) {
 }
 
 std::size_t builtin_cost(std::string_view name, std::string_view expression) {
-    struct Weight { std::string_view name; std::size_t p50_ns; };
-    // Warm per-detector p50 timings from docs/performance.md (microseconds * 1000).
+    struct Weight { std::string_view name; std::size_t cost_ns; };
+    // Scanner costs measured per detector on a representative 11 KiB prompt
+    // (incremental mask time over the baseline pipeline, microseconds * 1000).
     static constexpr Weight measured[] = {
-        {"private_key", 76250}, {"email", 79375}, {"openai", 77458},
-        {"aws", 75667}, {"github", 83208}, {"gitlab", 77542},
-        {"azure", 77750}, {"google", 83250}, {"stripe", 81500},
-        {"connection_string", 87583}, {"api_key", 87625}, {"cookie_header", 87167},
-        {"github_pat", 76667}, {"slack", 76334}, {"jwt", 80000},
-        {"phone", 74625}, {"ipv4", 76916}, {"ipv6", 81250},
-        {"mac_address", 86917}, {"payment_card", 78792}, {"iban", 79417},
-        {"bic_swift", 87708}, {"vin", 81333}, {"imei", 80709},
-        {"iccid", 82041}, {"passport", 76458}, {"tax_id", 76250},
-        {"account_number", 77333}, {"ein", 76500}, {"customer_id", 76792},
-        {"pesel", 75334}, {"nip", 74708}, {"regon", 75208},
-        {"ssn", 76750}, {"bearer", 78458}, {"prose_secret", 84416},
-        {"payment_code", 84250}, {"postal_address", 88833}, {"date_of_birth", 83625},
-        {"record_id", 102542}, {"credential", 80500}, {"filesystem_path", 113750},
-        {"crypto_wallet", 90583},
+        {"private_key", 71583}, {"email", 61917}, {"openai", 71708},
+        {"aws", 70583}, {"github", 132291}, {"gitlab", 49958},
+        {"azure", 77208}, {"google", 137458}, {"api_key", 141542},
+        {"cookie_header", 149124}, {"stripe", 73499}, {"connection_string", 139208},
+        {"github_pat", 50792}, {"slack", 50791}, {"jwt", 70749},
+        {"uuid", 79291}, {"cookie_pair", 82458}, {"phone", 96583},
+        {"ipv4", 46833}, {"ipv6", 94083}, {"mac_address", 99333},
+        {"payment_card", 63749}, {"iban", 70250}, {"bic_swift", 146625},
+        {"vin", 85583}, {"imei", 87083}, {"iccid", 85750},
+        {"pesel", 44208},
+        {"nip", 47291}, {"regon", 43833}, {"ssn", 43333},
+        {"bearer", 80166}, {"postal_address", 137208}, {"date_of_birth", 109124},
+        {"filesystem_path", 363666}, {"crypto_wallet", 146499},
+        {"de_steuer_id", 38583}, {"de_ust_idnr", 33791},
+        {"fr_nir", 65833}, {"fr_siren", 34166}, {"fr_siret", 99666},
+        {"es_dni", 38708}, {"it_codice_fiscale", 36999}, {"it_partita_iva", 34166},
+        {"nl_bsn", 34166}, {"pt_nif", 34249}, {"sv_personnummer", 35041},
+        {"sv_organisationsnummer", 36333}, {"uk_nino", 37208},
+        {"uk_nhs", 64291}, {"uk_utr", 38166},
     };
     for (const auto& weight : measured) {
-        if (weight.name == name) return weight.p50_ns;
+        if (weight.name == name) return weight.cost_ns;
     }
     return 70000 + expression_cost(expression) / 2;
 }
@@ -296,6 +301,15 @@ Patterns build_patterns(const Json& config, bool classify,
         }
     }
     const bool adaptive = strategy == ParallelStrategy::adaptive;
+    // LPT can merge an action group into a single alternation shard: one scan over
+    // the text is cheaper than several shards scanning independently, and the OR
+    // guard still skips the whole group cheaply when no member prefilter matches.
+    // Keep splitting when the other tasks alone cannot fill the worker budget.
+    std::size_t other_tasks = custom.size();
+    for (const auto& [name, rule] : deterministic)
+        if (builtins.contains(name)) ++other_tasks;
+    const bool merge_lpt_groups = strategy == ParallelStrategy::lpt &&
+        other_tasks + action_groups.size() >= std::max<std::size_t>(1, regex_shards);
     std::vector<AdaptiveDetector> adaptive_detectors;
     std::vector<AdaptiveShardLayout> adaptive_layouts;
     const auto target_shards = std::max<std::size_t>(1, std::min(regex_shards, detectors_total));
@@ -430,7 +444,12 @@ Patterns build_patterns(const Json& config, bool classify,
             }
             continue;
         }
-        if (strategy == ParallelStrategy::lpt) {
+        if (strategy == ParallelStrategy::lpt && merge_lpt_groups) {
+            std::vector<const Candidate*> members;
+            members.reserve(group.candidates.size());
+            for (const auto& candidate : group.candidates) members.push_back(&candidate);
+            add_shard(group, members);
+        } else if (strategy == ParallelStrategy::lpt) {
             std::vector<std::vector<const Candidate*>> shards(group.shards);
             std::vector<std::size_t> loads(group.shards, 0);
             std::vector<std::size_t> order(group.candidates.size());
