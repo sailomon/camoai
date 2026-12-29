@@ -329,5 +329,6 @@ std::string find_metaspace(const Json& node, std::string fallback) {
     return fallback;
 }
 
-} // namespace camo::detail
 #endif
+
+} // namespace camo::detail
