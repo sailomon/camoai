@@ -263,12 +263,12 @@ function openChart(k){
  svg.onpointerleave=()=>{cross.setAttribute('display','none');dots.forEach(d=>d.setAttribute('display','none'));readout.textContent='Move the cursor over the chart'};
 }
 const categorySort={key:'value',dir:'desc'};
-function renderCards(stats){lastStats=stats;const cards=$('#cards');cards.replaceChildren();sample(stats);
+function renderCards(stats){stats=stats||{};lastStats=stats;const cards=$('#cards');cards.replaceChildren();sample(stats);
  for(const [k,label,color,cumulative] of CARD_LABELS){if(!(k in stats))continue;
   const article=node(cards,'article','');article.className='card';
   node(article,'small',label);
   const raw=(k==='input_tokens'||k==='output_tokens')&&!stats.token_reports?'n/a':stats[k];
-  node(article,'strong',typeof raw==='number'?fmt(raw):raw);
+  node(article,'strong',typeof raw==='number'?fmt(raw):(raw??'n/a'));
   const series=visibleSeries(k);
   if(series.length){article.append(sparkline(k,[{series,color,label}]));
    const last=series[series.length-1].v;
@@ -498,7 +498,7 @@ function pagerButtons(container,{pages=1,onGo=null}={}){
  pagerButton(pager,'next','Next page',page>=total-1,()=>onGo&&onGo(page+1));
  return pager;
 }
-function renderCategories(stats){panel.replaceChildren();
+function renderCategories(stats){stats=stats||{};panel.replaceChildren();
  const all=Object.entries(stats.detections||{}).filter(([,v])=>v>0);
  node(panel,'small','Secrets masked by category');
  if(!all.length){node(panel,'p','No detections recorded yet.');return}
@@ -539,9 +539,9 @@ function renderCategories(stats){panel.replaceChildren();
  });
 }
 function renderRecommendations(data){
- lastData=data;panel.replaceChildren();
+ data=data||{};lastData=data;panel.replaceChildren();
  const raw=data.recommendations||[];
- const facets=raw.length?{category:[...new Set(raw.map(row=>String(row.category)))].sort()}:{};
+ const facets=raw.length?{category:[...new Set(raw.map(row=>row.category).filter(value=>value!==null&&value!==undefined).map(String))].sort()}:{};
  renderFilterBar(panel,facets);
  const active=Object.entries(viewFilters()).filter(([,v])=>Array.isArray(v)&&v.length);
  const all=raw.filter(row=>active.every(([field,values])=>!values.length||values.includes(String(lookupValue(row,field)??''))));
@@ -559,9 +559,11 @@ function renderRecommendations(data){
  if(!all.length){const tr=node(tbody,'tr','');const td=node(tr,'td','No recommendations on this page.');td.colSpan=3}
  for(const row of slice){
   const tr=node(tbody,'tr','');
-  node(tr,'td',row.category);
+  node(tr,'td',row.category??'');
   node(tr,'td',typeof row.additional_matches_estimate==='number'?fmt(row.additional_matches_estimate):String(row.additional_matches_estimate??''));
-  const td=node(tr,'td','');const pre=node(td,'pre',JSON.stringify(row.suggestion,null,2));pre.style.margin='0';
+  const td=node(tr,'td','');
+  const suggestion=row.suggestion;
+  const pre=node(td,'pre',suggestion===null||suggestion===undefined?'':JSON.stringify(suggestion,null,2));pre.style.margin='0';
  }
  if(all.length>pageSize)node(panel,'small','Showing '+(page*pageSize+1)+'–'+Math.min(all.length,(page+1)*pageSize)+' of '+all.length);
  pagerButtons(panel,{pages,onGo:p=>{page=p;renderRecommendations(data)}});
@@ -596,7 +598,7 @@ function rowKey(row){
 function eventDate(row){return new Date(row.timestamp??(row.first_seen*1000))}
 function renderConfig(data){
  node(panel,'small','Effective configuration · read-only, secrets hidden');
- node(panel,'pre',JSON.stringify(data,null,2));
+ node(panel,'pre',JSON.stringify(data??null,null,2));
 }
 function listQuery(){
  const parts=['limit='+pageSize,'page='+(page+1)];
@@ -610,9 +612,10 @@ function listQuery(){
 function show(data,g){
  lastData=data;panel.replaceChildren();
  const current=TABS[tab], renderer=current.renderer;
- if(renderer==='raw'){node(panel,'pre',data);return}
+ if(renderer==='raw'){node(panel,'pre',data??'');return}
  if(renderer==='recommendations'){renderRecommendations(data);return}
  if(renderer==='config'){renderConfig(data);return}
+ data=data||{};
  const rows=data.events||data.findings||[];
  const facets=data.facets||{};
  renderFilterBar(panel,facets);
@@ -629,8 +632,9 @@ function show(data,g){
  if(!rows.length){const tr=node(tbody,'tr','');const td=node(tr,'td','No entries on this page.');td.colSpan=columns.length}
  if(data.events)rows.reverse();
  for(const row of rows){const tr=node(tbody,'tr','');
-  node(tr,'td',eventDate(row).toLocaleTimeString());
-  node(tr,'td',row.mode==='shadow'?'shadow: '+(row.would_decision||row.decision||row.message||row.category):(row.decision||row.message||row.category));
+  const date=eventDate(row);
+  node(tr,'td',Number.isFinite(date.getTime())?date.toLocaleTimeString():'');
+  node(tr,'td',row.mode==='shadow'?'shadow: '+(row.would_decision||row.decision||row.message||row.category||''):(row.decision||row.message||row.category||''));
   providerCell(node(tr,'td',''),row.provider);
   node(tr,'td',row.model||'');
   node(tr,'td',row.effort||'');
