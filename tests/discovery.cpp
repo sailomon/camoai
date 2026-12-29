@@ -15,11 +15,14 @@
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <filesystem>
 #include <future>
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <barrier>
 #include <sys/resource.h>
@@ -63,6 +66,27 @@ public:
         state_->released = true;
         state_->cv.notify_all();
     }
+};
+
+class TempDir {
+    std::filesystem::path path_;
+
+public:
+    explicit TempDir(std::string_view prefix) {
+        auto pattern = (std::filesystem::temp_directory_path() /
+                        (std::string(prefix) + "-XXXXXX")).string();
+        std::vector<char> buffer(pattern.begin(), pattern.end());
+        buffer.push_back('\0');
+        BOOST_REQUIRE(mkdtemp(buffer.data()) != nullptr);
+        path_ = buffer.data();
+    }
+    ~TempDir() {
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+    }
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    const std::filesystem::path& path() const { return path_; }
 };
 } // namespace
 
@@ -783,9 +807,8 @@ BOOST_AUTO_TEST_CASE(candidate_preview_and_instance_isolation) {
 
 BOOST_AUTO_TEST_CASE(project_secret_rotation) {
     namespace fs = std::filesystem;
-    auto dir = fs::temp_directory_path() / ("camo-discovery-" + std::to_string(getpid()));
-    BOOST_REQUIRE(fs::create_directory(dir));
-    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
+    TempDir temp("camo-discovery");
+    const auto& dir = temp.path();
     std::ofstream(dir / ".env") << "SHORT=short\nTOKEN='first_value'\n";
     std::ofstream(dir / "settings.json") << R"({"nested":[{"password":"json_value"}]})";
     std::ofstream(dir / "app.yaml") << "service:\n  password: yaml_value\n";
@@ -859,9 +882,8 @@ BOOST_AUTO_TEST_CASE(literal_matcher_matches_many_overlapping_secrets) {
 
 BOOST_AUTO_TEST_CASE(secret_source_cache_rotation_failure_and_deletion) {
     namespace fs = std::filesystem;
-    auto dir = fs::temp_directory_path() / ("camo-source-cache-" + std::to_string(getpid()));
-    BOOST_REQUIRE(fs::create_directory(dir));
-    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
+    TempDir temp("camo-source-cache");
+    const auto& dir = temp.path();
     const auto file = dir / "secrets.json";
     std::ofstream(file) << R"({"password":"old_value"})";
     auto options = camo::Json::parse(R"({"secrets":{"files":["secrets.json"],"refresh_seconds":60}})");
@@ -897,9 +919,8 @@ BOOST_AUTO_TEST_CASE(secret_source_cache_rotation_failure_and_deletion) {
 
 BOOST_AUTO_TEST_CASE(secret_source_refresh_does_not_block_existing_snapshot) {
     namespace fs = std::filesystem;
-    auto dir = fs::temp_directory_path() / ("camo-source-refresh-" + std::to_string(getpid()));
-    BOOST_REQUIRE(fs::create_directory(dir));
-    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
+    TempDir temp("camo-source-refresh");
+    const auto& dir = temp.path();
     camo::Json files = camo::Json::array({"a.yaml", "b.yaml"});
     for (const auto& name : files) std::ofstream(dir / name.get<std::string>()) << "password: old_value\n";
     auto options = camo::Json{{"secrets", {{"files", files}, {"refresh_seconds", 60}}}};
@@ -962,9 +983,8 @@ BOOST_AUTO_TEST_CASE(secret_source_rejects_oversized_env_value) {
 
 BOOST_AUTO_TEST_CASE(secret_source_truncates_at_distinct_secret_limit) {
     namespace fs = std::filesystem;
-    auto dir = fs::temp_directory_path() / ("camo-source-limit-" + std::to_string(getpid()));
-    BOOST_REQUIRE(fs::create_directory(dir));
-    struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
+    TempDir temp("camo-source-limit");
+    const auto& dir = temp.path();
     const auto file = dir / "secrets.env";
     auto write = [&](int count) {
         std::ofstream output(file);
