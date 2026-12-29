@@ -152,6 +152,21 @@ if(NOT all_status EQUAL 0 OR NOT all_output MATCHES "Codex CLI" OR
    NOT all_output MATCHES "OPENAI_BASE_URL=http://127\\.0\\.0\\.1:9292/v1")
     message(FATAL_ERROR "Interactive all-tools init failed: ${all_status} ${all_output} ${all_errors}")
 endif()
+if(NOT EXISTS "${all_config}")
+    message(FATAL_ERROR "Interactive all-tools init did not write ${all_config}")
+endif()
+file(READ "${all_config}" all_json)
+string(JSON all_port GET "${all_json}" server port)
+string(JSON all_providers GET "${all_json}" providers)
+string(JSON all_default GET "${all_json}" default_provider)
+string(JSON all_messages GET "${all_json}" messages)
+string(JSON all_responses GET "${all_json}" responses)
+if(NOT all_port EQUAL 9292 OR NOT all_default STREQUAL "openai" OR
+   NOT all_messages STREQUAL "anthropic" OR NOT all_responses STREQUAL "openai" OR
+   NOT all_providers MATCHES "\"openai\"" OR NOT all_providers MATCHES "\"anthropic\"" OR
+   NOT all_providers MATCHES "\"ollama\"")
+    message(FATAL_ERROR "Unexpected all-tools config: ${all_json}")
+endif()
 
 set(range_config "${root}/range.json")
 file(WRITE "${root}/range_input" "9\n1-3\n9293\n${range_config}\n")
@@ -163,6 +178,21 @@ if(NOT range_status EQUAL 0 OR NOT range_output MATCHES "Enter numbers from 1 to
    NOT range_output MATCHES "Codex CLI" OR NOT range_output MATCHES "Cursor:")
     message(FATAL_ERROR "Interactive range selection failed: ${range_status} ${range_output} ${range_errors}")
 endif()
+if(NOT EXISTS "${range_config}")
+    message(FATAL_ERROR "Interactive range selection did not write ${range_config}")
+endif()
+file(READ "${range_config}" range_json)
+string(JSON range_port GET "${range_json}" server port)
+string(JSON range_providers GET "${range_json}" providers)
+string(JSON range_default GET "${range_json}" default_provider)
+string(JSON range_messages GET "${range_json}" messages)
+string(JSON range_responses GET "${range_json}" responses)
+if(NOT range_port EQUAL 9293 OR NOT range_default STREQUAL "openai" OR
+   NOT range_messages STREQUAL "anthropic" OR NOT range_responses STREQUAL "openai" OR
+   NOT range_providers MATCHES "\"openai\"" OR NOT range_providers MATCHES "\"anthropic\"" OR
+   range_providers MATCHES "\"ollama\"")
+    message(FATAL_ERROR "Unexpected range-tools config: ${range_json}")
+endif()
 
 set(port_config "${root}/port.json")
 file(WRITE "${root}/port_input" "1\n0\n70000\n9294\n${port_config}\n")
@@ -172,6 +202,21 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PATH=${root}/bin" "HOME=${roo
     OUTPUT_VARIABLE port_output ERROR_VARIABLE port_errors TIMEOUT 60)
 if(NOT port_status EQUAL 0 OR NOT port_output MATCHES "Port must be between 1 and 65535\\.")
     message(FATAL_ERROR "Interactive port validation failed: ${port_status} ${port_output} ${port_errors}")
+endif()
+if(NOT EXISTS "${port_config}")
+    message(FATAL_ERROR "Interactive port selection did not write ${port_config}")
+endif()
+file(READ "${port_config}" port_json)
+string(JSON chosen_port GET "${port_json}" server port)
+string(JSON chosen_providers GET "${port_json}" providers)
+string(JSON chosen_default GET "${port_json}" default_provider)
+string(JSON chosen_messages GET "${port_json}" messages)
+if(NOT chosen_port EQUAL 9294 OR NOT chosen_default STREQUAL "anthropic" OR
+   NOT chosen_messages STREQUAL "anthropic" OR
+   NOT chosen_providers MATCHES "\"anthropic\"" OR
+   chosen_providers MATCHES "\"openai\"" OR chosen_providers MATCHES "\"ollama\"" OR
+   port_json MATCHES "\"responses\"")
+    message(FATAL_ERROR "Unexpected port-claude config: ${port_json}")
 endif()
 
 file(WRITE "${root}/blocker" "not a directory")
@@ -189,11 +234,17 @@ run_init(no_rename --config "${root}/target_dir" --port 9296 --yes --force --jso
 if(NOT no_rename_status EQUAL 2 OR NOT no_rename MATCHES "Cannot write configuration file")
     message(FATAL_ERROR "Expected rename failure: ${no_rename} ${no_rename_errors}")
 endif()
-file(MAKE_DIRECTORY "${root}/readonly")
-file(CHMOD "${root}/readonly" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-file(CHMOD "${root}/readonly" PERMISSIONS OWNER_READ OWNER_EXECUTE)
-run_init(no_write --config "${root}/readonly/config.json" --port 9297 --yes)
-if(NOT no_write_status EQUAL 2 OR NOT no_write_errors MATCHES "cannot write configuration file")
-    message(FATAL_ERROR "Expected write failure: ${no_write} ${no_write_errors}")
+execute_process(COMMAND id -u RESULT_VARIABLE id_status OUTPUT_VARIABLE run_uid
+    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(id_status EQUAL 0 AND NOT run_uid STREQUAL "0")
+    file(MAKE_DIRECTORY "${root}/readonly")
+    file(CHMOD "${root}/readonly" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    file(CHMOD "${root}/readonly" PERMISSIONS OWNER_READ OWNER_EXECUTE)
+    run_init(no_write --config "${root}/readonly/config.json" --port 9297 --yes)
+    if(NOT no_write_status EQUAL 2 OR NOT no_write_errors MATCHES "cannot write configuration file")
+        message(FATAL_ERROR "Expected write failure: ${no_write} ${no_write_errors}")
+    endif()
+    file(CHMOD "${root}/readonly" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+else()
+    message(STATUS "Skipping read-only directory write failure check as root")
 endif()
-file(CHMOD "${root}/readonly" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
