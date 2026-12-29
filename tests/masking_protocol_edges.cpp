@@ -15,6 +15,71 @@ namespace {
 
 using Json = camo::Json;
 
+void check_corrupted_tokens_restore_unchanged(camo::Masking& masking,
+                                              const std::string& token,
+                                              const std::string& prefix) {
+    BOOST_REQUIRE(masking.is_mapped_token(token));
+    const auto unchanged = [&](const std::string& corrupted) {
+        BOOST_CHECK(!masking.is_mapped_token(corrupted));
+        BOOST_CHECK_EQUAL(masking.restore(corrupted), corrupted);
+        const std::string embedded = "before " + corrupted + " after";
+        BOOST_CHECK_EQUAL(masking.restore(embedded), embedded);
+    };
+
+    std::string middle = token;
+    const auto index = prefix.size() + 1;
+    middle[index] = middle[index] == '0' ? '1' : '0';
+    unchanged(middle);
+
+    std::string prefix_body = token;
+    prefix_body[6] = prefix_body[6] == '0' ? '1' : '0';
+    unchanged(prefix_body);
+
+    std::string bad_prefix = token;
+    bad_prefix[0] = bad_prefix[0] == 'C' ? 'X' : 'C';
+    unchanged(bad_prefix);
+
+    std::string bad_suffix = token;
+    bad_suffix.back() = bad_suffix.back() == '_' ? 'x' : '_';
+    unchanged(bad_suffix);
+
+    const auto truncated = token.substr(0, token.size() - 1);
+    BOOST_CHECK(!masking.is_mapped_token(truncated));
+    BOOST_CHECK_EQUAL(masking.restore(truncated), truncated);
+}
+
+void check_distinct_secret_limit(camo::Masking& masking) {
+    std::string first;
+    std::string near_last;
+    for (std::size_t i = 0; i + 1 < camo::limits::max_distinct_secrets; ++i) {
+        const auto token = masking.mask_context("secret-" + std::to_string(i),
+                                                camo::PatternAction::mask, "x");
+        if (i == 0) first = token;
+        if (i + 2 == camo::limits::max_distinct_secrets) near_last = token;
+    }
+    BOOST_CHECK_EQUAL(masking.restore(first), "secret-0");
+    BOOST_CHECK_EQUAL(masking.restore(near_last),
+                      "secret-" + std::to_string(camo::limits::max_distinct_secrets - 2));
+
+    const std::string last_secret =
+        "secret-" + std::to_string(camo::limits::max_distinct_secrets - 1);
+    const auto last = masking.mask_context(last_secret, camo::PatternAction::mask, "x");
+    BOOST_CHECK(masking.is_mapped_token(last));
+    BOOST_CHECK_EQUAL(masking.restore(last), last_secret);
+
+    BOOST_CHECK_EQUAL(masking.mask_context("secret-0", camo::PatternAction::mask, "x"), first);
+    BOOST_CHECK_EQUAL(masking.mask_context(last_secret, camo::PatternAction::mask, "x"), last);
+
+    BOOST_CHECK_THROW(masking.mask_context("overflow", camo::PatternAction::mask, "x"),
+                      std::length_error);
+    BOOST_CHECK_EQUAL(masking.restore(first), "secret-0");
+    BOOST_CHECK_EQUAL(masking.restore(last), last_secret);
+    BOOST_CHECK_EQUAL(masking.mask_context("secret-0", camo::PatternAction::mask, "x"), first);
+    BOOST_CHECK_EQUAL(masking.mask_context(last_secret, camo::PatternAction::mask, "x"), last);
+    BOOST_CHECK_THROW(masking.mask_context("overflow-2", camo::PatternAction::mask, "x"),
+                      std::length_error);
+}
+
 } // namespace
 
 BOOST_AUTO_TEST_CASE(masking_tokens_lookup_rescope_and_limits) {
@@ -36,6 +101,7 @@ BOOST_AUTO_TEST_CASE(masking_tokens_lookup_rescope_and_limits) {
     BOOST_CHECK_EQUAL(plain.restore(prefix + "fff_"), prefix + "fff_");
     BOOST_CHECK_EQUAL(plain.restore(prefix + "001_"), prefix + "001_");
     BOOST_CHECK_EQUAL(plain.restore(prefix), prefix);
+    check_corrupted_tokens_restore_unchanged(plain, token, prefix);
 
     camo::Masking shadow(camo::default_patterns());
     shadow.set_shadow(true);
@@ -49,10 +115,8 @@ BOOST_AUTO_TEST_CASE(masking_tokens_lookup_rescope_and_limits) {
     std::string second = keyed.mask_context("bob@example.org", camo::PatternAction::mask, "email");
     BOOST_CHECK(keyed.is_mapped_token(first));
     BOOST_CHECK(!keyed.is_mapped_token(first + "x"));
-    std::string unknown = first;
-    unknown[5] = unknown[5] == '0' ? '1' : '0';
-    BOOST_CHECK(!keyed.is_mapped_token(unknown));
     BOOST_CHECK_EQUAL(keyed.restore(first), "alice@example.org");
+    check_corrupted_tokens_restore_unchanged(keyed, first, camo::token::prefix);
 
     std::string payload = "a " + first + " b " + second + " c " + first;
     keyed.rescope(payload, "scope-two");
@@ -81,15 +145,9 @@ BOOST_AUTO_TEST_CASE(masking_tokens_lookup_rescope_and_limits) {
     BOOST_CHECK_EQUAL(plain_payload, "abc");
 
     camo::Masking unkeyed_limit(camo::default_patterns());
-    for (std::size_t i = 0; i < camo::limits::max_distinct_secrets; ++i)
-        (void)unkeyed_limit.mask_context("secret-" + std::to_string(i), camo::PatternAction::mask, "x");
-    BOOST_CHECK_THROW(unkeyed_limit.mask_context("overflow", camo::PatternAction::mask, "x"),
-                      std::length_error);
+    check_distinct_secret_limit(unkeyed_limit);
 
     camo::Masking keyed_limit(camo::default_patterns(), {}, key, "limit");
-    for (std::size_t i = 0; i < camo::limits::max_distinct_secrets; ++i)
-        (void)keyed_limit.mask_context("secret-" + std::to_string(i), camo::PatternAction::mask, "x");
-    BOOST_CHECK_THROW(keyed_limit.mask_context("overflow", camo::PatternAction::mask, "x"),
-                      std::length_error);
+    check_distinct_secret_limit(keyed_limit);
 
 }
