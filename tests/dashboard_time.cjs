@@ -130,6 +130,36 @@ assert.equal(fmt(999999.9), '1M');
 assert.equal(fmt(12345678), '12,346M');
 assert.equal(fmt(54103986), '54,104M');
 assert.equal(fmt(11513683), '11,514M');
+// Semantic contract: every rendered value stays within unit rounding tolerance.
+function parseCount(text) {
+  const match = /^(-?\d+(?:,\d+)?)([kMBTPE])?$/.exec(text);
+  assert.ok(match, `unexpected fmt output: ${text}`);
+  const scale = match[2] ? 1000 ** ('kMBTPE'.indexOf(match[2]) + 1) : 1;
+  return {value: Number(match[1].replace(',', '.')) * scale, unit: match[2] || ''};
+}
+for (const [input, expectedUnit, tolerance] of [
+  [1564, 'k', 0.0005 * 1e3],
+  [999999, 'k', 0.0005 * 1e3],
+  [999999.9, 'M', 0.0005 * 1e6],
+  [1000000, 'M', 0.0005 * 1e6],
+  [1500000, 'M', 0.0005 * 1e6],
+  [12345678, 'M', 0.0005 * 1e6],
+  [54103986, 'M', 0.0005 * 1e6],
+  [11513683, 'M', 0.0005 * 1e6],
+  [-1564, 'k', 0.0005 * 1e3],
+  [1e12, 'T', 0.0005 * 1e12],
+  [1e18, 'E', 0.0005 * 1e18]
+]) {
+  const parsed = parseCount(fmt(input));
+  assert.equal(parsed.unit, expectedUnit);
+  assert.ok(Math.abs(parsed.value - input) <= tolerance,
+    `${input} rendered as ${fmt(input)} outside ${expectedUnit} rounding tolerance`);
+}
+assert.equal(fmt(0), '0');
+assert.equal(fmt(100.4), '100');
+assert.equal(fmt(12.345), '12,35');
+assert.equal(fmt(Infinity), '0');
+assert.equal(fmt(NaN), '0');
 assert.equal(formatUptime(0), '0s');
 assert.equal(statusLabel({uptime_seconds: 0}), `Updated ${new Date(FROZEN_NOW).toLocaleTimeString()} · Up 0s`);
 assert.equal(formatUptime(90061), '1d 1h 1m 1s');

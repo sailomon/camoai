@@ -121,8 +121,13 @@ class AblationTests(unittest.TestCase):
             self.assertEqual(spec['verified_samples'], samples)
 
     def _run_ablate(self, binary, variant, requests, config=None):
-        env = {}
         with tempfile.TemporaryDirectory() as directory:
+            env = {
+                'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+                'HOME': directory,
+                'TMPDIR': directory,
+                'LC_ALL': 'C',
+            }
             if config is not None:
                 path = Path(directory) / 'config.json'
                 path.write_text(json.dumps(config))
@@ -138,8 +143,7 @@ class AblationTests(unittest.TestCase):
     def test_pattern_partition_without_model(self):
         binary = Path(os.environ.get('CAMOAI_EXACT_SPANS',
                                      bench.ROOT / 'build/camo_exact_spans'))
-        if not binary.exists():
-            self.skipTest('build camo_exact_spans for this check')
+        self.assertTrue(binary.is_file(), f'camo_exact_spans binary not found: {binary}')
         requests = [['dev@example.org']]
         self.assertEqual(self._run_ablate(binary, 'all', requests),
                          [[[0, 15, 'mask']]])
@@ -148,8 +152,7 @@ class AblationTests(unittest.TestCase):
     def test_ablate_variants_change_expected_spans(self):
         binary = Path(os.environ.get('CAMOAI_EXACT_SPANS',
                                      bench.ROOT / 'build/camo_exact_spans'))
-        if not binary.exists():
-            self.skipTest('build camo_exact_spans for this check')
+        self.assertTrue(binary.is_file(), f'camo_exact_spans binary not found: {binary}')
         base = bench.config('all')
         spec = base['ner']['models']['privaite']
         required = [Path(spec['fallback_model']), Path(spec['config']),

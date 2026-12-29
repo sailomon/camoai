@@ -97,7 +97,11 @@ function statusColor(code){
  return def?def.color:'#496d67';
 }
 function svgNode(tag,attrs){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs||{}))n.setAttribute(k,v);return n}
-function fmt(v){if(!Number.isFinite(v))return '0';const sign=v<0?'-':'',abs=Math.abs(v);if(abs<1000)return sign+(abs>=100?String(Math.round(abs)):String(Number(abs.toFixed(2))));const units=['k','M','B','T','P','E'];let unit=-1,n=abs;while(n>=1000&&unit<units.length-1){n/=1000;unit++}let s=n.toFixed(3);if(Number(s)>=1000&&unit<units.length-1){n/=1000;unit++;s=n.toFixed(3)}s=s.replace(/0+$/,'').replace(/\.$/,'').replace('.',',');return sign+s+units[unit]}
+// Compact counter formatter: uses a comma decimal separator, keeps at most
+// three fractional digits after scaling by k/M/B/T/P/E, and promotes to the
+// next unit when rounding reaches 1000 of the current unit. Values just below
+// that boundary can show as e.g. "999,999k" instead of "1M".
+function fmt(v){if(!Number.isFinite(v))return '0';const sign=v<0?'-':'',abs=Math.abs(v);if(abs<1000)return sign+(abs>=100?String(Math.round(abs)):String(Number(abs.toFixed(2))).replace('.',','));const units=['k','M','B','T','P','E'];let unit=-1,n=abs;while(n>=1000&&unit<units.length-1){n/=1000;unit++}let s=n.toFixed(3);if(Number(s)>=1000&&unit<units.length-1){n/=1000;unit++;s=n.toFixed(3)}s=s.replace(/0+$/,'').replace(/\.$/,'').replace('.',',');return sign+s+units[unit]}
 function fmtPct(v){if(!Number.isFinite(v))return '0%';const r=Math.round(v*10)/10;return (r>0?'+':'')+r+'%'}
 function windowLabel(){return windowMs>=60000?(windowMs/60000)+' min':(windowMs/1000)+' s'}
 function visibleSeries(k,now=Date.now()){return (history[k]||[]).filter(p=>p.t>=now-windowMs)}
