@@ -635,6 +635,9 @@ if(BUILD_TESTING)
     foreach(mode IN ITEMS regex project_secret entropy combined)
         add_test(NAME detection_${mode} COMMAND camo_detection_bench ${mode})
     endforeach()
+    add_test(NAME detection_unknown_mode COMMAND ${CMAKE_COMMAND}
+        -DBENCH=$<TARGET_FILE:camo_detection_bench>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/detection_cli.cmake)
     function(check_cli name expected)
         add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -DPROXY=$<TARGET_FILE:camoai>
             -DCASE=${name} -DEXPECTED=${expected} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_result.cmake)

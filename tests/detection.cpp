@@ -3,8 +3,10 @@
 
 #include "masking/masking.hpp"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <iostream>
+#include <string_view>
 #include "core/json.hpp"
 
 namespace {
@@ -50,7 +52,16 @@ int main(int argc, char** argv) {
     constexpr int repeats = 100;
     bool failed = false;
     std::vector<std::string> selected;
-    for (int i = 1; i < argc; ++i) selected.emplace_back(argv[i]);
+    constexpr std::array<std::string_view, 4> valid_modes = {
+        "regex", "project_secret", "entropy", "combined"};
+    for (int i = 1; i < argc; ++i) {
+        std::string argument = argv[i];
+        if (std::find(valid_modes.begin(), valid_modes.end(), argument) == valid_modes.end()) {
+            std::cerr << "Unknown detector mode: " << argument << '\n';
+            return 2;
+        }
+        selected.push_back(std::move(argument));
+    }
     for (const char* candidate : {"regex", "project_secret", "entropy", "combined"}) {
         if (!selected.empty() &&
             std::find(selected.begin(), selected.end(), candidate) == selected.end()) continue;
@@ -76,6 +87,11 @@ int main(int argc, char** argv) {
                 else if (masked.contains(sample.secret)) ++fn;
                 else ++tp;
             }
+        }
+        if (samples <= 0) {
+            std::cerr << "No samples selected for detector: " << mode << '\n';
+            failed = true;
+            continue;
         }
         failed |= fp || fn || wrong;
         std::cout << camo::Json{{"detector",mode},{"samples",samples},{"precision",double(tp)/std::max(1,tp+fp)},
