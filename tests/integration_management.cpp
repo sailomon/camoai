@@ -429,6 +429,7 @@ BOOST_FIXTURE_TEST_CASE(local_dashboard, Fixture) {
     };
     auto page = get("/dashboard",false);
     BOOST_REQUIRE_EQUAL(page.result_int(),200u);
+    BOOST_CHECK(page.body().contains("CHANGE DEFAULT PASSWORD TO YOUR PASSWORD"));
     BOOST_CHECK(page.body().contains("Dismiss false positive"));
     BOOST_CHECK(!page.body().contains("admin-key"));
     for (auto path : {"/stats","/metrics","/logs","/audit"}) {
