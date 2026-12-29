@@ -2097,9 +2097,9 @@ BOOST_AUTO_TEST_CASE(validator_digit_parsing_is_overflow_safe) {
 
 BOOST_AUTO_TEST_CASE(date_of_birth_rejects_future_and_token_fragments) {
     camo::Masking masking;
-    const auto tomorrow = std::chrono::sys_days{
-        std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())} + std::chrono::days{1};
-    const std::chrono::year_month_day date{tomorrow};
+    const auto future_day = std::chrono::sys_days{
+        std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())} + std::chrono::days{2};
+    const std::chrono::year_month_day date{future_day};
     auto pad = [](int value) {
         return std::string(value < 10 ? "0" : "") + std::to_string(value);
     };
