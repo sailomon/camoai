@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "core/constants.hpp"
+#include "core/test_hooks.hpp"
 #include "detection/adaptive_scheduler.hpp"
 #include "detection/detection_cache.hpp"
 #include "detection/discovery.hpp"
@@ -182,6 +183,16 @@ void resolve_detections(std::vector<Detection>& spans) {
         }
     }
     spans.resize(resolved);
+}
+
+const std::shared_ptr<const LiteralMatcher>& Masking::cached_literals_matcher() const {
+    if (!literals_matcher || literals_matcher_values != literals) {
+        auto matcher = std::make_shared<LiteralMatcher>(literals);
+        literals_matcher_values = literals;
+        literals_matcher = std::move(matcher);
+        detail::run_test_hook(detail::TestHook::literal_matcher_build);
+    }
+    return literals_matcher;
 }
 
 std::shared_ptr<const Patterns> Masking::active_patterns() const {

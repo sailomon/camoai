@@ -11,7 +11,7 @@
 
 namespace camo::detail {
 namespace {
-constexpr std::size_t hook_count = 2;
+constexpr std::size_t hook_count = 3;
 std::mutex hook_mutex;
 std::array<std::function<void()>, hook_count> hooks;
 

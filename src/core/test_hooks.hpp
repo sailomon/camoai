@@ -7,7 +7,7 @@
 
 namespace camo::detail {
 
-enum class TestHook { observation_submit_build, secret_source_refresh };
+enum class TestHook { observation_submit_build, secret_source_refresh, literal_matcher_build };
 
 #ifdef CAMOAI_TEST_HOOKS
 void set_test_hook(TestHook point, std::function<void()> hook);

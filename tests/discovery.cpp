@@ -634,18 +634,18 @@ BOOST_AUTO_TEST_CASE(public_literals_matcher_is_cached) {
     for (int i = 0; i < 4096; ++i)
         masking.literals.push_back("PUBLIC" + std::to_string(i) + "_" + std::string(64, 'a'));
     const std::string text = masking.literals.back();
-    auto measure = [&] {
-        const auto begin = std::chrono::steady_clock::now();
-        const auto found = camo::discover(masking, text, nullptr);
-        const auto elapsed = std::chrono::steady_clock::now() - begin;
-        BOOST_CHECK_EQUAL(found.size(), 1u);
-        return elapsed;
-    };
-    const auto first = measure();
-    const auto repeated = measure();
-    BOOST_CHECK_LT(repeated * 4, first);
+    std::atomic<std::size_t> rebuilds{0};
+    camo::detail::set_test_hook(camo::detail::TestHook::literal_matcher_build, [&] { ++rebuilds; });
+    struct ClearHook {
+        ~ClearHook() { camo::detail::set_test_hook(camo::detail::TestHook::literal_matcher_build, {}); }
+    } clear;
+    BOOST_CHECK_EQUAL(camo::discover(masking, text, nullptr).size(), 1u);
+    BOOST_CHECK_EQUAL(rebuilds.load(), 1u);
+    BOOST_CHECK_EQUAL(camo::discover(masking, text, nullptr).size(), 1u);
+    BOOST_CHECK_EQUAL(rebuilds.load(), 1u);
     masking.literals = {"CHANGED_LITERAL"};
     BOOST_CHECK_EQUAL(camo::discover(masking, "CHANGED_LITERAL", nullptr).size(), 1u);
+    BOOST_CHECK_EQUAL(rebuilds.load(), 2u);
 }
 
 BOOST_AUTO_TEST_CASE(observation_stops_scanning_after_hit_limit) {
