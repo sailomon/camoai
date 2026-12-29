@@ -32,6 +32,7 @@ inline const camo::Json* lookup(const camo::Json& value, std::string_view path) 
 }
 
 inline bool matches_value(const camo::Json& value, std::string_view expected) {
+    if (value.is_null()) return expected == "null";
     if (value.is_string()) return value.get_ref<const std::string&>() == expected;
     if (value.is_boolean()) return expected == (value.get<bool>() ? "true" : "false");
     if (value.is_number_unsigned()) {

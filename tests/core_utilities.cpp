@@ -94,7 +94,8 @@ BOOST_AUTO_TEST_CASE(ner_loader_validation_and_tokenizer_failure) {
 BOOST_AUTO_TEST_CASE(json_filter_lookup_and_value_matching) {
     const Json document = {
         {"nested", {{"text", "alpha"}, {"number", 42}, {"negative", -7},
-                     {"fraction", 1.5}, {"flag", true}, {"list", Json::array({1, "two", false})}}},
+                     {"fraction", 1.5}, {"flag", true}, {"optional", nullptr},
+                     {"list", Json::array({1, "two", false, nullptr})}}},
         {"empty", Json::object()}
     };
     using namespace camo::json_filter;
@@ -130,20 +131,25 @@ BOOST_AUTO_TEST_CASE(json_filter_lookup_and_value_matching) {
     BOOST_CHECK(!matches_value(Json(1.5), "inf"));
     BOOST_CHECK(!matches_value(Json(1.5), ""));
 
-    const Json list = Json::array({1, "two", false});
+    const Json list = Json::array({1, "two", false, nullptr});
     BOOST_CHECK(matches_value(list, "two"));
     BOOST_CHECK(matches_value(list, "1"));
     BOOST_CHECK(matches_value(list, "false"));
+    BOOST_CHECK(matches_value(list, "null"));
     BOOST_CHECK(!matches_value(list, "three"));
     BOOST_CHECK(!matches_value(Json::object({{"a", 1}}), "a"));
-    BOOST_CHECK(!matches_value(Json(nullptr), "null"));
+    BOOST_CHECK(matches_value(Json(nullptr), "null"));
+    BOOST_CHECK(!matches_value(Json(nullptr), "NULL"));
+    BOOST_CHECK(!matches_value(Json(nullptr), ""));
 
     const std::map<std::string, std::vector<std::string>> filters{
         {"nested.flag", {"false", "true"}},
-        {"nested.list", {"two", "three"}}
+        {"nested.optional", {"null"}},
+        {"nested.list", {"two", "three", "null"}}
     };
     BOOST_CHECK(matches(document, filters));
     BOOST_CHECK(!matches(document, {{"nested.flag", {"false"}}}));
+    BOOST_CHECK(!matches(document, {{"nested.optional", {"false", "0"}}}));
     BOOST_CHECK(!matches(document, {{"nested.missing", {"x"}}}));
     BOOST_CHECK(matches(document, {}));
 }
