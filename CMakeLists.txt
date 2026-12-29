@@ -563,7 +563,7 @@ set(CAMO_MEDIA_SOURCES
     src/masking/media_codec.cpp
     src/masking/media_binary.cpp
     src/masking/media_ocr.cpp)
-add_library(camo_core STATIC src/api/adapters.cpp src/masking/encoded.cpp ${CAMO_MEDIA_SOURCES} src/detection/observation.cpp src/detection/discovery.cpp src/api/compression.cpp ${CAMO_MASKING_SOURCES} src/api/protocol.cpp src/api/fast_response.cpp src/api/native.cpp src/api/streaming.cpp ${CAMO_NER_SOURCES} src/core/pseudonyms.cpp
+add_library(camo_core STATIC src/api/adapters.cpp src/masking/encoded.cpp ${CAMO_MEDIA_SOURCES} src/detection/observation.cpp src/detection/discovery.cpp src/api/compression.cpp ${CAMO_MASKING_SOURCES} src/api/protocol.cpp src/api/fast_response.cpp src/api/native.cpp src/api/streaming.cpp ${CAMO_NER_SOURCES} src/core/pseudonyms.cpp src/core/test_hooks.cpp
     src/detection/detection_cache.cpp src/detection/work_sharing.cpp
     src/detection/adaptive_weights.cpp src/detection/adaptive_scheduler.cpp)
 target_link_libraries(camo_core PRIVATE ${CAMO_YAML_TARGET})
@@ -627,8 +627,8 @@ install(FILES LICENSE NOTICE README.md packaging/debian/copyright
 
 include(CTest)
 if(BUILD_TESTING)
-    # Test-only fault injection hooks are compiled out of non-test builds.
-    target_compile_definitions(camo_core PRIVATE CAMOAI_TEST_COREML_FAILURE_INJECTION)
+    # Test-only fault injection hooks and synchronization seams are compiled out of non-test builds.
+    target_compile_definitions(camo_core PRIVATE CAMOAI_TEST_COREML_FAILURE_INJECTION CAMOAI_TEST_HOOKS)
     find_package(Boost 1.83 CONFIG QUIET COMPONENTS unit_test_framework)
     if(NOT TARGET Boost::unit_test_framework)
         find_package(Boost 1.83 REQUIRED COMPONENTS unit_test_framework)
@@ -684,7 +684,7 @@ if(BUILD_TESTING)
             target_compile_definitions(camo_core_tests PRIVATE CAMOAI_WITH_COREML)
         endif()
     endif()
-    target_compile_definitions(camo_core_tests PRIVATE CAMOAI_TEST_INTERNALS)
+    target_compile_definitions(camo_core_tests PRIVATE CAMOAI_TEST_INTERNALS CAMOAI_TEST_HOOKS)
     find_program(CAMOAI_TESSERACT_EXECUTABLE tesseract)
     if(CAMOAI_TESSERACT_EXECUTABLE)
         target_compile_definitions(camo_core_tests PRIVATE

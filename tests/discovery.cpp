@@ -10,11 +10,15 @@
 #include "core/async_log.hpp"
 #include "core/errors.hpp"
 #include "core/pseudonyms.hpp"
+#include "core/test_hooks.hpp"
 #include "api/jobs.hpp"
 #include <chrono>
+#include <condition_variable>
 #include <functional>
 #include <future>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <string_view>
 
 #include <barrier>
@@ -23,74 +27,44 @@
 #include <unistd.h>
 #include <atomic>
 #include <cstdlib>
-#include <new>
 
-namespace test_alloc_hook {
-std::atomic<bool> armed{false};
-std::atomic<std::size_t> minimum{0}, maximum{0};
-std::atomic<bool> entered{false}, release{true};
+namespace {
+class HookGate {
+    struct State {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool entered = false;
+        bool released = false;
+    };
+    camo::detail::TestHook point_;
+    std::shared_ptr<State> state_ = std::make_shared<State>();
 
-void before(std::size_t size) {
-    if (!armed.load(std::memory_order_relaxed)) return;
-    if (size < minimum.load(std::memory_order_relaxed) || size > maximum.load(std::memory_order_relaxed)) return;
-    bool expected = false;
-    if (entered.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-        while (!release.load(std::memory_order_acquire)) std::this_thread::yield();
+public:
+    explicit HookGate(camo::detail::TestHook point) : point_(point) {}
+    ~HookGate() {
+        camo::detail::set_test_hook(point_, {});
+        release();
     }
-}
-void arm(std::size_t low, std::size_t high) {
-    minimum = low;
-    maximum = high;
-    entered = false;
-    release = false;
-    armed = true;
-}
-void release_allocation() { release = true; }
-void disarm() {
-    release = true;
-    armed = false;
-    entered = false;
-}
-} // namespace test_alloc_hook
-
-void* operator new(std::size_t size) {
-    test_alloc_hook::before(size);
-    if (void* memory = std::malloc(size ? size : 1)) return memory;
-    throw std::bad_alloc();
-}
-void* operator new[](std::size_t size) { return ::operator new(size); }
-void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
-    try { return ::operator new(size); } catch (...) { return nullptr; }
-}
-void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
-    try { return ::operator new[](size); } catch (...) { return nullptr; }
-}
-void operator delete(void* memory) noexcept { std::free(memory); }
-void operator delete[](void* memory) noexcept { std::free(memory); }
-void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
-void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
-void* operator new(std::size_t size, std::align_val_t alignment) {
-    const auto align = static_cast<std::size_t>(alignment);
-    if (align <= __STDCPP_DEFAULT_NEW_ALIGNMENT__) return ::operator new(size);
-    test_alloc_hook::before(size);
-    const auto rounded = (size + align - 1) / align * align;
-    void* memory = nullptr;
-    if (posix_memalign(&memory, align, rounded ? rounded : align) != 0) throw std::bad_alloc();
-    return memory;
-}
-void* operator new[](std::size_t size, std::align_val_t alignment) {
-    return ::operator new(size, alignment);
-}
-void* operator new(std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept {
-    try { return ::operator new(size, alignment); } catch (...) { return nullptr; }
-}
-void* operator new[](std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept {
-    try { return ::operator new(size, alignment); } catch (...) { return nullptr; }
-}
-void operator delete(void* memory, std::align_val_t) noexcept { std::free(memory); }
-void operator delete[](void* memory, std::align_val_t) noexcept { std::free(memory); }
-void operator delete(void* memory, std::size_t, std::align_val_t) noexcept { std::free(memory); }
-void operator delete[](void* memory, std::size_t, std::align_val_t) noexcept { std::free(memory); }
+    void arm() {
+        auto state = state_;
+        camo::detail::set_test_hook(point_, [state] {
+            std::unique_lock lock(state->mutex);
+            state->entered = true;
+            state->cv.notify_all();
+            state->cv.wait(lock, [&] { return state->released; });
+        });
+    }
+    bool wait_entered(std::chrono::milliseconds timeout) {
+        std::unique_lock lock(state_->mutex);
+        return state_->cv.wait_for(lock, timeout, [&] { return state_->entered; });
+    }
+    void release() {
+        std::lock_guard lock(state_->mutex);
+        state_->released = true;
+        state_->cv.notify_all();
+    }
+};
+} // namespace
 
 BOOST_AUTO_TEST_CASE(notification_contention) {
     using Kind = camo::Notifications::Kind;
@@ -733,23 +707,39 @@ BOOST_AUTO_TEST_CASE(observation_oversized_submit_does_not_copy_payload) {
 BOOST_AUTO_TEST_CASE(observation_submit_does_not_hold_lock_while_building_job) {
     camo::Observation o({{"detectors", {"internal_ips"}}});
     std::string provider(8 * 1024 * 1024, 'p');
-    test_alloc_hook::arm(4 * 1024 * 1024, 16 * 1024 * 1024);
-    struct Disarm { ~Disarm() { test_alloc_hook::disarm(); } } disarm;
-    std::jthread submitter([&] {
+    std::jthread submitter;
+    HookGate gate(camo::detail::TestHook::observation_submit_build);
+    gate.arm();
+    submitter = std::jthread([&] {
         o.submit(R"({"input":"10.2.3.4"})", provider, "ide", "slow-context", "forwarded");
     });
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(900);
-    while (!test_alloc_hook::entered.load()) {
-        BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
-        std::this_thread::yield();
+    const bool entered = gate.wait_entered(std::chrono::seconds(5));
+    if (!entered) gate.release();
+    BOOST_REQUIRE_MESSAGE(entered, "submit did not reach the job-building seam");
+
+    std::mutex done_mutex;
+    std::condition_variable done_cv;
+    bool done = false;
+    camo::Json result;
+    std::jthread summary([&] {
+        auto value = o.summary();
+        {
+            std::lock_guard lock(done_mutex);
+            result = std::move(value);
+            done = true;
+        }
+        done_cv.notify_all();
+    });
+    bool ready = false;
+    {
+        std::unique_lock lock(done_mutex);
+        ready = done_cv.wait_for(lock, std::chrono::seconds(5), [&] { return done; });
     }
-    auto summary = std::async(std::launch::async, [&] { return o.summary(); });
-    const bool ready = summary.wait_for(std::chrono::milliseconds(500)) == std::future_status::ready;
-    if (!ready) test_alloc_hook::release_allocation();
-    const auto result = summary.get();
-    test_alloc_hook::release_allocation();
+    if (!ready) gate.release();
+    summary.join();
+    gate.release();
     submitter.join();
-    BOOST_CHECK(ready);
+    BOOST_REQUIRE_MESSAGE(ready, "summary blocked while submit was building a job");
     BOOST_CHECK_EQUAL(result.at("eligible_total"), 1);
 }
 
@@ -910,7 +900,7 @@ BOOST_AUTO_TEST_CASE(secret_source_refresh_does_not_block_existing_snapshot) {
     auto dir = fs::temp_directory_path() / ("camo-source-refresh-" + std::to_string(getpid()));
     BOOST_REQUIRE(fs::create_directory(dir));
     struct Cleanup { fs::path dir; ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); } } cleanup{dir};
-    camo::Json files = camo::Json::array({"a.yaml", "b.yaml", "c.yaml", "d.yaml"});
+    camo::Json files = camo::Json::array({"a.yaml", "b.yaml"});
     for (const auto& name : files) std::ofstream(dir / name.get<std::string>()) << "password: old_value\n";
     auto options = camo::Json{{"secrets", {{"files", files}, {"refresh_seconds", 60}}}};
     camo::DetectionPolicy policy{camo::default_patterns()};
@@ -919,36 +909,46 @@ BOOST_AUTO_TEST_CASE(secret_source_refresh_does_not_block_existing_snapshot) {
         camo::Masking initial(policy);
         BOOST_TEST(initial.contains_secret("old_value"));
     }
-    for (const auto& name : files) {
-        std::string big;
-        for (int i = 0; i < 700; ++i) {
-            big += "k" + std::to_string(i) + ": v" + name.get<std::string>() + "_" + std::to_string(i) +
-                   std::string(1000, 'x') + "\n";
-        }
-        fs::resize_file(dir / name.get<std::string>(), 0);
-        std::ofstream(dir / name.get<std::string>()) << big;
-    }
-    test_alloc_hook::arm(8 * 1024 * 1024, 9 * 1024 * 1024);
-    struct Disarm { ~Disarm() { test_alloc_hook::disarm(); } } disarm;
-    std::jthread refreshing([&] {
+    for (const auto& name : files) std::ofstream(dir / name.get<std::string>()) << "password: rotated_value\n";
+
+    std::jthread refreshing;
+    HookGate gate(camo::detail::TestHook::secret_source_refresh);
+    gate.arm();
+    refreshing = std::jthread([&] {
         camo::Masking refreshed(policy);
     });
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(900);
-    while (!test_alloc_hook::entered.load()) {
-        BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
-        std::this_thread::yield();
-    }
-    auto existing = std::async(std::launch::async, [&] {
+    const bool entered = gate.wait_entered(std::chrono::seconds(5));
+    if (!entered) gate.release();
+    BOOST_REQUIRE_MESSAGE(entered, "refresh did not reach the source-cache seam");
+
+    std::mutex done_mutex;
+    std::condition_variable done_cv;
+    bool done = false;
+    bool retained = false;
+    std::jthread existing([&] {
         camo::Masking snapshot(policy);
-        return snapshot.contains_secret("old_value");
+        const bool value = snapshot.contains_secret("old_value");
+        {
+            std::lock_guard lock(done_mutex);
+            retained = value;
+            done = true;
+        }
+        done_cv.notify_all();
     });
-    const bool ready = existing.wait_for(std::chrono::milliseconds(500)) == std::future_status::ready;
-    if (!ready) test_alloc_hook::release_allocation();
-    const bool retained = existing.get();
-    test_alloc_hook::release_allocation();
+    bool ready = false;
+    {
+        std::unique_lock lock(done_mutex);
+        ready = done_cv.wait_for(lock, std::chrono::seconds(5), [&] { return done; });
+    }
+    if (!ready) gate.release();
+    existing.join();
+    gate.release();
     refreshing.join();
-    BOOST_CHECK(ready);
+    BOOST_REQUIRE_MESSAGE(ready, "existing snapshot blocked while refresh was in progress");
     BOOST_CHECK(retained);
+    camo::Masking refreshed(policy);
+    BOOST_CHECK(refreshed.contains_secret("rotated_value"));
+    BOOST_CHECK(!refreshed.contains_secret("old_value"));
 }
 
 BOOST_AUTO_TEST_CASE(secret_source_rejects_oversized_env_value) {

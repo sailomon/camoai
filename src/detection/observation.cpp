@@ -3,6 +3,7 @@
 
 #include "detection/observation.hpp"
 #include "detection/discovery.hpp"
+#include "core/test_hooks.hpp"
 #include "core/json_filter.hpp"
 #include "core/query.hpp"
 #include <re2/re2.h>
@@ -366,6 +367,7 @@ void Observation::submit(std::string_view payload, const std::string& provider, 
             std::lock_guard lock(s.mutex);
             if (s.outstanding >= s.max_jobs || accounted > queue_bytes - s.bytes) { ++s.dropped; return; }
         }
+        detail::run_test_hook(detail::TestHook::observation_submit_build);
         std::string copy(payload);
         Json context{{"provider",provider},{"application",app},{"project",project},{"outcome",outcome}};
         if (!model.empty()) context["model"] = std::string(model);

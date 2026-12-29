@@ -3,6 +3,7 @@
 
 #include "detection/discovery.hpp"
 #include "core/json.hpp"
+#include "core/test_hooks.hpp"
 #include <yaml.h>
 #include <sys/stat.h>
 #include <array>
@@ -182,6 +183,7 @@ struct Sources {
         }
         current = snapshot();
         if (current && !due(current)) return current->values;
+        detail::run_test_hook(detail::TestHook::secret_source_refresh);
         try {
             auto next = std::make_shared<SourceSnapshot>(read());
             next->valid = true;
