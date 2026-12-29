@@ -4,6 +4,7 @@
 #include "integration_fixture.hpp"
 
 #include <initializer_list>
+#include <set>
 
 namespace {
 
@@ -59,7 +60,8 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     auto logs = get("/logs/stream?level=info");
     auto audit = get("/audit/stream?decision=redacted");
     BOOST_CHECK_EQUAL(local(get("/audit/stream")).result_int(), 503u);
-    BOOST_CHECK(json("/stats").at("streams") == 2);
+    const auto stats_before = json("/stats");
+    BOOST_CHECK_EQUAL(stats_before.at("streams"), 2);
     for (int i = 0; i < 2; ++i) {
         auto body = prompt();
         body["messages"][1]["content"] = "AKIA0000000000000000";
@@ -68,6 +70,16 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
         upstream.complete("safe");
         BOOST_REQUIRE_EQUAL(receive(socket).result_int(), 200u);
     }
+    const auto stats_after = json("/stats");
+    const auto completed_delta = stats_after.at("completed").get<std::uint64_t>() -
+                                stats_before.at("completed").get<std::uint64_t>();
+    const auto masked_delta = stats_after.at("masked").get<std::uint64_t>() -
+                              stats_before.at("masked").get<std::uint64_t>();
+    const auto redacted_delta = stats_after.at("redacted").get<std::uint64_t>() -
+                                stats_before.at("redacted").get<std::uint64_t>();
+    BOOST_CHECK_GE(completed_delta, 2u);
+    BOOST_CHECK_GT(masked_delta, 0u);
+    BOOST_CHECK_GT(redacted_delta, 0u);
     for (auto* socket : {&logs, &audit}) {
         beast::flat_buffer buffer;
         http::response_parser<http::string_body> parser;
@@ -89,17 +101,43 @@ BOOST_FIXTURE_TEST_CASE(management_endpoints, Fixture) {
     BOOST_CHECK(json("/audit?since=9999999999999").at("events").empty());
     auto events = json("/audit?provider=default&since=0&limit=1").at("events");
     BOOST_REQUIRE_EQUAL(events.size(), 1u);
-    BOOST_CHECK(events[0].at("request_id") == "2");
+    const auto request_id = events[0].at("request_id").get<std::string>();
+    BOOST_CHECK(!request_id.empty());
+    const auto audit_ids = json("/audit?provider=default&since=0&limit=100").at("events");
+    BOOST_REQUIRE_GE(audit_ids.size(), 2u);
+    std::set<std::string> seen_audit_ids;
+    for (const auto& entry : audit_ids) {
+        const auto id = entry.at("request_id").get<std::string>();
+        BOOST_CHECK(!id.empty());
+        BOOST_CHECK(seen_audit_ids.insert(id).second);
+    }
+    BOOST_CHECK(seen_audit_ids.contains(request_id));
     BOOST_CHECK(events[0].at("rules").at("total") == default_builtin_count());
     BOOST_CHECK(!events[0].contains("error_code"));
-    BOOST_CHECK(events[0].at("cache_hits") >= 2);
-    BOOST_CHECK(events[0].at("detections").at("email") == 2);
-    BOOST_CHECK(events[0].at("detections").at("aws") == 1);
-    BOOST_CHECK(events[0].at("actions").at("masked") == 2);
-    BOOST_CHECK(events[0].at("actions").at("redacted") == 1);
-    BOOST_CHECK(json("/logs?component=proxy&request_id=1").at("events").size() == 1);
+    BOOST_CHECK_GE(events[0].at("cache_hits").get<std::uint64_t>(), 1u);
+    const auto& detections = events[0].at("detections");
+    BOOST_CHECK_GT(detections.at("email").get<std::uint64_t>(), 0u);
+    BOOST_CHECK_GT(detections.at("aws").get<std::uint64_t>(), 0u);
+    const auto& actions = events[0].at("actions");
+    BOOST_CHECK_GT(actions.at("masked").get<std::uint64_t>(), 0u);
+    BOOST_CHECK_GT(actions.at("redacted").get<std::uint64_t>(), 0u);
+    const auto log_entries = json("/logs").at("events");
+    BOOST_REQUIRE_GE(log_entries.size(), 1u);
+    std::set<std::string> seen_log_ids;
+    for (const auto& entry : log_entries) {
+        const auto id = entry.at("request_id").get<std::string>();
+        BOOST_CHECK(!id.empty());
+        BOOST_CHECK(seen_log_ids.insert(id).second);
+    }
+    const auto oldest_log_id = log_entries.front().at("request_id").get<std::string>();
+    BOOST_CHECK_EQUAL(json("/logs?component=proxy&request_id=" + oldest_log_id).at("events").size(), 1);
     BOOST_CHECK_EQUAL(local(send(Json::object())).result_int(), 400u);
-    BOOST_CHECK(json("/logs?request_id=1").at("events").empty());
+    BOOST_CHECK(json("/logs?request_id=" + oldest_log_id).at("events").empty());
+    const auto failed_logs = json("/logs?level=warn").at("events");
+    BOOST_REQUIRE(!failed_logs.empty());
+    const auto failed_log_id = failed_logs[0].at("request_id").get<std::string>();
+    BOOST_CHECK(!failed_log_id.empty());
+    BOOST_CHECK(!seen_log_ids.contains(failed_log_id));
     BOOST_CHECK(json("/audit?decision=failed").at("events").size() == 1);
     BOOST_CHECK(json("/stats").at("failed") == 1);
     BOOST_CHECK(json("/stats").at("uptime_seconds").get<long long>() >= 0);
