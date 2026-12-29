@@ -59,7 +59,7 @@ inline UnicodeView unicode_view(std::string_view input) {
         split = flags.split_digit_run;
     } else {
         for (std::size_t i = 0; i < input.size(); ++i) {
-            if (static_cast<unsigned char>(input[i]) >= 128) { ascii = false; break; }
+            if (static_cast<unsigned char>(input[i]) >= 128) ascii = false;
             if (input[i] == ' ' && i && i + 1 < input.size() &&
                 input[i-1] >= '0' && input[i-1] <= '9' && input[i+1] >= '0' && input[i+1] <= '9') split = true;
         }

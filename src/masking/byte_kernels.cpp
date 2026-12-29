@@ -380,7 +380,6 @@ simd::UnicodeViewFlags UnicodeViewFlagsKernel(const char* data, std::size_t size
     if (size == 0) return flags;
     if (static_cast<unsigned char>(data[0]) >= 0x80) {
         flags.has_non_ascii = true;
-        return flags;
     }
     const ByteTag d;
     const auto n = Lanes(d);
@@ -392,17 +391,13 @@ simd::UnicodeViewFlags UnicodeViewFlagsKernel(const char* data, std::size_t size
         const auto next = LoadBytes(d, data, i + 1);
         if (AnyMask(d, Ge(cur, Set(d, uint8_t{0x80})))) {
             flags.has_non_ascii = true;
-            return flags;
         }
         const auto split = And(Eq(cur, space), And(DigitMask(d, prev), DigitMask(d, next)));
         if (AnyMask(d, split)) flags.split_digit_run = true;
     }
     for (; i < size; ++i) {
         const auto c = static_cast<unsigned char>(data[i]);
-        if (c >= 0x80) {
-            flags.has_non_ascii = true;
-            return flags;
-        }
+        if (c >= 0x80) flags.has_non_ascii = true;
         if (c == ' ' && i + 1 < size) {
             const auto prev = static_cast<unsigned char>(data[i - 1]);
             const auto next = static_cast<unsigned char>(data[i + 1]);
