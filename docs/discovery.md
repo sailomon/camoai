@@ -61,7 +61,7 @@ Prefix an existing route with `/projects/payments`, for example `/projects/payme
 
 ## MCP tool traffic
 
-Point the client at `http://127.0.0.1:8080/mcp/files`. Each `mcp_servers` entry uses the [provider settings](providers.md) with a complete HTTP endpoint. Use `mcp_files` as the provider rule scope. The proxy uses configured credentials only. It supports stateless HTTP POST with JSON-RPC 2.0 `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. JSON responses must match the request ID. The proxy masks string values in parameters and results, including errors, and runs the tool guard on results. It does not restore secrets into tool results. Masking paths or arguments can affect tool behavior.
+Point the client at `http://127.0.0.1:8080/mcp/files`. Each `mcp_servers` entry uses the [provider settings](providers.md) with a complete HTTP endpoint. Use `mcp_files` as the provider rule scope. The proxy uses configured credentials only. It supports stateless HTTP POST with JSON-RPC 2.0 `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. JSON responses must match the request ID. The proxy masks string values in parameters and results, including errors. It does not restore secrets into tool results. Masking paths or arguments can affect tool behavior.
 
 The transport excludes stdio, session-based servers, SSE responses, batches and binary results. Direct calls to the original tool server bypass CamoAI.
 
