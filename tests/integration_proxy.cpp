@@ -7,12 +7,13 @@
 
 namespace {
 Json audit_events(net::io_context& io, const tcp::endpoint& endpoint, const std::string& provider,
-                  std::size_t expected) {
+                  std::size_t expected, std::size_t limit = 10) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     for (;;) {
         tcp::socket socket(io);
         socket.connect(endpoint);
-        Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
+        Request request{http::verb::get,
+                       "/audit?provider=" + provider + "&since=0&limit=" + std::to_string(limit), 11};
         request.set(http::field::host, "localhost");
         request.set(http::field::authorization, "Bearer admin-key");
         http::write(socket, request);
@@ -1203,19 +1204,96 @@ BOOST_FIXTURE_TEST_CASE(audit_records_model_and_effort, Fixture) {
                   {"providers", {{"mock", {{"base_url", root + "/v1"}}}}},
                   {"default_provider", "mock"}, {"fallback_provider", "mock"}}, root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
-    Json body{{"model", "gpt-4o-telemetry"}, {"reasoning_effort", "high"},
-              {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}};
-    auto client = send(body);
-    Exchange upstream(listener);
-    BOOST_CHECK(upstream.request.target() == "/v1/chat/completions");
-    BOOST_CHECK_EQUAL(upstream.body.at("model"), "gpt-4o-telemetry");
-    BOOST_CHECK_EQUAL(upstream.body.at("reasoning_effort"), "high");
-    upstream.reply(R"({"choices":[{"message":{"role":"assistant","content":"ok"}}]})");
-    BOOST_REQUIRE_EQUAL(receive(client).result_int(), 200u);
-    const auto events = audit_events(io, endpoint, "mock", 1);
-    BOOST_REQUIRE_EQUAL(events.size(), 1u);
+    auto complete = [&](Json body, std::string path, const std::string& reply) {
+        auto client = send(std::move(body), std::move(path));
+        Exchange upstream(listener);
+        BOOST_CHECK(upstream.request.target() == "/v1/chat/completions" ||
+                    upstream.request.target() == "/v1/responses");
+        upstream.reply(reply);
+        auto response = receive(client);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+    };
+    const auto chat_reply = R"({"choices":[{"message":{"role":"assistant","content":"ok"}}]})";
+    const auto responses_reply = R"({"output_text":"ok"})";
+    auto chat_request = [&](const std::string& model, std::string effort) {
+        Json body{{"model", model}, {"messages", Json::array({{{"role", "user"}, {"content", "hello"}}})}};
+        body["reasoning_effort"] = std::move(effort);
+        return body;
+    };
+    auto responses_request = [&](const std::string& model, Json reasoning = nullptr) {
+        Json body{{"model", model}, {"input", "hello"}};
+        if (!reasoning.is_null()) body["reasoning"] = std::move(reasoning);
+        return body;
+    };
+
+    complete(chat_request("gpt-4o-telemetry", "high"), chat, chat_reply);
+    const std::string raw_model = " \tgpt\x01-4o\x7f\n ";
+    const std::string raw_effort = " \t\x02low\x03\n";
+    complete(responses_request(raw_model, Json{{"effort", raw_effort}}), "/v1/responses", responses_reply);
+    complete(responses_request("empty-effort-model", Json{{"effort", " \t\n "}}),
+             "/v1/responses", responses_reply);
+    complete(responses_request("blank-effort-model", Json{{"effort", ""}}),
+             "/v1/responses", responses_reply);
+    complete(responses_request("missing-effort-model"), "/v1/responses", responses_reply);
+
+    auto rejected = [&](Json body) {
+        auto client = send(std::move(body), "/v1/responses");
+        auto response = receive(client);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 400u);
+        BOOST_CHECK_EQUAL(Json::parse(response.body()).at("error").at("code").get<std::string>(),
+                          "invalid_request");
+    };
+    rejected(Json{{"input", "hello"}});
+    rejected(Json{{"model", ""}, {"input", "hello"}});
+
+    const auto long_effort = std::string(100, 'e');
+    complete(responses_request("long-effort-model", Json{{"effort", long_effort}}),
+             "/v1/responses", responses_reply);
+    const auto long_model = "long-" + std::string(295, 'x');
+    const auto expected_long_model = "long-" + std::string(251, 'x');
+    complete(responses_request(long_model), "/v1/responses", responses_reply);
+    std::string utf8_effort;
+    for (int i = 0; i < 40; ++i) utf8_effort += "\xC3\xA9";
+    std::string expected_utf8_effort;
+    for (int i = 0; i < 32; ++i) expected_utf8_effort += "\xC3\xA9";
+    complete(responses_request("utf8-effort-model", Json{{"effort", utf8_effort}}),
+             "/v1/responses", responses_reply);
+    const auto exact_model = "exact-" + std::string(250, 'b');
+    complete(responses_request(exact_model, Json{{"effort", "max"}}), "/v1/responses", responses_reply);
+
+    const auto events = audit_events(io, endpoint, "mock", 11, 32);
+    BOOST_REQUIRE_EQUAL(events.size(), 11u);
     BOOST_CHECK_EQUAL(events[0].at("model"), "gpt-4o-telemetry");
     BOOST_CHECK_EQUAL(events[0].at("effort"), "high");
+    BOOST_CHECK(events[0].at("status") == 200);
+    BOOST_CHECK_EQUAL(events[1].at("model"), "gpt-4o");
+    BOOST_CHECK_EQUAL(events[1].at("effort"), "low");
+    BOOST_CHECK(events[1].at("status") == 200);
+    for (std::size_t index : {2u, 3u, 4u}) {
+        BOOST_CHECK(events[index].at("status") == 200);
+        BOOST_CHECK(!events[index].contains("effort"));
+    }
+    BOOST_CHECK_EQUAL(events[2].at("model"), "empty-effort-model");
+    BOOST_CHECK_EQUAL(events[3].at("model"), "blank-effort-model");
+    BOOST_CHECK_EQUAL(events[4].at("model"), "missing-effort-model");
+    for (std::size_t index : {5u, 6u}) {
+        BOOST_CHECK(events[index].at("status") == 400);
+        BOOST_CHECK(events[index].at("error_code") == "invalid_request");
+        BOOST_CHECK(!events[index].contains("model"));
+        BOOST_CHECK(!events[index].contains("effort"));
+    }
+    BOOST_CHECK_EQUAL(events[7].at("model"), "long-effort-model");
+    BOOST_CHECK_EQUAL(events[7].at("effort"), std::string(64, 'e'));
+    BOOST_CHECK_EQUAL(events[8].at("model"), expected_long_model);
+    BOOST_CHECK(!events[8].contains("effort"));
+    BOOST_CHECK_EQUAL(events[9].at("model"), "utf8-effort-model");
+    BOOST_CHECK_EQUAL(events[9].at("effort"), expected_utf8_effort);
+    BOOST_CHECK_EQUAL(events[10].at("model"), exact_model);
+    BOOST_CHECK_EQUAL(events[10].at("effort"), "max");
+    BOOST_CHECK(!events.dump().contains("\\u0001"));
+    BOOST_CHECK(!events.dump().contains("\\u0002"));
+    BOOST_CHECK(!events.dump().contains("\\u0003"));
+
     auto get = [&](std::string target) {
         tcp::socket socket(io);
         socket.connect(endpoint);
@@ -1227,9 +1305,53 @@ BOOST_FIXTURE_TEST_CASE(audit_records_model_and_effort, Fixture) {
         BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
         return Json::parse(response.body());
     };
+    auto has_facet = [](const Json& facets, const char* field, const std::string& value) {
+        if (!facets.contains(field)) return false;
+        const auto& list = facets.at(field);
+        if (!list.is_array()) return false;
+        for (const auto& item : list) {
+            if (item.is_string() && item.get<std::string>() == value) return true;
+        }
+        return false;
+    };
+    const auto all = get("/audit?provider=mock&since=0&limit=32");
+    const auto& facets = all.at("facets");
+    for (const auto& value : {"gpt-4o-telemetry", "gpt-4o", "empty-effort-model",
+                              "blank-effort-model", "missing-effort-model", "long-effort-model",
+                              "utf8-effort-model"}) {
+        BOOST_CHECK(has_facet(facets, "model", value));
+    }
+    for (const auto& value : {"high", "low", "max"}) {
+        BOOST_CHECK(has_facet(facets, "effort", value));
+    }
+    for (const auto& value : {std::string(64, 'e'), expected_utf8_effort}) {
+        BOOST_CHECK(has_facet(facets, "effort", value));
+    }
+    BOOST_CHECK(has_facet(facets, "model", expected_long_model));
+    BOOST_CHECK(has_facet(facets, "model", exact_model));
+    BOOST_CHECK(!has_facet(facets, "model", long_model));
+    BOOST_CHECK(!has_facet(facets, "model", raw_model));
+    BOOST_CHECK(!has_facet(facets, "effort", long_effort));
+    BOOST_CHECK(!has_facet(facets, "effort", raw_effort));
+    for (const auto& value : facets.at("model")) {
+        const auto text = value.get<std::string>();
+        BOOST_CHECK(text.find('\x01') == std::string::npos);
+        BOOST_CHECK(text.find('\x7f') == std::string::npos);
+        BOOST_CHECK_LE(text.size(), 256u);
+    }
+    for (const auto& value : facets.at("effort")) {
+        const auto text = value.get<std::string>();
+        BOOST_CHECK(text.find('\x02') == std::string::npos);
+        BOOST_CHECK(text.find('\x03') == std::string::npos);
+        BOOST_CHECK_LE(text.size(), 64u);
+    }
     const auto filtered = get("/audit?model=gpt-4o-telemetry&effort=high");
     BOOST_REQUIRE_EQUAL(filtered.at("events").size(), 1u);
-    BOOST_CHECK(filtered.at("facets").at("model") == Json::array({"gpt-4o-telemetry"}));
-    BOOST_CHECK(filtered.at("facets").at("effort") == Json::array({"high"}));
+    BOOST_CHECK(filtered.at("facets").at("model").is_array());
+    BOOST_CHECK(has_facet(filtered.at("facets"), "model", "gpt-4o-telemetry"));
+    BOOST_CHECK_EQUAL(get("/audit?model=gpt-4o").at("events").size(), 1u);
+    BOOST_CHECK_EQUAL(get("/audit?effort=low").at("events").size(), 1u);
+    BOOST_CHECK_EQUAL(get("/audit?effort=high").at("events").size(), 1u);
     BOOST_CHECK(get("/audit?model=other").at("events").empty());
+    BOOST_CHECK(get("/audit?model=gpt-4o-telemetry&effort=low").at("events").empty());
 }
