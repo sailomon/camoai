@@ -69,8 +69,18 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                                     token.active, token.probability, token.person_score});
             try { window_cache_.store(std::move(key), std::move(relative)); } catch (...) {}
         };
-        if (workers_) workers_->run(count, text.size(), true, process);
-        else for (std::size_t i = 0; i < count; ++i) process(i);
+        if (workers_) {
+            std::vector<std::size_t> costs;
+            if (workers_->parallel_strategy() != ParallelStrategy::serial) {
+                costs.resize(count);
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto begin = i * stride;
+                    const auto end = std::min(pieces.size(), begin + capacity);
+                    costs[i] = end > begin ? end - begin : 1;
+                }
+            }
+            workers_->run(count, text.size(), true, process, costs);
+        } else for (std::size_t i = 0; i < count; ++i) process(i);
         auto same_offsets = [](const WindowToken& a, const WindowToken& b) {
             return a.start == b.start && a.end == b.end;
         };

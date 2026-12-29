@@ -100,6 +100,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `parallelism.min_parallel_bytes` | integer, minimum: 0, maximum: 268435456 | Adaptive scheduling threshold in bytes. |
 | `parallelism.parallel_ner` | boolean | Distribute NER windows across workers. |
 | `parallelism.parallel_regex` | boolean | Distribute independent regex expressions, including sharded built-in detector groups. |
+| `parallelism.parallel_strategy` | string, enum: serial, lpt, adaptive | Detector scheduling strategy: serial (default) preserves alphabetical detector order, count-based shards and in-order work dispatch; lpt schedules highest-cost detectors first with balanced shard packing; adaptive measures per-detector execution time in per-detector shards and rebalances shards at runtime with hysteresis and cooldowns (cold start falls back to lpt static weights). |
 | `cache` | object, no extra keys | Shared detection cache settings. |
 | `cache.enabled` | boolean | Enable the detection cache. |
 | `cache.strategy` | string, enum: lru | Cache eviction strategy. |

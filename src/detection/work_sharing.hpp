@@ -8,7 +8,10 @@
 #include <functional>
 #include <list>
 #include <mutex>
+#include <span>
+#include <vector>
 #include "core/json.hpp"
+#include "detection/parallel_strategy.hpp"
 
 namespace camo {
 
@@ -20,9 +23,11 @@ public:
     void release_accept();
     void stop();
     void run(std::size_t count, std::size_t bytes, bool ner,
-             const std::function<void(std::size_t)>& task);
+             const std::function<void(std::size_t)>& task,
+             std::span<const std::size_t> costs = {});
     std::size_t assisted() const { return assisted_.load(); }
     bool parallel_regex_enabled() const { return parallel_regex_; }
+    ParallelStrategy parallel_strategy() const { return parallel_strategy_; }
     unsigned max_workers_per_request() const { return max_helpers_ + 1; }
 
 private:
@@ -42,6 +47,7 @@ private:
     unsigned min_bytes_;
     bool parallel_ner_;
     bool parallel_regex_;
+    ParallelStrategy parallel_strategy_ = ParallelStrategy::serial;
     std::atomic_size_t assisted_{0};
 };
 

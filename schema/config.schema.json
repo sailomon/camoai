@@ -199,7 +199,8 @@
         "reserved_workers": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Workers kept available for HTTP acceptance; must be below server.workers."},
         "min_parallel_bytes": {"type": "integer", "minimum": 0, "maximum": 268435456, "description": "Adaptive scheduling threshold in bytes."},
         "parallel_ner": {"type": "boolean", "description": "Distribute NER windows across workers."},
-        "parallel_regex": {"type": "boolean", "description": "Distribute independent regex expressions, including sharded built-in detector groups."}
+        "parallel_regex": {"type": "boolean", "description": "Distribute independent regex expressions, including sharded built-in detector groups."},
+        "parallel_strategy": {"type": "string", "enum": ["serial", "lpt", "adaptive"], "default": "serial", "description": "Detector scheduling strategy: serial (default) preserves alphabetical detector order, count-based shards and in-order work dispatch; lpt schedules highest-cost detectors first with balanced shard packing; adaptive measures per-detector execution time in per-detector shards and rebalances shards at runtime with hysteresis and cooldowns (cold start falls back to lpt static weights)."}
       }
     },
     "cache": {

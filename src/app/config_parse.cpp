@@ -452,6 +452,17 @@ std::vector<std::string> collect_issues(const Json& settings) {
             (enforcement != "enforce" && enforcement != "shadow" && enforcement != "passthrough"))
             issues.emplace_back("enforcement: must be enforce, shadow or passthrough");
     }
+    if (settings.contains("parallelism")) {
+        const auto& parallelism = settings.at("parallelism");
+        if (!parallelism.is_object()) {
+            issues.emplace_back("parallelism: Invalid parallelism settings");
+        } else if (parallelism.contains("parallel_strategy")) {
+            const auto& strategy = parallelism.at("parallel_strategy");
+            if (!strategy.is_string() ||
+                (strategy != "serial" && strategy != "lpt" && strategy != "adaptive"))
+                issues.emplace_back("parallelism: parallel_strategy must be serial, lpt or adaptive");
+        }
+    }
     if (settings.contains("codex_models")) {
         const auto& models = settings.at("codex_models");
         if (!models.is_array()) issues.emplace_back("codex_models: Expected an array");
