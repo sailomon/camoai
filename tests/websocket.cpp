@@ -256,10 +256,43 @@ BOOST_AUTO_TEST_CASE(websocket) {
     http::write(provider,reply);
     BOOST_CHECK(read().at("delta") == "test@example.org");
     BOOST_CHECK(read().at("type") == "response.completed");
+    request["input"] = "second@example.org";
     request["previous_response_id"] = "resp_1";
+    send(request);
+    auto continuation = test::accept(upstream);
+    http::request<http::string_body> continuation_post;
+    { test::ReadDeadline deadline(continuation.native_handle()); http::read(continuation, buffer, continuation_post); }
+    BOOST_REQUIRE(continuation_post.target() == "/v1/responses");
+    const auto continuation_body = Json::parse(continuation_post.body());
+    BOOST_CHECK(!continuation_body.contains("previous_response_id"));
+    BOOST_REQUIRE_EQUAL(continuation_body.at("input").size(), 2u);
+    BOOST_CHECK_EQUAL(continuation_body.at("input")[0].at("content"), id);
+    const auto second_id = continuation_body.at("input")[1].at("content").get<std::string>();
+    BOOST_CHECK(second_id.starts_with("CAMO_"));
+    BOOST_CHECK(second_id != "second@example.org");
+    BOOST_CHECK(continuation_post.body().find("second@example.org") == std::string::npos);
+    http::response<http::string_body> continuation_reply{http::status::ok, 11};
+    continuation_reply.set(http::field::content_type, "text/event-stream");
+    continuation_reply.body() =
+        "event: response.completed\ndata: " +
+        Json{{"type", "response.completed"},
+             {"response", Json{{"id", "resp_2"}, {"output", Json::array()}}}}
+            .dump() +
+        "\n\n";
+    continuation_reply.prepare_payload();
+    http::write(continuation, continuation_reply);
+    BOOST_CHECK(read().at("response").at("id") == "resp_2");
+
+    request["input"] = Json::array();
     request["previous_response_id"] = "unknown";
     send(request);
-    BOOST_CHECK(read().at("status") == 400);
+    const auto rejected = read();
+    BOOST_CHECK_EQUAL(rejected.at("type"), "error");
+    BOOST_CHECK_EQUAL(rejected.at("status"), 400);
+    BOOST_CHECK_EQUAL(rejected.at("error").at("code"), "invalid_request");
+    BOOST_CHECK(!rejected.contains("stream_id"));
+    pollfd unexpected_accept{upstream.native_handle(), POLLIN, 0};
+    BOOST_CHECK_EQUAL(::poll(&unexpected_accept, 1, 100), 0);
     request.erase("previous_response_id");
     request["stream_id"] = "left";
     request["input"] = "test@example.org";
