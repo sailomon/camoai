@@ -6,6 +6,7 @@
 #include <boost/test/unit_test.hpp>
 #include "core/json.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <poll.h>
 #include <sys/socket.h>
@@ -54,8 +55,81 @@ class ProxyProcess {
     std::string path_ = "/tmp/camoai-test-XXXXXX";
     std::string state_ = "/tmp/camoai-state-XXXXXX";
     pid_t pid_ = -1;
-    int output_ = -1;
-    int errors_ = -1;
+    std::mutex io_mutex_;
+    std::condition_variable stdout_cv_;
+    std::condition_variable stderr_cv_;
+    std::string stdout_buffer_;
+    std::string stderr_buffer_;
+    std::size_t stdout_activity_ = 0;
+    std::size_t stderr_activity_ = 0;
+    bool stdout_closed_ = false;
+    bool stderr_closed_ = false;
+    std::jthread stdout_reader_;
+    std::jthread stderr_reader_;
+
+    void drain_pipe(int descriptor, bool standard_output) {
+        char buffer[4096];
+        for (;;) {
+            const ssize_t count = read(descriptor, buffer, sizeof buffer);
+            if (count > 0) {
+                {
+                    std::lock_guard lock(io_mutex_);
+                    if (standard_output) {
+                        stdout_buffer_.append(buffer, static_cast<std::size_t>(count));
+                        ++stdout_activity_;
+                    } else {
+                        stderr_buffer_.append(buffer, static_cast<std::size_t>(count));
+                        ++stderr_activity_;
+                    }
+                }
+                (standard_output ? stdout_cv_ : stderr_cv_).notify_all();
+                continue;
+            }
+            if (count < 0 && errno == EINTR) continue;
+            break;
+        }
+        close(descriptor);
+        {
+            std::lock_guard lock(io_mutex_);
+            if (standard_output) stdout_closed_ = true;
+            else stderr_closed_ = true;
+        }
+        (standard_output ? stdout_cv_ : stderr_cv_).notify_all();
+    }
+
+    void start_reader(int descriptor, bool standard_output) {
+        auto& thread = standard_output ? stdout_reader_ : stderr_reader_;
+        thread = std::jthread([this, descriptor, standard_output] {
+            drain_pipe(descriptor, standard_output);
+        });
+    }
+
+    void join_readers() {
+        if (stdout_reader_.joinable()) stdout_reader_.join();
+        if (stderr_reader_.joinable()) stderr_reader_.join();
+    }
+
+    std::string read_buffer(bool standard_output, std::chrono::milliseconds timeout,
+                            std::chrono::milliseconds quiet) {
+        std::unique_lock lock(io_mutex_);
+        auto& buffer = standard_output ? stdout_buffer_ : stderr_buffer_;
+        auto& activity = standard_output ? stdout_activity_ : stderr_activity_;
+        auto& closed = standard_output ? stdout_closed_ : stderr_closed_;
+        auto& cv = standard_output ? stdout_cv_ : stderr_cv_;
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        if (!cv.wait_until(lock, deadline, [&] { return !buffer.empty() || closed; }))
+            return {};
+        auto seen = activity;
+        while (!closed) {
+            const auto quiet_until = std::min(deadline, std::chrono::steady_clock::now() + quiet);
+            if (!cv.wait_until(lock, quiet_until, [&] { return closed || activity != seen; }))
+                break;
+            seen = activity;
+        }
+        std::string result = std::move(buffer);
+        buffer.clear();
+        return result;
+    }
 
 public:
     ProxyProcess() {
@@ -73,8 +147,7 @@ public:
             kill(pid_, SIGTERM);
             while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
         }
-        if (output_ >= 0) close(output_);
-        if (errors_ >= 0) close(errors_);
+        join_readers();
         std::remove(path_.c_str());
         std::error_code error;
         std::filesystem::remove_all(state_, error);
@@ -111,25 +184,54 @@ public:
 
         int descriptors[2];
         BOOST_REQUIRE_EQUAL(pipe(descriptors), 0);
-        output_ = descriptors[0];
         int error_descriptors[2];
-        BOOST_REQUIRE_EQUAL(pipe(error_descriptors), 0);
-        errors_ = error_descriptors[0];
+        const int error_pipe = pipe(error_descriptors);
+        if (error_pipe != 0) {
+            close(descriptors[0]);
+            close(descriptors[1]);
+            BOOST_REQUIRE_EQUAL(error_pipe, 0);
+            return;
+        }
         posix_spawn_file_actions_t actions;
-        BOOST_REQUIRE_EQUAL(posix_spawn_file_actions_init(&actions), 0);
+        const int actions_result = posix_spawn_file_actions_init(&actions);
+        if (actions_result != 0) {
+            close(descriptors[0]);
+            close(descriptors[1]);
+            close(error_descriptors[0]);
+            close(error_descriptors[1]);
+            BOOST_REQUIRE_EQUAL(actions_result, 0);
+            return;
+        }
         posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDOUT_FILENO);
         posix_spawn_file_actions_addclose(&actions, descriptors[1]);
-        posix_spawn_file_actions_addclose(&actions, output_);
+        posix_spawn_file_actions_addclose(&actions, descriptors[0]);
         posix_spawn_file_actions_adddup2(&actions, error_descriptors[1], STDERR_FILENO);
         posix_spawn_file_actions_addclose(&actions, error_descriptors[1]);
-        posix_spawn_file_actions_addclose(&actions, errors_);
+        posix_spawn_file_actions_addclose(&actions, error_descriptors[0]);
         pid_t child;
         const int result = posix_spawn(&child, args[0], &actions, nullptr, args, environment.data());
         posix_spawn_file_actions_destroy(&actions);
         close(descriptors[1]);
         close(error_descriptors[1]);
-        BOOST_REQUIRE_EQUAL(result, 0);
+        if (result != 0) {
+            close(descriptors[0]);
+            close(error_descriptors[0]);
+            BOOST_REQUIRE_EQUAL(result, 0);
+            return;
+        }
         pid_ = child;
+        join_readers();
+        {
+            std::lock_guard lock(io_mutex_);
+            stdout_buffer_.clear();
+            stderr_buffer_.clear();
+            stdout_activity_ = 0;
+            stderr_activity_ = 0;
+            stdout_closed_ = false;
+            stderr_closed_ = false;
+        }
+        start_reader(descriptors[0], true);
+        start_reader(error_descriptors[0], false);
     }
 
     void reload(const camo::Json& config) {
@@ -140,35 +242,21 @@ public:
         BOOST_REQUIRE_EQUAL(kill(pid_, SIGHUP), 0);
     }
 
+    std::string read_stdout(std::chrono::milliseconds timeout = std::chrono::seconds(5),
+                            std::chrono::milliseconds quiet = std::chrono::milliseconds(100)) {
+        return read_buffer(true, timeout, quiet);
+    }
+
     std::string read_stderr(std::chrono::milliseconds timeout = std::chrono::seconds(5),
                             std::chrono::milliseconds quiet = std::chrono::milliseconds(100)) {
-        std::string message;
-        if (errors_ < 0) return message;
-        auto wait = timeout;
-        for (;;) {
-            pollfd pending{errors_, POLLIN, 0};
-            const int ready = ::poll(&pending, 1, static_cast<int>(wait.count()));
-            if (ready <= 0) break;
-            char buffer[4096];
-            const ssize_t count = read(errors_, buffer, sizeof buffer);
-            if (count > 0) {
-                message.append(buffer, static_cast<std::size_t>(count));
-                wait = quiet;
-                continue;
-            }
-            if (count == 0) {
-                close(errors_);
-                errors_ = -1;
-            }
-            break;
-        }
-        return message;
+        return read_buffer(false, timeout, quiet);
     }
 
     void expect_failure(const std::string& expected = {}) {
         int status = 0;
         BOOST_REQUIRE_EQUAL(waitpid(pid_, &status, 0), pid_);
         pid_ = -1;
+        join_readers();
         BOOST_REQUIRE(WIFEXITED(status));
         BOOST_CHECK_EQUAL(WEXITSTATUS(status), 1);
         const std::string message = read_stderr();
@@ -187,6 +275,7 @@ public:
         for (int attempt = 0; attempt < 6000; ++attempt) {
             if (waitpid(pid_, &status, WNOHANG) == pid_) {
                 pid_ = -1;
+                join_readers();
                 BOOST_REQUIRE(WIFEXITED(status));
                 BOOST_CHECK_EQUAL(WEXITSTATUS(status), 0);
                 return;
@@ -194,6 +283,10 @@ public:
             usleep(20000);
         }
         kill(pid_, SIGKILL);
+        int ignored = 0;
+        while (waitpid(pid_, &ignored, 0) < 0 && errno == EINTR) {}
+        pid_ = -1;
+        join_readers();
         BOOST_FAIL("Graceful shutdown timed out");
     }
 
@@ -210,13 +303,27 @@ public:
         return std::strtol(line, nullptr, 10);
     }
 
-    unsigned short port() const {
-        std::string line;
-        char byte;
-        pollfd pipe{output_,POLLIN,0};
-        while (::poll(&pipe,1,60000) > 0 && read(output_, &byte, 1) == 1 && byte != '\n') line += byte;
-        BOOST_REQUIRE_MESSAGE(line.starts_with("CamoAI listening on http://127.0.0.1:"), line);
-        return static_cast<unsigned short>(std::stoul(line.substr(line.rfind(':') + 1)));
+    unsigned short port() {
+        std::unique_lock lock(io_mutex_);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        for (;;) {
+            const auto newline = stdout_buffer_.find('\n');
+            if (newline != std::string::npos) {
+                std::string line = stdout_buffer_.substr(0, newline);
+                stdout_buffer_.erase(0, newline + 1);
+                BOOST_REQUIRE_MESSAGE(line.starts_with("CamoAI listening on http://127.0.0.1:"), line);
+                return static_cast<unsigned short>(std::stoul(line.substr(line.rfind(':') + 1)));
+            }
+            if (stdout_closed_) {
+                BOOST_FAIL("Proxy exited before reporting its listening port");
+                return 0;
+            }
+            if (!stdout_cv_.wait_until(lock, deadline,
+                                       [&] { return stdout_closed_ || stdout_buffer_.find('\n') != std::string::npos; })) {
+                BOOST_FAIL("Timed out waiting for proxy listening port");
+                return 0;
+            }
+        }
     }
 };
 
