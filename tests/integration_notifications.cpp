@@ -41,6 +41,8 @@ BOOST_FIXTURE_TEST_CASE(notifications_enabled_block_notifies, Fixture) {
         return second_recorded;
     }, [&] { return events.dump(); });
     BOOST_CHECK(second_recorded);
+    const auto notifications = proxy.read_stderr();
+    BOOST_CHECK_EQUAL(notifications, "CamoAI: request blocked by policy\n");
     proxy.terminate_cleanly();
 }
 

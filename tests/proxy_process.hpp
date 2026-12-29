@@ -140,26 +140,38 @@ public:
         BOOST_REQUIRE_EQUAL(kill(pid_, SIGHUP), 0);
     }
 
+    std::string read_stderr(std::chrono::milliseconds timeout = std::chrono::seconds(5),
+                            std::chrono::milliseconds quiet = std::chrono::milliseconds(100)) {
+        std::string message;
+        if (errors_ < 0) return message;
+        auto wait = timeout;
+        for (;;) {
+            pollfd pending{errors_, POLLIN, 0};
+            const int ready = ::poll(&pending, 1, static_cast<int>(wait.count()));
+            if (ready <= 0) break;
+            char buffer[4096];
+            const ssize_t count = read(errors_, buffer, sizeof buffer);
+            if (count > 0) {
+                message.append(buffer, static_cast<std::size_t>(count));
+                wait = quiet;
+                continue;
+            }
+            if (count == 0) {
+                close(errors_);
+                errors_ = -1;
+            }
+            break;
+        }
+        return message;
+    }
+
     void expect_failure(const std::string& expected = {}) {
         int status = 0;
         BOOST_REQUIRE_EQUAL(waitpid(pid_, &status, 0), pid_);
         pid_ = -1;
         BOOST_REQUIRE(WIFEXITED(status));
         BOOST_CHECK_EQUAL(WEXITSTATUS(status), 1);
-        std::string message;
-        char buffer[256];
-        while (errors_ >= 0) {
-            pollfd pending{errors_, POLLIN, 0};
-            const int ready = ::poll(&pending, 1, 5000);
-            if (ready <= 0) break;
-            const ssize_t count = read(errors_, buffer, sizeof buffer);
-            if (count <= 0) break;
-            message.append(buffer, static_cast<std::size_t>(count));
-        }
-        if (errors_ >= 0) {
-            close(errors_);
-            errors_ = -1;
-        }
+        const std::string message = read_stderr();
         BOOST_REQUIRE_MESSAGE(!message.empty(), "Expected error output from failed process");
         BOOST_CHECK_MESSAGE(message.contains("CamoAI: "), message);
         if (!expected.empty()) {
