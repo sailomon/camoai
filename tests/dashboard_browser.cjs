@@ -4,22 +4,52 @@
 // Optional real-browser regressions. All requests stay on the test proxy's loopback origin.
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
-const {once} = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {chromium} = require('playwright-core');
 
+function waitForProxyUrl(proxy, getStderr, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let stdout = '';
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      proxy.stdout.off('data', onData);
+      proxy.off('exit', onExit);
+      callback(value);
+    };
+    const fail = message => finish(reject, new Error(`${message}\nproxy stderr:\n${getStderr()}`));
+    const onData = chunk => {
+      stdout += chunk.toString();
+      const newline = stdout.indexOf('\n');
+      if (newline === -1) return;
+      finish(resolve, stdout.slice(0, newline).trim().split(' ').pop());
+    };
+    const onError = error => fail(`proxy process failed: ${error.message}`);
+    const onExit = (code, signal) => fail(`proxy exited before printing URL (code=${code}, signal=${signal})`);
+    const timer = setTimeout(() => fail(`proxy did not print URL within ${timeoutMs}ms`), timeoutMs);
+    proxy.stdout.on('data', onData);
+    proxy.on('error', onError);
+    proxy.on('exit', onExit);
+  });
+}
+
 async function run() {
+  const binary = process.argv[2];
+  if (!binary) throw new Error('usage: dashboard_browser.cjs <path-to-camoai>');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camo-browser-'));
   const file = path.join(dir,'config.json');
   fs.writeFileSync(file,JSON.stringify({management:{enabled:true,dashboard:true},
     server:{port:0},providers:{mock:{base_url:'http://127.0.0.1:1/v1'}},default_provider:'mock'}));
-  const proxy = spawn(process.argv[2],[],{env:{CAMOAI_CONFIG:file,CAMOAI_ADMIN_KEY:'local-fixture'}});
+  const proxy = spawn(binary,[],{env:{CAMOAI_CONFIG:file,CAMOAI_ADMIN_KEY:'local-fixture'}});
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {stderr = (stderr + chunk.toString()).slice(-65536)});
   let browser;
   try {
-    const [line] = await once(proxy.stdout,'data');
-    const base = line.toString().trim().split(' ').pop();
+    const base = await waitForProxyUrl(proxy, () => stderr, 30000);
     assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
     browser = await chromium.launch({channel:process.env.CAMOAI_BROWSER || 'chrome',headless:true});
     const page = await browser.newPage();
