@@ -25,8 +25,8 @@ BOOST_FIXTURE_TEST_CASE(notifications_enabled_block_notifies, Fixture) {
     BOOST_CHECK(event.at("decision") == "blocked");
     BOOST_CHECK_EQUAL(local(send(blocked)).result_int(), 403u);
     bool second_recorded = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    for (;;) {
+    Json events = Json::array();
+    wait_until("second policy audit event", [&] {
         tcp::socket socket(io);
         socket.connect(endpoint);
         Request audit{http::verb::get, "/audit?error_code=policy_blocked", 11};
@@ -35,12 +35,11 @@ BOOST_FIXTURE_TEST_CASE(notifications_enabled_block_notifies, Fixture) {
         http::write(socket, audit);
         const auto response = receive(socket);
         BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
-        const auto events = Json::parse(response.body());
+        events = Json::parse(response.body());
         for (const auto& entry : events.at("events"))
             second_recorded |= entry.value("request_id", std::string{}) != event.at("request_id").get<std::string>();
-        if (second_recorded || std::chrono::steady_clock::now() >= deadline) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+        return second_recorded;
+    }, [&] { return events.dump(); });
     BOOST_CHECK(second_recorded);
     proxy.terminate_cleanly();
 }

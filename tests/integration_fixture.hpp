@@ -15,6 +15,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <chrono>
 #include <regex>
 #include <poll.h>
 #include <tuple>
@@ -36,6 +37,26 @@ using Request = http::request<http::string_body>;
 const std::string secret = "ala+integration@intranet.corp.example";
 const std::string chat = "/v1/chat/completions";
 const std::string first_key = "Bearer synthetic-upstream-key";
+
+template <typename Ready, typename State>
+void wait_until(const std::string& label, Ready&& ready, State&& state,
+                std::chrono::milliseconds timeout = std::chrono::seconds(5)) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    auto step = std::chrono::milliseconds(10);
+    unsigned attempts = 0;
+    for (;;) {
+        ++attempts;
+        if (ready()) return;
+        if (std::chrono::steady_clock::now() >= deadline) {
+            std::ostringstream message;
+            message << "Timed out after " << timeout.count() << "ms and " << attempts
+                    << " checks waiting for " << label << "; last state: " << state();
+            BOOST_FAIL(message.str());
+        }
+        std::this_thread::sleep_for(step);
+        if (step < std::chrono::milliseconds(100)) step *= 2;
+    }
+}
 
 Json prompt(std::string model = "mock", bool streaming = false) {
     return {{"model", model}, {"stream", streaming}, {"messages", Json::array({
@@ -173,8 +194,9 @@ struct Fixture {
     }
 
     Json recorded(std::string code, std::string path = "/audit") {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-        for (;;) {
+        Json events = Json::array();
+        unsigned status = 0;
+        wait_until("audit event " + code, [&] {
             tcp::socket socket(io);
             socket.connect(endpoint);
             Request request{http::verb::get, path + "?error_code=" + code, 11};
@@ -182,17 +204,15 @@ struct Fixture {
             request.set(http::field::authorization, "Bearer admin-key");
             http::write(socket, request);
             auto response = receive(socket);
-            BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
-            auto events = Json::parse(response.body()).at("events");
-            if (!events.empty()) {
-                BOOST_REQUIRE(events.back().at("error_code") == code);
-                return events.back();
-            }
-            if (std::chrono::steady_clock::now() >= deadline) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        BOOST_FAIL("Missing event for " + code);
-        return {};
+            status = response.result_int();
+            BOOST_REQUIRE_EQUAL(status, 200u);
+            events = Json::parse(response.body()).at("events");
+            return !events.empty();
+        }, [&] {
+            return "status=" + std::to_string(status) + " events=" + events.dump();
+        });
+        BOOST_REQUIRE(events.back().at("error_code") == code);
+        return events.back();
     }
 
     void check_chat() {

@@ -207,12 +207,10 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     BOOST_CHECK(response.body().contains("CAMO_"));
     BOOST_CHECK_EQUAL(local(send({},"/discovery/findings","","application/json",http::verb::get)).result_int(),401u);
     Json page;
-    auto findings_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    do {
+    wait_until("discovery finding for project", [&] {
         page = admin("/discovery/findings?project=repo&limit=1");
-        if (!page.at("findings").empty()) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    } while (std::chrono::steady_clock::now() < findings_deadline);
+        return !page.at("findings").empty();
+    }, [&] { return page.dump(); });
     BOOST_REQUIRE_EQUAL(page.at("findings").size(),1u);
     BOOST_CHECK(!page.dump().contains("10.1.2.3"));
     auto item = page.at("findings").at(0);
@@ -238,18 +236,18 @@ BOOST_FIXTURE_TEST_CASE(discovery_projects_and_mcp, Fixture) {
     admin("/discovery/findings",http::verb::delete_);
     BOOST_CHECK(admin("/discovery").at("unique_findings") == 0);
     proxy.reload(config);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while (admin("/stats").at("reloads") == 0) {
-        BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
-        std::this_thread::yield();
-    }
+    Json reload_stats = Json::object();
+    wait_until("configuration reload", [&] {
+        reload_stats = admin("/stats");
+        return reload_stats.at("reloads") != 0;
+    }, [&] { return reload_stats.dump(); });
     auto replay = send(call("REPO_ONLY 10.1.2.3 person@example.org"),path);
     Exchange(listener).reply(R"({"jsonrpc":"2.0","id":7,"result":{"content":[]}})");
     BOOST_REQUIRE_EQUAL(receive(replay).result_int(),200u);
-    do {
+    wait_until("replayed discovery finding", [&] {
         page = admin("/discovery/findings?project=repo&limit=1");
-        BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
-    } while (page.at("findings").empty());
+        return !page.at("findings").empty();
+    }, [&] { return page.dump(); });
     BOOST_CHECK(page.at("findings")[0].at("id") != item.at("id"));
     for (auto value : {"GLOBAL_DENY","person%40example.org"}) {
         auto blocked = send(call("ok"),path);
@@ -439,14 +437,12 @@ BOOST_FIXTURE_TEST_CASE(local_dashboard, Fixture) {
     }
     BOOST_CHECK(get("/metrics",true).body().contains("camoai_log_errors_total"));
     BOOST_CHECK_EQUAL(get("/unknown-private-route",false).result_int(),404u);
-    const auto audit_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    do {
-        auto audit = get("/audit",true).body();
-        BOOST_CHECK(!audit.contains("unknown-private-route"));
-        if (audit.contains("unknown_route") && audit.contains("ingress")) return;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    } while (std::chrono::steady_clock::now() < audit_deadline);
-    BOOST_FAIL("Missing ingress audit entry");
+    std::string audit_body;
+    wait_until("ingress audit entry", [&] {
+        audit_body = get("/audit",true).body();
+        BOOST_CHECK(!audit_body.contains("unknown-private-route"));
+        return audit_body.contains("unknown_route") && audit_body.contains("ingress");
+    }, [&] { return audit_body; });
 }
 
 BOOST_FIXTURE_TEST_CASE(profiles_and_routes, Fixture) {
@@ -492,18 +488,19 @@ BOOST_FIXTURE_TEST_CASE(management_reload_in_flight, Fixture) {
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     auto input = [](std::string value) { return Json{{"model","mock"},{"input",value}}; };
     auto wait_for = [&](const char* key) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-        do {
+        Json current = Json::object();
+        wait_until(std::string("reload metric ") + key, [&] {
             tcp::socket s(io);
             s.connect(endpoint);
             Request req{http::verb::get,"/stats",11};
             req.set(http::field::host,"localhost");
             req.set(http::field::authorization,"Bearer admin-key");
             http::write(s,req);
-            if (Json::parse(receive(s).body()).at(key) == 1) return;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        } while (std::chrono::steady_clock::now() < deadline);
-        BOOST_FAIL("Reload timed out");
+            auto response = receive(s);
+            BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+            current = Json::parse(response.body());
+            return current.at(key) == 1;
+        }, [&] { return current.dump(); });
     };
     auto in_flight = send(input("NEW RULE before@example.org"),"/v1/responses");
     Exchange original(listener);
@@ -528,18 +525,19 @@ BOOST_FIXTURE_TEST_CASE(management_reload_failure, Fixture) {
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     auto input = [](std::string value) { return Json{{"model","mock"},{"input",value}}; };
     auto wait_for = [&](const char* key) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-        do {
+        Json current = Json::object();
+        wait_until(std::string("reload metric ") + key, [&] {
             tcp::socket s(io);
             s.connect(endpoint);
             Request req{http::verb::get,"/stats",11};
             req.set(http::field::host,"localhost");
             req.set(http::field::authorization,"Bearer admin-key");
             http::write(s,req);
-            if (Json::parse(receive(s).body()).at(key) == 1) return;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        } while (std::chrono::steady_clock::now() < deadline);
-        BOOST_FAIL("Reload timed out");
+            auto response = receive(s);
+            BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+            current = Json::parse(response.body());
+            return current.at(key) == 1;
+        }, [&] { return current.dump(); });
     };
     BOOST_CHECK_EQUAL(local(send(input("NEW RULE"),"/v1/responses")).result_int(),403u);
     config["patterns"]["updated"] = "(";
@@ -587,11 +585,13 @@ BOOST_FIXTURE_TEST_CASE(adaptive_reload_in_flight, Fixture) {
 
     config["patterns"]["customer"] = Json{{"regex","CUST2-[0-9]+"},{"action","mask"}};
     proxy.reload(config);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while (stats().at("reloads") != 1 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    BOOST_REQUIRE_EQUAL(stats().at("reloads"), 1);
-    BOOST_CHECK_EQUAL(stats().at("reload_failures"), 0);
+    Json reload_stats = Json::object();
+    wait_until("adaptive configuration reload", [&] {
+        reload_stats = stats();
+        return reload_stats.at("reloads") == 1;
+    }, [&] { return reload_stats.dump(); });
+    BOOST_REQUIRE_EQUAL(reload_stats.at("reloads"), 1);
+    BOOST_CHECK_EQUAL(reload_stats.at("reload_failures"), 0);
 
     std::set<std::string> masked;
     for (auto& exchange : upstream) {
@@ -673,9 +673,8 @@ BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs, Fixture) {
     poll(sensitive, "/local/v1/responses/resp_job", "person@example.org");
     poll(clean, "/cloud/v1/responses/resp_job", "hello");
     auto audit = [&](const std::string& provider, std::size_t count) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        Json events;
-        do {
+        Json events = Json::array();
+        wait_until("audit events for " + provider, [&] {
             tcp::socket socket(io);
             socket.connect(endpoint);
             Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
@@ -685,9 +684,8 @@ BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs, Fixture) {
             auto response = receive(socket);
             BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
             events = Json::parse(response.body()).at("events");
-            if (events.size() >= count) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        } while (std::chrono::steady_clock::now() < deadline);
+            return events.size() >= count;
+        }, [&] { return "events=" + events.dump(); });
         return events;
     };
     const auto local_events = audit("local", 2);
@@ -771,9 +769,8 @@ BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs_route_mode, Fixture) {
     poll(sensitive, "/local/v1/responses/resp_job");
     poll(clean, "/cloud/v1/responses/resp_job");
     auto audit = [&](const std::string& provider) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        Json events;
-        do {
+        Json events = Json::array();
+        wait_until("audit events for " + provider, [&] {
             tcp::socket socket(io);
             socket.connect(endpoint);
             Request request{http::verb::get, "/audit?provider=" + provider + "&since=0&limit=10", 11};
@@ -783,9 +780,8 @@ BOOST_FIXTURE_TEST_CASE(sensitive_background_jobs_route_mode, Fixture) {
             auto response = receive(socket);
             BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
             events = Json::parse(response.body()).at("events");
-            if (events.size() >= 2) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        } while (std::chrono::steady_clock::now() < deadline);
+            return events.size() >= 2;
+        }, [&] { return "events=" + events.dump(); });
         return events;
     };
     for (const auto* provider : {"local", "cloud"}) {
@@ -860,23 +856,19 @@ BOOST_FIXTURE_TEST_CASE(shadow_mode_audit_only, Fixture) {
     BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
     BOOST_TEST(response.body() == raw_response);
     auto await_events = [&](const std::string& query) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        Json events;
-        do {
+        Json events = Json::array();
+        wait_until("audit query " + query, [&] {
             events = Json::parse(admin(query)).at("events");
-            if (!events.empty()) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        } while (std::chrono::steady_clock::now() < deadline);
+            return !events.empty();
+        }, [&] { return events.dump(); });
         return events;
     };
     auto await_shadow_count = [&](std::size_t count) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        Json events;
-        do {
+        Json events = Json::array();
+        wait_until("shadow audit events", [&] {
             events = Json::parse(admin("audit?mode=shadow&limit=100")).at("events");
-            if (events.size() >= count) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        } while (std::chrono::steady_clock::now() < deadline);
+            return events.size() >= count;
+        }, [&] { return events.dump(); });
         BOOST_REQUIRE_GE(events.size(), count);
     };
     const auto routed_events = await_events("audit?mode=shadow&would_decision=routed&provider=cloud");
@@ -1090,12 +1082,11 @@ BOOST_FIXTURE_TEST_CASE(dashboard_inspect_config_and_pagination, Fixture) {
         upstream.complete("safe");
         BOOST_REQUIRE_EQUAL(receive(socket).result_int(), 200u);
     }
-    const auto audit_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    do {
-        BOOST_REQUIRE(std::chrono::steady_clock::now() < audit_deadline);
-        if (get("/audit?limit=1&page=1").at("total") == 2) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    } while (true);
+    unsigned audit_total = 0;
+    wait_until("two audit events", [&] {
+        audit_total = get("/audit?limit=1&page=1").at("total").get<unsigned>();
+        return audit_total == 2;
+    }, [&] { return "total=" + std::to_string(audit_total); });
     const auto first = get("/audit?limit=1&page=1");
     BOOST_CHECK_EQUAL(first.at("total"), 2);
     BOOST_CHECK_EQUAL(first.at("pages"), 2);
@@ -1142,19 +1133,21 @@ BOOST_FIXTURE_TEST_CASE(reload_rejects_restart_only_changes, Fixture) {
     config["server"]["max_connections"] = 1;
     config["server"]["max_concurrent_requests"] = 1;
     proxy.reload(config);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while (stats().at("reload_failures") != 1 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    const auto report = stats();
+    Json report = Json::object();
+    wait_until("first configuration reload failure", [&] {
+        report = stats();
+        return report.at("reload_failures") != 0;
+    }, [&] { return report.dump(); });
     BOOST_CHECK_EQUAL(report.at("reloads"), 0);
     BOOST_CHECK_EQUAL(report.at("reload_failures"), 1);
     config = initial_config;
     config["pseudonyms"] = {{"key_env", "TEST_PSEUDONYM_KEY"}};
     proxy.reload(config);
-    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while (stats().at("reload_failures") != 2 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    const auto pseudonym_report = stats();
+    Json pseudonym_report = Json::object();
+    wait_until("second configuration reload failure", [&] {
+        pseudonym_report = stats();
+        return pseudonym_report.at("reload_failures") != 1;
+    }, [&] { return pseudonym_report.dump(); });
     BOOST_CHECK_EQUAL(pseudonym_report.at("reloads"), 0);
     BOOST_CHECK_EQUAL(pseudonym_report.at("reload_failures"), 2);
     proxy.terminate_cleanly();
