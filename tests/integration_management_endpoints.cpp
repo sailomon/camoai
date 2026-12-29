@@ -7,12 +7,17 @@
 
 namespace {
 
-void expect_invalid_settings(std::initializer_list<const char*> configs) {
-    for (const auto* data : configs) {
-        BOOST_TEST_CONTEXT(data) {
+struct InvalidConfig {
+    const char* json;
+    const char* expected_error;
+};
+
+void expect_invalid_settings(std::initializer_list<InvalidConfig> configs) {
+    for (const auto& entry : configs) {
+        BOOST_TEST_CONTEXT(entry.json) {
             test::ProxyProcess process;
-            process.launch(Json::parse(data), "http://127.0.0.1:1");
-            process.expect_failure();
+            process.launch(Json::parse(entry.json), "http://127.0.0.1:1");
+            process.expect_failure(entry.expected_error);
         }
     }
 }
@@ -171,94 +176,107 @@ BOOST_FIXTURE_TEST_CASE(json_filter_value_types, Fixture) {
 
 BOOST_AUTO_TEST_CASE(reject_invalid_management_settings) {
     expect_invalid_settings({
-        R"({"management":{"enabled":true,"api_key_env":"MISSING"}})",
-        R"({"management":{"level":"debug"}})",
-        R"({"management":{"max_streams":0}})",
+        {R"({"management":{"enabled":true,"api_key_env":"MISSING"}})", "Missing or invalid management key"},
+        {R"({"management":{"level":"debug"}})", "Invalid management level"},
+        {R"({"management":{"max_streams":0}})", "Invalid management setting: max_streams"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_management_shape) {
     expect_invalid_settings({
-        R"({"management":{"extra":0}})",
-        R"({"management":1})",
+        {R"({"management":{"extra":0}})", "Unknown management setting"},
+        {R"({"management":1})", "Expected management object"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_pseudonyms) {
     expect_invalid_settings({
-        R"({"pseudonyms":{"bad":1}})",
-        R"({"pseudonyms":{"key_env":"?"}})",
-        R"({"pseudonyms":{"key_env":"MISSING"}})",
+        {R"({"pseudonyms":{"bad":1}})", "Unknown pseudonyms setting"},
+        {R"({"pseudonyms":{"key_env":"?"}})", "Invalid pseudonyms.key_env"},
+        {R"({"pseudonyms":{"key_env":"MISSING"}})", "Expected a 64-digit hex pseudonym key"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_codex_models) {
     expect_invalid_settings({
-        R"({"codex_models":false})",
-        R"({"codex_models":[{}]})",
+        {R"({"codex_models":false})", "codex_models: Expected an array"},
+        {R"({"codex_models":[{}]})", "codex_models: Each Codex model needs a slug"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_root_fields) {
     expect_invalid_settings({
-        R"({"unknown":1})",
-        R"({"patterns":[]})",
-        R"({"server":true})",
+        {R"({"unknown":1})", "Unknown configuration field: unknown"},
+        {R"({"patterns":[]})", "Expected a disabled array and a patterns object"},
+        {R"({"server":true})", "server must be an object"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_detection_settings) {
     expect_invalid_settings({
-        R"({"disabled":["typo"]})",
-        R"({"patterns":{"id":"("}})",
-        R"({"patterns":{"id":".*"}})",
+        {R"({"disabled":["typo"]})", "Unknown or repeated disabled detector"},
+        {R"({"patterns":{"id":"("}})", "Invalid or empty-matching pattern: id"},
+        {R"({"patterns":{"id":".*"}})", "Invalid or empty-matching pattern: id"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_provider_urls) {
     expect_invalid_settings({
-        R"({"providers":{"a":{"base_url":"http://example.org"}},"default_provider":"a"})",
-        R"({"providers":{"a":{"base_url":"https://example.org?q=1"}},"default_provider":"a"})",
+        {R"({"providers":{"a":{"base_url":"http://example.org"}},"default_provider":"a"})",
+         "Provider URL requires HTTPS or HTTP on 127.0.0.1"},
+        {R"({"providers":{"a":{"base_url":"https://example.org?q=1"}},"default_provider":"a"})",
+         "Invalid provider base URL"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_provider_credentials) {
     expect_invalid_settings({
-        R"({"providers":{"a":{"base_url":"https://example.org","auth":"bad"}},"default_provider":"a"})",
-        R"({"providers":{"a":{"base_url":"https://example.org","api_key_env":"?"}},"default_provider":"a"})",
-        R"({"providers":{"a":{"base_url":"https://example.org","api_key_env":"MISSING"}},"default_provider":"a"})",
+        {R"({"providers":{"a":{"base_url":"https://example.org","auth":"bad"}},"default_provider":"a"})",
+         "Invalid provider auth"},
+        {R"({"providers":{"a":{"base_url":"https://example.org","api_key_env":"?"}},"default_provider":"a"})",
+         "Invalid api_key_env"},
+        {R"({"providers":{"a":{"base_url":"https://example.org","api_key_env":"MISSING"}},"default_provider":"a"})",
+         "Missing provider key in MISSING"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_provider_defaults) {
     expect_invalid_settings({
-        R"({"providers":{"a":{}},"default_provider":"a"})",
-        R"({"providers":{"bad/name":{}},"default_provider":"bad/name"})",
+        {R"({"providers":{"a":{}},"default_provider":"a"})",
+         "Expected provider base_url and optional api_key_env"},
+        {R"({"providers":{"bad/name":{}},"default_provider":"bad/name"})", "Invalid provider name"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_server_timing) {
     expect_invalid_settings({
-        R"({"server":{"connect_timeout_seconds":10,"upstream_timeout_seconds":2}})",
-        R"({"parallelism":{"mode":"fixed","work_stealing":false}})",
-        R"({"server":{"upstream_timeout_seconds":-1}})",
+        {R"({"server":{"connect_timeout_seconds":10,"upstream_timeout_seconds":2}})",
+         "server.connect_timeout_seconds must be an integer from 1 to 2"},
+        {R"({"parallelism":{"mode":"fixed","work_stealing":false}})",
+         "Fixed parallelism requires work_stealing"},
+        {R"({"server":{"upstream_timeout_seconds":-1}})",
+         "server.upstream_timeout_seconds must be an integer from 1 to 86400"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_server_workers) {
     expect_invalid_settings({
-        R"({"server":{"workers":0}})",
-        R"({"server":{"workers":2,"max_concurrent_requests":3}})",
-        R"({"server":{"worker":4}})",
+        {R"({"server":{"workers":0}})", "server.workers must be an integer from 1 to 256"},
+        {R"({"server":{"workers":2,"max_concurrent_requests":3}})",
+         "server.max_concurrent_requests must be an integer from 1 to 2"},
+        {R"({"server":{"worker":4}})", "Unknown server setting: worker"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_server_limits) {
     expect_invalid_settings({
-        R"({"server":{"max_request_bytes":0.5}})",
-        R"({"server":{"max_connections":0}})",
-        R"({"server":{"stream_workers":0}})",
+        {R"({"server":{"max_request_bytes":0.5}})",
+         "server.max_request_bytes must be an integer from 1 to 268435456"},
+        {R"({"server":{"max_connections":0}})",
+         "server.max_connections must be an integer from 1 to 1024"},
+        {R"({"server":{"stream_workers":0}})",
+         "server.stream_workers must be an integer from 1 to 64"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_privacy_fields) {
     expect_invalid_settings({
-        R"({"privacy":{"unknown_fields":"skip"}})",
-        R"({"privacy":{"unknown_fields":true}})",
+        {R"({"privacy":{"unknown_fields":"skip"}})", "Expected privacy.unknown_fields inspect or reject"},
+        {R"({"privacy":{"unknown_fields":true}})", "Expected privacy.unknown_fields inspect or reject"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_privacy_shape) {
     expect_invalid_settings({
-        R"({"privacy":{"other":true}})",
-        R"({"privacy":true})",
+        {R"({"privacy":{"other":true}})", "Unknown privacy setting"},
+        {R"({"privacy":true})", "Expected privacy object"},
     });
 }
 

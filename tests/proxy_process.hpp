@@ -55,6 +55,7 @@ class ProxyProcess {
     std::string state_ = "/tmp/camoai-state-XXXXXX";
     pid_t pid_ = -1;
     int output_ = -1;
+    int errors_ = -1;
 
 public:
     ProxyProcess() {
@@ -73,6 +74,7 @@ public:
             while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
         }
         if (output_ >= 0) close(output_);
+        if (errors_ >= 0) close(errors_);
         std::remove(path_.c_str());
         std::error_code error;
         std::filesystem::remove_all(state_, error);
@@ -110,15 +112,22 @@ public:
         int descriptors[2];
         BOOST_REQUIRE_EQUAL(pipe(descriptors), 0);
         output_ = descriptors[0];
+        int error_descriptors[2];
+        BOOST_REQUIRE_EQUAL(pipe(error_descriptors), 0);
+        errors_ = error_descriptors[0];
         posix_spawn_file_actions_t actions;
         BOOST_REQUIRE_EQUAL(posix_spawn_file_actions_init(&actions), 0);
         posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDOUT_FILENO);
         posix_spawn_file_actions_addclose(&actions, descriptors[1]);
         posix_spawn_file_actions_addclose(&actions, output_);
+        posix_spawn_file_actions_adddup2(&actions, error_descriptors[1], STDERR_FILENO);
+        posix_spawn_file_actions_addclose(&actions, error_descriptors[1]);
+        posix_spawn_file_actions_addclose(&actions, errors_);
         pid_t child;
         const int result = posix_spawn(&child, args[0], &actions, nullptr, args, environment.data());
         posix_spawn_file_actions_destroy(&actions);
         close(descriptors[1]);
+        close(error_descriptors[1]);
         BOOST_REQUIRE_EQUAL(result, 0);
         pid_ = child;
     }
@@ -131,12 +140,32 @@ public:
         BOOST_REQUIRE_EQUAL(kill(pid_, SIGHUP), 0);
     }
 
-    void expect_failure() {
+    void expect_failure(const std::string& expected = {}) {
         int status = 0;
         BOOST_REQUIRE_EQUAL(waitpid(pid_, &status, 0), pid_);
         pid_ = -1;
         BOOST_REQUIRE(WIFEXITED(status));
-        BOOST_TEST(WEXITSTATUS(status) == 1);
+        BOOST_CHECK_EQUAL(WEXITSTATUS(status), 1);
+        std::string message;
+        char buffer[256];
+        while (errors_ >= 0) {
+            pollfd pending{errors_, POLLIN, 0};
+            const int ready = ::poll(&pending, 1, 5000);
+            if (ready <= 0) break;
+            const ssize_t count = read(errors_, buffer, sizeof buffer);
+            if (count <= 0) break;
+            message.append(buffer, static_cast<std::size_t>(count));
+        }
+        if (errors_ >= 0) {
+            close(errors_);
+            errors_ = -1;
+        }
+        BOOST_REQUIRE_MESSAGE(!message.empty(), "Expected error output from failed process");
+        BOOST_CHECK_MESSAGE(message.contains("CamoAI: "), message);
+        if (!expected.empty()) {
+            BOOST_CHECK_MESSAGE(message.contains(expected),
+                                "Expected '" << expected << "' in error output: " << message);
+        }
     }
 
     void terminate_cleanly() {
