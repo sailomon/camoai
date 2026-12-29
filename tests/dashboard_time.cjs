@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
+process.env.TZ = 'UTC';
+const FROZEN_NOW = 1700000000123;
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -21,9 +23,13 @@ const document = {
   querySelector: name => name === 'section' ? panel : element(name),
   querySelectorAll: () => []
 };
+class FrozenDate extends Date {
+  constructor(...args) {super(...(args.length ? args : [FROZEN_NOW]))}
+  static now() {return FROZEN_NOW}
+}
 const {eventDate,normalizePageInput,render,renderCategories,categorySort,fmt,formatUptime,statusLabel} = vm.runInNewContext(
   source + '\n({eventDate,normalizePageInput,categorySort,renderCategories,fmt,formatUptime,statusLabel,render:(index,data)=>{tab=index;page=0;for(const k in filterState)delete filterState[k];show(data,0)}})',
-  {document, window: {}}
+  {document, window: {}, Date: FrozenDate}
 );
 function tableParts() {
   const table = panel.children.find(child => child.tag === 'table');
@@ -125,7 +131,7 @@ assert.equal(fmt(12345678), '12,346M');
 assert.equal(fmt(54103986), '54,104M');
 assert.equal(fmt(11513683), '11,514M');
 assert.equal(formatUptime(0), '0s');
-assert.equal(statusLabel({uptime_seconds: 0}), `Updated ${new Date().toLocaleTimeString()} · Up 0s`);
+assert.equal(statusLabel({uptime_seconds: 0}), `Updated ${new Date(FROZEN_NOW).toLocaleTimeString()} · Up 0s`);
 assert.equal(formatUptime(90061), '1d 1h 1m 1s');
 for (const invalid of [undefined, null, '', 'abc', NaN, Infinity, -1, -0.5]) {
   assert.equal(formatUptime(invalid), 'brak danych');

@@ -1079,6 +1079,7 @@ if(BUILD_TESTING)
     endif()
     if(CAMOAI_NODE)
         add_test(NAME dashboard_time COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_time.cjs)
+        set_tests_properties(dashboard_time PROPERTIES ENVIRONMENT "TZ=UTC;LANG=C;LC_ALL=C")
         add_test(NAME dashboard_tabs COMMAND ${CAMOAI_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_tabs.cjs)
     endif()
 
