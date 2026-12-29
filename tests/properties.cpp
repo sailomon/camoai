@@ -11,6 +11,7 @@
 #include <random>
 #include <regex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -77,13 +78,35 @@ std::string build_frames(Api api, const std::string& token) {
                                                {"finishReason", "STOP"}}})}});
 }
 
+std::size_t count_occurrences(std::string_view text, std::string_view needle) {
+    std::size_t count = 0;
+    std::size_t position = 0;
+    while ((position = text.find(needle, position)) != std::string_view::npos) {
+        ++count;
+        position += needle.size();
+    }
+    return count;
+}
+
 BOOST_AUTO_TEST_CASE(masking_and_redaction_properties) {
     std::mt19937 rng(20261220);
+    const auto patterns = camo::load_patterns(Json{{"patterns", {{"customer", "CUST-[0-9]{6}"}}}});
     for (int i = 0; i < 120; ++i) {
         const auto text = random_text(rng, 1 + rng() % 12);
-        Masking masking;
+        const std::string email = "mail@example.org";
+        const std::string customer = "CUST-123456";
+        const std::string credential = "AKIA0000000000000000";
+        Masking masking(patterns);
         const auto masked = masking.mask(text);
-        BOOST_TEST_CONTEXT(text) BOOST_CHECK_EQUAL(masking.restore(masked), expected_restore(text));
+        BOOST_TEST_CONTEXT(text) {
+            BOOST_CHECK(!masked.contains(email));
+            BOOST_CHECK(!masked.contains(customer));
+            BOOST_CHECK(!masked.contains(credential));
+            BOOST_CHECK_EQUAL(masking.restore(masked), expected_restore(text));
+            const auto reversible = count_occurrences(text, email) + count_occurrences(text, customer);
+            BOOST_CHECK_EQUAL(masking.counts.masked, reversible);
+            BOOST_CHECK_EQUAL(masking.counts.redacted, count_occurrences(text, credential));
+        }
     }
     const auto redact = camo::load_patterns(Json{
         {"builtin_actions", {{"email", "redact"}}},
@@ -185,13 +208,15 @@ BOOST_AUTO_TEST_CASE(encoded_and_protected_keys) {
 
 BOOST_AUTO_TEST_CASE(blocked_and_invalid_inputs_never_escape) {
     std::mt19937 rng(99);
+    const auto patterns = camo::load_patterns(Json{{"patterns", {{"customer", "CUST-[0-9]{6}"}}}});
     for (int i = 0; i < 200; ++i) {
         const auto text = random_text(rng, rng() % 20);
         Json body{{"model", "mock"}, {"messages", Json::array({{{"role", "user"}, {"content", text}}})}};
-        Masking masking;
+        Masking masking(patterns);
         BOOST_REQUIRE_NO_THROW(camo::mask_request(body, masking));
         const auto masked = body.at("messages").at(0).at("content").get<std::string>();
         BOOST_CHECK(!masked.contains("mail@example.org"));
+        BOOST_CHECK(!masked.contains("CUST-123456"));
         BOOST_CHECK(!masked.contains("AKIA0000000000000000"));
         BOOST_CHECK_EQUAL(masking.restore(masked), expected_restore(text));
     }
