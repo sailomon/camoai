@@ -69,7 +69,8 @@ class PredictionDiff(unittest.TestCase):
         doc = dict(id=secret, corpus='test', text=text, lang='pl',
                    spans=[[0, 3, 'sensitive', 'PERSON', 'direct']])
         prediction = dict(id=secret, sha256=digest, spans=[[0, 1]])
-        missing = lambda row, key: {k: v for k, v in row.items() if k != key}
+        def missing(row, key):
+            return {k: v for k, v in row.items() if k != key}
         cases = [
             ('empty_corpora', '', [prediction], [prediction]),
             ('empty_camo', [doc], '', [prediction]),

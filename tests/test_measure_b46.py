@@ -84,7 +84,8 @@ class MeasureB46(unittest.TestCase):
             "spans": [[0, 13, 1.0, "PERSON", "direct"]],
         }
         prediction = {"id": secret, "sha256": digest, "spans": [[0, 4]]}
-        missing = lambda row, key: {k: v for k, v in row.items() if k != key}
+        def missing(row, key):
+            return {k: v for k, v in row.items() if k != key}
         cases = [
             ("empty_corpora", "", [prediction], [prediction]),
             ("empty_camo", [doc], "", [prediction]),
