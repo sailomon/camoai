@@ -1091,6 +1091,8 @@ BOOST_FIXTURE_TEST_CASE(sensitive_compressed_route_mode, Fixture) {
 
 BOOST_FIXTURE_TEST_CASE(stable, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    const auto key = camo::parse_pseudonym_key(std::string(64, 'a'));
+    const auto expected = camo::stable_token(key, root + "/v1", secret);
     std::string saved;
     for (int run = 0; run < 2; ++run) {
         test::ProxyProcess instance;
@@ -1102,8 +1104,17 @@ BOOST_FIXTURE_TEST_CASE(stable, Fixture) {
         const auto text = upstream.body.at("messages")[0]["content"].get<std::string>();
         if (run == 0) saved = text;
         BOOST_TEST(text == saved);
+        BOOST_CHECK_EQUAL(text, "Contact " + expected + ", again " + expected);
+        BOOST_CHECK_NE(text, secret);
+        BOOST_CHECK(!text.contains(secret));
+        BOOST_CHECK(!upstream.request.body().contains(secret));
         upstream.complete(text);
-        BOOST_CHECK(receive(client).body().find(secret) != std::string::npos);
+        const auto response = receive(client);
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        BOOST_CHECK(Json::parse(response.body()).at("choices")[0]["message"]["content"] ==
+                    "Result: Contact " + secret + ", again " + secret + " and Contact " + secret + ", again " + secret + ".");
+        BOOST_CHECK(!response.body().contains(expected));
+        BOOST_CHECK(!response.body().contains("CAMO_"));
     }
 }
 
