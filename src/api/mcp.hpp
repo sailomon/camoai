@@ -114,7 +114,8 @@ inline bool prepare_mcp(Json& body, Masking& masking) {
     }
     if (method == "tools/call") {
         auto& p = body.at("params");
-        if (!p.at("name").is_string() || p.at("name").empty() || (p.contains("arguments") && !p.at("arguments").is_object()))
+        if (!p.at("name").is_string() || p.at("name").get_ref<const std::string&>().empty() ||
+            (p.contains("arguments") && !p.at("arguments").is_object()))
             throw std::invalid_argument("Invalid tool call");
         masking.protect_field(p.at("name").get<std::string>(),ProtectedField::Kind::identifier);
     }

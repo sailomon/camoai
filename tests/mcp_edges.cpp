@@ -97,9 +97,15 @@ BOOST_AUTO_TEST_CASE(mcp_prepare_request_and_result_edges) {
     Json call_missing_name = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
                               {"params", Json::object()}};
     BOOST_CHECK_THROW(camo::prepare_mcp(call_missing_name, masking), Json::exception);
-    // Empty tool names are currently accepted: the `p.at("name").empty()` check after
-    // `is_string()` is dead code for JSON strings, so this case is not pinned
-    // as expected behavior pending a decision on the parser contract.
+    Json call_empty_name = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+                           {"params", {{"name", ""}}}};
+    BOOST_CHECK_THROW(camo::prepare_mcp(call_empty_name, masking), std::invalid_argument);
+    Json call_null_name = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+                           {"params", {{"name", nullptr}}}};
+    BOOST_CHECK_THROW(camo::prepare_mcp(call_null_name, masking), std::invalid_argument);
+    Json call_number_name = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+                             {"params", {{"name", 7}}}};
+    BOOST_CHECK_THROW(camo::prepare_mcp(call_number_name, masking), std::invalid_argument);
     Json call_bad_arguments = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
                                {"params", {{"name", "read"}, {"arguments", "text"}}}};
     BOOST_CHECK_THROW(camo::prepare_mcp(call_bad_arguments, masking), std::invalid_argument);
