@@ -73,7 +73,8 @@ bool request_wants_stream(std::string_view body) {
 
 void handle_request(const std::shared_ptr<Client>& connection,
                     const std::shared_ptr<const Config>& config_owner, CURL* curl,
-                    std::atomic_uint& active, Management& management, StreamPool& streams) {
+                    std::atomic_uint& active, Management& management, StreamPool& streams,
+                    const ConnectionStatsProvider& connection_stats) {
     const Config& config = *config_owner;
     const bool shadow = config.enforcement == Enforcement::shadow;
     const bool passthrough = config.enforcement == Enforcement::passthrough;
@@ -158,6 +159,12 @@ void handle_request(const std::shared_ptr<Client>& connection,
         if (policy.detector) metrics += policy.detector->quality_metrics();
         metrics += "camoai_ner_inferences_total " + std::to_string(policy.detector ? policy.detector->inferences() : 0) + "\n";
         metrics += "camoai_assisted_tasks_total " + std::to_string(policy.workers->assisted()) + "\n";
+        if (connection_stats) {
+            const auto connections = connection_stats();
+            metrics += "camoai_connections_active " + std::to_string(connections.active) + "\n";
+            metrics += "camoai_keepalive_clients " + std::to_string(connections.keep_alive_clients) + "\n";
+            metrics += "camoai_keepalive_buffer_bytes " + std::to_string(connections.keep_alive_buffer_bytes) + "\n";
+        }
         client.reply_body(http::status::ok, std::move(metrics), "text/plain; version=0.0.4");
         return;
     }

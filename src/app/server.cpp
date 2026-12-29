@@ -252,8 +252,14 @@ public:
     }
     int worker_fd() const { return worker_read_; }
     void drain_worker() { drain(worker_read_); }
+    ConnectionStats snapshot() const {
+        std::size_t buffer_bytes = 0;
+        std::lock_guard lock(mutex_);
+        for (const auto& entry : idle_) buffer_bytes += entry.client->buffer.capacity();
+        return {0, static_cast<unsigned>(idle_.size()), buffer_bytes};
+    }
 private:
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::vector<Idle> idle_;
     std::deque<std::shared_ptr<Client>> ready_;
     int notify_read_ = -1, notify_write_ = -1;
@@ -375,7 +381,12 @@ void serve(Config& config) {
                     return snapshot;
                 }();
                 try {
-                    handle_request(client, current, curl.get(), active, management, streams);
+                    const auto connection_stats = [&] {
+                        auto parked = hub.snapshot();
+                        parked.active = connections.load(std::memory_order_relaxed);
+                        return parked;
+                    };
+                    handle_request(client, current, curl.get(), active, management, streams, connection_stats);
                 } catch (const std::exception&) {
                     // Never record exception text, which can carry request data.
                     if (!client->handed_off && client->event.error_code.empty())

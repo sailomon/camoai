@@ -202,17 +202,6 @@ BOOST_FIXTURE_TEST_CASE(http_keep_alive_frees_worker, Fixture) {
 }
 
 BOOST_FIXTURE_TEST_CASE(keep_alive_hub_trims_large_buffers, Fixture) {
-#if defined(__has_feature)
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
-    constexpr bool sanitized = true;
-#else
-    constexpr bool sanitized = false;
-#endif
-#elif defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-    constexpr bool sanitized = true;
-#else
-    constexpr bool sanitized = false;
-#endif
     constexpr int connections = 24;
     constexpr std::size_t body_size = 950000;
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
@@ -242,16 +231,6 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_hub_trims_large_buffers, Fixture) {
         BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
         BOOST_REQUIRE(response.keep_alive());
     };
-    // Warm up lazy worker allocations so the RSS delta below reflects the
-    // parked keep-alive clients rather than one-time startup growth.
-    {
-        tcp::socket warmup(io);
-        warmup.connect(endpoint);
-        post_large(warmup, 0);
-        warmup.close();
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    const auto before = proxy.resident_kb();
     std::vector<tcp::socket> parked;
     parked.reserve(connections);
     for (int i = 0; i < connections; ++i) {
@@ -260,22 +239,38 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_hub_trims_large_buffers, Fixture) {
         post_large(socket, i);
         parked.push_back(std::move(socket));
     }
-    if (!sanitized) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        long delta = 0;
-        // Untrimmed buffers retain ~23 MiB (24 x ~950 KiB). After trimming RSS
-        // still includes allocator-retained pages (~10-13 MiB), so allow 16 MiB
-        // to stay robust across allocator states while still catching leaks.
-        constexpr long max_delta_kb = 16L * 1024;
-        for (;;) {
-            delta = proxy.resident_kb() - before;
-            if (delta < max_delta_kb || std::chrono::steady_clock::now() >= deadline) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
-        BOOST_CHECK_MESSAGE(delta < max_delta_kb,
-                            "Keep-alive clients retained large request buffers: RSS delta "
-                                << delta << " KiB for " << connections << " connections");
+    auto metric = [&](std::string_view name) {
+        const auto response = local(send({}, "/metrics", "", "application/json", http::verb::get));
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        const auto body = response.body();
+        const auto line = "\n" + std::string(name) + " ";
+        auto position = body.find(line);
+        if (position == std::string::npos && body.starts_with(std::string(name) + " ")) position = 0;
+        else if (position != std::string::npos) position += 1;
+        BOOST_REQUIRE_MESSAGE(position != std::string::npos, "Missing metric " << name);
+        const auto begin = position + name.size() + 1;
+        const auto end = body.find('\n', begin);
+        return std::stoll(body.substr(begin, end == std::string::npos ? end : end - begin));
+    };
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    long active = 0, keep_alive = 0, buffer_bytes = 0;
+    for (;;) {
+        active = metric("camoai_connections_active");
+        keep_alive = metric("camoai_keepalive_clients");
+        buffer_bytes = metric("camoai_keepalive_buffer_bytes");
+        if ((keep_alive >= connections && active >= keep_alive &&
+             buffer_bytes <= keep_alive * 64L * 1024) ||
+            std::chrono::steady_clock::now() >= deadline)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
+    BOOST_CHECK_MESSAGE(keep_alive >= connections,
+                        "Expected parked keep-alive clients, got " << keep_alive);
+    BOOST_CHECK_MESSAGE(active >= keep_alive,
+                        "Active connection metric " << active << " below parked " << keep_alive);
+    BOOST_CHECK_MESSAGE(buffer_bytes <= keep_alive * 64L * 1024,
+                        "Keep-alive clients retained large request buffers: " << buffer_bytes
+                            << " bytes across " << keep_alive << " clients");
     tcp::socket reused = std::move(parked.front());
     Request request{http::verb::post, chat, 11};
     request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
