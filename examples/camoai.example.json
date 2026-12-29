@@ -37,7 +37,6 @@
   },
   "disabled": [],
   "patterns": {
-    "customer_id": "\\bCUST-[0-9]{6}\\b",
     "internal_host": "(?i)\\b[a-z0-9.-]+\\.corp\\.example\\b"
   }
 }

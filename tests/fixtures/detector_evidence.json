@@ -1,17 +1,11 @@
 {
-  "detectors": ["email", "credential", "connection_string", "phone", "ipv4", "date_of_birth", "postal_address", "record_id"],
+  "detectors": ["email", "connection_string", "phone", "ipv4", "date_of_birth", "postal_address"],
   "cases": [
     {
       "id": "email_phone_ip",
       "text": "Contact alice@example.org | +1-415-555-0134 | 203.0.113.24 today.",
       "gold": ["alice@example.org", "+1-415-555-0134", "203.0.113.24"],
       "unrelated": ["today."]
-    },
-    {
-      "id": "credential_and_email_overlap",
-      "text": "smtp_secret=alice@example.org",
-      "gold": ["alice@example.org"],
-      "irreversible": true
     },
     {
       "id": "connection_uri_overlap",
@@ -30,12 +24,6 @@
       "text": "Ship to 12 Elm Court, London tomorrow.",
       "gold": ["12 Elm Court, London"],
       "unrelated": ["tomorrow."]
-    },
-    {
-      "id": "record_id",
-      "text": "Invoice number INV-2026-0147 is overdue.",
-      "gold": ["INV-2026-0147"],
-      "unrelated": ["is overdue."]
     },
     {
       "id": "benign_control",

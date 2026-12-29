@@ -3,7 +3,6 @@
 
 #include "masking/identifiers/catalog.hpp"
 #include "masking/identifiers/checksums.hpp"
-#include "masking/identifiers/context.hpp"
 #include "masking/identifiers/shapes.hpp"
 #include "masking/masking.hpp"
 
@@ -362,42 +361,6 @@ ValidationResult validate_us_ssn(std::string_view raw) {
     return ValidationResult::accept();
 }
 
-ValidationResult validate_us_ein(std::string_view raw) {
-    std::string digits;
-    if (!strip_separator(raw, digits, "-")) return ValidationResult::reject();
-    if (digits.size() != 9) return ValidationResult::reject();
-    if (raw.size() != 9 && raw.size() != 10) return ValidationResult::reject();
-    if (raw.size() == 10 && raw[2] != '-') return ValidationResult::reject();
-    return ValidationResult::accept();
-}
-
-ValidationResult validate_us_itin(std::string_view text, std::size_t start, std::size_t end) {
-    const auto raw = text.substr(start, end - start);
-    std::string digits;
-    if (!strip_separator(raw, digits, "-")) return ValidationResult::reject();
-    if (digits.size() != 9) return ValidationResult::reject();
-    if (raw.size() == 11 && (raw[3] != '-' || raw[6] != '-')) return ValidationResult::reject();
-    if (raw.size() != 9 && raw.size() != 11) return ValidationResult::reject();
-    if (raw.size() == 9 && !context_precedes(text, start, ContextKind::itin))
-        return ValidationResult::reject();
-    if (digits[0] != '9' || digits[1] == '3' || digits[2] == '3') return ValidationResult::reject();
-    if (digits[3] != '7' && digits[3] != '8') return ValidationResult::reject();
-    return ValidationResult::accept();
-}
-
-ValidationResult validate_context_id(std::string_view text, std::size_t start, std::size_t end,
-                                     ContextKind kind) {
-    if (!context_precedes(text, start, kind)) return ValidationResult::reject();
-    const auto raw = text.substr(start, end - start);
-    if (raw.size() < 5 || raw.size() > 20) return ValidationResult::reject();
-    bool has_digit = false;
-    for (char c : raw) {
-        if (c >= '0' && c <= '9') { has_digit = true; continue; }
-        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) return ValidationResult::reject();
-    }
-    return has_digit ? ValidationResult::accept() : ValidationResult::reject();
-}
-
 } // namespace
 
 const IbanCountry* find_iban_country(std::string_view code) {
@@ -458,12 +421,6 @@ ValidationResult validate_named(std::string_view name, std::string_view text,
     if (name == "uk_nhs") return validate_uk_nhs(raw);
     if (name == "uk_utr") return validate_uk_utr(raw);
     if (name == "us_ssn") return validate_us_ssn(raw);
-    if (name == "us_ein") return validate_us_ein(raw);
-    if (name == "us_itin") return validate_us_itin(text, start, end);
-    if (name == "identity_card")
-        return validate_context_id(text, start, end, ContextKind::identity_card);
-    if (name == "driving_licence")
-        return validate_context_id(text, start, end, ContextKind::driving_licence);
     return ValidationResult::reject();
 }
 } // namespace
@@ -478,9 +435,7 @@ bool is_national_identifier(std::string_view name) {
            name == "fr_siren" || name == "fr_siret" || name == "es_dni" ||
            name == "it_codice_fiscale" || name == "it_partita_iva" || name == "nl_bsn" ||
            name == "pt_nif" || name == "sv_personnummer" || name == "sv_organisationsnummer" ||
-           name == "uk_nino" || name == "uk_nhs" || name == "uk_utr" || name == "us_ssn" ||
-           name == "us_ein" || name == "us_itin" || name == "identity_card" ||
-           name == "driving_licence";
+           name == "uk_nino" || name == "uk_nhs" || name == "uk_utr" || name == "us_ssn";
 }
 
 } // namespace camo::detail::id

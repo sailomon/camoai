@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "../internal.hpp"
-#include "masking/identifiers/context.hpp"
 #include "masking/identifiers/shapes.hpp"
 
 #include <cstddef>
@@ -183,50 +182,6 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_identifier(std::string_
         return make_fast_scanner([](std::string_view text, std::string_view, std::vector<Detection>& out) {
             emit_digit_length(text, out, 10);
         });
-    if (name == "us_ein")
-        return make_fast_scanner([](std::string_view text, std::string_view, std::vector<Detection>& out) {
-            for_each_digit_run(text, [&](std::size_t start, std::size_t end) {
-                if (end - start != 2 || start > 0 && word_char(static_cast<unsigned char>(text[start - 1]))) return;
-                if (end >= text.size() || text[end] != '-' || !id::digits_at(text, end + 1, 7)) return;
-                const auto finish = end + 8;
-                if (finish < text.size() && word_char(static_cast<unsigned char>(text[finish]))) return;
-                out.emplace_back(start, finish);
-            });
-        });
-    if (name == "us_itin")
-        return make_fast_scanner([](std::string_view text, std::string_view, std::vector<Detection>& out) {
-            for_each_digit_run(text, [&](std::size_t start, std::size_t end) {
-                const auto size = end - start;
-                if (size == 9) {
-                    if (token_bounds(text, start, end) &&
-                        context_precedes(text, start, id::ContextKind::itin))
-                        out.emplace_back(start, end);
-                    return;
-                }
-                if (size != 3) return;
-                if (start > 0 && word_char(static_cast<unsigned char>(text[start - 1]))) return;
-                if (end >= text.size() || text[end] != '-' || !id::digits_at(text, end + 1, 2)) return;
-                if (end + 3 >= text.size() || text[end + 3] != '-' || !id::digits_at(text, end + 4, 4)) return;
-                const auto finish = end + 8;
-                if (finish < text.size() && word_char(static_cast<unsigned char>(text[finish]))) return;
-                out.emplace_back(start, finish);
-            });
-        });
-    if (name == "identity_card" || name == "driving_licence") {
-        const auto kind = name == "identity_card" ? id::ContextKind::identity_card
-                                                   : id::ContextKind::driving_licence;
-        return make_fast_scanner([kind](std::string_view text, std::string_view, std::vector<Detection>& out) {
-            for_each_alnum_run(text, [&](std::size_t start, std::size_t end) {
-                const auto size = end - start;
-                if (size < 5 || size > 20 || !token_bounds(text, start, end)) return;
-                bool digit = false;
-                for (auto i = start; i < end; ++i)
-                    if (text[i] >= '0' && text[i] <= '9') { digit = true; break; }
-                if (!digit || !id::context_precedes(text, start, kind)) return;
-                out.emplace_back(start, end);
-            });
-        });
-    }
     return nullptr;
 }
 

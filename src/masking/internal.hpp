@@ -369,7 +369,6 @@ inline bool digits_at(std::string_view text, std::size_t position, std::size_t c
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view name);
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_email();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_bearer();
-std::shared_ptr<const Pattern::FastScanner> fast_scanner_payment_code();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_date_of_birth();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_pesel();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_regon();
@@ -398,11 +397,10 @@ bool all_digits(std::string_view value);
 int current_year();
 bool valid_calendar_date(int year, int month, int day);
 int parse_digits(std::string_view value);
-std::optional<int> month_number(std::string_view value);
 bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t end);
+bool validate_azure_ad_secret(std::string_view text, std::size_t start, std::size_t end);
 bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end);
 bool validate_postal_address(std::string_view text, std::size_t start, std::size_t end);
-bool validate_record_id(std::string_view text, std::size_t start, std::size_t end);
 bool validate_phone(std::string_view text, std::size_t start, std::size_t end);
 bool validate_uuid(std::string_view text, std::size_t start, std::size_t end);
 bool validate_ipv4(std::string_view text, std::size_t start, std::size_t end);
@@ -424,10 +422,8 @@ bool validate_crypto_wallet(std::string_view text, std::size_t start, std::size_
 
 std::string date_of_birth_expression();
 std::string postal_address_expression();
-std::string record_id_expression();
 
 Patterns build_patterns(const Json& config, bool classify = false,
-                        const CredentialSettings* configured = nullptr,
                         std::size_t regex_shards = 1,
                         ParallelStrategy strategy = ParallelStrategy::serial,
                         std::shared_ptr<AdaptiveWeights> adaptive_weights = {});

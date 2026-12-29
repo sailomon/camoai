@@ -33,12 +33,9 @@ rejected with 503 and observes upstream release after local disconnect.
 
 ```json
 {
-  "tool_guard": {"enabled": true},
   "notifications": {"enabled": true, "target": "stderr", "interval_seconds": 60}
 }
 ```
-
-The tool guard checks raw output and normalizes separators, invisible formatting and common digit substitutions. It also checks joined adjacent text blocks. The built-in patterns include English, Polish, German, Spanish, French and Chinese examples. The `multilingual_tool_guard` regression test contains eight adversarial inputs and eight benign documentation snippets. All eight attacks were blocked and none of these eight controls was blocked. A literal instruction quoted in documentation can still trigger the guard. This is a heuristic filter.
 
 Notifications are disabled by default. Choose `stderr` or the system logging service `syslog`. Only fixed messages are emitted. Policy blocks and detector errors have separate process-wide limits of one message per configured interval (1–86400 seconds). System log forwarding follows host settings. Restart after changing notification settings.
 

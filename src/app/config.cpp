@@ -248,13 +248,9 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bo
         settings.erase("privacy");
     }
     policy.initialize = [rules](Masking& masking) { masking.restore_rules = rules; };
-    policy.credentials = std::make_shared<CredentialSettings>(load_credentials(settings));
-    settings.erase("credentials");
     policy.json_context = std::make_shared<JsonContextSettings>(load_json_context(settings));
     settings.erase("json_context");
     configure_discovery(settings, std::filesystem::path(path).parent_path(), policy);
-    policy.tool_guard = load_tool_guard(settings.value("tool_guard", Json::object()));
-    settings.erase("tool_guard");
     config.parallelism = settings.value("parallelism", Json::object());
     policy.workers = scheduler ? scheduler : std::make_shared<WorkSharing>(config.parallelism, config.server.workers);
     policy.cache = std::make_shared<DetectionCache>(settings.value("cache", Json::object()));
@@ -371,7 +367,7 @@ Config config_from_env(std::shared_ptr<WorkSharing> scheduler, bool classify, bo
         ? policy.workers->max_workers_per_request() : 1u;
     if (adaptive_weights) adaptive_weights = adaptive_weights->clone();
     policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() && management.audit && management.counts),
-                                          policy.credentials.get(), regex_shards,
+                                          regex_shards,
                                           policy.workers->parallel_strategy(),
                                           std::move(adaptive_weights));
     std::size_t builtin = 0, custom = 0;

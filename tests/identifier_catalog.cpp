@@ -18,13 +18,6 @@ ValidationResult validate(std::string_view name, std::string_view raw) {
     return validate_identifier(name, raw, 0, raw.size());
 }
 
-ValidationResult validate_prefixed(std::string_view name, std::string_view prefix,
-                                   std::string_view value) {
-    std::string text(prefix);
-    text += value;
-    return validate_identifier(name, text, prefix.size(), text.size());
-}
-
 void expect_accept(const ValidationResult& result, std::string_view label) {
     BOOST_CHECK_MESSAGE(result.valid && !result.shape_only, label);
 }
@@ -104,24 +97,7 @@ BOOST_AUTO_TEST_CASE(catalog_british_identifier_edges) {
     expect_reject(validate("uk_nhs", "943 476 591X"), "character uk_nhs");
 }
 
-BOOST_AUTO_TEST_CASE(catalog_us_and_context_identifier_edges) {
-    expect_accept(validate("us_itin", "912-78-1234"), "dashed us_itin");
-    expect_reject(validate("us_itin", "912781234"), "unqualified us_itin");
-    expect_accept(validate_prefixed("us_itin", "ITIN ", "900700000"), "qualified us_itin");
-    expect_reject(validate_prefixed("us_itin", "ITIN ", "912121234"), "middle digit us_itin");
-    expect_reject(validate_prefixed("us_itin", "ITIN ", "930700000"), "prefix digit us_itin");
+BOOST_AUTO_TEST_CASE(catalog_unknown_identifier_edges) {
     expect_reject(validate("us_ssn", "123-45-678X"), "bad character us_ssn");
-
-    expect_accept(validate_prefixed("identity_card", "identity card: ", "AB1234567"),
-                  "identity card");
-    expect_accept(validate_prefixed("driving_licence", "driving licence: ", "D1234567"),
-                  "driving licence");
-    expect_reject(validate("identity_card", "AB1234567"), "identity card without context");
-    expect_reject(validate_prefixed("identity_card", "identity card: ", "A1"),
-                  "short identity card");
-    expect_reject(validate_prefixed("identity_card", "identity card: ", "AB-1234567"),
-                  "punctuation identity card");
-    expect_reject(validate_prefixed("identity_card", "identity card: ", "ABCDEF"),
-                  "letters identity card");
     expect_reject(validate("unknown_identifier", "12345"), "unknown identifier");
 }

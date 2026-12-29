@@ -62,8 +62,6 @@ class BertDetector final : public EntityDetector {
     mutable std::atomic_size_t backend_switches_{0};
     mutable std::atomic_size_t inferences_{0};
     mutable WindowCache window_cache_;
-    bool record_id_active_ = false;
-    std::size_t record_id_label_ = 0;
     bool recheck_enabled_ = true;
     std::size_t recheck_max_fragments_ = 4;
     std::size_t recheck_context_chars_ = 128;

@@ -21,6 +21,5 @@
   },
   "application_rules": {
     "ide": {"staff": {"regex": "EMP-[0-9]{4}", "action": "redact"}}
-  },
-  "tool_guard": {"enabled": true, "patterns": ["(?i)override corporate policy"]}
+  }
 }

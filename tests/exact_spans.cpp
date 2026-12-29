@@ -32,11 +32,9 @@ int main(int argc, char** argv) try {
         const std::string_view off(argv[2]);
         policy = camo::config_from_env({}, true, false).detection;
         policy.cache.reset();
-        if (off == "regex" || off == "context") {
-            const auto removed = std::erase_if(patterns, [&](const auto& pattern) {
-                return pattern.credential_pattern == (off == "context");
-            });
-            if (!removed || patterns.empty()) return 2;
+        if (off == "regex") {
+            const auto removed = std::erase_if(patterns, [](const auto&) { return true; });
+            if (!removed) return 2;
         } else if (off == "inflection") camo::skip_test_inflections = true;
         else if (off == "repeated") policy.privacy.repeated_mentions = false;
         else if (off != "all" && off != "model" && off != "recheck") return 2;

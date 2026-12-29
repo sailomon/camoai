@@ -28,8 +28,10 @@ BUILTINS = [
     "private_key", "email", "openai", "aws", "github", "gitlab", "azure", "google",
     "stripe", "connection_string", "api_key", "cookie_header", "github_pat", "slack",
     "jwt", "phone", "ipv4", "ipv6", "payment_card", "iban", "pesel", "nip", "regon",
-    "ssn", "bearer", "prose_secret", "payment_code", "postal_address",
-    "date_of_birth", "record_id", "credential",
+    "ssn", "bearer", "postal_address", "date_of_birth",
+    "atlassian", "azure_ad_secret", "teams_webhook", "sendgrid", "shopify", "digitalocean",
+    "notion", "linear", "hashicorp", "postman", "square", "databricks", "grafana",
+    "docker", "doppler", "onepassword", "mailchimp", "groq", "perplexity", "mapbox",
 ]
 
 

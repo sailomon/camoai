@@ -89,9 +89,6 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `entropy.enabled` | boolean | Enable entropy detection. |
 | `entropy.min_bits` | number, maximum: 6.1, exclusive minimum: 0 | Minimum Shannon entropy in bits per character. |
 | `entropy.min_length` | integer, minimum: 1, maximum: 256 | Minimum token length for entropy scanning. |
-| `tool_guard` | object, no extra keys | Tool-result prompt injection guard. |
-| `tool_guard.enabled` | boolean | Enable the tool guard. |
-| `tool_guard.patterns` | array | Additional RE2 injection patterns. |
 | `parallelism` | object, no extra keys | Detection worker sharing settings. Restart required. |
 | `parallelism.mode` | string, enum: adaptive, disabled, fixed | Work-sharing scheduling mode. |
 | `parallelism.work_stealing` | boolean | Allow idle workers to assist tasks. |
@@ -240,14 +237,9 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `encoded.enabled` | boolean | Enable recursive base64, percent and JSON inspection. |
 | `encoded.max_depth` | integer, minimum: 1, maximum: 6 | Maximum decoding depth. |
 | `encoded.max_decoded_bytes` | integer, minimum: 1, maximum: 16777216 | Decoded byte budget per request. |
-| `credentials` | object, no extra keys | Context-based credential field detection in logs, assignments, JSON and tool output. |
-| `credentials.fields` | array, minimum items: 1, maximum items: 256, unique items: True | Exact case-insensitive credential field names, replacing the default list. |
-| `credentials.additional_fields` | array, minimum items: 1, maximum items: 256, unique items: True | Additional credential field names appended to the defaults. |
-| `credentials.action` | string, enum: mask, redact, block, flag | Action for context-detected credential values. |
-| `credentials.min_length` | integer, minimum: 1, maximum: 256 | Minimum value length for a credential field match. |
 | `json_context` | object, no extra keys | Field-path and alias policy for PII in nested JSON, serialized tool arguments and results. |
 | `json_context.enabled` | boolean | Enable JSON-context field detection; false clears the fields. |
-| `json_context.fields` | object, extra keys: value | Named field groups replacing the default record_id/date_of_birth/address policy. |
+| `json_context.fields` | object, extra keys: value | Named field groups replacing the default date_of_birth/address policy. |
 | `json_context.fields.<name>` | one of: array, object |  |
 | `json_context.fields.<name>.aliases` | array, minimum items: 1, maximum items: 256 | Case-insensitive field aliases; underscores/hyphens are normalized. |
 | `json_context.fields.<name>.paths` | array, minimum items: 1, maximum items: 256 | Dotted/bracketed paths from the JSON root, supporting * and ** wildcards. |
@@ -260,7 +252,7 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `disabled` | array, unique items: True | Built-in detector names to disable. |
 | `patterns` | object, extra keys: #/$defs/rule | Named custom regex, literal or source rules. |
 | `patterns.<name>` | object | Rule entry (rule). |
-| `builtin_actions` | object, extra keys: string | Per-built-in action overrides; credential built-ins default to redact, email/PII to mask. flag records detections without changing text. |
+| `builtin_actions` | object, extra keys: string | Per-built-in action overrides; secret built-ins default to redact, email/PII to mask. flag records detections without changing text. |
 | `builtin_actions.<name>` | string, enum: mask, redact, block, flag |  |
 | `allowlist` | object, no extra keys | Exact match exceptions for reversible mask rules. |
 | `allowlist.builtin` | object, extra keys: array | Allowlisted built-in matches. |

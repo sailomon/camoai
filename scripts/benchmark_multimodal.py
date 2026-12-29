@@ -22,7 +22,7 @@ from camoai_pbench import System  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 EMAIL = "multimodal.user@example.org"
-SECRET = "SyntheticMultimodalPass123"
+SECRET = "sk-proj-SyntheticMultimodalPass123"
 TEXT_MEDIA = "Q29udGFjdCBhbGljZUBleGFtcGxlLm9yZw=="
 REDACTED_TEXT_MEDIA = "Q29udGFjdCBbUkVEQUNURURd"
 

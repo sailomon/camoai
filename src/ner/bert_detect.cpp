@@ -5,7 +5,6 @@
 #include "bert_detector.hpp"
 #include "entity_boundaries.hpp"
 #include "person_evidence.hpp"
-#include "record_id_recovery.hpp"
 #include "structured_recovery.hpp"
 #include "detection/work_sharing.hpp"
 
@@ -277,16 +276,6 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                 merged.back().label = "person";
                 ++occurrence;
             }
-        }
-
-        if (record_id_active_) {
-            const auto& label = labels_[record_id_label_];
-            RecordIdRecoveryOptions options;
-            options.redact = label.action == Action::redact;
-            options.block = label.action == Action::block;
-            options.confidence = static_cast<float>(label.threshold);
-            options.exceptions = &label.exceptions;
-            recover_record_ids(text, options, merged);
         }
 
         std::sort(merged.begin(), merged.end(), [](const Detection& a, const Detection& b) {

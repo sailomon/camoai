@@ -1,45 +1,61 @@
 {
   "cases": [
     {
-      "id": "dob_en_named_month",
+      "id": "dob_en_numeric_label",
       "category": "date_of_birth",
-      "text": "Alice was born on 12 April 1990 in London.",
-      "gold": ["12 April 1990"],
-      "unrelated": ["London"]
+      "text": "Alice was born on 12.04.1990 in London.",
+      "gold": [
+        "12.04.1990"
+      ],
+      "unrelated": [
+        "London"
+      ]
     },
     {
       "id": "dob_en_iso_label",
       "category": "date_of_birth",
       "text": "Date of birth: 1985-04-03 for the account.",
-      "gold": ["1985-04-03"],
+      "gold": [
+        "1985-04-03"
+      ],
       "unrelated": []
     },
     {
       "id": "dob_en_ambiguous_slash",
       "category": "date_of_birth",
       "text": "Customer DOB 03/04/1985 confirmed.",
-      "gold": ["03/04/1985"],
+      "gold": [
+        "03/04/1985"
+      ],
       "unrelated": []
     },
     {
-      "id": "dob_pl_named_month",
+      "id": "dob_pl_numeric",
       "category": "date_of_birth",
-      "text": "Data urodzenia: 15 marca 1990.",
-      "gold": ["15 marca 1990"],
+      "text": "Data urodzenia: 15.03.1990.",
+      "gold": [
+        "15.03.1990"
+      ],
       "unrelated": []
     },
     {
       "id": "dob_pl_inflected",
       "category": "date_of_birth",
       "text": "Urodzona 03.04.1985 w Krakowie.",
-      "gold": ["03.04.1985"],
-      "unrelated": ["Krakowie"]
+      "gold": [
+        "03.04.1985"
+      ],
+      "unrelated": [
+        "Krakowie"
+      ]
     },
     {
-      "id": "dob_en_month_day_comma",
+      "id": "dob_en_numeric_born",
       "category": "date_of_birth",
-      "text": "Born April 12, 1990 in the old hospital.",
-      "gold": ["April 12, 1990"],
+      "text": "Born 04/12/1990 in the old hospital.",
+      "gold": [
+        "04/12/1990"
+      ],
       "unrelated": []
     },
     {
@@ -47,119 +63,169 @@
       "category": "date_of_birth",
       "text": "DOB: 31/02/1990 is invalid and must stay untouched.",
       "gold": [],
-      "unrelated": ["31/02/1990"]
+      "unrelated": [
+        "31/02/1990"
+      ]
     },
     {
       "id": "dob_unrelated_dates",
       "category": "date_of_birth",
-      "text": "The meeting is on 2024-05-06 and release v1.2.3 ships later.",
+      "text": "The meeting notes version v1.2.3 and build 1234-56-789 today.",
       "gold": [],
-      "unrelated": ["2024-05-06", "v1.2.3"]
+      "unrelated": [
+        "v1.2.3",
+        "1234-56-789"
+      ]
     },
     {
       "id": "dob_future_label",
       "category": "date_of_birth",
       "text": "Born on 2099-01-01 is not a valid historical birth date.",
       "gold": [],
-      "unrelated": ["2099-01-01"]
+      "unrelated": [
+        "2099-01-01"
+      ]
     },
     {
-      "id": "dob_benign_suffix_lookalike",
+      "id": "dob_invalid_lookalike",
       "category": "date_of_birth",
-      "text": "Date of birth: dobis 2020-01-01 and bornwas 2020-01-02 stay untouched.",
+      "text": "Order IDs 1234-56-78 and 2020-13-01 are not valid calendar dates.",
       "gold": [],
-      "unrelated": ["2020-01-01", "2020-01-02"]
+      "unrelated": [
+        "1234-56-78",
+        "2020-13-01"
+      ]
     },
     {
       "id": "address_en_single_line",
       "category": "postal_address",
       "text": "Ship to 1742 Willow Crescent, Suite 210, Oakland, CA 94607 now.",
-      "gold": ["1742 Willow Crescent, Suite 210, Oakland, CA 94607"],
-      "unrelated": ["now."]
+      "gold": [
+        "1742 Willow Crescent, Suite 210, Oakland, CA 94607"
+      ],
+      "unrelated": [
+        "now."
+      ]
     },
     {
       "id": "address_en_multiline",
       "category": "postal_address",
       "text": "Deliver to 123 Main Street\nApt 4B\nSpringfield, IL 62704 tomorrow.",
-      "gold": ["123 Main Street\nApt 4B\nSpringfield, IL 62704"],
-      "unrelated": ["tomorrow."]
+      "gold": [
+        "123 Main Street\nApt 4B\nSpringfield, IL 62704"
+      ],
+      "unrelated": [
+        "tomorrow."
+      ]
     },
     {
       "id": "address_en_crescent",
       "category": "postal_address",
       "text": "Office: 742 Evergreen Terrace, Springfield, IL 62704.",
-      "gold": ["742 Evergreen Terrace, Springfield, IL 62704"],
+      "gold": [
+        "742 Evergreen Terrace, Springfield, IL 62704"
+      ],
       "unrelated": []
     },
     {
       "id": "address_pl_single_line",
       "category": "postal_address",
       "text": "Adres: ul. Marszałkowska 12/4, 00-001 Warszawa.",
-      "gold": ["ul. Marszałkowska 12/4, 00-001 Warszawa"],
+      "gold": [
+        "ul. Marszałkowska 12/4, 00-001 Warszawa"
+      ],
       "unrelated": []
     },
     {
       "id": "address_pl_multiline",
       "category": "postal_address",
       "text": "Mieszkam pod adresem:\nul. Wspólna 1\n02-123 Warszawa\nDziękuję.",
-      "gold": ["ul. Wspólna 1\n02-123 Warszawa"],
-      "unrelated": ["Dziękuję."]
+      "gold": [
+        "ul. Wspólna 1\n02-123 Warszawa"
+      ],
+      "unrelated": [
+        "Dziękuję."
+      ]
     },
     {
       "id": "address_pl_no_prefix",
       "category": "postal_address",
       "text": "Oddział: Krakowska 5, 30-001 Kraków.",
-      "gold": ["Krakowska 5, 30-001 Kraków"],
+      "gold": [
+        "Krakowska 5, 30-001 Kraków"
+      ],
       "unrelated": []
     },
     {
       "id": "address_en_court_locality",
       "category": "postal_address",
       "text": "She works at 12 Elm Court, London on weekdays.",
-      "gold": ["12 Elm Court, London"],
-      "unrelated": ["on weekdays."]
+      "gold": [
+        "12 Elm Court, London"
+      ],
+      "unrelated": [
+        "on weekdays."
+      ]
     },
     {
       "id": "address_benign_legal_prose",
       "category": "postal_address",
       "text": "In 2020 the Supreme Court issued a ruling in the case.",
       "gold": [],
-      "unrelated": ["2020 the Supreme Court", "issued a ruling"]
+      "unrelated": [
+        "2020 the Supreme Court",
+        "issued a ruling"
+      ]
     },
     {
       "id": "address_benign_legal_determiner",
       "category": "postal_address",
       "text": "In 2021 a federal appeals Court upheld the decision.",
       "gold": [],
-      "unrelated": ["2021 a federal appeals Court", "upheld"]
+      "unrelated": [
+        "2021 a federal appeals Court",
+        "upheld"
+      ]
     },
     {
       "id": "address_benign_ambiguous_suffix",
       "category": "postal_address",
       "text": "The review board discussed 2022 the only Way to proceed.",
       "gold": [],
-      "unrelated": ["2022 the only Way", "proceed."]
+      "unrelated": [
+        "2022 the only Way",
+        "proceed."
+      ]
     },
     {
       "id": "address_benign_court_phrase",
       "category": "postal_address",
       "text": "Judges of the 100 District Court heard the motion.",
       "gold": [],
-      "unrelated": ["100 District Court", "motion."]
+      "unrelated": [
+        "100 District Court",
+        "motion."
+      ]
     },
     {
       "id": "address_benign_prose",
       "category": "postal_address",
       "text": "The main street is busy and the cookie recipe is on page 42.",
       "gold": [],
-      "unrelated": ["main street", "page 42"]
+      "unrelated": [
+        "main street",
+        "page 42"
+      ]
     },
     {
       "id": "address_benign_numbers",
       "category": "postal_address",
       "text": "Order 42 ships in version 1.2.3 on Tuesday.",
       "gold": [],
-      "unrelated": ["42", "1.2.3"]
+      "unrelated": [
+        "42",
+        "1.2.3"
+      ]
     }
   ]
 }

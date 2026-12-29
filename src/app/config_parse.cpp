@@ -363,10 +363,10 @@ std::vector<std::string> collect_issues(const Json& settings) {
     static const std::set<std::string_view> known{
         "server", "management", "codex_models", "providers", "default_provider",
         "sensitive_provider", "sensitive_mode", "enforcement", "fallback_provider", "responses", "messages", "gemini", "pseudonyms",
-        "restore", "privacy", "secrets", "entropy", "tool_guard", "parallelism",
+        "restore", "privacy", "secrets", "entropy", "parallelism",
         "cache", "ner", "project_rules", "provider_rules", "application_rules",
         "mcp_servers", "jobs", "notifications", "discovery", "encoded",
-        "credentials", "json_context", "disabled", "patterns", "builtin_actions", "allowlist",
+        "json_context", "disabled", "patterns", "builtin_actions", "allowlist",
         "gateway"
     };
     for (const auto& [key, value] : settings.items()) {
@@ -390,8 +390,6 @@ std::vector<std::string> collect_issues(const Json& settings) {
     std::optional<GatewaySettings> gateway;
     if (settings.contains("gateway"))
         attempt("gateway", [&] { gateway = parse_gateway(settings.at("gateway")); });
-    if (settings.contains("credentials"))
-        attempt("credentials", [&] { (void)load_credentials(settings); });
     if (settings.contains("json_context"))
         attempt("json_context", [&] { (void)load_json_context(settings); });
     const Json* providers = nullptr;

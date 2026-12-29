@@ -2,9 +2,9 @@
 
 [Documentation](README.md) · [Privacy policy](privacy.md) · [Specialist model comparison](specialist-model.md)
 
-This profile covers every built-in detector (44 categories; optional NER models are separate and not included) and the full local HTTP proxy on
+This profile covers the built-in detectors profiled by the script (optional NER models are separate and not included) and the full local HTTP proxy on
 the fixed synthetic input [`tests/fixtures/performance_input.txt`](../tests/fixtures/performance_input.txt)
-(1,924 UTF-8 bytes containing every supported PII/credential/date/address category,
+(1,924 UTF-8 bytes containing every supported PII/secret/date/address category,
 including MAC address, BIC/SWIFT, VIN, IMEI, ICCID, filesystem paths and crypto wallets).
 Measurements were taken on the same Apple MacBook M3 Pro, CPU only,
 with the detection cache disabled, 3 warm repetitions of 300 iterations per
@@ -31,7 +31,7 @@ into the report.
 
 ## Optimizations
 
-- Default credential and JSON-context policies are now shared immutable
+- Default JSON-context policies are now shared immutable
   instances instead of being rebuilt with their full field sets for every
   `Masking` request context. This removes per-request allocations and map/set
   construction shared by every detector.
@@ -71,29 +71,21 @@ into the report.
 | `vin` | 81.333 | 92.500 | 95.000 | 11,976 |
 | `imei` | 80.709 | 88.750 | 94.834 | 12,216 |
 | `iccid` | 82.041 | 92.458 | 99.125 | 12,017 |
-| `passport` | 76.458 | 85.541 | 93.958 | 12,774 |
-| `tax_id` | 76.250 | 83.833 | 92.833 | 12,884 |
-| `account_number` | 77.333 | 86.667 | 91.875 | 12,669 |
-| `ein` | 76.500 | 87.667 | 89.709 | 12,671 |
-| `customer_id` | 76.792 | 87.375 | 92.750 | 12,724 |
+
 | `pesel` | 75.334 | 84.500 | 91.375 | 13,040 |
 | `nip` | 74.708 | 83.625 | 87.625 | 13,151 |
 | `regon` | 75.208 | 86.375 | 94.042 | 13,106 |
 | `ssn` | 76.750 | 84.458 | 89.583 | 13,008 |
 | `bearer` | 78.458 | 89.792 | 94.334 | 12,505 |
-| `prose_secret` | 84.416 | 95.208 | 99.625 | 11,544 |
-| `payment_code` | 84.250 | 93.458 | 99.916 | 11,687 |
 | `postal_address` | 88.833 | 98.916 | 104.667 | 11,081 |
 | `date_of_birth` | 83.625 | 93.625 | 97.458 | 11,736 |
-| `record_id` | 102.542 | 115.542 | 121.625 | 9,642 |
-| `credential` | 80.500 | 90.208 | 94.792 | 12,193 |
 | `filesystem_path` | 113.750 | 124.209 | 129.000 | 8,757 |
 | `crypto_wallet` | 90.583 | 103.416 | 110.458 | 10,795 |
 
-All 44 built-in detectors are in the profiler's `BUILTINS` list. Each measurement
+The profiler iterates over its `BUILTINS` list. Each measurement
 constructs a fresh `Masking` context per iteration for a fixed 1.92 KB input,
 so the p50 floor is dominated by shared per-request setup rather than the
-individual scanner. The slowest detectors are `filesystem_path`, `record_id`,
+individual scanner. The slowest detectors are `filesystem_path`,
 `crypto_wallet` and `postal_address`, whose broader pattern/prefilter work
 scans the full input; all per-detector p50s are below 115 µs.
 
@@ -102,8 +94,8 @@ to 67.0 ms across detectors (median 51.4 ms).
 
 ## Detection cache (warm, cache enabled)
 
-With the default detection cache enabled and the same repeated fixed input, all
-44 built-in detectors had a p50 of 2.4 µs or less on the Apple MacBook M3 Pro.
+With the default detection cache enabled and the same repeated fixed input,
+all profiled built-in detectors had a p50 of 2.4 µs or less on the Apple MacBook M3 Pro.
 The slowest cache-hit p50 values were `postal_address` (2.333 µs),
 `crypto_wallet` (2.333 µs), `email` (2.125 µs), `date_of_birth` (2.042 µs),
 `payment_card` (1.875 µs), `phone` (1.834 µs), `regon` (1.750 µs),

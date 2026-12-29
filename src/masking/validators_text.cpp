@@ -14,83 +14,50 @@
 namespace camo::detail {
 
 bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end) {
-    auto raw = text.substr(start, end - start);
-    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front()))) raw.remove_prefix(1);
-    while (!raw.empty() && (std::isspace(static_cast<unsigned char>(raw.back())) || raw.back() == ','))
-        raw.remove_suffix(1);
-    if (raw.size() >= 2 && (raw[raw.size() - 2] == 'r' || raw[raw.size() - 2] == 'R') &&
-        raw.back() == '.') {
-        raw.remove_suffix(2);
-        while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.back()))) raw.remove_suffix(1);
+    const auto raw = text.substr(start, end - start);
+    char separator = 0;
+    for (auto c : raw)
+        if (c == '-' || c == '/' || c == '.') { separator = c; break; }
+    if (!separator) return false;
+    std::vector<std::string_view> parts;
+    std::size_t position = 0;
+    for (;;) {
+        const auto found = raw.find(separator, position);
+        const auto part = raw.substr(position, found == std::string_view::npos ? raw.size() - position : found - position);
+        if (part.empty() || !all_digits(part)) return false;
+        parts.push_back(part);
+        if (found == std::string_view::npos) break;
+        position = found + 1;
     }
-    if (raw.empty()) return false;
+    if (parts.size() != 3) return false;
     int year = -1, month = -1, day = -1;
-    const bool has_alpha = std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return std::isalpha(c) != 0; });
-    if (has_alpha) {
-        std::vector<std::string_view> tokens;
-        std::size_t position = 0;
-        while (position < raw.size()) {
-            while (position < raw.size() && (std::isspace(static_cast<unsigned char>(raw[position])) || raw[position] == ',')) ++position;
-            const auto begin = position;
-            while (position < raw.size() && !std::isspace(static_cast<unsigned char>(raw[position])) && raw[position] != ',') ++position;
-            if (position > begin) tokens.push_back(raw.substr(begin, position - begin));
-        }
-        std::vector<int> numbers;
-        for (auto token : tokens) {
-            if (auto found = month_number(token); found) {
-                month = *found;
-                continue;
-            }
-            std::string core(token);
-            while (!core.empty() && core.back() == '.') core.pop_back();
-            const auto suffix = core.size() >= 2 ? lowercase(std::string_view(core).substr(core.size() - 2)) : std::string{};
-            if (suffix == "st" || suffix == "nd" || suffix == "rd" || suffix == "th") core.resize(core.size() - 2);
-            if (core.empty() || core.size() > 4 || !all_digits(core)) return false;
-            numbers.push_back(parse_digits(core));
-        }
-        if (month < 0 || numbers.size() != 2) return false;
-        if (numbers[0] <= 31 && numbers[1] >= 2) {
-            day = numbers[0];
-            year = numbers[1];
-        } else if (numbers[1] <= 31 && numbers[0] >= 1000) {
-            year = numbers[0];
-            day = numbers[1];
+    if (parts[0].size() == 4 && parts[1].size() <= 2 && parts[2].size() <= 2) {
+        year = parse_digits(parts[0]);
+        month = parse_digits(parts[1]);
+        day = parse_digits(parts[2]);
+    } else if ((parts[0].size() == 1 || parts[0].size() == 2) &&
+               (parts[1].size() == 1 || parts[1].size() == 2) &&
+               (parts[2].size() >= 2 && parts[2].size() <= 4)) {
+        const int first = parse_digits(parts[0]);
+        const int second = parse_digits(parts[1]);
+        year = parse_digits(parts[2]);
+        if (parts[2].size() == 2) year += (2000 + year <= current_year() ? 2000 : 1900);
+        if (valid_calendar_date(year, second, first)) {
+            day = first; month = second;
+        } else if (valid_calendar_date(year, first, second)) {
+            day = second; month = first;
         } else return false;
-        if (year < 100) year += (2000 + year <= current_year() ? 2000 : 1900);
-    } else {
-        char separator = 0;
-        for (auto c : raw)
-            if (c == '-' || c == '/' || c == '.') { separator = c; break; }
-        if (!separator) return false;
-        std::vector<std::string_view> parts;
-        std::size_t position = 0;
-        for (;;) {
-            const auto found = raw.find(separator, position);
-            const auto part = raw.substr(position, found == std::string_view::npos ? raw.size() - position : found - position);
-            if (part.empty() || !all_digits(part)) return false;
-            parts.push_back(part);
-            if (found == std::string_view::npos) break;
-            position = found + 1;
-        }
-        if (parts.size() != 3) return false;
-        if (parts[0].size() == 4) {
-            year = parse_digits(parts[0]);
-            month = parse_digits(parts[1]);
-            day = parse_digits(parts[2]);
-        } else {
-            const int first = parse_digits(parts[0]);
-            const int second = parse_digits(parts[1]);
-            year = parse_digits(parts[2]);
-            if (parts[2].size() == 2) year += (2000 + year <= current_year() ? 2000 : 1900);
-            if (valid_calendar_date(year, second, first)) {
-                day = first; month = second;
-            } else if (valid_calendar_date(year, first, second)) {
-                day = second; month = first;
-            } else return false;
-        }
-    }
+    } else return false;
     if (year < 1900 || year > current_year()) return false;
     return valid_calendar_date(year, month, day);
+}
+
+bool validate_azure_ad_secret(std::string_view text, std::size_t start, std::size_t end) {
+    auto token = [](unsigned char c) {
+        return std::isalnum(c) != 0 || c == '_' || c == '~' || c == '.' || c == '-';
+    };
+    return (start == 0 || !token(static_cast<unsigned char>(text[start - 1]))) &&
+           (end == text.size() || !token(static_cast<unsigned char>(text[end])));
 }
 
 bool validate_postal_address(std::string_view text, std::size_t start, std::size_t end) {
@@ -186,32 +153,8 @@ bool validate_postal_address(std::string_view text, std::size_t start, std::size
     return true;
 }
 
-bool validate_record_id(std::string_view text, std::size_t start, std::size_t end) {
-    const auto value = text.substr(start, end - start);
-    if (value.size() < 3 || value.size() > 64) return false;
-    bool digit = false;
-    for (unsigned char c : value) {
-        if (std::isdigit(c)) digit = true;
-        else if (!std::isalpha(c) && c != '-' && c != '_' && c != '.' && c != '/') return false;
-    }
-    return digit;
-}
-
 std::string date_of_birth_expression() {
-    const std::string months =
-        "january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|"
-        "august|aug|september|sept|sep|october|oct|november|nov|december|dec|"
-        "stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia|"
-        "września|wrzesnia|października|pazdziernika|listopada|grudnia";
-    const std::string date =
-        "(?:(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|"
-        "\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|"
-        "\\d{1,2}(?:st|nd|rd|th)?\\s+(?:" + months + ")\\s+\\d{4}|"
-        "(?:" + months + ")\\s+\\d{1,2},?\\s+\\d{4})(?:\\s+r\\.)?)";
-    const std::string context =
-        "\\b(?:date\\s+of\\s+birth|dob|born(?:\\s+on)?|birth\\s*(?:date|day)|birthday|"
-        "data\\s+urodzenia|urodzony|urodzona|urodził\\s+się|urodziła\\s+się|ur\\.)";
-    return "(?i:(" + context + "(?:\\s*(?:[:=–—-]|\\bis\\b|\\bwas\\b))?\\s*(" + date + ")))";
+    return R"((?i:(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})))";
 }
 
 std::string postal_address_expression() {
@@ -240,18 +183,6 @@ std::string postal_address_expression() {
     const std::string european = "(?:" + german + "|" + spanish_italian + ")" +
         R"REG(,?[ \t]+\d{1,4}[A-Z]?)REG" + separator + R"REG((?:(?:DE|ES|IT)-)?\d{5}[ \t]+)REG" + locality;
     return "(?i:(?:" + english + "|" + polish + "|" + european + "))";
-}
-
-std::string record_id_expression() {
-    const std::string keyword = "(?:customer|invoice|patient|case|record|policy|member|claim)";
-    const std::string qualifier =
-        "(?:number|no\\.?|id|identifier|reference|ref\\.?|code|file|record)";
-    const std::string label =
-        "(?:" + keyword + "\\s+" + qualifier + "(?:\\s+(?:number|no\\.?|id))?|" +
-        keyword + "\\s*(?:#|no\\.)\\s*)";
-    const std::string separator = "\\s*(?:[:=#]\\s*)?";
-    const std::string value = "([A-Za-z0-9][A-Za-z0-9._/-]{1,61}[A-Za-z0-9])";
-    return "(?i:(" + label + separator + value + "))";
 }
 
 } // namespace camo::detail

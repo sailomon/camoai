@@ -90,10 +90,6 @@ std::shared_ptr<AdaptiveScheduler::State> AdaptiveScheduler::build_state(
             shard->detectors.push_back(prototype);
             wrapper.estimated_cost += prototype.estimated_cost;
             wrapper.builtin_count += prototype.builtin_count;
-            if (prototype.credential_pattern) {
-                wrapper.credential_pattern = true;
-                if (prototype.exceptions) wrapper.exceptions = prototype.exceptions;
-            }
         }
         patterns->push_back(std::move(wrapper));
     }

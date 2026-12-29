@@ -272,13 +272,13 @@ CAMOAI_CONFIG=./camoai.local.json ./build/camoai
 {
   "disabled": [],
   "patterns": {
-    "customer_id": "\\bCUST-[0-9]{6}\\b",
+    "customer_ref": "\\bCUST-[0-9]{6}\\b",
     "internal_host": "(?i)\\b[a-z0-9.-]+\\.corp\\.example\\b"
   }
 }
 ```
 
-The example masks customer IDs such as `CUST-123456` and internal hosts such as
+The example masks customer references such as `CUST-123456` and internal hosts such as
 `git.corp.example`. Each entry in `patterns` names an RE2 expression. Escape
 backslashes twice in JSON. The entire match is replaced, including any capture
 groups. Overlapping matches from separate detectors are merged. Rules apply
@@ -288,16 +288,22 @@ To disable individual built-ins, set e.g. `"disabled": ["aws", "slack"]`.
 Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,
-`prose_secret`, `payment_code`, `postal_address`, `date_of_birth`, `record_id`,
+`atlassian`, `azure_ad_secret`, `teams_webhook`, `sendgrid`, `shopify`,
+`digitalocean`, `notion`, `linear`, `hashicorp`, `postman`, `square`,
+`databricks`, `grafana`, `docker`, `doppler`, `onepassword`, `mailchimp`,
+`groq`, `perplexity`, `mapbox`, `postal_address`, `date_of_birth`,
 `filesystem_path`, `crypto_wallet`, `phone`, `ipv4`, `ipv6`, `mac_address`,
 `payment_card`, `iban`, `bic_swift`, `vin`, `imei`, `iccid`, `pesel`, `nip`,
 `regon`, `ssn`, `de_steuer_id`, `de_ust_idnr`, `fr_nir`, `fr_siren`,
 `fr_siret`, `es_dni`, `it_codice_fiscale`, `it_partita_iva`, `nl_bsn`,
-`pt_nif`, `sv_personnummer`, `sv_organisationsnummer`, `uk_nino`, `uk_nhs`,
-`uk_utr`, `us_itin`, `identity_card`, `driving_licence` and `credential`. These match selected formats such
+`pt_nif`, `sv_personnummer`, `sv_organisationsnummer`, `uk_nino`, `uk_nhs` and
+`uk_utr`. These match selected formats such
 as GitLab token prefixes, Azure AccountKey and SAS signatures, Google API
-keys, Stripe secret and webhook keys, credential-bearing database URLs and
-password assignments. `filesystem_path` masks username-bearing macOS/Linux
+keys, Stripe secret and webhook keys, credential-bearing database URLs,
+password assignments and vendor token prefixes for Atlassian Cloud, Entra/Azure
+AD client secrets, Teams webhooks, SendGrid, Shopify, DigitalOcean, Notion,
+Linear, HashiCorp Vault/Terraform, Postman, Square, Databricks, Grafana, Docker,
+Doppler, 1Password, Mailchimp, Groq, Perplexity and Mapbox. `filesystem_path` masks username-bearing macOS/Linux
 paths (`/Users/<user>/...`, `/home/<user>/...`, `/root/...`), home-relative tilde
 paths (`~/...` where `~/` is followed by at least one non-space path component;
 bare `~`, `~user` and `~user/...` are not matched), case-insensitive Windows
@@ -407,51 +413,16 @@ setting, or unknown detector stops startup. Use patterns that consume text.
 A zero-width match during masking causes HTTP 400. Each additional pattern
 adds a scan of the input.
 
-### Context-based credential fields
-
-The built-in `credential` detector recognizes passwords, tokens and secrets by
-field name in logs, assignments, JSON and tool output. It matches exact,
-case-insensitive field names at a word boundary followed by `=`, `:`, `:=` or
-`=>`; quoted values are unwrapped so masking preserves quoting. The same field
-names are also applied to string and numeric JSON values, including decoded
-tool arguments and results, without rewriting keys or surrounding structure.
-Unrelated lookalikes such as `token_count`, `password_policy` and `public_key`
-do not match.
-
-Configure the field list, minimum matched value length and action with
-`credentials`. `fields` replaces the default list; `additional_fields` appends
-to it. The built-in `credential` name also works in `disabled`,
-`builtin_actions` and `allowlist.builtin`; an explicit action in
-`builtin_actions.credential` overrides `credentials.action`. The default action
-for context-detected credentials is `redact`.
-
-```json
-{
-  "credentials": {
-    "additional_fields": ["mail_password", "webhook_signing_secret"],
-    "min_length": 6,
-    "action": "redact"
-  }
-}
-```
-
-Default fields cover common password, secret, token, API key, authorization,
-cookie, PIN, CVV/CVC and security-code names, including `presented_key`,
-`smtp_secret`, `account_pin`, `credit_card_security_code`, `otp_secret_key`,
-`backup_api_key` and `http_cookie`. The default minimum value length is 3; see
-[secret-format coverage](secret-detection.md) for the expanded formats and
-benign lookalikes.
-
 ### Prose postal addresses and dates of birth
 
 Without JSON field hints, deterministic built-ins cover free-text Polish and
 English addresses (single-line and multiline; English designators plus city/
-state/ZIP or Polish `dd-ddd` postal codes) and dates of birth in explicit DOB
-contexts (ISO, numeric day/month/year including ambiguous formats, month names
-and Polish genitive months). Labels such as `Date of birth:` remain in place
-while the date value is masked. Invalid calendar dates, future dates and
-unrelated dates/numbers are rejected. See [prose coverage](prose-pii.md) for the
-pinned fixture and measured precision/coverage.
+state/ZIP or Polish `dd-ddd` postal codes) and numeric dates of birth (ISO and
+day/month/year forms, including ambiguous formats). Only the date value is
+masked; month names and suffixes are not recognized. Invalid calendar dates,
+future dates and version/ID lookalikes are rejected, while any valid historical
+calendar date is treated as a date of birth. See [prose coverage](prose-pii.md)
+for the pinned fixture and measured precision/coverage.
 
 ### Deterministic PII detection
 
@@ -468,7 +439,7 @@ Luhn, rejecting all-identical digits), ICCIDs (18–22 digits starting with `89`
 and Luhn-valid), IBANs (country-specific length and mod-97), BIC/SWIFT codes
 (ISO 9362 structure, ISO 3166-1 alpha-2 country code including SWIFT's `XK` for
 Kosovo, and the ordinary-word/hex/label disambiguation above), Polish PESEL,
-NIP and 9/14-digit REGON checksums, US SSN/EIN/ITIN syntax/range checks, and
+NIP and 9/14-digit REGON checksums, US SSN syntax/range checks, and
 checksum-valid cryptocurrency wallet addresses below. National identifiers also
 cover German Steuer-ID and USt-IdNr (`de_steuer_id`, `de_ust_idnr`), French NIR,
 SIREN and SIRET (`fr_nir`, `fr_siren`, `fr_siret`), Spanish DNI/NIE
@@ -476,10 +447,7 @@ SIREN and SIRET (`fr_nir`, `fr_siren`, `fr_siret`), Spanish DNI/NIE
 `it_partita_iva`), Dutch BSN (`nl_bsn`), Portuguese NIF (`pt_nif`), Swedish
 personnummer and organisationsnummer (`sv_personnummer`,
 `sv_organisationsnummer`), UK NINO, NHS number and UTR (`uk_nino`, `uk_nhs`,
-`uk_utr`), and US ITIN (`us_itin`). `identity_card` and `driving_licence`
-mask 5–20 character alphanumeric values only when a matching label or context
-precedes them; `us_itin` also requires a dashed `9xx-7x/8x-xxxx` form or an
-explicit label.
+`uk_utr`).
 
 By default, valid checksums and strong structural matches are masked, while
 shape-only candidates with failed checksums are flagged for review and leave the
@@ -539,30 +507,30 @@ Built-in names are `phone`, `ipv4`, `ipv6`, `mac_address`, `bic_swift`, `vin`,
 `imei`, `iccid`, `payment_card`, `iban`, `pesel`, `nip`, `regon`, `ssn`,
 `de_steuer_id`, `de_ust_idnr`, `fr_nir`, `fr_siren`, `fr_siret`, `es_dni`,
 `it_codice_fiscale`, `it_partita_iva`, `nl_bsn`, `pt_nif`,
-`sv_personnummer`, `sv_organisationsnummer`, `uk_nino`, `uk_nhs`, `uk_utr`,
-`us_itin`, `identity_card`, `driving_licence` and `crypto_wallet`; they
-support `disabled`, `builtin_actions` and
+`sv_personnummer`, `sv_organisationsnummer`, `uk_nino`, `uk_nhs`, `uk_utr`
+and `crypto_wallet`; they support `disabled`, `builtin_actions` and
 `allowlist.builtin`. The country-specific checks live in the shared validator
 layer alongside PESEL, NIP, REGON and IBAN rules, so the same country
 rules can be reused by future detectors.
 
 ### JSON field context
 
-Use `json_context` to protect record IDs, dates of birth and addresses in
-nested JSON, decoded tool arguments, tool results and MCP data objects. Defaults
-cover common aliases for `record_id`, `date_of_birth` and `address` (for example
-`recordId`, `patient_id`, `dob`, `dateOfBirth`, `mailing_address`). Matching is
-case-insensitive and ignores `_`/`-` separators. `fields` replaces the default
-groups; `additional_fields` appends or merges aliases, paths and actions; set
-`enabled: false` to disable JSON-context matching.
+Use `json_context` to protect dates of birth and addresses in nested JSON,
+decoded tool arguments, tool results and MCP data objects. Defaults cover common
+aliases for `date_of_birth` and `address` (for example `dob`, `dateOfBirth`,
+`mailing_address`). `fields` replaces the default groups; custom groups can
+protect organization-specific identifiers such as record IDs. Matching is
+case-insensitive and ignores `_`/`-` separators. `additional_fields` appends or
+merges aliases, paths and actions; set `enabled: false` to disable JSON-context
+matching.
 
 ```json
 {
   "json_context": {
     "fields": {
-      "record_id": {
-        "aliases": ["recordId", "patient_id"],
-        "paths": ["customer.record_id", "records[*].id"]
+      "record_ref": {
+        "aliases": ["recordRef", "patient_ref"],
+        "paths": ["customer.record_ref", "records[*].ref"]
       },
       "date_of_birth": {
         "aliases": ["dob"],
@@ -618,21 +586,21 @@ a built-in and assigning it an action at the same time fails startup.
 
 ### Credential redaction defaults and migration
 
-Detected credentials are redacted irreversibly by default. This covers
+Detected secrets are redacted irreversibly by default. This covers
 `private_key`, `openai`, `aws`, `github`, `github_pat`, `gitlab`, `azure`,
 `google`, `api_key`, `cookie_header`, `stripe`, `connection_string`, `slack`,
-`jwt`, `bearer`, `prose_secret`, `payment_code` and the context-based
-`credential` detector, including `presented_key`, database URI passwords and
-`SMTP_secret`/`smtp_secret` values in JSON, SSE requests, tool arguments and
-tool results. Their values are replaced with `[REDACTED]` and never enter the
+`jwt`, `bearer`, `atlassian`, `azure_ad_secret`, `teams_webhook`, `sendgrid`,
+`shopify`, `digitalocean`, `notion`, `linear`, `hashicorp`, `postman`, `square`,
+`databricks`, `grafana`, `docker`, `doppler`, `onepassword`, `mailchimp`,
+`groq`, `perplexity` and `mapbox`, including database URI passwords and tool
+arguments or results. Their values are replaced with `[REDACTED]` and never enter the
 request/local reversal map, so a provider response or streamed delta cannot
 restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
 `ipv6`, `mac_address`, `bic_swift`, `vin`, `imei`, `iccid`, `payment_card`,
 `iban`, `pesel`, `nip`, `regon`, `ssn`, `de_steuer_id`, `de_ust_idnr`, `fr_nir`,
 `fr_siren`, `fr_siret`, `es_dni`, `it_codice_fiscale`, `it_partita_iva`,
 `nl_bsn`, `pt_nif`, `sv_personnummer`, `sv_organisationsnummer`, `uk_nino`,
-`uk_nhs`, `uk_utr`, `us_itin`, `identity_card`, `driving_licence`,
-`crypto_wallet`, `postal_address`, `date_of_birth`, `record_id` and
+`uk_nhs`, `uk_utr`, `crypto_wallet`, `postal_address`, `date_of_birth` and
 `filesystem_path` remain reversible masks by default.
 
 Existing policies that depended on reversible tokens for credentials should
@@ -655,19 +623,15 @@ migrate by accepting redaction, or opt in explicitly (for example):
     "connection_string": "mask",
     "slack": "mask",
     "jwt": "mask",
-    "bearer": "mask",
-    "prose_secret": "mask",
-    "payment_code": "mask",
-    "credential": "mask"
-  },
-  "credentials": {"action": "mask"}
+    "bearer": "mask"
+  }
 }
 ```
 
-Allowlist exceptions require a mask action, so allowlisting a credential
-built-in also requires its explicit mask override. When a credential overlaps
-another detector with `mask`, redaction wins over the union; blocking wins over
-both.
+Allowlist exceptions require a mask action, so allowlisting a secret
+built-in also requires its explicit mask override. When a secret detector
+overlaps another detector with `mask`, redaction wins over the union; blocking
+wins over both.
 
 ## Exact exceptions
 
@@ -695,19 +659,6 @@ no authenticated identity. Requests with scoped rules bypass the shared
 detection cache to prevent reuse across policies. Audit records include the
 selected application and the additional rule count.
 
-## Tool result guard
-
-`tool_guard.enabled` defaults to false. When enabled, matching tool results
-produce HTTP 403 and [audit code](operations.md) `tool_injection`. The built-in
-English expressions flag common instructions to disregard prior instructions
-or disclose system prompts and credentials. Use the optional `patterns` array
-to add RE2 expressions. This check covers text in recognized tool outputs
-for Responses, Messages, Chat Completions and Gemini function responses,
-including supported embedded JSON. It runs locally before forwarding.
-
-This is a heuristic. Quoted examples can be blocked and indirect, obfuscated
-or fragmented instructions can pass. Keep tool approval controls enabled.
-
 ## Privacy profiles
 
 `privacy.profile` selects NER defaults for three policies: `balanced` masks
@@ -720,14 +671,9 @@ and profile defaults override the built-in fallback. Profiles apply per model
 under `ner.models`. Measured character recall, precision and F2 per policy are
 in [detection quality](detection-quality.md).
 
-## Calibrated thresholds and record IDs
+## Calibrated thresholds
 
 Per-category `ner.thresholds` can be calibrated on a validation fixture before
 held-out evaluation; see
 [`camoai.ner.calibrated.example.json`](../examples/camoai.ner.calibrated.example.json) and
-[detection quality](detection-quality.md). The deterministic `record_id`
-built-in recognizes explicitly labeled customer, invoice, patient, case,
-record, policy, member and claim identifiers in prose, while default JSON
-context adds matching aliases and paths such as `**.invoice.id`. Generic
-protocol fields (`id`, `request_id`, `order_id`, tool call IDs) remain
-unchanged.
+[detection quality](detection-quality.md).

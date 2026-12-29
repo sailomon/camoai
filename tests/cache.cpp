@@ -462,7 +462,7 @@ BOOST_AUTO_TEST_CASE(adaptive_samples_and_cache_hits) {
     const auto options = Json::parse(R"({
         "patterns":{"customer":{"regex":"CUST-[0-9]+","action":"mask"}}
     })");
-    auto patterns = camo::load_patterns(options, false, nullptr, 4,
+    auto patterns = camo::load_patterns(options, false, 4,
                                         camo::ParallelStrategy::adaptive);
     BOOST_REQUIRE(!patterns.empty());
     auto scheduler = patterns.front().adaptive_scheduler;
@@ -485,7 +485,7 @@ BOOST_AUTO_TEST_CASE(adaptive_samples_and_cache_hits) {
 
 BOOST_AUTO_TEST_CASE(adaptive_scoped_extras_merge_with_snapshot) {
     const auto options = Json::parse(R"({"patterns":{"customer":{"regex":"CUST-[0-9]+"}}})");
-    auto patterns = camo::load_patterns(options, true, nullptr, 4,
+    auto patterns = camo::load_patterns(options, true, 4,
                                         camo::ParallelStrategy::adaptive);
     auto extras = camo::extra_patterns({{"scoped", {{"literal", "EXTRA-1"}}}});
     patterns.insert(patterns.end(), extras.begin(), extras.end());
@@ -563,7 +563,7 @@ BOOST_AUTO_TEST_CASE(adaptive_scheduler_pending_samples_and_concurrent_recording
 
 BOOST_AUTO_TEST_CASE(adaptive_patterns_contains_secret_and_mixed_order) {
     const auto options = Json::parse(R"({"patterns":{"customer":{"regex":"CUST-[0-9]+"}}})");
-    const auto adaptive = camo::load_patterns(options, true, nullptr, 4,
+    const auto adaptive = camo::load_patterns(options, true, 4,
                                               camo::ParallelStrategy::adaptive);
     camo::Masking adaptive_masking(adaptive);
     BOOST_CHECK(adaptive_masking.contains_secret("name@example.org"));
@@ -616,7 +616,7 @@ BOOST_AUTO_TEST_CASE(adaptive_regex_shards_across_action_groups) {
     for (const auto& pattern : serial)
         serial_actions.insert(static_cast<int>(pattern.action));
     for (std::size_t shards : {1u, 4u, 8u, 64u}) {
-        const auto patterns = camo::load_patterns(options, true, nullptr, shards,
+        const auto patterns = camo::load_patterns(options, true, shards,
                                                   camo::ParallelStrategy::adaptive);
         BOOST_REQUIRE(!patterns.empty());
         auto scheduler = patterns.front().adaptive_scheduler;
@@ -827,7 +827,7 @@ BOOST_AUTO_TEST_CASE(adaptive_builtin_allowlist_matches_serial) {
         "allowlist":{"builtin":{"email":["name@example.org"]}}
     })");
     const auto serial = camo::load_patterns(options, true);
-    const auto adaptive = camo::load_patterns(options, true, nullptr, 4,
+    const auto adaptive = camo::load_patterns(options, true, 4,
                                               camo::ParallelStrategy::adaptive);
     const auto input = std::string{"name@example.org other@example.org"};
     camo::Masking serial_masking(serial);
@@ -1056,7 +1056,7 @@ BOOST_AUTO_TEST_CASE(sharded_builtins_match_serial_detection) {
         for (auto strategy : {camo::ParallelStrategy::serial, camo::ParallelStrategy::lpt,
                               camo::ParallelStrategy::adaptive}) {
             for (std::size_t shards : {2u, 4u, 8u}) {
-                const auto split = camo::load_patterns(options, classify, nullptr, shards, strategy);
+                const auto split = camo::load_patterns(options, classify, shards, strategy);
                 if (strategy == camo::ParallelStrategy::lpt) {
                     for (std::size_t i = 1; i < split.size(); ++i) {
                         BOOST_CHECK_GE(split[i - 1].estimated_cost, split[i].estimated_cost);

@@ -131,21 +131,9 @@ JsonContextSettings default_json_context() {
         for (auto* alias : aliases) field.aliases.insert(normalize_field_name(alias));
         settings.fields.push_back(std::move(field));
     };
-    add("record_id", {"recordId", "record-id", "patient_id", "customer_id", "employee_id",
-                      "member_id", "account_id", "policy_id", "user_id", "customer_number",
-                      "customer_no", "invoice_id", "invoice_number", "invoice_no", "case_id",
-                      "case_number", "case_no", "patient_number", "patient_no", "record_number",
-                      "record_no", "claim_id", "claim_number", "claim_no"});
     add("date_of_birth", {"dateOfBirth", "date-of-birth", "dob", "birth_date", "birthDate", "birthday"});
     add("address", {"street_address", "mailing_address", "home_address", "billing_address",
                     "shipping_address", "postal_address"});
-    for (auto& field : settings.fields) {
-        if (field.name != "record_id") continue;
-        for (const auto* root : {"customer", "invoice", "patient", "case", "record", "claim"}) {
-            field.paths.push_back({"**", root, "id"});
-            field.paths.push_back({"**", root, "number"});
-        }
-    }
     build_json_context_index(settings);
     return settings;
 }

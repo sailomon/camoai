@@ -95,12 +95,6 @@ prepare(std::string_view input, Api api, Operation operation, Masking& masking,
         sanitize_telemetry(extracted, masking);
         if (telemetry) *telemetry = extracted;
         return PreparedRequest{body.dump(), streaming, std::move(extracted.model), std::move(extracted.effort)};
-    } catch (const ToolInjection&) {
-        if (masking.shadow()) {
-            ++masking.counts.would_blocked;
-            return shadow_prepared(input, operation);
-        }
-        return std::unexpected(errors::injection);
     } catch (const ProtectedField& field) {
         if (masking.shadow()) {
             ++masking.counts.would_blocked;

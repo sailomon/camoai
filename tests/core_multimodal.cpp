@@ -665,37 +665,11 @@ BOOST_AUTO_TEST_CASE(multimodal_real_ocr_jpeg_media) {
 
 BOOST_AUTO_TEST_CASE(autoreview_round2_evidence_and_context_fixes) {
     camo::Masking masking;
-    // contains_secret must validate the record_id captured value, not the label.
-    BOOST_CHECK(masking.contains_secret("Customer reference CUST-48392"));
-    Json nested_credentials = camo::parse_json(R"({
-        "credentials": ["hunter2x"],
-        "password": {"value": "hunter2x"},
-        "safe": "keep-me"
-    })");
-    camo::mask_tool_fields(nested_credentials, masking);
-    BOOST_CHECK(nested_credentials.dump().find("hunter2x") == std::string::npos);
-    BOOST_CHECK(nested_credentials.dump().contains("[REDACTED]"));
-    BOOST_CHECK(nested_credentials.at("safe") == "keep-me");
-
-    // Case-insensitive non-ASCII credential field names.
-    BOOST_CHECK(masking.is_credential_field("CONTRASEÑA"));
-    camo::Json accented_args = {{"CONTRASEÑA", "hunter2x"}};
-    camo::mask_tool_fields(accented_args, masking);
-    BOOST_CHECK(accented_args.dump().find("hunter2x") == std::string::npos);
-
-    Json mcp_nested = camo::parse_json(R"({
-        "jsonrpc":"2.0","id":1,"method":"tools/call",
-        "params":{"name":"save","arguments":{"credentials":["hunter2x"]}}
-    })");
-    BOOST_CHECK(!camo::prepare_mcp(mcp_nested, masking));
-    BOOST_CHECK(mcp_nested.dump().find("hunter2x") == std::string::npos);
-
     // Uppercase accented Polish month names; IPv6 hex-letter-only; fresh redaction guard.
     camo::Masking fresh;
+    // Month names are no longer treated as dates of birth.
     const std::string dob = "Data urodzenia: 12 WRZEŚNIA 1990.";
-    const auto masked_dob = fresh.mask(dob);
-    BOOST_CHECK(masked_dob.find("1990") == std::string::npos);
-    BOOST_CHECK_EQUAL(fresh.restore(masked_dob), dob);
+    BOOST_CHECK_EQUAL(fresh.mask(dob), dob);
     const std::string ipv6 = "dead:beef::cafe";
     const auto masked_ipv6 = fresh.mask(ipv6);
     BOOST_CHECK(!masked_ipv6.contains(ipv6));
@@ -713,39 +687,11 @@ BOOST_AUTO_TEST_CASE(autoreview_round2_evidence_and_context_fixes) {
     camo::Masking nested_reject_masking(nested_reject);
     BOOST_CHECK_THROW(camo::mask_tool_fields(nested_media, nested_reject_masking), std::invalid_argument);
 
-    const auto credentials_order = camo::load_credentials(Json{{"credentials",
-        {{"fields", Json::array({"password"})},
-         {"additional_fields", Json::array({"mail_password"})}}}});
-    BOOST_CHECK(credentials_order.matches("password"));
-    BOOST_CHECK(credentials_order.matches("mail_password"));
-    BOOST_CHECK(!credentials_order.matches("api_key"));
-
     const std::string dob_r = "Date of birth: 1990-01-01 R.";
     const auto masked_dob_r = fresh.mask(dob_r);
     BOOST_CHECK(masked_dob_r.find("1990") == std::string::npos);
+    BOOST_CHECK(masked_dob_r.ends_with(" R."));
     BOOST_CHECK_EQUAL(fresh.restore(masked_dob_r), dob_r);
-
-    const auto allow_config = Json::parse(R"({
-        "builtin_actions": {"credential": "mask"},
-        "allowlist": {"builtin": {"credential": ["allowed-value-123"]}}
-    })");
-    camo::DetectionPolicy allow_policy;
-    const auto allow_credentials = std::make_shared<camo::CredentialSettings>(
-        camo::load_credentials(allow_config));
-    allow_policy.patterns = camo::load_patterns(allow_config, false, allow_credentials.get());
-    allow_policy.credentials = allow_credentials;
-    camo::Masking allow_masking(allow_policy);
-    Json allow_args = {{"password", "allowed-value-123"}, {"smtp_secret", "other-secret-123"}};
-    camo::mask_tool_fields(allow_args, allow_masking);
-    BOOST_CHECK(allow_args.at("password") == "allowed-value-123");
-    BOOST_CHECK(allow_args.at("smtp_secret") != "other-secret-123");
-    BOOST_CHECK(allow_args.at("smtp_secret").get<std::string>().starts_with("CAMO_"));
-    BOOST_CHECK_EQUAL(allow_masking.restore(allow_args.at("smtp_secret").get<std::string>()),
-                      "other-secret-123");
-    camo::Masking untouched;
-    BOOST_CHECK_EQUAL(untouched.mask_context("[REDACTED]", camo::PatternAction::block, "date_of_birth"),
-                      "[REDACTED]");
-    BOOST_CHECK_EQUAL(untouched.mask_credential("[REDACTED]"), "[REDACTED]");
 
     // Remembered entity inherits merged irreversible redaction from an overlapping rule.
     struct NamedDetector final : camo::EntityDetector {

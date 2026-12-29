@@ -224,17 +224,14 @@ BOOST_AUTO_TEST_CASE(mcp_request_and_result_edges) {
     result_upstream.reply(Json{
         {"jsonrpc", "2.0"}, {"id", 2},
         {"result", {
-            {"record_id", "CUST-123456"},
-            {"password", Json::array({"supersecret123", 123456789012345})},
+            {"contact", "alice@example.org"},
             {"content", Json::array({{{"type", "image"}, {"data", "aGVsbG8="}}})},
             {"image", {{"type", "image"}, {"data", "aGVsbG8="}}}
         }}
     });
     auto response = receive(client);
     BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
-    BOOST_CHECK(!response.body().contains("CUST-123456"));
-    BOOST_CHECK(!response.body().contains("supersecret123"));
-    BOOST_CHECK(!response.body().contains("123456789012345"));
+    BOOST_CHECK(!response.body().contains("alice@example.org"));
     BOOST_CHECK(response.body().contains("CAMO_"));
 
     Json unknown_method{{"jsonrpc", "2.0"}, {"id", 3}, {"method", "tools/unused"}};

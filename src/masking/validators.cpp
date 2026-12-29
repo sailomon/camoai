@@ -596,22 +596,7 @@ int parse_digits(std::string_view value) {
     return result;
 }
 
-std::optional<int> month_number(std::string_view value) {
-    std::string name = ascii_lower(value);
-    if (name.ends_with(".")) name.pop_back();
-    static const std::map<std::string_view, int> months{
-        {"january", 1}, {"jan", 1}, {"february", 2}, {"feb", 2},
-        {"march", 3}, {"mar", 3}, {"april", 4}, {"apr", 4}, {"may", 5},
-        {"june", 6}, {"jun", 6}, {"july", 7}, {"jul", 7}, {"august", 8}, {"aug", 8},
-        {"september", 9}, {"sep", 9}, {"sept", 9}, {"october", 10}, {"oct", 10},
-        {"november", 11}, {"nov", 11}, {"december", 12}, {"dec", 12},
-        {"stycznia", 1}, {"lutego", 2}, {"marca", 3}, {"kwietnia", 4}, {"maja", 5},
-        {"czerwca", 6}, {"lipca", 7}, {"sierpnia", 8}, {"września", 9}, {"wrzesnia", 9},
-        {"października", 10}, {"pazdziernika", 10}, {"listopada", 11}, {"grudnia", 12}
-    };
-    if (auto found = months.find(name); found != months.end()) return found->second;
-    return std::nullopt;
-}
+
 
 bool all_digits(std::string_view value) {
     return !value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isdigit(c); });

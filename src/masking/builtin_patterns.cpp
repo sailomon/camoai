@@ -85,7 +85,7 @@ std::size_t builtin_cost(std::string_view name, std::string_view expression) {
 } // namespace
 
 Patterns build_patterns(const Json& config, bool classify,
-                        const CredentialSettings* configured, std::size_t regex_shards,
+                        std::size_t regex_shards,
                         ParallelStrategy strategy,
                         std::shared_ptr<AdaptiveWeights> adaptive_weights) {
     std::map<std::string, std::string> builtins = {
@@ -103,6 +103,26 @@ Patterns build_patterns(const Json& config, bool classify,
         {"connection_string", R"((?i:\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql)://[^\s/"'<>]*:[^\s"'<>]+@[^\s"'<>]+|\b(?:password|pwd)\s*=\s*(?:"[^"]+"|'[^']+'|[^;\s"']+)))"},
         {"github_pat", R"(\bgithub_pat_[A-Za-z0-9_]{20,})"},
         {"slack", R"(\bxox[baprs]-[A-Za-z0-9-]{10,})"},
+        {"atlassian", R"(\b(?:ATATT3|ATCTT3)[A-Za-z0-9_\-=]{180,})"},
+        {"azure_ad_secret", {}},
+        {"teams_webhook", R"((?i:https://[a-z0-9]+\.webhook\.office\.com/webhookb2/[a-z0-9]{8}-(?:[a-z0-9]{4}-){3}[a-z0-9]{12}@[a-z0-9]{8}-(?:[a-z0-9]{4}-){3}[a-z0-9]{12}/incomingwebhook/[a-z0-9]{32}/[a-z0-9]{8}-(?:[a-z0-9]{4}-){3}[a-z0-9]{12}))"},
+        {"sendgrid", R"(\bSG\.[A-Za-z0-9=_\-.]{66})"},
+        {"shopify", R"(\bshp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}\b)"},
+        {"digitalocean", R"((?i:\b(?:dop|doo|dor)_v1_[a-f0-9]{64}\b))"},
+        {"mapbox", R"(\b(?:pk|sk)\.[A-Za-z0-9]{60}\.[A-Za-z0-9]{22}\b)"},
+        {"notion", R"(\bntn_[0-9]{11}[A-Za-z0-9]{35}\b)"},
+        {"linear", R"(\blin_api_[A-Za-z0-9]{40}\b)"},
+        {"hashicorp", R"(\b(?:hvs\.[A-Za-z0-9_-]{90,120}|hvb\.[A-Za-z0-9_-]{138,300}|hvr\.[A-Za-z0-9_-]{90,300}|[A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_\-=]{60,70}))"},
+        {"postman", R"(\bPMAK-[a-fA-F0-9]{24}-[a-fA-F0-9]{34}\b)"},
+        {"square", R"(\b(?:sq0atp-|sq0csp-|EAAA)[A-Za-z0-9_-]{22,60})"},
+        {"databricks", R"(\bdapi[a-f0-9]{32}(?:-\d)?\b)"},
+        {"grafana", R"(\bglsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8}\b)"},
+        {"docker", R"(\bdckr_pat_[A-Za-z0-9_-]{27}\b)"},
+        {"doppler", R"(\bdp\.(?:pt|st|ct)\.[A-Za-z0-9]{43}\b)"},
+        {"onepassword", R"(\bops_eyJ[A-Za-z0-9+/]{250,}={0,3})"},
+        {"mailchimp", R"(\b[a-fA-F0-9]{32}-us\d{1,2}\b)"},
+        {"groq", R"(\bgsk_[A-Za-z0-9]{52}\b)"},
+        {"perplexity", R"(\bpplx-[A-Za-z0-9]{48}\b)"},
         {"jwt", R"(\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"},
         {"uuid", {}},
         {"cookie_pair", {}},
@@ -116,22 +136,13 @@ Patterns build_patterns(const Json& config, bool classify,
         {"vin", {}},
         {"imei", {}},
         {"iccid", {}},
-        {"passport", {}},
-        {"tax_id", {}},
-        {"account_number", {}},
-        {"ein", {}},
-        {"customer_id", {}},
         {"pesel", {}},
         {"nip", {}},
         {"regon", {}},
         {"ssn", {}},
         {"bearer", {}},
-        {"prose_secret", {}},
-        {"payment_code", {}},
         {"postal_address", {}},
         {"date_of_birth", {}},
-        {"record_id", {}},
-        {"credential", {}},
         {"filesystem_path", {}},
         {"crypto_wallet", {}},
         {"de_steuer_id", {}},
@@ -149,17 +160,6 @@ Patterns build_patterns(const Json& config, bool classify,
         {"uk_nino", {}},
         {"uk_nhs", {}},
         {"uk_utr", {}},
-        {"us_itin", {}},
-        {"identity_card", {}},
-        {"driving_licence", {}},
-    };
-    // Capture only the value. Keep labels on the same line and reject token fragments.
-    auto labeled_id = [](std::string label, std::string format) {
-        return "(\\b(?i:" + label + R"RE()["']?(?:[ \t]*[:=#][ \t]*|[ \t]+(?:is[ \t]+)?)["']?()RE" + format + ")\\b)";
-    };
-    auto complete_id = [](std::string_view text, std::size_t start, std::size_t end) {
-        return (start == 0 || text[start - 1] != '-') &&
-               (end == text.size() || (text[end] != '-' && text[end] != '/'));
     };
     auto named = [](std::string name) {
         return [name = std::move(name)](std::string_view text, std::size_t start, std::size_t end) {
@@ -188,17 +188,8 @@ Patterns build_patterns(const Json& config, bool classify,
                attribute + "\\b(?:=[^;\\r\\n]*)?))";
     }();
     std::map<std::string, Deterministic> deterministic = {
-        // Space-separated prose labels are already covered by record_id.
-        {"customer_id", {labeled_id("customer[_-]?(?:id|number|no)", R"((?:[A-Z]{1,6}-?)?\d{5,16})"),
-                         complete_id, PatternAction::mask, 2, {2}}},
-        {"passport", {labeled_id("passport(?:[ _-]?(?:number|no|id))?", R"(\d{9}|[A-Z]\d{8}|[A-Z]{2}\d{7})"),
-                      complete_id, PatternAction::mask, 2, {2}}},
-        {"tax_id", {labeled_id("tax[ _-]?(?:id|number)|nif", R"(\d{8}[A-Z])"),
-                    named("es_dni"), PatternAction::mask, 2, {2}}},
-        {"account_number", {labeled_id("(?:bank[ _-]?)?account[ _-]?(?:number|no)", R"(\d{8,17})"),
-                            complete_id, PatternAction::mask, 2, {2}}},
-        {"ein", {labeled_id("tax[ _-]?(?:id|number)|ein", R"(\d{2}-\d{7})"),
-                 named("us_ein"), PatternAction::mask, 2, {2}}},
+        {"azure_ad_secret", {R"([A-Za-z0-9_~.]{3}\dQ~[A-Za-z0-9_~.-]{31,34})",
+                             validate_azure_ad_secret, PatternAction::redact}},
         {"uuid", {
             R"((?i:\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b))",
             validate_uuid
@@ -222,17 +213,8 @@ Patterns build_patterns(const Json& config, bool classify,
             R"RE((?i:(\bBearer\s+([A-Za-z0-9._~+/=-]{12,}))))RE",
             validate_bearer_token, PatternAction::redact, 2, {2}
         }},
-        {"prose_secret", {
-            R"RE((?i:((?:\b(?:password|passwd|pwd|passphrase|passcode|pin|account[ _-]?pin|card[ _-]?pin|cvv|cvc|security[ _-]?code|secret)\b\s+(?:is\s+)?(?:"((?:[^"\\\r\n]|\\.){3,})"|'([^'\r\n]{3,})'))|(?:(?:"((?:[^"\\\r\n]|\\.){3,})"|'([^'\r\n]{3,})')\s+(?:as\s+|is\s+)?(?:your\s+)?\b(?:password|passwd|pwd|passphrase|passcode|pin|account[ _-]?pin|card[ _-]?pin|cvv|cvc|security[ _-]?code|secret)\b))))RE",
-            {}, PatternAction::redact, 5, {2, 3, 4, 5}
-        }},
-        {"payment_code", {
-            R"RE((?i:(\b(?:pin|pin code|account[ _-]?pin|card[ _-]?pin|card pin|security[ _-]?code|card security code|cvv|cvc|cvv2|cvc2)\b\s*(?:is\s+)?(?::|=)?\s*(\d{3,6})\b)))RE",
-            {}, PatternAction::redact, 2, {2}
-        }},
         {"postal_address", {postal_address_expression(), validate_postal_address}},
-        {"date_of_birth", {date_of_birth_expression(), validate_date_of_birth, PatternAction::mask, 2, {2}}},
-        {"record_id", {record_id_expression(), validate_record_id, PatternAction::mask, 2, {2}}},
+        {"date_of_birth", {date_of_birth_expression(), validate_date_of_birth}},
         {"filesystem_path", {{}, {}, PatternAction::mask}},
         {"crypto_wallet", {R"((?:\b(?:bc1|BC1)[02-9ac-hj-np-zAC-HJ-NP-Z]{11,71}\b|\b[13][1-9A-HJ-NP-Za-km-z]{24,33}\b|\b0x[0-9a-fA-F]{40}\b|\bT[1-9A-HJ-NP-Za-km-z]{33}\b))", validate_crypto_wallet}},
         {"de_steuer_id", {{}, named("de_steuer_id"), PatternAction::mask}},
@@ -250,9 +232,6 @@ Patterns build_patterns(const Json& config, bool classify,
         {"uk_nino", {{}, named("uk_nino"), PatternAction::mask}},
         {"uk_nhs", {{}, named("uk_nhs"), PatternAction::mask}},
         {"uk_utr", {{}, named("uk_utr"), PatternAction::mask}},
-        {"us_itin", {{}, named("us_itin"), PatternAction::mask}},
-        {"identity_card", {{}, named("identity_card"), PatternAction::mask}},
-        {"driving_licence", {{}, named("driving_licence"), PatternAction::mask}},
     };
     if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
     for (const auto& key : config.items()) {
@@ -270,7 +249,6 @@ Patterns build_patterns(const Json& config, bool classify,
             throw std::runtime_error("Unknown or repeated disabled detector");
         }
     }
-    const auto credentials = configured ? *configured : default_credentials();
     const auto actions = config.value("builtin_actions", Json::object());
     if (!actions.is_object()) throw std::invalid_argument("Expected a builtin_actions object");
     for (const auto& [name, value] : actions.items()) {
@@ -307,7 +285,7 @@ Patterns build_patterns(const Json& config, bool classify,
     for (auto action : {PatternAction::mask, PatternAction::redact, PatternAction::block, PatternAction::flag}) {
         ActionGroup group{action, {}};
         for (const auto& [name, pattern] : builtins) {
-            if (name == "credential" || deterministic.contains(name)) continue;
+            if (deterministic.contains(name)) continue;
             const auto selected = actions.contains(name) ? pattern_action(actions.at(name)) : builtin_default_action(name);
             if (selected != action || builtin_allow.contains(name)) continue;
             group.candidates.push_back({name, pattern, builtin_prefilter(name), builtin_cost(name, pattern)});
@@ -486,23 +464,6 @@ Patterns build_patterns(const Json& config, bool classify,
             }
         }
     }
-    if (builtins.contains("credential") && credentials.enabled && !credentials.fields.empty()) {
-        const auto action = actions.contains("credential")
-            ? pattern_action(actions.at("credential")) : credentials.action;
-        const auto offset = static_cast<unsigned>(groups->size());
-        if (classify) groups->push_back("credential");
-        Pattern pattern{nullptr, groups, 1, action, offset};
-        pattern.credential_scanner = std::make_shared<CredentialScanner>(
-            credentials.fields, credentials.min_length);
-        pattern.capture_count = 4;
-        pattern.target_groups = {2, 3, 4};
-        pattern.credential_pattern = true;
-        pattern.estimated_cost = builtin_cost("credential", {});
-        pattern.detector_id = "credential";
-        if (builtin_allow.contains("credential"))
-            pattern.exceptions = exceptions(builtin_allow.at("credential"), action);
-        patterns.push_back(std::move(pattern));
-    }
     for (const auto& [name, rule] : deterministic) {
         if (!builtins.contains(name)) continue;
         const auto action = actions.contains(name) ? pattern_action(actions.at(name)) : rule.default_action;
@@ -533,7 +494,7 @@ Patterns build_patterns(const Json& config, bool classify,
     // Isolate rules with exceptions so an allowed match cannot hide another detector.
     for (const auto& [name, values] : builtin_allow.items()) {
         if (!builtins.contains(name)) throw std::invalid_argument("Unknown allowlisted built-in");
-        if (name == "credential" || deterministic.contains(name)) continue;
+        if (deterministic.contains(name)) continue;
         const auto offset = static_cast<unsigned>(groups->size());
         auto expression = builtins.at(name);
         if (classify) {

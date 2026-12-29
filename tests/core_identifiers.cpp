@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "core/json.hpp"
-#include "masking/identifiers/context.hpp"
 #include "masking/masking.hpp"
 
 #include <boost/test/unit_test.hpp>
@@ -63,12 +62,6 @@ void check_checksum_identifiers() {
         const auto relaxed_out = relaxed.mask(invalid);
         BOOST_CHECK_MESSAGE(relaxed_out.contains("CAMO_"), "relaxed not masked: " << invalid);
     }
-}
-
-bool context_precedes_value(std::string_view prefix, camo::detail::id::ContextKind kind) {
-    std::string text(prefix);
-    text += "12345";
-    return camo::detail::id::context_precedes(text, prefix.size(), kind);
 }
 
 } // namespace
@@ -142,71 +135,3 @@ BOOST_AUTO_TEST_CASE(identifier_iban_catalog) {
     BOOST_CHECK(!strict_check.contains_secret("DE89370400440532013001", true));
 }
 
-BOOST_AUTO_TEST_CASE(identifier_context_only_detectors) {
-    auto masking = make_masking(false);
-    for (const auto* with_context : {"identity card: AB1234567",
-                                     "driving licence: D1234567"}) {
-        const auto out = masking.mask(with_context);
-        BOOST_CHECK(out.contains("CAMO_"));
-        BOOST_CHECK(!out.contains("AB1234567"));
-        BOOST_CHECK(!out.contains("D1234567"));
-    }
-    BOOST_CHECK(masking.counts.types.contains("identity_card"));
-    BOOST_CHECK(masking.counts.types.contains("driving_licence"));
-    BOOST_CHECK_EQUAL(masking.mask("AB1234567"), "AB1234567");
-    BOOST_CHECK_EQUAL(masking.mask("D1234567"), "D1234567");
-
-    const auto dashed = masking.mask("912-78-1234");
-    BOOST_CHECK(dashed.contains("CAMO_"));
-    BOOST_CHECK(!dashed.contains("912-78-1234"));
-    BOOST_CHECK(masking.counts.types.contains("us_itin"));
-    const auto qualified = masking.mask("ITIN 900700000");
-    BOOST_CHECK(qualified.contains("CAMO_"));
-    BOOST_CHECK(!qualified.contains("900700000"));
-    BOOST_CHECK_EQUAL(masking.mask("900700000"), "900700000");
-    BOOST_CHECK_EQUAL(masking.mask("912-12-1234"), "912-12-1234");
-    BOOST_CHECK_EQUAL(masking.mask("patented 12345"), "patented 12345");
-    const auto repeated_label = masking.mask("patented patente 12345");
-    BOOST_CHECK(repeated_label.contains("CAMO_"));
-    BOOST_CHECK(!repeated_label.contains("12345"));
-    BOOST_CHECK_EQUAL(masking.mask("waiting 12345"), "waiting 12345");
-    BOOST_CHECK_EQUAL(masking.mask("AB123456"), "AB123456");
-    BOOST_CHECK_EQUAL(masking.mask("AB123456E"), "AB123456E");
-}
-
-BOOST_AUTO_TEST_CASE(identifier_context_lookup_edges) {
-    using camo::detail::id::ContextKind;
-    using camo::detail::id::context_kind_name;
-    using camo::detail::id::context_precedes;
-
-    BOOST_CHECK_EQUAL(std::string_view(context_kind_name(ContextKind::identity_card)),
-                      "identity_card");
-    BOOST_CHECK_EQUAL(std::string_view(context_kind_name(ContextKind::driving_licence)),
-                      "driving_licence");
-    BOOST_CHECK_EQUAL(std::string_view(context_kind_name(ContextKind::itin)), "itin");
-    BOOST_CHECK_EQUAL(std::string_view(context_kind_name(static_cast<ContextKind>(255))), "");
-
-    BOOST_CHECK(!context_precedes("identity card: 12345", 0, ContextKind::identity_card));
-    BOOST_CHECK(context_precedes_value("identity card: ", ContextKind::identity_card));
-    BOOST_CHECK(!context_precedes_value("identity card: ", ContextKind::driving_licence));
-    BOOST_CHECK(context_precedes_value("DRIVING LICENCE: ", ContextKind::driving_licence));
-    BOOST_CHECK(context_precedes_value("tax number: ", ContextKind::itin));
-
-    // Boundary failures on both sides of a label, plus a valid later occurrence.
-    BOOST_CHECK(!context_precedes_value("valid card ", ContextKind::identity_card));
-    BOOST_CHECK(!context_precedes_value("identity cards ", ContextKind::identity_card));
-    BOOST_CHECK(!context_precedes_value("patented ", ContextKind::driving_licence));
-    BOOST_CHECK(!context_precedes_value("waiting ", ContextKind::itin));
-    BOOST_CHECK(context_precedes_value("patented patente ", ContextKind::driving_licence));
-
-    // Context must not span line breaks.
-    BOOST_CHECK(!context_precedes_value("identity card\n", ContextKind::identity_card));
-    BOOST_CHECK(!context_precedes_value("identity card\r", ContextKind::identity_card));
-
-    // A label outside the 80-character same-line window is ignored; one inside
-    // the window still matches even when the value starts well into the text.
-    const std::string far_prefix = "identity card " + std::string(70, 'x');
-    BOOST_CHECK(!context_precedes_value(far_prefix, ContextKind::identity_card));
-    const std::string long_prefix = std::string(100, 'a') + " identity card ";
-    BOOST_CHECK(context_precedes_value(long_prefix, ContextKind::identity_card));
-}

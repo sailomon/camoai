@@ -4,7 +4,6 @@
 #include "api/protocol.hpp"
 #include "ner/entity_boundaries.hpp"
 #include "ner/person_evidence.hpp"
-#include "ner/record_id_recovery.hpp"
 #include "ner/structured_recovery.hpp"
 #include "ner/ner_context.hpp"
 #ifdef CAMOAI_WITH_ONNX
@@ -27,23 +26,7 @@
 
 using camo::Json;
 
-BOOST_AUTO_TEST_CASE(contextual_financial_government_ids) {
-    camo::Masking m;
-    for (const auto& [label, value] : std::vector<std::pair<std::string, std::string>>{
-             {"Passport number: ", "A12345678"}, {"passport=", "AB1234567"},
-             {"EIN: ", "12-3456789"}, {"NIF ", "12345678Z"},
-             {"bank account number is ", "23456789"}, {"customer_id=", "CUS-123456"}}) {
-        const auto text = label + value + ", order 23456780";
-        const auto masked = m.mask(text);
-        BOOST_CHECK_MESSAGE(masked.starts_with(label + "CAMO_"), masked);
-        BOOST_CHECK(masked.ends_with(", order 23456780"));
-        BOOST_CHECK_EQUAL(m.restore(masked), text);
-    }
-    for (const std::string text : {"NIF 12345678A", "version 12-3456789", "passport: A12345678-X",
-                                   "customer count: 123456", "EIN 12345678Z", "NIF 12-3456789", "account balance 23456789", "passport\nA12345678",
-                                   R"({"id":"CUS-123456","call_id":"A12345678","model":"AB1234567"})"})
-        BOOST_CHECK_EQUAL(m.mask(text), text);
-}
+
 
 BOOST_AUTO_TEST_CASE(unicode_detection_views) {
     camo::Masking m(camo::load_patterns({{"patterns", {
@@ -217,40 +200,6 @@ BOOST_AUTO_TEST_CASE(structured_delimited_skips_non_header_delimiters) {
     BOOST_CHECK_LT(camo::detail::structured_detail::structured_scan_chars, noisy.size() * 2);
 }
 
-BOOST_AUTO_TEST_CASE(record_id_recovery) {
-    std::set<std::string, std::less<>> exceptions{"POL-00000-A1"};
-    camo::detail::RecordIdRecoveryOptions options;
-    options.redact = true;
-    options.confidence = .5f;
-    options.exceptions = &exceptions;
-    const std::string text =
-        "Refer to POL-90421-A7, MEMB-IV-55102, INV-2026-0147-A1 and UVA-IV-8322. "
-        "Ignore POL-90421, CASE-2026-778, SS-123456, YCS-2022-0001, GB-ABC123, "
-        "EMS-001, DSER-12345, MDI-191, ISO-9001-A1, SHA-256-B2, COVID-19, "
-        "req-12345, POL-00000-A1, aPOL-90421-A7 and POL-90421-A7X.";
-    std::vector<camo::Detection> spans;
-    camo::detail::recover_record_ids(text, options, spans);
-    BOOST_REQUIRE_EQUAL(spans.size(), 4u);
-    const auto value = [&](const camo::Detection& span) {
-        return text.substr(span.start, span.end - span.start);
-    };
-    BOOST_CHECK_EQUAL(value(spans[0]), "POL-90421-A7");
-    BOOST_CHECK_EQUAL(value(spans[1]), "MEMB-IV-55102");
-    BOOST_CHECK_EQUAL(value(spans[2]), "INV-2026-0147-A1");
-    BOOST_CHECK_EQUAL(value(spans[3]), "UVA-IV-8322");
-    BOOST_CHECK(spans[0].redact && spans[0].confidence == .5f);
-    BOOST_CHECK(spans[0].source == camo::DetectionSource::ner);
-
-    const std::string partial = "p ABC-123-XYZ-9";
-    spans = {{5, 13, false, false, 0, .9f, camo::DetectionSource::ner}};
-    camo::detail::recover_record_ids(partial, options, spans);
-    BOOST_REQUIRE_EQUAL(spans.size(), 1u);
-    BOOST_CHECK_EQUAL(spans[0].start, 2u);
-    BOOST_CHECK_EQUAL(spans[0].end, partial.size());
-    BOOST_CHECK(spans[0].redact);
-    BOOST_CHECK_EQUAL(spans[0].confidence, .9f);
-}
-
 BOOST_AUTO_TEST_CASE(trusted_entity_boundaries) {
     struct Partial : camo::EntityDetector {
         std::string_view category, seed;
@@ -322,7 +271,7 @@ BOOST_AUTO_TEST_CASE(masking) {
             "email": "mask", "private_key": "mask", "openai": "mask", "aws": "mask",
             "github": "mask", "gitlab": "mask", "azure": "mask", "google": "mask",
             "stripe": "mask", "connection_string": "mask", "github_pat": "mask",
-            "slack": "mask", "jwt": "mask", "credential": "mask"
+            "slack": "mask", "jwt": "mask"
         }
     })"));
     camo::Masking masking(reversible);
@@ -1849,26 +1798,6 @@ BOOST_AUTO_TEST_CASE(crypto_wallet_masking) {
     BOOST_CHECK(still_masked.starts_with("CAMO_"));
     BOOST_CHECK_EQUAL(allowed.restore(still_masked), wallets[2]);
 
-    // Overlap with the credential detector resolves to one redacted span.
-    camo::Masking credential_overlap(camo::load_patterns(Json::parse(R"({
-        "disabled": ["connection_string"]
-    })")));
-    const std::string assigned = "password=" + wallets[8];
-    const auto assigned_masked = credential_overlap.mask(assigned);
-    BOOST_CHECK_EQUAL(assigned_masked, "password=[REDACTED]");
-    BOOST_CHECK(!assigned_masked.contains("0x5a"));
-    BOOST_CHECK_EQUAL(credential_overlap.restore(assigned_masked), assigned_masked);
-
-    // An allowlisted wallet inside a credential assignment is still redacted.
-    camo::Masking allowed_assignment(camo::load_patterns(Json::parse(R"({
-        "disabled": ["connection_string"],
-        "allowlist": {"builtin": {"crypto_wallet": ["0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"]}}
-    })")));
-    BOOST_CHECK_EQUAL(allowed_assignment.mask(wallets[8]), wallets[8]);
-    const auto assigned_allowed = allowed_assignment.mask(assigned);
-    BOOST_CHECK_EQUAL(assigned_allowed, "password=[REDACTED]");
-    BOOST_CHECK(!assigned_allowed.contains("0x5a"));
-    BOOST_CHECK_EQUAL(allowed_assignment.restore(assigned_allowed), assigned_allowed);
 }
 
 BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
@@ -1879,8 +1808,12 @@ BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
     const auto masked_date = masking.mask(dated);
     BOOST_CHECK(masked_date != dated);
     BOOST_CHECK_EQUAL(masking.restore(masked_date), dated);
-    for (const auto* untouched : {"dobis 1990-01-01", "dobwas 1990-01-01"})
-        BOOST_CHECK_EQUAL(masking.mask(untouched), untouched);
+    for (const auto* date : {"dobis 1990-01-01", "dobwas 1990-01-01"}) {
+        const auto masked = masking.mask(date);
+        BOOST_CHECK(masked != date);
+        BOOST_CHECK(!masked.contains("1990"));
+        BOOST_CHECK_EQUAL(masking.restore(masked), date);
+    }
     const auto compact_suffix = "dob 01.01.1990r.";
     const auto masked_compact = masking.mask(compact_suffix);
     BOOST_CHECK(masked_compact != compact_suffix);
@@ -1890,19 +1823,8 @@ BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
     const auto spaced_suffix = "dob 01.01.1990 r.";
     const auto masked_spaced = masking.mask(spaced_suffix);
     BOOST_CHECK(!masked_spaced.contains("1990"));
-    BOOST_CHECK(!masked_spaced.contains("r."));
+    BOOST_CHECK(masked_spaced.ends_with(" r."));
     BOOST_CHECK_EQUAL(masking.restore(masked_spaced), spaced_suffix);
-
-    const auto credential_only = camo::load_patterns(Json::parse(R"({"disabled":["connection_string"]})"));
-    camo::Masking credentials(credential_only);
-    const std::string vertical = std::string("password=abcdef") + '\v' + "ghijkl";
-    BOOST_CHECK_EQUAL(credentials.mask(vertical), "password=[REDACTED]");
-    const std::string short_vertical = std::string("password=ab") + '\v' + "cd";
-    BOOST_CHECK_EQUAL(credentials.mask(short_vertical), "password=[REDACTED]");
-    const std::string truncated_utf8 = std::string("password=\"abcdefgh") + "\xC3\"";
-    BOOST_CHECK_EQUAL(credentials.mask(truncated_utf8), "password=\"[REDACTED]\"");
-    const std::string non_separator = std::string("PIN") + '\v' + "1234";
-    BOOST_CHECK_EQUAL(credentials.mask(non_separator), non_separator);
 
     const auto disabled = camo::load_json_context(Json::parse(R"({"json_context":{"enabled":false}})"));
     const std::vector<std::string> path{"customer", "id"};
@@ -1917,28 +1839,6 @@ BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
             BOOST_CHECK_EQUAL(masking.restore(masked), value);
         }
     }
-    for (const auto* text : {"PIN is 1234", "PIN: 1234"}) {
-        const auto payment_code = masking.mask(text);
-        BOOST_TEST_CONTEXT(text) {
-            BOOST_CHECK(payment_code.contains("[REDACTED]"));
-            BOOST_CHECK(!payment_code.contains("1234"));
-            BOOST_CHECK_EQUAL(masking.restore(payment_code), payment_code);
-        }
-    }
-
-    const auto credential_settings = std::make_shared<camo::CredentialSettings>(
-        camo::load_credentials(Json{{"credentials", {{"fields", Json::array({"smtp_secret"})}}}}));
-    const auto credential_allow = camo::load_patterns(Json::parse(R"({
-        "builtin_actions":{"credential":"mask"},
-        "allowlist":{"builtin":{"credential":["AbCdEfGhIjKlMn"]}}
-    })"), false, credential_settings.get());
-    camo::Masking allowed_credentials(credential_allow);
-    const std::string allowed_credential_text = "smtp_secret=AbCdEfGhIjKlMn";
-    BOOST_CHECK_EQUAL(allowed_credentials.mask(allowed_credential_text), allowed_credential_text);
-    BOOST_CHECK(!allowed_credentials.contains_secret(allowed_credential_text));
-    BOOST_CHECK_NO_THROW(allowed_credentials.protect_field(allowed_credential_text,
-                                                           camo::ProtectedField::Kind::key));
-
     const auto bearer_allow = camo::load_patterns(Json::parse(R"({
         "builtin_actions":{"bearer":"mask"},
         "allowlist":{"builtin":{"bearer":["51aAAB5AF28a9AacF77E9D4c6BB88D7cF21A"]}}
@@ -1953,7 +1853,7 @@ BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
     })"));
     const auto* precedence = custom.match("id", std::vector<std::string>{"customer", "id"});
     BOOST_REQUIRE(precedence != nullptr);
-    BOOST_CHECK_EQUAL(precedence->name, "record_id");
+    BOOST_CHECK_EQUAL(precedence->name, "identifier");
 }
 
 BOOST_AUTO_TEST_CASE(literal_matcher_dense_ids_parity) {

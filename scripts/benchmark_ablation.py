@@ -11,13 +11,13 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-VARIANTS = ('all', 'regex', 'model', 'context', 'repeated', 'inflection', 'recheck')
+VARIANTS = ('all', 'regex', 'model', 'repeated', 'inflection', 'recheck')
 # One request per tuple. Brackets delimit gold spans within a fragment.
 CASES = (
     ('Route to [dev@example.org] via [192.0.2.31].',),
     ('patient id: [ABC123459]',),
-    ('smtp_secret=[x99redstone]',),
-    ('smtp_secret=[orange]',),
+    ('[sk-proj-x99redstone1234]',),
+    ('[sk-proj-orange123456789]',),
     ('Pani [Anna Kowalska] mieszka w [Warszawie]. Wczoraj rozmawiała z [Anną Kowalską] o projekcie.',),
     ('password=[tangerine2026]',),
     ('Reviewed by [Ada Thompson] in [London].',),

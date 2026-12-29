@@ -181,30 +181,6 @@ named model under `ner.models`.
 `strict` and `maximum` tie on this fixture because no `OTHER` span was detected
 by the pinned model; their policies still differ for `OTHER`.
 
-## Record-ID detection
-
-The deterministic `record_id` built-in recognizes customer, invoice, patient,
-case, record, policy, member and claim identifiers in prose after an explicit
-label (`Customer reference CUST-48392`, `Invoice #INV-70031`, `Patient record
-MRN-77831`, ...), requires at least one digit and inverts separators/format in
-the same way as other PII built-ins. The default JSON field context adds
-aliases for customer/invoice/case/patient/record/claim numbers and wildcard
-paths such as `**.invoice.id`; generic `id`, `order_id`, `request_id` and
-protocol call/tool identifiers remain untouched.
-
-`python3 scripts/measure_record_ids.py` compares the enhanced policy with an
-NER-only baseline on `tests/fixtures/record_ids.json`:
-
-| Surface | Baseline protected | Enhanced protected | Notes |
-|---|---:|---:|---|
-| Prose | 7/9 (77.8%) | 9/9 (100%) | 14/14 unrelated snippets preserved, 0 false-positive cases |
-| Structured tool arguments | 6/6 | 6/6 | 14/14 protocol IDs preserved, 7/7 safe fields preserved |
-
-The prose baseline on this synthetic fixture is 77.8% (the pinned MiniLM
-benchmark average for record IDs at `44eaa9d` was 71.88%); the enhanced policy
-recovers the two missed prose formats without touching unrelated numbers or
-protocol identifiers.
-
 ## Benchmark span reconstruction
 
 `scripts/camoai_pbench.py` now uses token patterns that cannot swallow literal
@@ -260,11 +236,10 @@ compares the combined policy with each detector alone using
 
 | Policy | Gold coverage | Precision | Unrelated leaks | False positives | Irreversible cases |
 |---|---:|---:|---:|---:|---:|
-| Combined | 1.000 | 0.929 | 0 | 0 | 2/2 |
-| Email alone | 0.250 | 0.810 | 0 | 0 | 0/2 |
-| Credential alone | 0.125 | 1.000 | 0 | 0 | 1/2 |
-| Connection-string alone | 0.125 | 1.000 | 0 | 0 | 1/2 |
-| Phone/IPv4/date/address/record alone | 0.125 each | 1.000 | 0 | 0 | 0/2 |
+| Combined | 1.000 | 0.929 | 0 | 0 | 1/1 |
+| Email alone | 0.167 | 1.000 | 0 | 0 | 0/1 |
+| Connection-string alone | 0.167 | 1.000 | 0 | 0 | 1/1 |
+| Phone/IPv4/date/address alone | 0.167 each | 1.000 | 0 | 0 | 0/1 |
 
 ## Recheck uncertain spans
 

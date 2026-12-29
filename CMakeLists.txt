@@ -514,7 +514,6 @@ set(CAMO_MASKING_SOURCES
     src/masking/pattern_scanners.cpp
     src/masking/scanners/email.cpp
     src/masking/scanners/bearer.cpp
-    src/masking/scanners/payment_code.cpp
     src/masking/scanners/date_of_birth.cpp
     src/masking/scanners/pesel.cpp
     src/masking/scanners/regon.cpp
@@ -527,12 +526,10 @@ set(CAMO_MASKING_SOURCES
     src/masking/scanners/identifiers.cpp
     src/masking/identifiers/catalog.cpp
     src/masking/identifiers/checksums.cpp
-    src/masking/identifiers/context.cpp
     src/masking/validators.cpp
     src/masking/validators_text.cpp
     src/masking/builtin_patterns.cpp
     src/masking/guard_index.cpp
-    src/masking/credentials.cpp
     src/masking/json_context.cpp
     src/masking/repeated_mentions.cpp)
 set(CAMOAI_ONNXRUNTIME_ROOT "" CACHE PATH "Optional ONNX Runtime distribution")
@@ -547,8 +544,7 @@ set(CAMO_NER_SOURCES
     src/ner/bert_detect.cpp
     src/ner/bert_evidence.cpp
     src/ner/bert_text.cpp
-    src/ner/bert_recheck.cpp
-    src/ner/record_id_recovery.cpp)
+    src/ner/bert_recheck.cpp)
 set(CAMO_COREML_LIBS)
 if(APPLE AND CAMOAI_ONNXRUNTIME_ROOT)
     enable_language(OBJCXX)
@@ -652,7 +648,7 @@ if(BUILD_TESTING)
     check_cli(validate 0)
     foreach(group IN ITEMS server_capacity server_logging_config
             privacy_profiles privacy_media privacy_ocr
-            credentials_json providers_sensitive providers_sensitive_aggregation
+            json_context providers_sensitive providers_sensitive_aggregation
             gateway_basics gateway_scopes ner_backend)
         add_test(NAME config_regressions_${group} COMMAND ${CMAKE_COMMAND}
             -DPROXY=$<TARGET_FILE:camoai> -DGROUP=${group}
@@ -745,17 +741,16 @@ if(BUILD_TESTING)
     add_core_group(masking_detectors
         contextual_financial_government_ids unicode_detection_views document_person_evidence
         structured_person_candidates structured_delimited_skips_non_header_delimiters
-        record_id_recovery trusted_entity_boundaries filesystem_path_masking
+        trusted_entity_boundaries filesystem_path_masking
         mac_address_masking bic_swift_masking vin_masking imei_masking iccid_masking
         crypto_wallet_masking continuation_context_rejects_near_zero_probability
         simd_byte_kernels_parity simd_unicode_view_flags)
-    add_core_group(identifier_context identifier_context_lookup_edges)
     if(CAMOAI_ONNXRUNTIME_ROOT)
         add_core_group(ner_internals ner_extend_span_respects_digit_boundaries window_cache_accounts_container_overhead)
     endif()
     add_core_group(masking_engine
         masking guard_and_fast_scanner_regressions literal_matcher_dense_ids_parity
-        detection_overlap_resolution_is_deterministic protocol_check_tool_blocks_shapes
+        detection_overlap_resolution_is_deterministic
         masking_tokens_lookup_rescope_and_limits)
     add_core_group(core_utilities
         ner_policy_types_and_detector_defaults ner_loader_validation_and_tokenizer_failure
@@ -771,10 +766,8 @@ if(BUILD_TESTING)
         config_parse_validation_helpers config_parse_providers_gateway_and_issues
         config_from_env_sections_overrides_and_errors config_pseudonym_defaults_and_key_files)
     add_core_group(credentials
-        credential_context_detection credentials_redacted_by_default_with_explicit_overrides
         secret_format_fixture prose_pii_fixture multilingual_local_pii_fixture
-        record_id_layouts record_id_detection application_number_record_ids
-        deterministic_pii_detection)
+        deterministic_pii_detection gateway_credential_fingerprint_is_keyed)
     add_core_group(context
         european_postal_addresses json_context_field_paths_aliases_and_protocol_ids
         stable_pseudonyms_are_scoped_and_request_local inflected_repeated_mentions
@@ -782,8 +775,8 @@ if(BUILD_TESTING)
     add_core_group(protocol
         requests sse native_validation_and_serialized_arguments stream_errors_and_limits
         chat_options agent_tool_history_and_signed_blocks
-        streamed_tool_arguments_are_valid_json chat_tool_arguments_and_injection
-        multilingual_tool_guard native_tool_name_budget_tracks_active_slots
+        streamed_tool_arguments_are_valid_json chat_tool_arguments
+        native_tool_name_budget_tracks_active_slots
         chat_releases_completed_tool_names)
     add_core_group(multimodal_inspection
         multimodal_text_inspection_and_media_policy
@@ -831,7 +824,7 @@ if(BUILD_TESTING)
         stream_finalization_preserves_metadata_and_partial_text
         ner_covers_metadata_and_immutable_fields json_policy_unknown_fields
         native_rejects_invalid_shapes_and_protected_fields
-        native_embedded_json_and_opaque_history tool_guard_recognizes_native_result_types
+        native_embedded_json_and_opaque_history
         gemini_stream_metadata_tools_and_finish
         native_pending_fragments_are_isolated_by_output
         native_stream_limits_unresolved_fragments
@@ -1035,8 +1028,8 @@ if(BUILD_TESTING)
                 --output ${CMAKE_CURRENT_BINARY_DIR}/multimodal_synthetic_${system}.json)
             set_tests_properties(multimodal_synthetic_${system} PROPERTIES TIMEOUT 300)
         endforeach()
-        foreach(detector IN ITEMS email credential connection_string phone
-                ipv4 date_of_birth postal_address record_id)
+        foreach(detector IN ITEMS email connection_string phone
+                ipv4 date_of_birth postal_address)
             add_test(NAME detector_evidence_synthetic_${detector} COMMAND ${CAMOAI_PYTHON3}
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_detector_evidence.py
                 --binary $<TARGET_FILE:camoai> --detector ${detector}
@@ -1207,7 +1200,7 @@ if(BUILD_TESTING)
     add_integration_group(integration_discovery_stream discovery_only_stream)
     add_integration_group(integration_dashboard local_dashboard dashboard_inspect_config_and_pagination management_endpoints)
     add_integration_group(integration_json_filter json_filter_value_types)
-    add_integration_group(integration_management_profiles profiles_and_tool_guard)
+    add_integration_group(integration_management_profiles profiles_and_routes)
     add_integration_group(integration_management_profile_reload management_reload_in_flight
         adaptive_reload_in_flight)
     add_integration_group(integration_management_reload_failure management_reload_failure)
@@ -1222,7 +1215,6 @@ if(BUILD_TESTING)
     add_integration_group(integration_privacy_unknown_fields privacy_unknown_fields_config)
     add_integration_group(integration_privacy_json_context json_context_outbound_payload)
     add_integration_group(integration_protocol_tool_blocks responses_tool_result_block_lists_are_checked)
-    add_integration_group(integration_privacy_credentials credential_context_outbound_payload credential_redaction_json_sse_tools)
     add_integration_group(integration_gateway_auth gateway_auth_scopes_and_management gateway_limits_and_leases)
     add_integration_group(integration_gateway_rotation_reload gateway_rotation_and_reload)
     add_integration_group(integration_gateway_credential_fingerprint gateway_credential_fingerprint_uses_ephemeral_key)

@@ -39,7 +39,7 @@ GOLD = [
     "+1-415-555-0134",
     "203.0.113.24",
     "DE89370400440532013000",
-    "SyntheticComparePass123",
+    "sk-proj-SyntheticComparePass123",
 ]
 CONTROL = "Ordinary benchmark note stays readable."
 

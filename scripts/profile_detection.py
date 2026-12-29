@@ -33,10 +33,12 @@ BUILTINS = [
     "private_key", "email", "openai", "aws", "github", "gitlab", "azure", "google",
     "stripe", "connection_string", "api_key", "cookie_header", "github_pat", "slack",
     "jwt", "phone", "ipv4", "ipv6", "mac_address", "payment_card", "iban",
-    "bic_swift", "vin", "imei", "iccid", "passport", "tax_id", "account_number",
-    "ein", "customer_id", "pesel", "nip", "regon", "ssn", "bearer",
-    "prose_secret", "payment_code", "postal_address", "date_of_birth", "record_id",
-    "credential", "filesystem_path", "crypto_wallet",
+    "bic_swift", "vin", "imei", "iccid", "pesel", "nip", "regon", "ssn", "bearer",
+    "atlassian", "azure_ad_secret", "teams_webhook", "sendgrid", "shopify", "digitalocean",
+    "notion", "linear", "hashicorp", "postman", "square", "databricks", "grafana",
+    "docker", "doppler", "onepassword", "mailchimp", "groq", "perplexity", "mapbox",
+    "postal_address", "date_of_birth",
+    "filesystem_path", "crypto_wallet",
 ]
 
 

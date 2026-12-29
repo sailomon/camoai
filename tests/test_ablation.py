@@ -125,12 +125,11 @@ class AblationTests(unittest.TestCase):
                                      bench.ROOT / 'build/camo_exact_spans'))
         if not binary.exists():
             self.skipTest('build camo_exact_spans for this check')
-        for variant, expected in [('all', [True, True]), ('context', [True, False]),
-                                  ('regex', [False, True])]:
+        for variant, expected in [('all', True), ('regex', False)]:
             result = subprocess.run([binary, '--ablate', variant], env={}, check=True,
-                                    input='["dev@example.org", "smtp_secret=orange"]\n',
+                                    input='["dev@example.org"]\n',
                                     text=True, capture_output=True)
-            self.assertEqual([bool(json.loads(line)) for line in result.stdout.splitlines()], expected)
+            self.assertEqual([bool(json.loads(line)) for line in result.stdout.splitlines()], [expected])
 
 
 if __name__ == '__main__':

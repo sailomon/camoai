@@ -21,15 +21,14 @@ Release build on macOS arm64, ONNX Runtime 1.22.0, four inference threads, MiniL
 | None | 89.52% | 97.41% | 1.146 | — | — | — |
 | Regex | 93.53% | 97.41% | 1.139 | +4.01 | 0 | −0.007 |
 | Model | 87.67% | 33.16% | 0.017 | −1.85 | −64.25 | −1.129 |
-| Context | 89.22% | 94.30% | 1.141 | −0.31 | −3.11 | −0.005 |
 | Repeated mentions | 88.48% | 87.56% | 1.138 | −1.04 | −9.84 | −0.008 |
 | Inflection | 88.94% | 91.71% | 1.157 | −0.58 | −5.70 | +0.011 |
 | Recheck | 89.52% | 97.41% | 1.021 | 0 | 0 | −0.125 |
 
 ## Scope and dependencies
 
-- Regex removes the non-credential pattern bank, including associated validators and fast scanners. Context removes only credential field patterns (`credential_pattern`). These are plain text probes. JSON path rules and thresholds are outside this comparison.
+- Regex removes the built-in regex pattern bank, including associated validators and fast scanners. These are plain text probes. JSON path rules and thresholds are outside this comparison.
 - Model removes `ner` from the generated config. This also removes the seeds for request memory and all recheck opportunities. Recheck alone sets `recheck.enabled` to false.
 - Repeated mentions turns off `privacy.repeated_mentions`, including dependent inflection matching. Inflection alone skips `visit_inflections` in the test build, keeping literal matching active.
 
-MiniLM recovered the labeled characters lost by removing the non-credential rules here. Recheck added latency with unchanged aggregate quality. The probes were chosen to exercise specific rules, including a short credential and inflected filenames. Overlap makes deltas non-additive. Small timing differences may be noise. Use a held-out evaluation before changing defaults.
+MiniLM recovered the labeled characters lost by removing the built-in regex rules here. Recheck added latency with unchanged aggregate quality. The probes were chosen to exercise specific rules, including inflected filenames. Overlap makes deltas non-additive. Small timing differences may be noise. Use a held-out evaluation before changing defaults.

@@ -254,7 +254,7 @@ status alongside the code to distinguish the following outcomes.
 | `upstream_transport` | 502 | Upstream connection or transfer failed |
 | `invalid_upstream_response` | 502 | Invalid status, content type, size or payload |
 | `stream_interrupted` | 200 | SSE started but ended without a valid completion |
-| `tool_injection` | 403 | Tool output matched the [tool guard](privacy.md#tool-result-guard) |
+
 | `policy_blocked` | 403 | Local policy rejected scanned content, counted as blocked |
 | `sensitive_object_key` | 403 | JSON key matched policy and cannot be rewritten |
 | `sensitive_signed_content` | 403 | Signed history matched policy and cannot be rewritten |

@@ -1,6 +1,6 @@
 # Unicode detection
 
-Masking and protected-value inspection always scan the original text. Regex rules, validators, fast scanners and credential patterns also share a temporary Unicode view. NER, entropy estimation and literal discovery keep their own input handling.
+Masking and protected-value inspection always scan the original text. Regex rules, validators, fast scanners and secret patterns also share a temporary Unicode view. NER, entropy estimation and literal discovery keep their own input handling.
 
 ICU (60 or later, `uc` component) applies NFKC, including canonical composition as in NFC. The view drops default-ignorable characters, maps Unicode decimal digits to ASCII, folds dash characters to `-` and maps space separators to ordinary spaces. A further pass joins groups of digits separated by single spaces when the entire run contains 8–34 digits. It leaves newlines intact. Joined numbers can also match unrelated neighboring numeric fields, so use contextual rules and checksums for identifiers.
 

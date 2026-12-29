@@ -95,8 +95,8 @@ def _args_valid(forwarded) -> bool | None:
 
 def _synthetic_cases() -> list[dict]:
     email = "benchmark.user@example.org"
-    smtp = "SyntheticSmtp1234"
-    presented = "SyntheticPresented123456"
+    smtp = "sk-proj-SyntheticSmtp1234"
+    presented = "sk-proj-SyntheticPresented123456"
     db_password = "SyntheticDbPass123"
     return [
         {
