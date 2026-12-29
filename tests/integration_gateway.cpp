@@ -358,6 +358,7 @@ BOOST_AUTO_TEST_CASE(gateway_websocket_and_background_jobs) {
         config["responses"] = "mock";
         config["jobs"] = {{"enabled", true}, {"capacity", 1}, {"ttl_seconds", 5}};
         config["project_rules"] = {{"demo", {{"demo_id", "DEMO-[0-9]+"}}}};
+        config["pseudonyms"] = {{"key_env", "TEST_PSEUDONYM_KEY"}};
         config["gateway"] = {{"credentials", {
             {"laptop", {{"api_key_env", "CAMOAI_INSTALL_KEY"}, {"projects", Json::array({"demo"})}}},
             {"other", {{"api_key_env", "CAMOAI_INSTALL_OTHER_KEY"}, {"projects", Json::array({"demo"})}}}
@@ -385,24 +386,52 @@ BOOST_AUTO_TEST_CASE(gateway_websocket_and_background_jobs) {
         result.reply(R"({"id":"resp_abc","status":"completed"})");
         BOOST_CHECK_EQUAL(receive(poll).result_int(), 200u);
 
+        const auto key = camo::parse_pseudonym_key(std::string(64, 'a'));
+        const auto laptop_fp = camo::gateway_credential_fingerprint("laptop", key);
+        const auto other_fp = camo::gateway_credential_fingerprint("other", key);
+        BOOST_REQUIRE_NE(laptop_fp, other_fp);
         std::set<std::string> recorded;
+        Json audit;
         const auto recorded_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
         for (;;) {
-            const auto audit = admin_get(ctx, "/audit");
+            audit = admin_get(ctx, "/audit");
+            recorded.clear();
             for (const auto& event : audit.at("events")) {
                 if (!event.contains("gateway_credential")) continue;
                 recorded.insert(event.at("gateway_credential").get<std::string>());
             }
-            if (!recorded.empty() || std::chrono::steady_clock::now() >= recorded_deadline) break;
+            if (recorded.contains(laptop_fp) && recorded.contains(other_fp)) break;
+            BOOST_REQUIRE_MESSAGE(std::chrono::steady_clock::now() < recorded_deadline,
+                                  "Timed out waiting for both gateway credential fingerprints");
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        BOOST_REQUIRE_EQUAL(recorded.size(), 2u);
+        BOOST_CHECK_EQUAL(recorded.size(), 2u);
+        BOOST_CHECK(recorded == (std::set<std::string>{laptop_fp, other_fp}));
         BOOST_CHECK(!recorded.contains("laptop"));
         BOOST_CHECK(!recorded.contains("other"));
         for (const auto& fingerprint : recorded) {
             BOOST_REQUIRE_EQUAL(fingerprint.size(), 64u);
             BOOST_CHECK(fingerprint.find_first_not_of("0123456789abcdef") == std::string::npos);
         }
+        bool saw_laptop = false;
+        bool saw_other = false;
+        for (const auto& event : audit.at("events")) {
+            if (!event.contains("gateway_credential")) continue;
+            const auto& fingerprint = event.at("gateway_credential").get<std::string>();
+            if (fingerprint == laptop_fp) {
+                saw_laptop = true;
+                BOOST_CHECK_EQUAL(event.at("status"), 200u);
+                BOOST_CHECK(!event.contains("error_code"));
+            } else if (fingerprint == other_fp) {
+                saw_other = true;
+                BOOST_CHECK_EQUAL(event.at("status"), 404u);
+                BOOST_CHECK_EQUAL(event.at("error_code"), "not_found");
+            } else {
+                BOOST_ERROR("Unexpected gateway credential fingerprint");
+            }
+        }
+        BOOST_CHECK(saw_laptop);
+        BOOST_CHECK(saw_other);
     }
 }
 
