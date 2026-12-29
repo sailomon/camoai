@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
-#ifdef CAMOAI_WITH_ONNX
-#include "bert_detector.hpp"
+#include "detail.hpp"
 
 #include <cctype>
 #include <cstddef>
 #include <string_view>
+
+#ifdef CAMOAI_WITH_ONNX
+#include "bert_detector.hpp"
+#endif
 
 namespace camo::detail {
 
@@ -15,7 +18,7 @@ namespace {
 enum class WordClass { other, mark, digit, letter };
 
 WordClass word_class(uint32_t cp) {
-    if (!BertDetector::is_word_char(cp)) return WordClass::other;
+    if (!is_word_char(cp)) return WordClass::other;
     if (is_combining_mark(cp)) return WordClass::mark;
     if (cp >= '0' && cp <= '9') return WordClass::digit;
     return WordClass::letter;
@@ -33,7 +36,7 @@ WordClass extension_class(WordClass boundary, WordClass inside) {
 
 } // namespace
 
-bool BertDetector::is_word_char(uint32_t cp) {
+bool is_word_char(uint32_t cp) {
     if (cp < 0x80) return std::isalnum(static_cast<unsigned char>(cp)) != 0;
     if (is_unicode_space(cp) || is_combining_mark(cp)) return !is_unicode_space(cp);
     if ((cp >= 0x80 && cp <= 0xBF) || cp == 0xD7 || cp == 0xF7) return false;
@@ -46,14 +49,14 @@ bool BertDetector::is_word_char(uint32_t cp) {
     return true;
 }
 
-std::size_t BertDetector::previous_char_start(std::string_view text, std::size_t position) {
+std::size_t previous_char_start(std::string_view text, std::size_t position) {
     auto start = position;
     while (start > 0 && (static_cast<unsigned char>(text[start - 1]) & 0xC0) == 0x80) --start;
     if (start > 0) --start;
     return start;
 }
 
-void BertDetector::extend_span(std::string_view text, Detection& span) {
+void extend_span(std::string_view text, Detection& span) {
     while (span.end < text.size()) {
         const auto [cp, length] = decode_utf8(text, span.end);
         if (cp < 0x300 || cp == 0x200D || (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
@@ -111,5 +114,14 @@ void BertDetector::extend_span(std::string_view text, Detection& span) {
     }
 }
 
-} // namespace camo::detail
+#ifdef CAMOAI_WITH_ONNX
+bool BertDetector::is_word_char(uint32_t cp) { return camo::detail::is_word_char(cp); }
+std::size_t BertDetector::previous_char_start(std::string_view text, std::size_t position) {
+    return camo::detail::previous_char_start(text, position);
+}
+void BertDetector::extend_span(std::string_view text, Detection& span) {
+    camo::detail::extend_span(text, span);
+}
 #endif
+
+} // namespace camo::detail

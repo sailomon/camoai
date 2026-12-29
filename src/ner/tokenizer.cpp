@@ -3,7 +3,6 @@
 
 #include "detail.hpp"
 
-#ifdef CAMOAI_WITH_ONNX
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -13,6 +12,8 @@
 #include <vector>
 
 namespace camo::detail {
+
+#ifdef CAMOAI_WITH_ONNX
 
 Action parse_action(const std::string& value) {
     if (value == "allow") return Action::allow;
@@ -69,6 +70,8 @@ std::vector<Piece> WordPiece::tokenize(std::string_view text) const {
     return pieces;
 }
 
+#endif
+
 std::size_t utf8_length(unsigned char first) {
     if (first < 0x80) return 1;
     if ((first & 0xE0) == 0xC0) return 2;
@@ -115,6 +118,8 @@ std::pair<uint32_t, std::size_t> decode_utf8(std::string_view text, std::size_t 
     }
     return {cp, length};
 }
+
+#ifdef CAMOAI_WITH_ONNX
 
 void append_utf8(std::string& output, uint32_t cp) {
     if (cp < 0x80) output.push_back(static_cast<char>(cp));
@@ -178,6 +183,8 @@ std::optional<std::string_view> PrecompiledNormalizer::transform(std::string_vie
     return std::nullopt;
 }
 
+#endif
+
 bool is_combining_mark(uint32_t cp) {
     static constexpr std::array<std::pair<uint32_t, uint32_t>, 345> ranges{{
         {0x300, 0x36F}, {0x483, 0x489}, {0x591, 0x5BD}, {0x5BF, 0x5BF}, {0x5C1, 0x5C2}, {0x5C4, 0x5C5}, {0x5C7, 0x5C7}, {0x610, 0x61A},
@@ -237,6 +244,8 @@ bool is_unicode_space(uint32_t cp) {
            cp == 0x85 || cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) ||
            cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
 }
+
+#ifdef CAMOAI_WITH_ONNX
 
 std::vector<NormalizedChar> normalize_text(const PrecompiledNormalizer& normalizer, std::string_view text) {
     struct RawChar {

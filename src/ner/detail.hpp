@@ -39,6 +39,43 @@ inline const std::set<std::string_view> ner_option_keys{
 
 void validate_ner_options(const Json& options);
 
+std::pair<uint32_t, std::size_t> decode_utf8(std::string_view text, std::size_t position);
+bool is_combining_mark(uint32_t cp);
+bool is_unicode_space(uint32_t cp);
+bool is_word_char(uint32_t cp);
+std::size_t previous_char_start(std::string_view text, std::size_t position);
+void extend_span(std::string_view text, Detection& span);
+
+struct WindowToken {
+    std::size_t start = 0;
+    std::size_t end = 0;
+    std::size_t label = 0;
+    bool active = false;
+    double probability = 0;
+    float person_score = 0;
+};
+
+class WindowCache {
+    struct Entry {
+        std::string key;
+        std::vector<WindowToken> tokens;
+        std::size_t charge = 0;
+    };
+    std::size_t max_entries = 4096;
+    std::size_t max_bytes = 32 * 1024 * 1024;
+    mutable std::mutex mutex_;
+    mutable std::list<Entry> entries_;
+    mutable std::unordered_map<std::string, std::list<Entry>::iterator> index_;
+    mutable std::size_t bytes_ = 0;
+
+public:
+    WindowCache() = default;
+    WindowCache(std::size_t entries_limit, std::size_t bytes_limit)
+        : max_entries(entries_limit), max_bytes(bytes_limit) {}
+    bool find(const std::string& key, std::vector<WindowToken>& tokens) const;
+    void store(std::string key, std::vector<WindowToken> tokens) const;
+};
+
 #ifdef CAMOAI_WITH_ONNX
 
 enum class Action { allow, mask, redact, block };
@@ -71,9 +108,7 @@ public:
     std::vector<Piece> tokenize(std::string_view text) const override;
 };
 
-std::size_t utf8_length(unsigned char first);
 std::string decode_base64(std::string_view input);
-std::pair<uint32_t, std::size_t> decode_utf8(std::string_view text, std::size_t position);
 void append_utf8(std::string& output, uint32_t cp);
 
 class PrecompiledNormalizer {
@@ -90,9 +125,6 @@ public:
     bool enabled() const;
     std::optional<std::string_view> transform(std::string_view chunk) const;
 };
-
-bool is_combining_mark(uint32_t cp);
-bool is_unicode_space(uint32_t cp);
 
 struct NormalizedChar {
     std::string bytes;
@@ -136,36 +168,6 @@ struct Label {
     Action action;
     double threshold = 0;
     std::set<std::string, std::less<>> exceptions{};
-};
-
-struct WindowToken {
-    std::size_t start = 0;
-    std::size_t end = 0;
-    std::size_t label = 0;
-    bool active = false;
-    double probability = 0;
-    float person_score = 0;
-};
-
-class WindowCache {
-    struct Entry {
-        std::string key;
-        std::vector<WindowToken> tokens;
-        std::size_t charge = 0;
-    };
-    std::size_t max_entries = 4096;
-    std::size_t max_bytes = 32 * 1024 * 1024;
-    mutable std::mutex mutex_;
-    mutable std::list<Entry> entries_;
-    mutable std::unordered_map<std::string, std::list<Entry>::iterator> index_;
-    mutable std::size_t bytes_ = 0;
-
-public:
-    WindowCache() = default;
-    WindowCache(std::size_t entries_limit, std::size_t bytes_limit)
-        : max_entries(entries_limit), max_bytes(bytes_limit) {}
-    bool find(const std::string& key, std::vector<WindowToken>& tokens) const;
-    void store(std::string key, std::vector<WindowToken> tokens) const;
 };
 
 std::vector<std::string> read_label_tags(const Json& options, const std::filesystem::path& directory,

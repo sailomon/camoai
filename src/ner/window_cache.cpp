@@ -3,7 +3,6 @@
 
 #include "detail.hpp"
 
-#ifdef CAMOAI_WITH_ONNX
 namespace camo::detail {
 
 bool WindowCache::find(const std::string& key, std::vector<WindowToken>& tokens) const {
@@ -21,6 +20,7 @@ void WindowCache::store(std::string key, std::vector<WindowToken> tokens) const 
     const auto key_bytes = key.capacity() + key.size() + 2;
     const auto fixed_overhead = sizeof(Entry) + 2 * sizeof(void*) +
         sizeof(std::string) + 4 * sizeof(void*);
+    if (max_entries == 0) return;
     const auto charge = fixed_overhead + key_bytes + tokens.capacity() * sizeof(WindowToken);
     if (charge > max_bytes) return;
     std::lock_guard lock(mutex_);
@@ -36,4 +36,3 @@ void WindowCache::store(std::string key, std::vector<WindowToken> tokens) const 
 }
 
 } // namespace camo::detail
-#endif

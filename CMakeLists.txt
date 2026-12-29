@@ -745,9 +745,7 @@ if(BUILD_TESTING)
         mac_address_masking bic_swift_masking vin_masking imei_masking iccid_masking
         crypto_wallet_masking continuation_context_rejects_near_zero_probability
         simd_byte_kernels_parity simd_unicode_view_flags)
-    if(CAMOAI_ONNXRUNTIME_ROOT)
-        add_core_group(ner_internals ner_extend_span_respects_digit_boundaries window_cache_accounts_container_overhead)
-    endif()
+    add_core_group(ner_internals ner_extend_span_respects_digit_boundaries window_cache_accounts_container_overhead)
     add_core_group(masking_engine
         masking guard_and_fast_scanner_regressions literal_matcher_dense_ids_parity
         detection_overlap_resolution_is_deterministic

@@ -6,10 +6,7 @@
 #include "ner/person_evidence.hpp"
 #include "ner/structured_recovery.hpp"
 #include "ner/ner_context.hpp"
-#ifdef CAMOAI_WITH_ONNX
-#include "ner/bert_detector.hpp"
 #include "ner/detail.hpp"
-#endif
 #include "api/mcp.hpp"
 #include "masking/internal.hpp"
 
@@ -2083,36 +2080,34 @@ BOOST_AUTO_TEST_CASE(date_of_birth_rejects_future_and_token_fragments) {
     BOOST_CHECK(suffixed.ends_with("r."));
 }
 
-#ifdef CAMOAI_WITH_ONNX
 BOOST_AUTO_TEST_CASE(ner_extend_span_respects_digit_boundaries) {
-    using camo::detail::BertDetector;
     const std::string suffixed = "Kowalski123";
     camo::Detection trailing_digits{0, 8};
-    BertDetector::extend_span(suffixed, trailing_digits);
+    camo::detail::extend_span(suffixed, trailing_digits);
     BOOST_CHECK_EQUAL(trailing_digits.start, 0u);
     BOOST_CHECK_EQUAL(trailing_digits.end, 8u);
 
     const std::string prefixed = "123Kowalski";
     camo::Detection leading_digits{3, 8};
-    BertDetector::extend_span(prefixed, leading_digits);
+    camo::detail::extend_span(prefixed, leading_digits);
     BOOST_CHECK_EQUAL(leading_digits.start, 3u);
     BOOST_CHECK_EQUAL(leading_digits.end, 11u);
 
     const std::string digits = "12345";
     camo::Detection partial_digits{0, 3};
-    BertDetector::extend_span(digits, partial_digits);
+    camo::detail::extend_span(digits, partial_digits);
     BOOST_CHECK_EQUAL(partial_digits.start, 0u);
     BOOST_CHECK_EQUAL(partial_digits.end, 5u);
 
     const std::string word = "Kowalski";
     camo::Detection partial_word{2, 5};
-    BertDetector::extend_span(word, partial_word);
+    camo::detail::extend_span(word, partial_word);
     BOOST_CHECK_EQUAL(partial_word.start, 0u);
     BOOST_CHECK_EQUAL(partial_word.end, 8u);
 
     const std::string decomposed = "e\xCC\x81\xCC\x82";
     camo::Detection inner_mark{3, 5};
-    BertDetector::extend_span(decomposed, inner_mark);
+    camo::detail::extend_span(decomposed, inner_mark);
     BOOST_CHECK_EQUAL(inner_mark.start, 0u);
     BOOST_CHECK_EQUAL(inner_mark.end, 5u);
 }
@@ -2126,8 +2121,41 @@ BOOST_AUTO_TEST_CASE(window_cache_accounts_container_overhead) {
     std::vector<camo::detail::WindowToken> tokens;
     BOOST_CHECK(!cache.find(first, tokens));
     BOOST_CHECK(cache.find(second, tokens));
+
+    camo::detail::WindowCache lru(2, 1024 * 1024);
+    const camo::detail::WindowToken token{1, 5, 2, true, 0.9, 0.1f};
+    lru.store("a", {token});
+    lru.store("b", {token});
+    BOOST_CHECK(lru.find("a", tokens));
+    BOOST_CHECK_EQUAL(tokens.size(), 1u);
+    BOOST_CHECK_EQUAL(tokens.front().start, 1u);
+    lru.store("c", {token});
+    BOOST_CHECK(!lru.find("b", tokens));
+    BOOST_CHECK(lru.find("a", tokens));
+    BOOST_CHECK(lru.find("c", tokens));
+
+    lru.store("a", {});
+    BOOST_CHECK(lru.find("a", tokens));
+    BOOST_CHECK_EQUAL(tokens.size(), 1u);
+    lru.store("d", {token});
+    BOOST_CHECK(!lru.find("c", tokens));
+    BOOST_CHECK(lru.find("a", tokens));
+    BOOST_CHECK(lru.find("d", tokens));
+
+    camo::detail::WindowCache bounded(2, 500);
+    bounded.store("keep", {});
+    bounded.store(std::string(1024, 'x'), {});
+    BOOST_CHECK(bounded.find("keep", tokens));
+    BOOST_CHECK(!bounded.find(std::string(1024, 'x'), tokens));
+
+    camo::detail::WindowCache zero_entries(0, 1024 * 1024);
+    zero_entries.store("a", {});
+    BOOST_CHECK(!zero_entries.find("a", tokens));
+
+    camo::detail::WindowCache zero_bytes(8, 0);
+    zero_bytes.store("a", {});
+    BOOST_CHECK(!zero_bytes.find("a", tokens));
 }
-#endif
 
 BOOST_AUTO_TEST_CASE(uuid_cookie_pair_masking) {
     camo::Masking masking;
