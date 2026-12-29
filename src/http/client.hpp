@@ -44,7 +44,14 @@ public:
     // Only the request worker accesses this flag. After handoff the stream owns event.
     bool handed_off = false;
     bool keep_alive = false;
+    unsigned keep_alive_requests = 0;
+    bool overloaded_retry_after = false;
     std::atomic_uint* processing = nullptr;
+    bool keep_alive_allowed() {
+        if (!server.keep_alive_max_requests) return true;
+        ++keep_alive_requests;
+        return keep_alive_requests < server.keep_alive_max_requests;
+    }
     std::atomic_uint* connection_counter = nullptr;
     void hold_connection(std::atomic_uint* counter) { connection_counter = counter; }
     void release_connection() {
@@ -75,6 +82,7 @@ public:
         event = RequestEvent{};
         handed_off = false;
         keep_alive = false;
+        overloaded_retry_after = false;
         processing = nullptr;
         observer.reset();
         release_job();
@@ -192,6 +200,10 @@ public:
         response.keep_alive(keep_alive);
         response.set(boost::beast::http::field::content_type, type);
         response.set(boost::beast::http::field::cache_control, "no-store");
+        if (overloaded_retry_after) {
+            response.set("Retry-After", std::to_string(server.overload_retry_after_seconds));
+            overloaded_retry_after = false;
+        }
         response.body() = std::move(payload);
         response.prepare_payload();
         // A sequential client can submit its next request before async_write returns.
@@ -215,6 +227,8 @@ public:
                          {"error",{{"code",failure.code},{"message",failure.message},{"type","camoai_error"}}}});
         }
         if (socket) return socket->fail(failure);
+        overloaded_retry_after = failure.code == errors::overloaded.code &&
+            failure.status == errors::overloaded.status && server.overload_retry_after_seconds > 0;
         reply(failure.status, {{"error", {{"code",failure.code},{"message",failure.message},{"type", "camoai_error"}}}});
     }
 

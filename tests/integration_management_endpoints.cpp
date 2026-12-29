@@ -3,6 +3,7 @@
 
 #include "integration_fixture.hpp"
 
+#include <algorithm>
 #include <initializer_list>
 #include <set>
 
@@ -212,9 +213,66 @@ BOOST_FIXTURE_TEST_CASE(json_filter_value_types, Fixture) {
                             (would_route.get<bool>() ? "true" : "false")).at("total"), 1);
 }
 
+BOOST_FIXTURE_TEST_CASE(settings_defaults_and_updates_include_server_keys, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {{"management", {{"enabled", true}, {"dashboard", true}, {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
+                   {"disabled", {"aws"}},
+                   {"server", {{"workers", 1}, {"max_connections", 4}, {"max_concurrent_requests", 1}}}};
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto request_settings = [&](http::verb method, const Json* updates = nullptr) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request request{method, "/settings", 11};
+        request.set(http::field::host, "localhost");
+        request.set(http::field::authorization, "Bearer admin-key");
+        if (updates) {
+            request.set(http::field::content_type, "application/json");
+            request.body() = updates->dump();
+            request.prepare_payload();
+        }
+        http::write(socket, request);
+        const auto response = local(std::move(socket));
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body());
+    };
+    const auto initial = request_settings(http::verb::get);
+    const auto values = initial.at("values");
+    BOOST_CHECK_EQUAL(values.at("server.host"), "127.0.0.1");
+    BOOST_CHECK_EQUAL(values.at("server.keep_alive_timeout_seconds"), 15);
+    BOOST_CHECK_EQUAL(values.at("server.keep_alive_max_requests"), 0);
+    BOOST_CHECK_EQUAL(values.at("server.upstream_max_attempts"), 4);
+    BOOST_CHECK_EQUAL(values.at("server.upstream_retry_backoff_ms"), 200);
+    BOOST_CHECK_EQUAL(values.at("server.shutdown_grace_seconds"), 0);
+    BOOST_CHECK_EQUAL(values.at("server.overload_retry_after_seconds"), 0);
+    BOOST_CHECK(initial.at("restart_required").empty());
+
+    const Json updates = {{"server.host", "0.0.0.0"},
+                          {"server.keep_alive_timeout_seconds", 42},
+                          {"server.keep_alive_max_requests", 5},
+                          {"server.upstream_max_attempts", 6},
+                          {"server.upstream_retry_backoff_ms", 25},
+                          {"server.shutdown_grace_seconds", 12},
+                          {"server.overload_retry_after_seconds", 9}};
+    const auto saved = request_settings(http::verb::post, &updates);
+    BOOST_CHECK_EQUAL(saved.at("saved"), true);
+    const auto& required_changes = saved.at("restart_required");
+    BOOST_REQUIRE(required_changes.is_array());
+    BOOST_CHECK(std::find(required_changes.begin(), required_changes.end(), "server") != required_changes.end());
+    const auto after = request_settings(http::verb::get).at("values");
+    BOOST_CHECK_EQUAL(after.at("server.host"), "0.0.0.0");
+    BOOST_CHECK_EQUAL(after.at("server.keep_alive_timeout_seconds"), 42);
+    BOOST_CHECK_EQUAL(after.at("server.keep_alive_max_requests"), 5);
+    BOOST_CHECK_EQUAL(after.at("server.upstream_max_attempts"), 6);
+    BOOST_CHECK_EQUAL(after.at("server.upstream_retry_backoff_ms"), 25);
+    BOOST_CHECK_EQUAL(after.at("server.shutdown_grace_seconds"), 12);
+    BOOST_CHECK_EQUAL(after.at("server.overload_retry_after_seconds"), 9);
+    proxy.terminate_cleanly();
+}
+
 BOOST_AUTO_TEST_CASE(reject_invalid_management_settings) {
     expect_invalid_settings({
-        {R"({"management":{"enabled":true,"api_key_env":"MISSING"}})", "Missing or invalid management key"},
+        {R"({"management":{"enabled":true,"api_key_env":"bad-name"}})", "Invalid management.api_key_env"},
         {R"({"management":{"level":"debug"}})", "Invalid management level"},
         {R"({"management":{"max_streams":0}})", "Invalid management setting: max_streams"},
     });
@@ -303,6 +361,37 @@ BOOST_AUTO_TEST_CASE(reject_invalid_server_limits) {
          "server.max_connections must be an integer from 1 to 1024"},
         {R"({"server":{"stream_workers":0}})",
          "server.stream_workers must be an integer from 1 to 64"},
+    });
+}
+BOOST_AUTO_TEST_CASE(reject_invalid_server_network) {
+    expect_invalid_settings({
+        {R"({"server":{"host":"localhost"}})", "server.host must be an IPv4 address"},
+        {R"({"server":{"host":"999.1.1.1"}})", "server.host must be an IPv4 address"},
+        {R"({"server":{"host":5}})", "server.host must be an IPv4 address"},
+        {R"({"server":{"keep_alive_timeout_seconds":0}})",
+         "server.keep_alive_timeout_seconds must be an integer from 1 to 3600"},
+        {R"({"server":{"keep_alive_timeout_seconds":3601}})",
+         "server.keep_alive_timeout_seconds must be an integer from 1 to 3600"},
+        {R"({"server":{"keep_alive_max_requests":-1}})",
+         "server.keep_alive_max_requests must be an integer from 0 to 10000"},
+        {R"({"server":{"keep_alive_max_requests":10001}})",
+         "server.keep_alive_max_requests must be an integer from 0 to 10000"},
+        {R"({"server":{"upstream_max_attempts":0}})",
+         "server.upstream_max_attempts must be an integer from 1 to 8"},
+        {R"({"server":{"upstream_max_attempts":9}})",
+         "server.upstream_max_attempts must be an integer from 1 to 8"},
+        {R"({"server":{"upstream_retry_backoff_ms":-1}})",
+         "server.upstream_retry_backoff_ms must be an integer from 0 to 10000"},
+        {R"({"server":{"upstream_retry_backoff_ms":10001}})",
+         "server.upstream_retry_backoff_ms must be an integer from 0 to 10000"},
+        {R"({"server":{"shutdown_grace_seconds":-1}})",
+         "server.shutdown_grace_seconds must be an integer from 0 to 600"},
+        {R"({"server":{"shutdown_grace_seconds":601}})",
+         "server.shutdown_grace_seconds must be an integer from 0 to 600"},
+        {R"({"server":{"overload_retry_after_seconds":-1}})",
+         "server.overload_retry_after_seconds must be an integer from 0 to 3600"},
+        {R"({"server":{"overload_retry_after_seconds":3601}})",
+         "server.overload_retry_after_seconds must be an integer from 0 to 3600"},
     });
 }
 BOOST_AUTO_TEST_CASE(reject_invalid_privacy_fields) {

@@ -269,8 +269,17 @@ public:
     }
 
     void terminate_cleanly() {
+        request_termination();
+        await_clean_exit();
+    }
+
+    void request_termination() {
         BOOST_REQUIRE(pid_ > 0);
         BOOST_REQUIRE_EQUAL(kill(pid_, SIGTERM), 0);
+    }
+
+    void await_clean_exit() {
+        BOOST_REQUIRE(pid_ > 0);
         int status = 0;
         for (int attempt = 0; attempt < 6000; ++attempt) {
             if (waitpid(pid_, &status, WNOHANG) == pid_) {

@@ -346,12 +346,164 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_eviction, Fixture) {
     proxy.terminate_cleanly();
 }
 
+BOOST_FIXTURE_TEST_CASE(shutdown_grace_does_not_delay_idle_exit, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"shutdown_grace_seconds", 30}}}}, root);
+    BOOST_CHECK_GT(proxy.port(), 0);
+    const auto start = std::chrono::steady_clock::now();
+    proxy.terminate_cleanly();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    BOOST_CHECK_LT(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count(), 5);
+}
+
+BOOST_FIXTURE_TEST_CASE(shutdown_grace_deadline_covers_slow_upload, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"shutdown_grace_seconds", 1}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    tcp::socket slow(io);
+    slow.connect(endpoint);
+    const std::string partial = "POST " + chat + " HTTP/1.1\r\nHost: localhost\r\n"
+                                "Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"messages\":";
+    net::write(slow, net::buffer(partial));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto start = std::chrono::steady_clock::now();
+    proxy.terminate_cleanly();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    BOOST_CHECK_GE(elapsed, 900);
+    BOOST_CHECK_LT(elapsed, 4000);
+}
+
+BOOST_FIXTURE_TEST_CASE(shutdown_grace_completes_in_flight_upload, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"patterns", {{"customer", "CUST-[0-9]{6}"},
+                                {"domain", "intranet[.]corp[.]example"}}},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"shutdown_grace_seconds", 10}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    const auto body = prompt().dump();
+    const auto headers = "POST " + chat + " HTTP/1.1\r\nHost: localhost\r\n"
+                         "Content-Type: application/json\r\nContent-Length: " +
+                         std::to_string(body.size()) + "\r\n\r\n";
+    const auto split = body.size() / 2;
+    tcp::socket slow(io);
+    slow.connect(endpoint);
+    net::write(slow, net::buffer(headers + body.substr(0, split)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    proxy.request_termination();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    net::write(slow, net::buffer(body.substr(split)));
+    Exchange upstream(listener);
+    upstream.complete("safe");
+    const auto response = receive(slow);
+    BOOST_CHECK_EQUAL(response.result_int(), 200u);
+    proxy.await_clean_exit();
+}
+
+BOOST_FIXTURE_TEST_CASE(second_shutdown_signal_forces_immediate_exit, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"shutdown_grace_seconds", 30}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    tcp::socket slow(io);
+    slow.connect(endpoint);
+    const std::string partial = "POST " + chat + " HTTP/1.1\r\nHost: localhost\r\n"
+                                "Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"messages\":";
+    net::write(slow, net::buffer(partial));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    proxy.request_termination();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto start = std::chrono::steady_clock::now();
+    proxy.request_termination();
+    proxy.await_clean_exit();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    BOOST_CHECK_LT(elapsed, 4000);
+}
+
+BOOST_FIXTURE_TEST_CASE(keep_alive_max_requests_closes_connection, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"keep_alive_max_requests", 2}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto request = [&] {
+        Request value{http::verb::get, "/healthz", 11};
+        value.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+        value.keep_alive(true);
+        value.prepare_payload();
+        return value;
+    };
+    tcp::socket keep(io);
+    keep.connect(endpoint);
+    http::write(keep, request());
+    const auto first = receive(keep);
+    BOOST_REQUIRE_EQUAL(first.result_int(), 200u);
+    BOOST_CHECK(first.keep_alive());
+    http::write(keep, request());
+    const auto second = receive(keep);
+    BOOST_REQUIRE_EQUAL(second.result_int(), 200u);
+    BOOST_CHECK(!second.keep_alive());
+    keep.non_blocking(true);
+    char byte{};
+    beast::error_code error;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    std::size_t read = 0;
+    while (std::chrono::steady_clock::now() < deadline) {
+        read = keep.read_some(net::buffer(&byte, 1), error);
+        if (error == net::error::eof || error == net::error::connection_reset) break;
+        if (error != net::error::would_block && error != net::error::try_again) break;
+        error.clear();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    BOOST_CHECK((error == net::error::eof || error == net::error::connection_reset) && read == 0);
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(overload_retry_after_header, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
+                  {"providers", {{"mock", {{"base_url", root + "/v1"}, {"api_key_env", "FIRST_KEY"}}}}},
+                  {"default_provider", "mock"}, {"fallback_provider", "mock"},
+                  {"server", {{"workers", 2}, {"max_connections", 1}, {"max_concurrent_requests", 2},
+                              {"overload_retry_after_seconds", 7}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto health = [&] {
+        return local(send({}, "/healthz", "", "application/json", http::verb::get, true));
+    };
+    tcp::socket connection(io);
+    connection.connect(endpoint);
+    Request request{http::verb::post, chat, 11};
+    request.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+    request.set(http::field::content_type, "application/json");
+    request.set(http::field::connection, "close");
+    request.body() = prompt().dump();
+    request.prepare_payload();
+    http::write(connection, request);
+    Exchange upstream(listener);
+    const auto rejected = health();
+    BOOST_REQUIRE_EQUAL(rejected.result_int(), 503u);
+    BOOST_CHECK_EQUAL(Json::parse(rejected.body()).at("error").at("code"), "overloaded");
+    BOOST_CHECK_EQUAL(rejected["Retry-After"], "7");
+    upstream.complete(upstream.token());
+    BOOST_CHECK_EQUAL(receive(connection).result_int(), 200u);
+    proxy.terminate_cleanly();
+}
+
 BOOST_FIXTURE_TEST_CASE(keep_alive_idle_timeout, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     proxy.launch({{"disabled", {"aws"}},
                   {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
                   {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
-                              {"client_timeout_seconds", 1}}}}, root);
+                              {"client_timeout_seconds", 30},
+                              {"keep_alive_timeout_seconds", 1}}}}, root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     tcp::socket keep(io);
     keep.connect(endpoint);

@@ -100,7 +100,8 @@ void handle_request(const std::shared_ptr<Client>& connection,
 
     const auto& request = parser.get();
     client.version = request.version();
-    const bool allow_keep_alive = request.keep_alive() && request.version() == 11;
+    const bool allow_keep_alive = request.keep_alive() && request.version() == 11 &&
+                                  client.keep_alive_allowed();
     const bool dashboard_action = config.management.dashboard && request.method() == http::verb::post &&
         (request.target() == "/inspect" || request.target() == "/settings" ||
          (request.target().starts_with("/discovery/findings/") && request.target().ends_with("/dismiss")));
@@ -156,7 +157,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
             if (request.method() != http::verb::get) return client.error(errors::method_not_allowed);
             client.keep_alive = allow_keep_alive && parser.is_done();
             try {
-                client.reply(http::status::ok, editable_settings());
+                client.reply(http::status::ok, editable_settings(config));
             } catch (const std::exception& error) {
                 client.reply(http::status::bad_request, {{"error", error.what()}});
             }
@@ -179,7 +180,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         if (body.is_discarded() || !body.is_object())
             return client.reply(http::status::bad_request, {{"error", "Expected a settings JSON object"}});
         try {
-            client.reply(http::status::ok, save_settings_updates(body));
+            client.reply(http::status::ok, save_settings_updates(body, &config));
         } catch (const std::exception& error) {
             client.reply(http::status::bad_request, {{"error", error.what()}});
         }

@@ -15,6 +15,7 @@
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/signal_set.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/beast/core.hpp>
 
 #include <poll.h>
@@ -204,7 +205,7 @@ public:
         for (int fd : {notify_read_, notify_write_, worker_read_, worker_write_})
             if (fd >= 0) ::close(fd);
     }
-    void stop() {
+    void stop(bool keep_ready = false) {
         if (!stopping_.exchange(true)) wake(notify_write_);
         if (thread_.joinable()) thread_.join();
         std::vector<Idle> idle;
@@ -212,11 +213,15 @@ public:
         {
             std::lock_guard lock(mutex_);
             idle.swap(idle_);
-            ready.swap(ready_);
+            if (!keep_ready) ready.swap(ready_);
         }
     }
+    bool has_ready() const {
+        std::lock_guard lock(mutex_);
+        return !ready_.empty();
+    }
     bool add(std::shared_ptr<Client> client) {
-        const auto timeout = client->server.client_timeout;
+        const auto timeout = client->server.keep_alive_timeout;
         const bool pipelined = client->buffer.size() != 0;
         const auto now = Clock::now();
         // Keep a large request buffer warm briefly so a hot keep-alive client
@@ -282,6 +287,13 @@ void serve(Config& config) {
     const auto parallelism = config.parallelism;
     const auto pseudonym_key = config.pseudonym_key;
     std::atomic_uint active{0};
+    std::atomic_uint draining{0};
+    std::atomic_bool stop_accepting{false};
+    std::atomic_bool finalizing{false};
+    struct DrainGuard {
+        std::atomic_uint& count;
+        ~DrainGuard() { count.fetch_sub(1, std::memory_order_relaxed); }
+    };
     std::atomic_uint connections{0};
     auto scheduler = config.detection.workers;
     Management management(admin);
@@ -290,16 +302,57 @@ void serve(Config& config) {
     std::shared_ptr<const Config> snapshot = std::make_shared<Config>(std::move(config));
     net::signal_set reload(listener, SIGHUP);
     net::signal_set shutdown_signals(listener, SIGINT, SIGTERM);
+    KeepAliveHub hub;
     std::stop_source shutdown;
-    shutdown_signals.async_wait([&](beast::error_code ec, int) {
-        if (ec) return;
+    std::function<void(boost::system::error_code)> wait_for_drain;
+    const auto in_flight_done = [&] {
+        return draining.load(std::memory_order_relaxed) == 0 &&
+               active.load(std::memory_order_relaxed) == 0 &&
+               streams.active() == 0 && !hub.has_ready();
+    };
+    const auto finalize_stop = [&] {
+        if (finalizing.exchange(true)) return;
         scheduler->stop();
         streams.stop();
         management.stop_streams();
         if (snapshot->detection.cache) snapshot->detection.cache->shutdown();
         shutdown.request_stop();
         listener.stop();
-    });
+    };
+    const auto begin_shutdown = [&] {
+        if (stop_accepting.exchange(true, std::memory_order_relaxed)) {
+            finalize_stop();
+            return;
+        }
+        const auto grace = snapshot->server.shutdown_grace_seconds;
+        hub.stop(grace > 0);
+        if (grace == 0 || in_flight_done()) {
+            finalize_stop();
+            return;
+        }
+        auto timer = std::make_shared<net::steady_timer>(listener);
+        const auto deadline = Clock::now() + std::chrono::seconds(grace);
+        wait_for_drain = [&, timer, deadline](beast::error_code ec) {
+            if (ec) return;
+            if (in_flight_done() || Clock::now() >= deadline) {
+                finalize_stop();
+                return;
+            }
+            timer->expires_after(std::chrono::milliseconds(10));
+            timer->async_wait(wait_for_drain);
+        };
+        timer->expires_after(std::chrono::milliseconds(10));
+        timer->async_wait(wait_for_drain);
+    };
+    std::function<void()> arm_shutdown;
+    arm_shutdown = [&] {
+        shutdown_signals.async_wait([&](beast::error_code ec, int) {
+            if (ec) return;
+            begin_shutdown();
+            if (!finalizing.load(std::memory_order_relaxed)) arm_shutdown();
+        });
+    };
+    arm_shutdown();
     acceptor.non_blocking(true);
     std::function<void()> arm;
     arm = [&] {
@@ -337,7 +390,6 @@ void serve(Config& config) {
         });
     };
     arm();
-    KeepAliveHub hub;
     auto reserve_connection = [&]() -> bool {
         for (;;) {
             auto current = connections.load();
@@ -375,6 +427,7 @@ void serve(Config& config) {
                 if (fresh) {
                     beast::error_code error;
                     client->stream.socket().set_option(tcp::no_delay(true), error);
+                    client->keep_alive_requests = 0;
                 }
                 auto current = [&] {
                     std::lock_guard lock(snapshot_mutex);
@@ -403,16 +456,24 @@ void serve(Config& config) {
                 client->reset_for_reuse();
                 return true;
             };
+            const auto pop_ready = [&] {
+                draining.fetch_add(1, std::memory_order_relaxed);
+                auto client = hub.try_pop();
+                if (!client) draining.fetch_sub(1, std::memory_order_relaxed);
+                return client;
+            };
             const auto resume = [&](std::shared_ptr<Client> client) {
+                DrainGuard guard{draining};
                 client->reset_request();
                 client->event.start = Clock::now();
                 if (run_client(client, false)) reusable = std::move(client);
             };
             while (!stop.stop_requested()) {
-                if (auto resumed = hub.try_pop()) {
+                if (auto resumed = pop_ready()) {
                     resume(std::move(resumed));
                     continue;
                 }
+                if (stop_accepting.load(std::memory_order_relaxed)) break;
                 if (!reusable) reusable = std::make_shared<Client>(settings);
                 auto client = reusable;
                 beast::error_code error;
@@ -420,7 +481,7 @@ void serve(Config& config) {
                     reusable.reset();
                     return;
                 }
-                if (auto resumed = hub.try_pop()) {
+                if (auto resumed = pop_ready()) {
                     scheduler->release_accept();
                     resume(std::move(resumed));
                     continue;
@@ -428,7 +489,8 @@ void serve(Config& config) {
                 pollfd pending[2]{{acceptor.native_handle(), POLLIN, 0}, {hub.worker_fd(), POLLIN, 0}};
                 bool hub_ready = false;
                 bool accept_ready = false;
-                while (!shutdown.stop_requested() && !accept_ready && !hub_ready) {
+                while (!shutdown.stop_requested() && !accept_ready && !hub_ready &&
+                       !stop_accepting.load(std::memory_order_relaxed)) {
                     const int ready = ::poll(pending, 2, 100);
                     if (ready <= 0) continue;
                     if (pending[1].revents != 0) {
@@ -442,8 +504,13 @@ void serve(Config& config) {
                     scheduler->release_accept();
                     return;
                 }
+                if (stop_accepting.load(std::memory_order_relaxed)) {
+                    reusable.reset();
+                    scheduler->release_accept();
+                    continue;
+                }
                 if (hub_ready) {
-                    if (auto resumed = hub.try_pop()) {
+                    if (auto resumed = pop_ready()) {
                         scheduler->release_accept();
                         resume(std::move(resumed));
                         continue;
@@ -472,7 +539,11 @@ void serve(Config& config) {
                 client->hold_connection(&connections);
                 client->reset_request();
                 client->event.start = Clock::now();
-                if (!run_client(client, true)) reusable.reset();
+                {
+                    draining.fetch_add(1, std::memory_order_relaxed);
+                    DrainGuard guard{draining};
+                    if (!run_client(client, true)) reusable.reset();
+                }
             }
             reusable.reset();
         });
