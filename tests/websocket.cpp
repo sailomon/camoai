@@ -358,6 +358,7 @@ BOOST_AUTO_TEST_CASE(websocket_invalid_completion_preserves_history) {
     const auto root = "http://127.0.0.1:" + std::to_string(upstream.local_endpoint().port());
     test::ProxyProcess process;
     process.launch({{"default_provider", "mock"}, {"responses", "mock"},
+                    {"pseudonyms", {{"key_env", "TEST_PSEUDONYM_KEY"}}},
                     {"providers", {{"mock", {{"base_url", root + "/v1"}}}}}});
     beast::websocket::stream<tcp::socket> socket(io);
     socket.next_layer().connect({net::ip::address_v4::loopback(), process.port()});
@@ -380,58 +381,166 @@ BOOST_AUTO_TEST_CASE(websocket_invalid_completion_preserves_history) {
         { test::ReadDeadline deadline(provider.native_handle()); http::read(provider, buffer, post); }
         return Post{std::move(provider), Json::parse(post.body())};
     };
-    auto reply = [&](tcp::socket& provider, const Json& response) {
+    auto reply_event = [&](tcp::socket& provider, const Json& event) {
         http::response<http::string_body> message{http::status::ok, 11};
         message.set(http::field::content_type, "text/event-stream");
-        message.body() = "event: response.completed\ndata: " +
-            Json{{"type", "response.completed"}, {"response", response}}.dump() + "\n\n";
+        message.body() = "event: response.completed\ndata: " + event.dump() + "\n\n";
         message.prepare_payload();
         http::write(provider, message);
     };
-    Json request{{"type", "response.create"}, {"model", "mock"}, {"input", "first@example.org"},
-                 {"generate", false}};
-    send(request);
-    const auto warm = socket_read().at("response").at("id");
+    auto reply = [&](tcp::socket& provider, const Json& response) {
+        reply_event(provider, Json{{"type", "response.completed"}, {"response", response}});
+    };
+    const auto key = camo::parse_pseudonym_key(std::string(64, 'a'));
+    const auto token = [&](const std::string& value) {
+        return camo::stable_token(key, "mock/" + root + "/v1", value);
+    };
+    const auto user = [&](const std::string& value) {
+        return Json{{"role", "user"}, {"content", token(value)}};
+    };
     auto start_turn = [&](const std::string& input, const Json& previous) {
         send({{"type", "response.create"}, {"model", "mock"}, {"input", input},
               {"previous_response_id", previous}});
         return read_post();
     };
+    auto expect_input = [&](const Json& body, const Json& history, const std::string& input) {
+        auto expected = history;
+        expected.push_back(user(input));
+        BOOST_REQUIRE_MESSAGE(body.at("input") == expected,
+                              "for " << input << " token " << token(input) << " expected " << expected.dump()
+                                      << " got " << body.at("input").dump());
+    };
+
+    Json request{{"type", "response.create"}, {"model", "mock"}, {"input", "first@example.org"},
+                 {"generate", false}};
+    send(request);
+    const auto warm = socket_read().at("response").at("id");
+    Json history = Json::array({user("first@example.org")});
+
+    const std::vector<Json> wrong_id_responses{
+        Json{{"id", 42}, {"output", Json::array()}},
+        Json{{"id", nullptr}, {"output", Json::array()}},
+        Json{{"id", true}, {"output", Json::array()}},
+        Json{{"id", Json::array({"resp_bad"})}, {"output", Json::array()}},
+        Json{{"id", Json{{"value", "resp_bad"}}}, {"output", Json::array()}},
+        Json{{"output", Json::array()}},
+    };
+    // Wrong id types must leave the previous history untouched; repeat with
+    // exact history snapshots after each completion.
+    for (std::size_t i = 0; i < wrong_id_responses.size(); ++i) {
+        const auto input = "wrong-id-" + std::to_string(i) + "@example.org";
+        auto [provider, body] = start_turn(input, warm);
+        expect_input(body, history, input);
+        reply(provider, wrong_id_responses[i]);
+        const auto completed = socket_read();
+        BOOST_CHECK_EQUAL(completed.at("type"), "response.completed");
+        BOOST_CHECK(completed.at("response") == wrong_id_responses[i]);
+    }
+
+    const Json output_item{{"id", "msg_1"},
+                           {"type", "message"},
+                           {"role", "assistant"},
+                           {"content",
+                            Json::array({{{"type", "output_text"}, {"text", "answer"}}})}};
+    const std::vector<Json> invalid_output_responses{
+        Json{{"id", "resp_bad"}},
+        Json{{"id", "resp_bad"}, {"output", nullptr}},
+        Json{{"id", "resp_bad"}, {"output", "not-an-array"}},
+        Json{{"id", "resp_bad"}, {"output", 42}},
+        Json{{"id", "resp_bad"}, {"output", Json{{"type", "message"}}}},
+        Json{{"id", "resp_bad"}, {"output", Json::array({"garbage"})}},
+        Json{{"id", "resp_bad"}, {"output", Json::array({42})}},
+        Json{{"id", "resp_bad"},
+             {"output", Json::array({output_item, nullptr})}},
+    };
+    for (std::size_t i = 0; i < invalid_output_responses.size(); ++i) {
+        const auto input = "bad-output-" + std::to_string(i) + "@example.org";
+        auto [provider, body] = start_turn(input, warm);
+        expect_input(body, history, input);
+        reply(provider, invalid_output_responses[i]);
+        const auto completed = socket_read();
+        BOOST_CHECK_EQUAL(completed.at("type"), "response.completed");
+        BOOST_CHECK(completed.at("response") == invalid_output_responses[i]);
+    }
+
+    const std::vector<Json> malformed_events{
+        Json{{"type", "response.completed"}},
+        Json{{"type", "response.completed"}, {"response", nullptr}},
+        Json{{"type", "response.completed"}, {"response", 42}},
+        Json{{"type", "response.completed"}, {"response", "resp_bad"}},
+        Json{{"type", "response.completed"}, {"response", Json::array()}},
+    };
+    for (std::size_t i = 0; i < malformed_events.size(); ++i) {
+        const auto input = "bad-event-" + std::to_string(i) + "@example.org";
+        auto [provider, body] = start_turn(input, warm);
+        expect_input(body, history, input);
+        reply_event(provider, malformed_events[i]);
+        const auto completed = socket_read();
+        BOOST_CHECK_EQUAL(completed.at("type"), "response.completed");
+        if (malformed_events[i].contains("response"))
+            BOOST_CHECK(completed.at("response") == malformed_events[i].at("response"));
+        else BOOST_CHECK(!completed.contains("response"));
+    }
+
     {
-        auto [provider, body] = start_turn("second@example.org", warm);
-        BOOST_REQUIRE_EQUAL(body.at("input").size(), 2u);
-        BOOST_CHECK(body.at("input")[0].at("content").get<std::string>().starts_with("CAMO_"));
-        reply(provider, Json{{"id", "resp_1"}});
-        BOOST_CHECK(socket_read().at("type") == "response.completed");
+        const auto input = "fourth@example.org";
+        auto [provider, body] = start_turn(input, warm);
+        expect_input(body, history, input);
+        const Json response{{"id", "resp_1"}, {"output", Json::array({output_item})}};
+        reply(provider, response);
+        const auto completed = socket_read();
+        BOOST_CHECK(completed.at("response").at("id") == "resp_1");
+        BOOST_CHECK(completed.at("response").at("output") == Json::array({output_item}));
+        history.push_back(user(input));
+        history.push_back(output_item);
     }
     {
-        auto [provider, body] = start_turn("third@example.org", warm);
-        BOOST_REQUIRE_EQUAL(body.at("input").size(), 2u);
-        reply(provider, Json{{"id", 42}, {"output", Json::array()}});
-        BOOST_CHECK(socket_read().at("type") == "response.completed");
+        const auto input = "fifth@example.org";
+        auto [provider, body] = start_turn(input, "resp_1");
+        expect_input(body, history, input);
+        const Json response{{"id", "resp_2"}, {"output", Json::array()}};
+        reply(provider, response);
+        BOOST_CHECK(socket_read().at("response") == response);
+        history.push_back(user(input));
+    }
+    // A completion that reuses the current response id updates the stored
+    // history exactly once instead of duplicating earlier entries.
+    {
+        const auto input = "sixth@example.org";
+        auto [provider, body] = start_turn(input, "resp_2");
+        expect_input(body, history, input);
+        const Json extra{{"id", "msg_2"},
+                         {"type", "message"},
+                         {"role", "assistant"},
+                         {"content",
+                          Json::array({{{"type", "output_text"}, {"text", "again"}}})}};
+        const Json response{{"id", "resp_2"}, {"output", Json::array({extra})}};
+        reply(provider, response);
+        BOOST_CHECK(socket_read().at("response") == response);
+        history.push_back(user(input));
+        history.push_back(extra);
     }
     {
-        auto [provider, body] = start_turn("fourth@example.org", warm);
-        BOOST_REQUIRE_EQUAL(body.at("input").size(), 2u);
-        reply(provider, Json{{"id", "resp_1"}, {"output", Json::array()}});
-        BOOST_CHECK(socket_read().at("response").at("id") == "resp_1");
-    }
-    {
-        auto [next, next_body] = start_turn("fifth@example.org", "resp_1");
-        BOOST_REQUIRE_EQUAL(next_body.at("input").size(), 3u);
-        BOOST_CHECK(next_body.at("input")[2].at("content").get<std::string>().starts_with("CAMO_"));
-        reply(next, Json{{"id", "resp_2"}, {"output", Json::array()}});
-        BOOST_CHECK(socket_read().at("response").at("id") == "resp_2");
+        const auto input = "seventh@example.org";
+        auto [provider, body] = start_turn(input, "resp_2");
+        expect_input(body, history, input);
+        const Json response{{"id", "resp_3"}, {"output", Json::array()}};
+        reply(provider, response);
+        BOOST_CHECK(socket_read().at("response") == response);
+        history.push_back(user(input));
     }
     send({{"type", "response.create"}, {"model", "mock"}, {"input", "warmup@example.org"},
-          {"generate", false}, {"previous_response_id", "resp_2"}});
+          {"generate", false}, {"previous_response_id", "resp_3"}});
     const auto warmed = socket_read();
-    BOOST_CHECK(warmed.at("response").at("id") == "resp_2");
-    send({{"type", "response.create"}, {"model", "mock"}, {"input", "fourth@example.org"},
-          {"previous_response_id", "resp_2"}});
-    auto [fourth, fourth_body] = read_post();
-    BOOST_REQUIRE_EQUAL(fourth_body.at("input").size(), 5u);
-    reply(fourth, Json{{"id", "resp_3"}, {"output", Json::array()}});
-    BOOST_CHECK(socket_read().at("response").at("id") == "resp_3");
+    BOOST_CHECK(warmed.at("response").at("id") == "resp_3");
+    history.push_back(user("warmup@example.org"));
+    {
+        const auto input = "final@example.org";
+        auto [provider, body] = start_turn(input, "resp_3");
+        expect_input(body, history, input);
+        const Json response{{"id", "resp_4"}, {"output", Json::array()}};
+        reply(provider, response);
+        BOOST_CHECK(socket_read().at("response") == response);
+    }
 }
 } // namespace

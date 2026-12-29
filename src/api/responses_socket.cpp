@@ -73,7 +73,9 @@ struct ResponsesSocket::State {
         if (!response.contains("id") || !response.at("id").is_string() ||
             !response.contains("output") || !response.at("output").is_array()) return;
         auto& output = response.at("output");
-        input.insert(input.end(), output.begin(), output.end());
+        for (const auto& item : output)
+            if (!item.is_object()) return;
+        for (const auto& item : output) input.push_back(item);
         const auto bytes = input.dump().size() + response.at("id").dump().size();
         auto old = histories.find(stream_id);
         const auto existing = old == histories.end() ? 0 : old->second.bytes;
