@@ -44,8 +44,9 @@ struct DetectionCache::Shard {
 
 DetectionCache::~DetectionCache() = default;
 
-DetectionCache::DetectionCache(const camo::Json& options, std::function<Clock::time_point()> now)
-    : now_(std::move(now)) {
+DetectionCache::DetectionCache(const camo::Json& options, std::function<Clock::time_point()> now,
+                               std::function<void()> on_wait)
+    : now_(std::move(now)), on_wait_(std::move(on_wait)) {
     if (!options.is_object()) throw std::invalid_argument("Expected a cache object");
     auto settings = options;
     auto number = [&](const char* name, unsigned fallback, unsigned maximum, unsigned minimum = 1) {
@@ -125,6 +126,7 @@ Detections DetectionCache::detect(std::string_view text, bool ner, const Compute
             ++waits_;
             if (counts) ++counts->waits;
             lock.unlock();
+            if (on_wait_) on_wait_();
             return result.get();
         }
         auto promise = std::make_shared<std::promise<Detections>>();

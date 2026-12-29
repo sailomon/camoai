@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <re2/re2.h>
 #include <functional>
 #include <future>
@@ -887,7 +888,14 @@ BOOST_AUTO_TEST_CASE(concurrent_eviction_in_one_shard) {
 
 BOOST_AUTO_TEST_CASE(single_flight_success_and_failure) {
     for (bool fail : {false,true}) {
-        DetectionCache cache(small_cache);
+        std::mutex entry_mutex;
+        std::condition_variable entry_cv;
+        unsigned entered = 0;
+        DetectionCache cache(small_cache, DetectionCache::Clock::now, [&] {
+            std::lock_guard lock(entry_mutex);
+            ++entered;
+            entry_cv.notify_all();
+        });
         std::promise<void> release;
         auto gate = release.get_future().share();
         std::atomic_uint calls = 0;
@@ -901,10 +909,11 @@ BOOST_AUTO_TEST_CASE(single_flight_success_and_failure) {
         };
         std::vector<std::future<Detections>> readers;
         for (int i = 0; i < 8; ++i) readers.push_back(std::async(std::launch::async, read));
-        const auto deadline = DetectionCache::Clock::now() + 30s;
-        while (!has_metric(cache, "singleflight_waits_total 7") && DetectionCache::Clock::now() < deadline) {
-            std::this_thread::yield();
-        }
+        std::unique_lock lock(entry_mutex);
+        BOOST_REQUIRE(entry_cv.wait_for(lock, 30s, [&] { return entered == 7u; }));
+        lock.unlock();
+        for (auto& reader : readers)
+            BOOST_CHECK(reader.wait_for(0s) == std::future_status::timeout);
         release.set_value();
         BOOST_CHECK(has_metric(cache, "singleflight_waits_total 7"));
         for (auto& reader : readers) {
@@ -915,6 +924,11 @@ BOOST_AUTO_TEST_CASE(single_flight_success_and_failure) {
         if (fail) {
             BOOST_CHECK_THROW(read(), camo::PolicyBlocked);
             BOOST_TEST(calls.load() == 2u);
+            BOOST_CHECK(has_metric(cache, "entries 0"));
+        } else {
+            BOOST_CHECK(read().at(0).redact);
+            BOOST_TEST(calls.load() == 1u);
+            BOOST_CHECK(has_metric(cache, "entries 1"));
         }
     }
 }

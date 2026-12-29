@@ -22,7 +22,8 @@ public:
     using Clock = std::chrono::steady_clock;
     using Compute = std::function<Detections()>;
     explicit DetectionCache(const camo::Json& options,
-                            std::function<Clock::time_point()> now = Clock::now);
+                            std::function<Clock::time_point()> now = Clock::now,
+                            std::function<void()> on_wait = {});
     ~DetectionCache();
     Detections detect(std::string_view text, bool ner, const Compute& compute,
                       DetectionCounts* counts = nullptr, bool bypass_minimum = false);
@@ -36,6 +37,7 @@ private:
     std::vector<std::unique_ptr<Shard>> shards_;
     std::function<Clock::time_point()> now_;
     mutable std::mutex now_mutex_;
+    std::function<void()> on_wait_;
     Clock::time_point now() const {
         std::lock_guard lock(now_mutex_);
         return now_();
