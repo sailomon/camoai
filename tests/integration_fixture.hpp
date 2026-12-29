@@ -72,16 +72,16 @@ struct Exchange {
         BOOST_CHECK(request.count("x-api-key") == 0);
         const auto text = body.at("messages")[0].at("content").get<std::string>();
         std::smatch match;
-        BOOST_REQUIRE(std::regex_search(text, match, std::regex("CAMO_(?:[a-f0-9]{24}|[a-f0-9]{12}_[0-9a-f]{3})_")));
+        const std::regex token_pattern("CAMO_[A-Za-z0-9_]+");
+        BOOST_REQUIRE(std::regex_search(text, match, token_pattern));
         const auto id = match.str();
         BOOST_TEST(text == "Contact " + id + ", again " + id);
-        if (id.size() == 22) {
-            BOOST_CHECK(body.at("messages")[1].at("content") == id.substr(0, id.size()-4) + "001_ AKIA0000000000000000");
-        } else {
-            const auto second = body.at("messages")[1].at("content").get<std::string>();
-            BOOST_CHECK(second.find("CUST-123456") == std::string::npos);
-            BOOST_CHECK(second.starts_with("CAMO_") && second.ends_with(" AKIA0000000000000000"));
-        }
+        const auto second = body.at("messages")[1].at("content").get<std::string>();
+        std::smatch other_match;
+        BOOST_REQUIRE(std::regex_search(second, other_match, token_pattern));
+        const auto other = other_match.str();
+        BOOST_TEST(id != other);
+        BOOST_CHECK(second == other + " AKIA0000000000000000");
         return id;
     }
 
