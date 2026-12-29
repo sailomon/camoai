@@ -26,8 +26,6 @@ This note records the detection-quality follow-up to the pinned specialist-model
 comparison. All fixtures are synthetic and aggregate reports retain only counts,
 ratios, thresholds and span offsets; no fixture text or raw PII is emitted.
 
-
-
 ## MiniLM tokenizer, offsets and window parity
 
 The XLM-R Unigram path now applies the tokenizer's Precompiled Unicode

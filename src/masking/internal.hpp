@@ -277,8 +277,6 @@ inline std::size_t find_ascii_any(std::string_view text, std::size_t from,
     return std::string_view::npos;
 }
 
-
-
 using LiteralList = std::vector<std::pair<std::string, bool>>;
 
 struct GuardPassCache {

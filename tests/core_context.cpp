@@ -89,19 +89,20 @@ BOOST_AUTO_TEST_CASE(json_context_field_paths_aliases_and_protocol_ids) {
         "messages":[
             {"role":"user","content":"Save the record."},
             {"role":"assistant","content":null,"tool_calls":[{"id":"call_chat","type":"function",
-              "function":{"name":"save","arguments":"{\"recordId\":\"REC-CHAT\",\"address\":\"1 Main St\",\"order_id\":\"ORD-CHAT\",\"created_at\":\"yesterday\"}"}}]},
+              "function":{"name":"save","arguments":"{\"recordId\":\"REC-CHAT\",\"address\":\"1 Main St\",\"postal_address\":\"2 Side St\",\"order_id\":\"ORD-CHAT\",\"created_at\":\"yesterday\"}"}}]},
             {"role":"tool","tool_call_id":"call_chat","content":"{\"dob\":\"1980-02-03\",\"patient_id\":\"PAT-9\",\"safe\":\"ok\"}"}
         ]
     })");
     camo::mask_request(chat, defaults);
     const auto chat_out = chat.dump();
-    for (const auto* forbidden : {"1 Main St", "1980-02-03"})
+    for (const auto* forbidden : {"1 Main St", "2 Side St", "1980-02-03"})
         BOOST_CHECK_MESSAGE(!chat_out.contains(forbidden), forbidden);
     for (const auto* preserved : {"\"id\":\"call_chat\"", "\"tool_call_id\":\"call_chat\"", "REC-CHAT", "PAT-9", "ORD-CHAT", "yesterday"})
         BOOST_CHECK_MESSAGE(chat_out.contains(preserved), preserved);
     const auto chat_args = Json::parse(chat.at("messages")[1].at("tool_calls")[0].at("function").at("arguments").get<std::string>());
     BOOST_CHECK(chat_args.at("recordId") == "REC-CHAT");
     BOOST_CHECK(chat_args.at("address").get<std::string>().starts_with("CAMO_"));
+    BOOST_CHECK(chat_args.at("postal_address").get<std::string>().starts_with("CAMO_"));
     BOOST_CHECK(chat_args.at("order_id") == "ORD-CHAT");
     BOOST_CHECK(chat_args.at("created_at") == "yesterday");
     const auto tool_result = Json::parse(chat.at("messages")[2].at("content").get<std::string>());

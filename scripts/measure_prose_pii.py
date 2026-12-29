@@ -5,8 +5,8 @@
 """Measure prose date-of-birth coverage and precision.
 
 Runs `camoai scan --stdin --json` over a synthetic prose fixture, derives masked
-character spans from the preview and reports coverage and precision separately
-for the category. Unrelated dates are checked as false-positive controls. Only
+character spans from the preview and reports coverage and precision for the
+category. Unrelated dates are checked as false-positive controls. Only
 aggregate counts/ratios are written; no fixture text or entity value is retained.
 """
 from __future__ import annotations

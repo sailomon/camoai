@@ -7,7 +7,7 @@
 This coverage adds deterministic prose recognition without JSON field hints for
 free-text numeric dates of birth in Polish, English and mixed-language text.
 The pinned synthetic fixture
-[`tests/fixtures/prose_pii.json`](../tests/fixtures/prose_pii.json) contains 10
+[`tests/fixtures/prose_pii.json`](../tests/fixtures/prose_pii.json) contains 11
 cases: ISO and day/month/year numeric date formats, invalid calendar dates,
 future dates, ambiguous formats and version/ID lookalikes.
 
@@ -35,7 +35,7 @@ python3 scripts/measure_prose_pii.py --binary build/camoai \
 
 | Category | Positive gold spans | Protected | Coverage | Masked chars | In-gold chars | Precision | Benign false positives | Unrelated leaks |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Date of birth | 6 | 6 | 100% | 64 | 64 | 100% | 0/4 negative cases | 0 |
+| Date of birth | 6 | 6 | 100% | 60 | 60 | 100% | 0/5 negative cases | 0 |
 
 Measured on the pinned fixture with the default policy: coverage protects all
 positive spans including ambiguous date formats, with no false positives on
