@@ -212,6 +212,57 @@ BOOST_AUTO_TEST_CASE(upstream_retries_observe_upload_once) {
     BOOST_CHECK_EQUAL(observed.finding.at("effort"), "high");
 }
 
+BOOST_AUTO_TEST_CASE(upstream_retry_settings_control_attempts_and_zero_backoff) {
+    net::io_context io;
+    tcp::acceptor acceptor{io, {net::ip::address_v4::loopback(), 0}};
+    const auto port = acceptor.local_endpoint().port();
+    std::atomic_int attempts{0};
+    std::jthread server([&](std::stop_token stop) {
+        while (!stop.stop_requested() && attempts.load() < 2) {
+            pollfd ready{acceptor.native_handle(), POLLIN, 0};
+            if (::poll(&ready, 1, 50) <= 0) continue;
+            tcp::socket socket(io);
+            acceptor.accept(socket);
+            beast::flat_buffer buffer;
+            http::request<http::string_body> request;
+            boost::system::error_code error;
+            http::read(socket, buffer, request, error);
+            if (error) continue;
+            ++attempts;
+            http::response<http::string_body> response{http::status::service_unavailable, 11};
+            response.keep_alive(false);
+            response.set(http::field::content_type, "application/json");
+            response.body() = "{}";
+            response.prepare_payload();
+            http::write(socket, response, error);
+        }
+    });
+    const auto server_settings = [] {
+        auto value = settings();
+        value.upstream_max_attempts = 2;
+        value.upstream_retry_backoff_ms = 0;
+        return value;
+    }();
+    camo::Client client(server_settings);
+    camo::Provider provider;
+    provider.name = "mock";
+    provider.operation = camo::Operation::models;
+    provider.api = camo::Api::messages;
+    provider.api_key = "mock-key";
+    provider.auth = "x-api-key";
+    provider.upstream_url = "http://127.0.0.1:" + std::to_string(port) + "/models";
+    camo::Masking masking;
+    camo::ForwardHeaders headers;
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+    BOOST_REQUIRE(curl);
+    camo::forward(curl.get(), client, provider, R"({"input":"10.2.3.4"})", masking, false, headers);
+    server.request_stop();
+    server.join();
+    BOOST_CHECK_EQUAL(attempts.load(), 2);
+    BOOST_CHECK_EQUAL(client.event.upstream_attempts, 2u);
+    BOOST_CHECK_LT(client.event.upstream_backoff_ms, 50.0);
+}
+
 BOOST_AUTO_TEST_CASE(upload_outcome_aggregates_retry_attempts) {
     camo::UploadObservation upload;
     upload.observe(12, false);

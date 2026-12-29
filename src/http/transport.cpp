@@ -350,7 +350,8 @@ namespace {
 void forward_impl(CURL* curl, Client& client, const Provider& config, std::string_view payload,
                   camo::Masking* masking, bool streaming, const ForwardHeaders& headers,
                   bool passthrough) {
-    constexpr int max_attempts = 4;
+    const int max_attempts = client.server.upstream_max_attempts
+        ? static_cast<int>(client.server.upstream_max_attempts) : 1;
     UploadObservation upload;
     for (int attempt = 0; ; ++attempt) {
         curl_easy_reset(curl);
@@ -397,7 +398,9 @@ void forward_impl(CURL* curl, Client& client, const Provider& config, std::strin
                                client.peer_disconnected();
         if (retryable && !streaming && attempt + 1 < max_attempts && !cancelled) {
             const auto wait_start = Clock::now();
-            std::this_thread::sleep_for(std::chrono::milliseconds(200u << attempt));
+            const auto delay = std::chrono::milliseconds(
+                static_cast<unsigned long long>(client.server.upstream_retry_backoff_ms) << attempt);
+            if (delay.count() > 0) std::this_thread::sleep_for(delay);
             client.event.upstream_backoff_ms +=
                 std::chrono::duration<double, std::milli>(Clock::now() - wait_start).count();
             continue;
