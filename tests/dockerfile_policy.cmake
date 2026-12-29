@@ -13,10 +13,10 @@ endif()
 file(READ "${DOCKERFILE}" dockerfile)
 string(REPLACE "\r\n" "\n" dockerfile "${dockerfile}")
 
-if(NOT dockerfile MATCHES "ARG[ \t]+UBUNTU_SNAPSHOT=([0-9A-Za-z]+)")
+if(NOT dockerfile MATCHES "(^|\n)[ \t]*ARG[ \t]+UBUNTU_SNAPSHOT=([0-9A-Za-z]+)")
     message(FATAL_ERROR "Dockerfile must declare ARG UBUNTU_SNAPSHOT=<timestamp>")
 endif()
-set(snapshot "${CMAKE_MATCH_1}")
+set(snapshot "${CMAKE_MATCH_2}")
 if(NOT snapshot MATCHES "^[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z$")
     message(FATAL_ERROR
         "UBUNTU_SNAPSHOT must be a snapshot.ubuntu.com UTC timestamp "
@@ -26,6 +26,20 @@ endif()
 # Literal rewritten source line used to point APT at the immutable snapshot.
 set(snapshot_pin [=[s#http://(archive|security)\.ubuntu\.com/ubuntu/?#https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/#g]=])
 
+# Simulate the source rewrite on representative Ubuntu archive sources and
+# verify that the timestamped snapshot is the only remaining source location.
+set(sample_sources
+    "URIs: http://archive.ubuntu.com/ubuntu/\nURIs: http://security.ubuntu.com/ubuntu/")
+string(REGEX REPLACE
+    "http://(archive|security)\\.ubuntu\\.com/ubuntu/?"
+    "https://snapshot.ubuntu.com/ubuntu/${snapshot}/"
+    simulated_sources "${sample_sources}")
+if(simulated_sources MATCHES "(archive|security)\\.ubuntu\\.com" OR
+        NOT simulated_sources MATCHES "https://snapshot\\.ubuntu\\.com/ubuntu/${snapshot}/")
+    message(FATAL_ERROR
+        "APT source rewrite does not eliminate rolling archive URLs in favor of snapshot ${snapshot}")
+endif()
+
 string(REGEX REPLACE "\\\\\n[ \t]*" " " logical "${dockerfile}")
 string(REPLACE "\n" ";" instructions "${logical}")
 
@@ -33,6 +47,7 @@ set(from_count 0)
 set(apt_count 0)
 set(stage_pinned FALSE)
 set(stage_has_snapshot_arg FALSE)
+set(dollar "$")
 
 foreach(instruction IN LISTS instructions)
     string(STRIP "${instruction}" instruction)
@@ -60,39 +75,58 @@ foreach(instruction IN LISTS instructions)
         continue()
     endif()
 
-    if(instruction MATCHES "^ARG[ \t]+UBUNTU_SNAPSHOT")
+    if(instruction MATCHES "^ARG[ \t]+UBUNTU_SNAPSHOT([ \t]|=|$)")
         set(stage_has_snapshot_arg TRUE)
     endif()
 
     string(FIND "${instruction}" "${snapshot_pin}" pin_position)
     if(pin_position GREATER_EQUAL 0)
+        if(NOT instruction MATCHES "(^|[ \t;])sed([ \t]|$)")
+            message(FATAL_ERROR
+                "Snapshot substitution must be executed by sed: ${instruction}")
+        endif()
         set(stage_pinned TRUE)
     endif()
+
+    set(template_url "https://snapshot.ubuntu.com/ubuntu/${dollar}{UBUNTU_SNAPSHOT}/")
+    string(REGEX MATCHALL
+        "https?://[^ \t\"'#;]*ubuntu\\.com[^ \t\"'#;]*"
+        ubuntu_urls "${instruction}")
+    foreach(ubuntu_url IN LISTS ubuntu_urls)
+        if(ubuntu_url MATCHES "^https://snapshot\\.ubuntu\\.com/ubuntu/${snapshot}/")
+            continue()
+        endif()
+        if(pin_position GREATER_EQUAL 0 AND ubuntu_url STREQUAL template_url)
+            continue()
+        endif()
+        message(FATAL_ERROR
+            "Ubuntu URL must use pinned snapshot ${snapshot}: ${ubuntu_url}")
+    endforeach()
 
     if(instruction MATCHES "URIs:[ \t]*https?://(archive|security)\\.ubuntu\\.com")
         message(FATAL_ERROR
             "APT sources must not point at the rolling Ubuntu archive: ${instruction}")
     endif()
 
-    if(instruction MATCHES "apt-get[ \t]")
+    if(instruction MATCHES "(^|[ \t;])(apt-get|apt)[ \t]")
         if(NOT stage_pinned)
             message(FATAL_ERROR
-                "apt-get is used before configuring the pinned Ubuntu snapshot: "
+                "apt is used before configuring the pinned Ubuntu snapshot: "
                 "${instruction}")
         endif()
         if(NOT stage_has_snapshot_arg)
             message(FATAL_ERROR
-                "Stage running apt-get must redeclare ARG UBUNTU_SNAPSHOT: ${instruction}")
+                "Stage running apt must redeclare ARG UBUNTU_SNAPSHOT: ${instruction}")
         endif()
         if(NOT instruction MATCHES "Acquire::https::CAInfo=/tmp/bootstrap-ca\\.crt")
             message(FATAL_ERROR
-                "apt-get against the HTTPS snapshot must use the bootstrap CA: "
+                "apt against the HTTPS snapshot must use the bootstrap CA: "
                 "${instruction}")
         endif()
-        string(FIND "${instruction}" "apt-get" apt_position)
+        string(FIND "${instruction}" "apt" apt_position)
         if(pin_position GREATER_EQUAL 0 AND apt_position LESS pin_position)
             message(FATAL_ERROR
-                "apt-get must run after reconfiguring APT to the pinned snapshot: "
+                "apt must run after reconfiguring APT to the pinned snapshot: "
                 "${instruction}")
         endif()
         math(EXPR apt_count "${apt_count} + 1")
