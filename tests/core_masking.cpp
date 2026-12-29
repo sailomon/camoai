@@ -1909,6 +1909,11 @@ BOOST_AUTO_TEST_CASE(literal_matcher_dense_ids_parity) {
 }
 
 BOOST_AUTO_TEST_CASE(detection_overlap_resolution_is_deterministic) {
+    const auto same = [](const camo::Detection& a, const camo::Detection& b) {
+        return a.start == b.start && a.end == b.end && a.redact == b.redact &&
+               a.block == b.block && a.group == b.group && a.confidence == b.confidence &&
+               a.source == b.source && a.flag == b.flag && a.label == b.label;
+    };
     std::vector<camo::Detection> input;
     input.push_back({7, 12, false, false, 1, 0.80, camo::DetectionSource::regex});
     input.push_back({5, 10, true, false, 2, 0.95, camo::DetectionSource::ner});
@@ -1921,17 +1926,33 @@ BOOST_AUTO_TEST_CASE(detection_overlap_resolution_is_deterministic) {
     BOOST_CHECK(!input[0].block);
     BOOST_CHECK_CLOSE(static_cast<double>(input[0].confidence), 0.95, 0.1);
 
-    std::vector<camo::Detection> tied{
+    const std::vector<camo::Detection> tied_input{
         {0, 4, false, false, 9, 1.0, camo::DetectionSource::regex},
         {0, 4, false, false, 4, 1.0, camo::DetectionSource::validator},
         {0, 4, false, true, 7, 0.5, camo::DetectionSource::ner}
     };
+    auto tied = tied_input;
     camo::resolve_detections(tied);
     BOOST_REQUIRE_EQUAL(tied.size(), 1u);
     BOOST_CHECK(tied[0].block);
     BOOST_CHECK(!tied[0].redact);
     BOOST_CHECK(tied[0].source == camo::DetectionSource::ner);
+    const auto resolved_tied = tied;
+    camo::resolve_detections(tied);
+    BOOST_REQUIRE_EQUAL(tied.size(), resolved_tied.size());
+    BOOST_CHECK(same(tied[0], resolved_tied[0]));
+
     std::reverse(tied.begin(), tied.end());
+    camo::resolve_detections(tied);
+    BOOST_REQUIRE_EQUAL(tied.size(), resolved_tied.size());
+    BOOST_CHECK(same(tied[0], resolved_tied[0]));
+
+    auto reversed_input = tied_input;
+    std::reverse(reversed_input.begin(), reversed_input.end());
+    camo::resolve_detections(reversed_input);
+    BOOST_REQUIRE_EQUAL(reversed_input.size(), resolved_tied.size());
+    BOOST_CHECK(same(reversed_input[0], resolved_tied[0]));
+
     // A single already-resolved span is stable and blocking wins on overlap.
     std::vector<camo::Detection> block_mask{
         {0, 5, false, false, 1, 1.0, camo::DetectionSource::regex},
@@ -1942,6 +1963,27 @@ BOOST_AUTO_TEST_CASE(detection_overlap_resolution_is_deterministic) {
     BOOST_CHECK(block_mask[0].block);
     BOOST_CHECK_EQUAL(block_mask[0].start, 0u);
     BOOST_CHECK_EQUAL(block_mask[0].end, 8u);
+
+    std::vector<camo::Detection> multiple{
+        {8, 12, false, false, 1, 0.80f, camo::DetectionSource::regex},
+        {0, 4, true, false, 2, 0.90f, camo::DetectionSource::ner},
+        {2, 6, false, true, 3, 0.70f, camo::DetectionSource::validator},
+        {12, 14, false, false, 4, 1.0f, camo::DetectionSource::repeated}
+    };
+    auto expected_multiple = multiple;
+    camo::resolve_detections(expected_multiple);
+    BOOST_REQUIRE_EQUAL(expected_multiple.size(), 3u);
+    std::reverse(multiple.begin(), multiple.end());
+    camo::resolve_detections(multiple);
+    BOOST_REQUIRE_EQUAL(multiple.size(), expected_multiple.size());
+    for (std::size_t i = 0; i < multiple.size(); ++i) {
+        BOOST_CHECK(same(multiple[i], expected_multiple[i]));
+    }
+    camo::resolve_detections(multiple);
+    BOOST_REQUIRE_EQUAL(multiple.size(), expected_multiple.size());
+    for (std::size_t i = 0; i < multiple.size(); ++i) {
+        BOOST_CHECK(same(multiple[i], expected_multiple[i]));
+    }
 
     // Adjacent, non-overlapping spans stay separate tokens.
     std::vector<camo::Detection> adjacent{
