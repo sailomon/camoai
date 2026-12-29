@@ -209,13 +209,16 @@ BOOST_AUTO_TEST_CASE(adapter_chat_request_fast_path_and_fallbacks) {
         auto prepared = camo::adapters::prepare(request.dump(), Api::chat,
                                                 camo::Operation::generate, masking, &telemetry);
         BOOST_REQUIRE(prepared);
+        BOOST_CHECK(prepared->fast_path);
         BOOST_CHECK(!prepared->streaming);
         BOOST_CHECK_EQUAL(prepared->model, "gpt-4o");
         BOOST_CHECK(telemetry.model == "gpt-4o");
         BOOST_CHECK(!prepared->payload.contains(secret));
         const auto parsed = Json::parse(prepared->payload);
+        BOOST_CHECK_EQUAL(parsed.size(), 2u);
         BOOST_CHECK_EQUAL(parsed.at("model"), "gpt-4o");
         BOOST_REQUIRE_EQUAL(parsed.at("messages").size(), 2);
+        BOOST_CHECK_EQUAL(parsed.at("messages")[0].size(), 2u);
         BOOST_CHECK_EQUAL(parsed.at("messages")[0].at("role"), "system");
         BOOST_CHECK_EQUAL(parsed.at("messages")[0].at("content"), "be brief");
         const auto token = masking.mask(secret);
@@ -224,38 +227,111 @@ BOOST_AUTO_TEST_CASE(adapter_chat_request_fast_path_and_fallbacks) {
         BOOST_CHECK_EQUAL(prepared->payload, parsed.dump());
     }
     {
-        // Mixed message shapes and extra keys use the regular parser.
+        // Root-level extra keys use the regular parser and are preserved.
         Masking masking;
         const std::string content = "Contact " + secret;
-        Json request{{"model", "gpt-4o"}, {"stream", false},
+        Json request{{"model", "gpt-4o"}, {"stream", false}, {"temperature", 0.25},
+                     {"max_tokens", 128}, {"stop", Json::array({"END", secret})},
                      {"messages", Json::array({{{"role", "user"}, {"content", content}}})}};
         auto prepared = camo::adapters::prepare(request.dump(), Api::chat,
                                                 camo::Operation::generate, masking);
         BOOST_REQUIRE(prepared);
+        BOOST_CHECK(!prepared->fast_path);
         BOOST_CHECK(!prepared->streaming);
         BOOST_CHECK(!prepared->payload.contains(secret));
-        BOOST_CHECK(Json::parse(prepared->payload).at("messages")[0].at("content") != content);
+        const auto parsed = Json::parse(prepared->payload);
+        BOOST_CHECK_EQUAL(parsed.size(), 6u);
+        BOOST_CHECK(parsed.at("stream").is_boolean());
+        BOOST_CHECK(!parsed.at("stream").get<bool>());
+        BOOST_CHECK_EQUAL(parsed.at("temperature"), 0.25);
+        BOOST_CHECK_EQUAL(parsed.at("max_tokens"), 128);
+        BOOST_CHECK_EQUAL(parsed.at("stop")[0], "END");
+        BOOST_CHECK_EQUAL(parsed.at("stop")[1], masking.mask(secret));
+        BOOST_CHECK_EQUAL(parsed.at("messages")[0].at("content"),
+                          "Contact " + masking.mask(secret));
+        BOOST_CHECK_EQUAL(prepared->payload, parsed.dump());
+        Json streaming = request;
+        streaming["stream"] = true;
+        auto prepared_stream = camo::adapters::prepare(streaming.dump(), Api::chat,
+                                                       camo::Operation::generate, masking);
+        BOOST_REQUIRE(prepared_stream);
+        BOOST_CHECK(!prepared_stream->fast_path);
+        BOOST_CHECK(prepared_stream->streaming);
+        const auto parsed_stream = Json::parse(prepared_stream->payload);
+        BOOST_CHECK(parsed_stream.at("stream").is_boolean());
+        BOOST_CHECK(parsed_stream.at("stream").get<bool>());
+        BOOST_CHECK_EQUAL(parsed_stream.at("temperature"), 0.25);
+        BOOST_CHECK_EQUAL(parsed_stream.at("max_tokens"), 128);
+        BOOST_CHECK_EQUAL(parsed_stream.at("stop")[1], masking.mask(secret));
     }
     {
-        // Encoded-secret inspection requires the regular path when enabled.
+        // Structured message content also bypasses the fast path without
+        // losing its shape.
         Masking masking;
-        masking.decode_depth = 1;
+        const std::string content = "Contact " + secret;
         Json request{{"model", "gpt-4o"},
                      {"messages", Json::array({{{"role", "user"},
-                                                {"content", "Contact fastpath%40example.org"}}})}};
+                                                {"content", Json::array({{{"type", "text"},
+                                                                          {"text", content}}})}}})}};
         auto prepared = camo::adapters::prepare(request.dump(), Api::chat,
                                                 camo::Operation::generate, masking);
-        BOOST_CHECK(!prepared);
+        BOOST_REQUIRE(prepared);
+        BOOST_CHECK(!prepared->fast_path);
+        const auto parsed = Json::parse(prepared->payload);
+        const auto& part = parsed.at("messages")[0].at("content")[0];
+        BOOST_CHECK_EQUAL(part.size(), 2u);
+        BOOST_CHECK_EQUAL(part.at("type"), "text");
+        BOOST_CHECK_EQUAL(part.at("text"), "Contact " + masking.mask(secret));
+    }
+    {
+        // Encoded-secret inspection is skipped on the fast path and rejects
+        // the same request when decoding is enabled.
+        const std::string encoded = "Contact fastpath%40example.org";
+        Json request{{"model", "gpt-4o"},
+                     {"messages", Json::array({{{"role", "user"}, {"content", encoded}}})}};
+        {
+            Masking masking;
+            masking.decode_depth = 0;
+            auto prepared = camo::adapters::prepare(request.dump(), Api::chat,
+                                                    camo::Operation::generate, masking);
+            BOOST_REQUIRE(prepared);
+            BOOST_CHECK(prepared->fast_path);
+            BOOST_CHECK_EQUAL(Json::parse(prepared->payload).at("messages")[0].at("content"), encoded);
+        }
+        for (unsigned depth : {1u, 2u}) {
+            Masking masking;
+            masking.decode_depth = depth;
+            auto prepared = camo::adapters::prepare(request.dump(), Api::chat,
+                                                    camo::Operation::generate, masking);
+            BOOST_REQUIRE(!prepared);
+            BOOST_CHECK_EQUAL(prepared.error().code, "encoded_policy_blocked");
+        }
+        {
+            // Any positive decode depth disables the fast path even when the
+            // request contains no encoded secret.
+            Masking masking;
+            masking.decode_depth = 1;
+            Json benign{{"model", "gpt-4o"},
+                        {"messages", Json::array({{{"role", "user"}, {"content", "Contact " + secret}}})}};
+            auto prepared = camo::adapters::prepare(benign.dump(), Api::chat,
+                                                    camo::Operation::generate, masking);
+            BOOST_REQUIRE(prepared);
+            BOOST_CHECK(!prepared->fast_path);
+            BOOST_CHECK_EQUAL(Json::parse(prepared->payload).at("messages")[0].at("content"),
+                              "Contact " + masking.mask(secret));
+        }
     }
     {
         Masking masking;
         auto prepared = camo::adapters::prepare("{", Api::chat,
                                                 camo::Operation::generate, masking);
-        BOOST_CHECK(!prepared);
+        BOOST_REQUIRE(!prepared);
+        BOOST_CHECK_EQUAL(prepared.error().code, "invalid_request");
         Json invalid{{"model", "bad model!"}, {"messages", Json::array()}};
         auto rejected = camo::adapters::prepare(invalid.dump(), Api::chat,
                                                 camo::Operation::generate, masking);
-        BOOST_CHECK(!rejected);
+        BOOST_REQUIRE(!rejected);
+        BOOST_CHECK_EQUAL(rejected.error().code, "invalid_request");
     }
 }
 } // namespace

@@ -77,7 +77,7 @@ prepare(std::string_view input, Api api, Operation operation, Masking& masking,
                 extracted.model = normalize_telemetry_value(model, limits::max_model_name_bytes);
                 if (telemetry) *telemetry = extracted;
                 return PreparedRequest{std::move(payload), false, std::move(extracted.model),
-                                       std::move(extracted.effort)};
+                                       std::move(extracted.effort), true};
             }
         }
         auto body = parse_json(input);

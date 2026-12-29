@@ -19,6 +19,7 @@ struct PreparedRequest {
     bool streaming;
     std::string model;
     std::string effort;
+    bool fast_path = false;
 };
 
 struct ScanResult {
