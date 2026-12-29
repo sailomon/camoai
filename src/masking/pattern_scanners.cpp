@@ -784,42 +784,6 @@ GuardPtr builtin_prefilter(std::string_view name) {
         return text.find('-') != std::string_view::npos && count_ascii_digits(text) >= 9;
     });
     if (name == "bearer") return any_literal({{"bearer", true}});
-    if (name == "postal_address") {
-        auto matcher = std::make_shared<LiteralMatcher>(std::vector<std::string>{
-            "street", "st", "avenue", "ave", "road", "rd", "boulevard", "blvd", "lane", "ln",
-            "drive", "dr", "court", "ct", "way", "place", "pl", "square", "sq", "terrace",
-            "ter", "crescent", "cres", "circle", "cir", "parkway", "pkwy", "ul.", "al.", "aleja",
-            "os.", "plac"}, true);
-        return guard([matcher](std::string_view text, std::string_view lowered) {
-            if (!has_ascii_digit(text) || !has_ascii_alpha(text)) return false;
-            if (has_postal_code_shape(text)) return true;
-            for (std::size_t i = 0; i + 6 < text.size();) {
-                i = find_ascii_digit(text, i);
-                if (i == std::string_view::npos || i + 6 >= text.size()) break;
-                if (i && std::isdigit(static_cast<unsigned char>(text[i - 1]))) {
-                    ++i;
-                    continue;
-                }
-                std::size_t digits = 0;
-                while (i + digits < text.size() &&
-                       std::isdigit(static_cast<unsigned char>(text[i + digits]))) ++digits;
-                if (digits == 5 && std::isspace(static_cast<unsigned char>(text[i + 5])) &&
-                    (std::isalpha(static_cast<unsigned char>(text[i + 6])) != 0 ||
-                     static_cast<unsigned char>(text[i + 6]) >= 0x80)) return true;
-                ++i;
-            }
-            bool found = false;
-            matcher->scan(lowered, [&](std::size_t start, std::size_t end) {
-                if (found) return;
-                const bool before = start == 0 ||
-                    !fast_word(static_cast<unsigned char>(lowered[start - 1]));
-                const bool after = end == lowered.size() ||
-                    !fast_word(static_cast<unsigned char>(lowered[end]));
-                if (before && after) found = true;
-            });
-            return found;
-        });
-    }
     if (name == "date_of_birth") return guard([](std::string_view text, std::string_view) {
         return has_ascii_digit(text) &&
                (text.find('-') != std::string_view::npos ||

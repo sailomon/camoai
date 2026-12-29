@@ -769,7 +769,7 @@ if(BUILD_TESTING)
         secret_format_fixture prose_pii_fixture multilingual_local_pii_fixture
         deterministic_pii_detection gateway_credential_fingerprint_is_keyed)
     add_core_group(context
-        european_postal_addresses json_context_field_paths_aliases_and_protocol_ids
+        json_context_field_paths_aliases_and_protocol_ids
         stable_pseudonyms_are_scoped_and_request_local inflected_repeated_mentions
         document_surnames repeated_mentions_reuse_within_request streamed_field_rules)
     add_core_group(protocol
@@ -1029,7 +1029,7 @@ if(BUILD_TESTING)
             set_tests_properties(multimodal_synthetic_${system} PROPERTIES TIMEOUT 300)
         endforeach()
         foreach(detector IN ITEMS email connection_string phone
-                ipv4 date_of_birth postal_address)
+                ipv4 date_of_birth)
             add_test(NAME detector_evidence_synthetic_${detector} COMMAND ${CAMOAI_PYTHON3}
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_detector_evidence.py
                 --binary $<TARGET_FILE:camoai> --detector ${detector}

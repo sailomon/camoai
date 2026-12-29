@@ -71,15 +71,14 @@ use different category names (for example PrivAiTe's `PERSON`, `ORGANIZATION`,
 shown by the measured table. The fixture is synthetic test data; no real PII was
 used.
 
-## Multilingual local address and ID formats
+## Multilingual local ID formats
 
 This coverage extends the multilingual samples with Polish inflected forms
 (`Anną`, `Łódź`) and deterministic local formats covered by
 [`tests/fixtures/multilingual_local_pii.json`](../tests/fixtures/multilingual_local_pii.json)
-(6 synthetic cases):
+(4 synthetic cases):
 
-- Polish `pesel`, `nip` (formatted and plain), `regon` and diacritic/multiline
-  `postal_address` spans.
+- Polish `pesel`, `nip` (formatted and plain) and `regon` spans.
 - An English control with unrelated dates and version numbers.
 
 The aggregate-only measurement (CTest `multilingual_local_pii`) is:
@@ -91,7 +90,6 @@ python3 scripts/measure_multilingual_coverage.py --binary build/camoai \
 
 | Language | Category | Cases | Coverage | Precision | False positives | Unrelated leaks |
 |---|---|---:|---:|---:|---:|---:|
-| pl | postal_address | 2 | 1.000 | 1.000 | 0 | 0 |
 | pl | pesel | 1 | 1.000 | 1.000 | 0 | 0 |
 | pl | nip | 1 | 1.000 | 1.000 | 0 | 0 |
 | pl | regon | 1 | 1.000 | 1.000 | 0 | 0 |

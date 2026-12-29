@@ -1,5 +1,5 @@
 {
-  "detectors": ["email", "connection_string", "phone", "ipv4", "date_of_birth", "postal_address"],
+  "detectors": ["email", "connection_string", "phone", "ipv4", "date_of_birth"],
   "cases": [
     {
       "id": "email_phone_ip",
@@ -18,12 +18,6 @@
       "text": "Date of birth: 1985-04-03 confirmed.",
       "gold": ["1985-04-03"],
       "unrelated": ["confirmed."]
-    },
-    {
-      "id": "postal_address",
-      "text": "Ship to 12 Elm Court, London tomorrow.",
-      "gold": ["12 Elm Court, London"],
-      "unrelated": ["tomorrow."]
     },
     {
       "id": "benign_control",

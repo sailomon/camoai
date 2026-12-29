@@ -77,7 +77,6 @@ into the report.
 | `regon` | 75.208 | 86.375 | 94.042 | 13,106 |
 | `ssn` | 76.750 | 84.458 | 89.583 | 13,008 |
 | `bearer` | 78.458 | 89.792 | 94.334 | 12,505 |
-| `postal_address` | 88.833 | 98.916 | 104.667 | 11,081 |
 | `date_of_birth` | 83.625 | 93.625 | 97.458 | 11,736 |
 | `filesystem_path` | 113.750 | 124.209 | 129.000 | 8,757 |
 | `crypto_wallet` | 90.583 | 103.416 | 110.458 | 10,795 |
@@ -85,9 +84,9 @@ into the report.
 The profiler iterates over its `BUILTINS` list. Each measurement
 constructs a fresh `Masking` context per iteration for a fixed 1.92 KB input,
 so the p50 floor is dominated by shared per-request setup rather than the
-individual scanner. The slowest detectors are `filesystem_path`,
-`crypto_wallet` and `postal_address`, whose broader pattern/prefilter work
-scans the full input; all per-detector p50s are below 115 µs.
+individual scanner. The slowest detectors are `filesystem_path` and `crypto_wallet`, whose
+broader pattern/prefilter work scans the full input; all per-detector p50s are
+below 115 µs.
 
 Cold process p50 (including process start and config load) ranged from 46.0 ms
 to 67.0 ms across detectors (median 51.4 ms).
@@ -96,8 +95,7 @@ to 67.0 ms across detectors (median 51.4 ms).
 
 With the default detection cache enabled and the same repeated fixed input,
 all profiled built-in detectors had a p50 of 2.4 µs or less on the Apple MacBook M3 Pro.
-The slowest cache-hit p50 values were `postal_address` (2.333 µs),
-`crypto_wallet` (2.333 µs), `email` (2.125 µs), `date_of_birth` (2.042 µs),
+The slowest cache-hit p50 values were `crypto_wallet` (2.333 µs), `email` (2.125 µs), `date_of_birth` (2.042 µs),
 `payment_card` (1.875 µs), `phone` (1.834 µs), `regon` (1.750 µs),
 `filesystem_path` (1.750 µs) and `bic_swift` (1.708 µs); the rest were
 1.708 µs or faster. The cache only stores matched spans for repeated identical
@@ -124,8 +122,7 @@ The optimization changes only storage/regex prefiltering, not detector policy or
 validation:
 - `secret_formats_synthetic`: 21/21 positive formats protected, 0/8 benign
   false positives.
-- `prose_pii_synthetic` (23-case fixture): date of birth 6/6 protected
-  (100% precision), postal address 7/7 protected (100% precision), 0 false
-  positives and 0 unrelated leaks.
+- `prose_pii_synthetic` (10-case fixture): date of birth 6/6 protected
+  (100% precision), 0 false positives and 0 unrelated leaks.
 - Full CTest suite (including `core`, `detection`, `properties`, `integration`,
   `ner`, benchmark and Python regression tests) passes after the optimization.

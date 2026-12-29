@@ -277,17 +277,7 @@ inline std::size_t find_ascii_any(std::string_view text, std::size_t from,
     return std::string_view::npos;
 }
 
-inline bool has_postal_code_shape(std::string_view text) {
-    for (std::size_t i = 0; i + 6 <= text.size(); ++i) {
-        if (std::isdigit(static_cast<unsigned char>(text[i])) &&
-            std::isdigit(static_cast<unsigned char>(text[i + 1])) &&
-            text[i + 2] == '-' &&
-            std::isdigit(static_cast<unsigned char>(text[i + 3])) &&
-            std::isdigit(static_cast<unsigned char>(text[i + 4])) &&
-            std::isdigit(static_cast<unsigned char>(text[i + 5]))) return true;
-    }
-    return false;
-}
+
 
 using LiteralList = std::vector<std::pair<std::string, bool>>;
 
@@ -400,7 +390,6 @@ int parse_digits(std::string_view value);
 bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t end);
 bool validate_azure_ad_secret(std::string_view text, std::size_t start, std::size_t end);
 bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end);
-bool validate_postal_address(std::string_view text, std::size_t start, std::size_t end);
 bool validate_phone(std::string_view text, std::size_t start, std::size_t end);
 bool validate_uuid(std::string_view text, std::size_t start, std::size_t end);
 bool validate_ipv4(std::string_view text, std::size_t start, std::size_t end);
@@ -421,7 +410,6 @@ bool validate_iccid(std::string_view text, std::size_t start, std::size_t end);
 bool validate_crypto_wallet(std::string_view text, std::size_t start, std::size_t end);
 
 std::string date_of_birth_expression();
-std::string postal_address_expression();
 
 Patterns build_patterns(const Json& config, bool classify = false,
                         std::size_t regex_shards = 1,

@@ -26,17 +26,7 @@ This note records the detection-quality follow-up to the pinned specialist-model
 comparison. All fixtures are synthetic and aggregate reports retain only counts,
 ratios, thresholds and span offsets; no fixture text or raw PII is emitted.
 
-## Postal-address false positives
 
-The English address expression is case-insensitive, so prose fragments such as
-`In 2020 the Supreme Court issued a ruling` previously matched the `Court`
-designator. `validate_postal_address` now rejects lowercase function words in
-the street portion and legal court titles (`Supreme`, `District`, `Circuit`,
-`Federal`, `Appeals`, ...), while retaining real addresses and the trailing
-city locality (`12 Elm Court, London`). `tests/fixtures/prose_pii.json` now has
-23 cases, including legal-prose, ambiguous-suffix and suffix-boundary controls.
-`scripts/measure_prose_pii.py` reports 100% coverage and 100% precision for both
-date of birth and postal address with zero false-positive cases.
 
 ## MiniLM tokenizer, offsets and window parity
 

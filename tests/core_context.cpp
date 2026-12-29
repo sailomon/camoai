@@ -13,37 +13,6 @@
 
 using camo::Json;
 
-BOOST_AUTO_TEST_CASE(european_postal_addresses) {
-    for (const std::string address : {"ul. 3 Maja 12, 00-001 Warszawa", "11 Listopada 7/2, 00-001 Warszawa",
-                                      "ul. Zielona 12 m. 4, 00-001 Warszawa", "Żurawia 15/7, 00-515 Warszawa",
-                                      "Łąkowa 2A lok. 3, 90-001 Łódź",
-                                      "Musterstraße 123, 12345 Berlin", "Luisenstr. 8A\nDE-80333 München",
-                                      "Calle Mayor 12, 28013 Madrid", "Avenida de la Paz, 7, 14001 Córdoba",
-                                      "Via Roma 123, 00100 Roma", "Piazza della Libertà, 4\n50129 Firenze"}) {
-        camo::Masking masking;
-        const auto text = "Address: " + address + ".";
-        const auto masked = masking.mask(text);
-        BOOST_CHECK_MESSAGE(masked.starts_with("Address: CAMO_") && masked.ends_with("_000_.") &&
-                            masked.rfind(' ') == 8, masked);
-        BOOST_CHECK_EQUAL(masking.restore(masked), text);
-    }
-    {
-        camo::Masking masking;
-        const std::string text = "Nr 17 Żurawia 15/7, 00-515 Warszawa.";
-        const auto masked = masking.mask(text);
-        BOOST_CHECK_MESSAGE(masked.starts_with("Nr 17 CAMO_"), masked);
-        BOOST_CHECK_EQUAL(masking.restore(masked), text);
-    }
-    for (const std::string text : {"Art. 3 z dnia 11 listopada 2024, 00-001 Warszawa.",
-                                   "Art. 12 ust. 3, 00-001 Warszawa.", "Section 12, 00-001 Warszawa.",
-                                   "Artikel 12, 12345 Berlin.", "Factura 12, 28013 Madrid.",
-                                   "Articolo 123, 00100 Roma.", "12, 28013 Madrid.",
-                                   "Invoice 12, 00-001 Warszawa.", "In 2020 the Supreme Court ruled."}) {
-        camo::Masking masking;
-        BOOST_CHECK_EQUAL(masking.mask(text), text);
-    }
-}
-
 BOOST_AUTO_TEST_CASE(json_context_field_paths_aliases_and_protocol_ids) {
     const auto context = std::make_shared<camo::JsonContextSettings>(camo::load_json_context(Json::parse(R"({
         "json_context": {

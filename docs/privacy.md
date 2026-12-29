@@ -291,7 +291,7 @@ tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `atlassian`, `azure_ad_secret`, `teams_webhook`, `sendgrid`, `shopify`,
 `digitalocean`, `notion`, `linear`, `hashicorp`, `postman`, `square`,
 `databricks`, `grafana`, `docker`, `doppler`, `onepassword`, `mailchimp`,
-`groq`, `perplexity`, `mapbox`, `postal_address`, `date_of_birth`,
+`groq`, `perplexity`, `mapbox`, `date_of_birth`,
 `filesystem_path`, `crypto_wallet`, `phone`, `ipv4`, `ipv6`, `mac_address`,
 `payment_card`, `iban`, `bic_swift`, `vin`, `imei`, `iccid`, `pesel`, `nip`,
 `regon`, `ssn`, `de_steuer_id`, `de_ust_idnr`, `fr_nir`, `fr_siren`,
@@ -413,16 +413,15 @@ setting, or unknown detector stops startup. Use patterns that consume text.
 A zero-width match during masking causes HTTP 400. Each additional pattern
 adds a scan of the input.
 
-### Prose postal addresses and dates of birth
+### Prose dates of birth
 
-Without JSON field hints, deterministic built-ins cover free-text Polish and
-English addresses (single-line and multiline; English designators plus city/
-state/ZIP or Polish `dd-ddd` postal codes) and numeric dates of birth (ISO and
-day/month/year forms, including ambiguous formats). Only the date value is
-masked; month names and suffixes are not recognized. Invalid calendar dates,
-future dates and version/ID lookalikes are rejected, while any valid historical
-calendar date is treated as a date of birth. See [prose coverage](prose-pii.md)
-for the pinned fixture and measured precision/coverage.
+Without JSON field hints, deterministic built-ins cover free-text numeric dates
+of birth (ISO and day/month/year forms, including ambiguous formats). Only the
+date value is masked; month names and suffixes are not recognized. Invalid
+calendar dates, future dates and version/ID lookalikes are rejected, while any
+valid historical calendar date is treated as a date of birth. See
+[prose coverage](prose-pii.md) for the pinned fixture and measured
+precision/coverage.
 
 ### Deterministic PII detection
 
@@ -600,7 +599,7 @@ restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
 `iban`, `pesel`, `nip`, `regon`, `ssn`, `de_steuer_id`, `de_ust_idnr`, `fr_nir`,
 `fr_siren`, `fr_siret`, `es_dni`, `it_codice_fiscale`, `it_partita_iva`,
 `nl_bsn`, `pt_nif`, `sv_personnummer`, `sv_organisationsnummer`, `uk_nino`,
-`uk_nhs`, `uk_utr`, `crypto_wallet`, `postal_address`, `date_of_birth` and
+`uk_nhs`, `uk_utr`, `crypto_wallet`, `date_of_birth` and
 `filesystem_path` remain reversible masks by default.
 
 Existing policies that depended on reversible tokens for credentials should

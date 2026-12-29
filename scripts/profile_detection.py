@@ -37,7 +37,7 @@ BUILTINS = [
     "atlassian", "azure_ad_secret", "teams_webhook", "sendgrid", "shopify", "digitalocean",
     "notion", "linear", "hashicorp", "postman", "square", "databricks", "grafana",
     "docker", "doppler", "onepassword", "mailchimp", "groq", "perplexity", "mapbox",
-    "postal_address", "date_of_birth",
+    "date_of_birth",
     "filesystem_path", "crypto_wallet",
 ]
 

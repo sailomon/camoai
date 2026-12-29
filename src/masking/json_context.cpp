@@ -133,7 +133,7 @@ JsonContextSettings default_json_context() {
     };
     add("date_of_birth", {"dateOfBirth", "date-of-birth", "dob", "birth_date", "birthDate", "birthday"});
     add("address", {"street_address", "mailing_address", "home_address", "billing_address",
-                    "shipping_address", "postal_address"});
+                    "shipping_address"});
     build_json_context_index(settings);
     return settings;
 }

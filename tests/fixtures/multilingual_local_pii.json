@@ -1,22 +1,6 @@
 {
   "cases": [
     {
-      "id": "pl_address_diacritics",
-      "language": "pl",
-      "category": "postal_address",
-      "text": "Adres: ul. Świętokrzyska 12/4, 00-001 Warszawa.",
-      "gold": ["ul. Świętokrzyska 12/4, 00-001 Warszawa"],
-      "unrelated": ["Adres:"]
-    },
-    {
-      "id": "pl_address_multiline",
-      "language": "pl",
-      "category": "postal_address",
-      "text": "Mieszkam przy:\nul. Łódzka 7\n90-001 Łódź\nDziękuję.",
-      "gold": ["ul. Łódzka 7\n90-001 Łódź"],
-      "unrelated": ["Dziękuję."]
-    },
-    {
       "id": "pl_pesel",
       "language": "pl",
       "category": "pesel",

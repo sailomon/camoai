@@ -2,13 +2,12 @@
 # SPDX-FileCopyrightText: 2026 sailomon
 # SPDX-License-Identifier: Apache-2.0
 
-"""Measure prose postal-address and date-of-birth coverage and precision.
+"""Measure prose date-of-birth coverage and precision.
 
 Runs `camoai scan --stdin --json` over a synthetic prose fixture, derives masked
 character spans from the preview and reports coverage and precision separately
-for both categories. Unrelated dates and address lookalikes are checked as
-false-positive controls. Only aggregate counts/ratios are written; no fixture
-text or entity value is retained.
+for the category. Unrelated dates are checked as false-positive controls. Only
+aggregate counts/ratios are written; no fixture text or entity value is retained.
 """
 from __future__ import annotations
 
@@ -24,7 +23,7 @@ from camoai_pbench import _align_masked_spans
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "prose_pii.json"
-CATEGORIES = ("date_of_birth", "postal_address")
+CATEGORIES = ("date_of_birth",)
 
 
 def scan(binary: Path, text: str) -> tuple[int, dict]:
