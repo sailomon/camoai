@@ -2137,13 +2137,20 @@ BOOST_AUTO_TEST_CASE(window_cache_accounts_container_overhead) {
 
 BOOST_AUTO_TEST_CASE(uuid_cookie_pair_masking) {
     camo::Masking masking;
-    for (const std::string text : {
-             "550e8400-e29b-41d4-a716-446655440000",
-             "550E8400-E29B-41D4-A716-446655440000",
-             "id=6f1d9c84-2a6e-4d31-9f0a-2b6c8d4e1f00; done"}) {
+    auto token_count = [](const std::string& text) {
+        std::size_t count = 0;
+        for (auto position = text.find("CAMO_"); position != std::string::npos;
+             position = text.find("CAMO_", position + 5)) ++count;
+        return count;
+    };
+    for (const auto& [text, value] : std::vector<std::pair<std::string, std::string>>{
+             {"550e8400-e29b-41d4-a716-446655440000", "550e8400-e29b-41d4-a716-446655440000"},
+             {"550E8400-E29B-41D4-A716-446655440000", "550E8400-E29B-41D4-A716-446655440000"},
+             {"id=6f1d9c84-2a6e-4d31-9f0a-2b6c8d4e1f00; done", "6f1d9c84-2a6e-4d31-9f0a-2b6c8d4e1f00"}}) {
         const auto masked = masking.mask(text);
         BOOST_TEST_CONTEXT(text) {
-            BOOST_CHECK(masked.contains("CAMO_"));
+            BOOST_CHECK_EQUAL(token_count(masked), 1u);
+            BOOST_CHECK(!masked.contains(value));
             BOOST_CHECK_EQUAL(masking.restore(masked), text);
         }
     }
@@ -2159,24 +2166,44 @@ BOOST_AUTO_TEST_CASE(uuid_cookie_pair_masking) {
         }
     }
 
-    for (const std::string text : {
-             "sessionid=abc123; Path=/; HttpOnly",
-             "Set-Cookie: auth_token=xyz789; Domain=example.com; SameSite=Lax",
-             "XSRF-TOKEN=tokval; Path=/",
-             "connect.sid=s%3A123; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure",
-             "JSESSIONID=ABC123; HttpOnly",
-             "_session_id=abc; Max-Age=3600",
-             "PHPSESSID=xyz; Path=/"}) {
+    for (const auto& [text, value, attributes] : std::vector<std::tuple<
+             std::string, std::string, std::vector<std::string>>>{
+             {"sessionid=abc123; Path=/; HttpOnly", "abc123", {"Path=/", "HttpOnly"}},
+             {"XSRF-TOKEN=tokval; Path=/", "tokval", {"Path=/"}},
+             {"connect.sid=s%3A123; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure", "s%3A123",
+              {"Expires=Wed, 21 Oct 2026 07:28:00 GMT", "Secure"}},
+             {"JSESSIONID=ABC123; HttpOnly", "ABC123", {"HttpOnly"}},
+             {"_session_id=abc; Max-Age=3600", "abc", {"Max-Age=3600"}},
+             {"PHPSESSID=xyz; Path=/", "xyz", {"Path=/"}}}) {
         const auto masked = masking.mask(text);
         BOOST_TEST_CONTEXT(text) {
-            BOOST_CHECK(masked.contains("CAMO_"));
-            BOOST_CHECK(masked.contains("Path=") || masked.contains("Domain=") ||
-                        masked.contains("Expires=") || masked.contains("HttpOnly") ||
-                        masked.contains("Secure") || masked.contains("Max-Age=") ||
-                        masked.contains("SameSite="));
+            BOOST_CHECK_EQUAL(token_count(masked), 1u);
+            BOOST_CHECK(!masked.contains(value));
+            for (const auto& attribute : attributes) BOOST_CHECK(masked.contains(attribute));
             BOOST_CHECK_EQUAL(masking.restore(masked), text);
         }
     }
+    for (const std::string text : {
+             "Set-Cookie: auth_token=xyz789; Domain=example.com; SameSite=Lax",
+             "Cookie: sessionid=abc123; token=xyz789; prefs=dark"}) {
+        const auto masked = masking.mask(text);
+        BOOST_TEST_CONTEXT(text) {
+            BOOST_CHECK_EQUAL(masked, "[REDACTED]");
+            BOOST_CHECK_EQUAL(token_count(masked), 0u);
+            BOOST_CHECK(!masked.contains("abc123"));
+            BOOST_CHECK(!masked.contains("xyz789"));
+            BOOST_CHECK_EQUAL(masking.restore(masked), masked);
+        }
+    }
+    const std::string mixed =
+        "id=550e8400-e29b-41d4-a716-446655440000 sessionid=abc123; Path=/; HttpOnly";
+    const auto masked_mixed = masking.mask(mixed);
+    BOOST_CHECK_EQUAL(token_count(masked_mixed), 2u);
+    BOOST_CHECK(!masked_mixed.contains("550e8400-e29b-41d4-a716-446655440000"));
+    BOOST_CHECK(!masked_mixed.contains("abc123"));
+    BOOST_CHECK(masked_mixed.contains("Path=/"));
+    BOOST_CHECK(masked_mixed.contains("HttpOnly"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_mixed), mixed);
     for (const std::string text : {
              "username=alice; Path=/",
              "president=yes; Path=/",
