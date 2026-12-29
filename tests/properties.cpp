@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <random>
 #include <regex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -151,6 +152,21 @@ BOOST_AUTO_TEST_CASE(arbitrary_sse_boundaries) {
     }
 }
 
+std::vector<Json> sse_data_events(std::string_view output) {
+    std::vector<Json> events;
+    std::size_t position = 0;
+    while (position < output.size()) {
+        const auto end = output.find("\n\n", position);
+        BOOST_REQUIRE(end != std::string_view::npos);
+        const auto block = output.substr(position, end - position);
+        position = end + 2;
+        const auto data = block.rfind("data: ");
+        if (data == std::string_view::npos) continue;
+        events.push_back(Json::parse(block.substr(data + 6)));
+    }
+    return events;
+}
+
 BOOST_AUTO_TEST_CASE(stream_budget_release_properties) {
     for (auto api : {Api::messages, Api::responses}) {
         const bool messages = api == Api::messages;
@@ -159,6 +175,7 @@ BOOST_AUTO_TEST_CASE(stream_budget_release_properties) {
         masking.restore_rules.fields[name]["private"] = false;
         const auto token = masking.mask("person@example.org");
         const auto args = Json{{"public", token}, {"private", token}}.dump();
+        const Json expected_args{{"public", "person@example.org"}, {"private", token}};
         std::string output;
         camo::SseResponse stream(masking, [&](std::string_view bytes) { output += bytes; }, api, 512);
         auto send = [&](int slot, Json event) {
@@ -167,17 +184,41 @@ BOOST_AUTO_TEST_CASE(stream_budget_release_properties) {
         };
         Json start{{"type", messages ? "content_block_start" : "response.output_item.added"},
                    {messages ? "content_block" : "item", {{"name", name}}}};
+        const char* start_type = messages ? "content_block_start" : "response.output_item.added";
+        const char* delta_type = messages ? "content_block_delta" : "response.function_call_arguments.delta";
+        const char* stop_type = messages ? "content_block_stop" : "response.output_item.done";
+        BOOST_REQUIRE_GT(16 * (name.size() + args.size()), 512u);
         for (int i = 0; i < 16; ++i) {
             output.clear();
             send(i, start);
+            BOOST_CHECK_EQUAL(stream.buffered_bytes(), name.size());
             if (messages)
                 send(i, {{"type", "content_block_delta"}, {"delta", {{"type", "input_json_delta"}, {"partial_json", args}}}});
             else
                 send(i, {{"type", "response.function_call_arguments.delta"}, {"delta", args}});
+            BOOST_CHECK_EQUAL(stream.buffered_bytes(), name.size() + args.size());
             send(i, {{"type", messages ? "content_block_stop" : "response.output_item.done"}});
-            BOOST_CHECK(output.contains("person@example.org"));
-            BOOST_CHECK(output.contains(token));
+            BOOST_CHECK_EQUAL(stream.buffered_bytes(), 0u);
+            BOOST_CHECK_EQUAL(count_occurrences(output, "person@example.org"), 1u);
+            BOOST_CHECK_EQUAL(count_occurrences(output, token), 1u);
+            const auto events = sse_data_events(output);
+            BOOST_REQUIRE_EQUAL(events.size(), 4u);
+            BOOST_CHECK_EQUAL(events[0].at("type").get<std::string>(), start_type);
+            BOOST_CHECK_EQUAL(events[0].at(messages ? "content_block" : "item").at("name").get<std::string>(), name);
+            BOOST_CHECK_EQUAL(events[1].at("type").get<std::string>(), delta_type);
+            const auto& empty_delta = events[1].at("delta");
+            if (messages)
+                BOOST_CHECK(empty_delta.at("partial_json").get<std::string>().empty());
+            else
+                BOOST_CHECK(empty_delta.get<std::string>().empty());
+            BOOST_CHECK_EQUAL(events[2].at("type").get<std::string>(), delta_type);
+            const auto restored_text = messages
+                ? events[2].at("delta").at("partial_json").get<std::string>()
+                : events[2].at("delta").get<std::string>();
+            BOOST_CHECK_EQUAL(Json::parse(restored_text), expected_args);
+            BOOST_CHECK_EQUAL(events[3].at("type").get<std::string>(), stop_type);
         }
+        BOOST_CHECK_EQUAL(stream.buffered_bytes(), 0u);
     }
 }
 
