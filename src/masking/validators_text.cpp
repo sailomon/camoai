@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <set>
 #include <string>
@@ -14,6 +15,15 @@
 namespace camo::detail {
 
 bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end) {
+    auto word = [](unsigned char c) { return std::isalnum(c) != 0 || c == '_'; };
+    if (start > 0 && word(static_cast<unsigned char>(text[start - 1]))) return false;
+    if (end < text.size()) {
+        const auto next = static_cast<unsigned char>(text[end]);
+        if (next == '_') return false;
+        if (std::isalpha(next) != 0 &&
+            !((next == 'r' || next == 'R') && end + 1 < text.size() && text[end + 1] == '.'))
+            return false;
+    }
     const auto raw = text.substr(start, end - start);
     char separator = 0;
     for (auto c : raw)
@@ -48,8 +58,16 @@ bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_
             day = second; month = first;
         } else return false;
     } else return false;
-    if (year < 1900 || year > current_year()) return false;
-    return valid_calendar_date(year, month, day);
+    const int this_year = current_year();
+    if (year < 1900 || year > this_year || !valid_calendar_date(year, month, day)) return false;
+    if (year == this_year) {
+        const auto today = std::chrono::year_month_day{
+            std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())};
+        const int this_month = static_cast<int>(static_cast<unsigned>(today.month()));
+        const int this_day = static_cast<int>(static_cast<unsigned>(today.day()));
+        if (month > this_month || (month == this_month && day > this_day)) return false;
+    }
+    return true;
 }
 
 bool validate_azure_ad_secret(std::string_view text, std::size_t start, std::size_t end) {
@@ -154,7 +172,7 @@ bool validate_postal_address(std::string_view text, std::size_t start, std::size
 }
 
 std::string date_of_birth_expression() {
-    return R"((?i:(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})))";
+    return R"(\b(?i:(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})))";
 }
 
 std::string postal_address_expression() {

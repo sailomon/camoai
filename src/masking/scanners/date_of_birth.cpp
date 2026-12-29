@@ -23,6 +23,17 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_date_of_birth() {
             return position < n &&
                    (text[position] == '-' || text[position] == '/' || text[position] == '.');
         };
+        auto word = [&](std::size_t position) {
+            return position < n &&
+                   (std::isalnum(static_cast<unsigned char>(text[position])) != 0 || text[position] == '_');
+        };
+        auto blocks_end = [&](std::size_t position) {
+            if (position >= n) return false;
+            const auto next = static_cast<unsigned char>(text[position]);
+            if (next == '_') return true;
+            if (std::isalpha(next) == 0) return false;
+            return !((next == 'r' || next == 'R') && position + 1 < n && text[position + 1] == '.');
+        };
         auto digits_run = [&](std::size_t position) {
             std::size_t count = 0;
             while (digit(position + count)) ++count;
@@ -68,7 +79,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_date_of_birth() {
                 continue;
             }
             const auto end = parse_date(i);
-            if (end) {
+            if (end && (i == 0 || !word(i - 1)) && !blocks_end(end)) {
                 out.emplace_back(i, end);
                 i = end;
             } else {
