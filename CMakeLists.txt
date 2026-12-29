@@ -947,6 +947,9 @@ if(BUILD_TESTING)
             --binary $<TARGET_FILE:camoai>
             --output ${CMAKE_CURRENT_BINARY_DIR}/privaite_bench_synthetic.json)
         set_tests_properties(privaite_bench_synthetic PROPERTIES TIMEOUT 300)
+        add_test(NAME privaite_bench_cli COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_privaite_bench.py)
+        set_tests_properties(privaite_bench_cli PROPERTIES TIMEOUT 60)
         add_test(NAME exact_proxy_spans COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_exact_proxy.py $<TARGET_FILE:camo_exact_proxy>)
         add_test(NAME exact_spans COMMAND ${CAMOAI_PYTHON3}
