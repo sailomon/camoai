@@ -22,6 +22,16 @@ class Handler(socketserver.BaseRequestHandler):
         try:
             tls = self.server.context.wrap_socket(self.request, server_side=True)
         except (OSError, ssl.SSLError):
+            # Flush the fatal alert with a FIN and drain pending client input.
+            # Closing with unread data would send a TCP RST on Linux, which can
+            # discard the alert before the peer reads it.
+            try:
+                self.request.shutdown(socket.SHUT_WR)
+                self.request.settimeout(0.5)
+                while self.request.recv(65536):
+                    pass
+            except OSError:
+                pass
             return
         try:
             backend = socket.create_connection(("127.0.0.1", self.server.backend_port))
