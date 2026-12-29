@@ -3,9 +3,13 @@
 
 import io
 import json
+import os
+import subprocess
+import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from scripts import linux_performance as perf
@@ -81,3 +85,68 @@ class LinuxPerformanceTests(unittest.TestCase):
                 for tree in perf.TREES:
                     self.assertEqual(len(result["samples"][tree]), 5)
                     self.assertEqual(result["metrics"]["peak_rss_kib"][tree]["median"], 2048)
+
+    def test_measure_exercises_real_benchmark_fixture_and_time(self):
+        try:
+            probe = subprocess.run(
+                ["/usr/bin/time", "-f", "%M", "-o", os.devnull, "/bin/true"],
+                capture_output=True, check=False)
+        except OSError as error:
+            self.skipTest(f"GNU /usr/bin/time unavailable: {error}")
+        if probe.returncode != 0:
+            self.skipTest("GNU /usr/bin/time -f is unavailable on this platform")
+
+        with TemporaryDirectory() as directory:
+            tree = Path(directory).resolve()
+            fixture = tree / "build" / "camoai"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text(f"""#!{sys.executable}
+import json
+import sys
+from pathlib import Path
+
+tokens = sys.argv[1:]
+if not tokens or tokens[0] != "benchmark" or "--json" not in tokens:
+    raise SystemExit("expected benchmark --json invocation")
+iterations = int(tokens[tokens.index("--iterations") + 1])
+warmup = int(tokens[tokens.index("--warmup") + 1]) if "--warmup" in tokens else 1
+source = Path(tokens[tokens.index("--file") + 1])
+print(json.dumps({{
+    "iterations": iterations,
+    "warmup": warmup,
+    "sample_bytes": source.stat().st_size,
+    "blocked": 0,
+    "configuration_valid": True,
+}}))
+""")
+            fixture.chmod(0o755)
+            source = tree / "prompt.txt"
+            source.write_bytes(b"x" * 75)
+            with patch.object(perf, "ITERATIONS", 3):
+                result = perf.measure(str(tree), source, 2)
+            self.assertEqual(result["iterations"], 3)
+            self.assertEqual(result["warmup"], 2)
+            self.assertEqual(result["sample_bytes"], 75)
+            self.assertGreater(result["peak_rss_kib"], 0)
+
+    def test_measure_missing_time_tool_fails(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "prompt.txt"
+            source.write_bytes(b"sample")
+            missing = FileNotFoundError(2, "No such file or directory", "/usr/bin/time")
+            with patch.object(perf.subprocess, "check_output", side_effect=missing):
+                with self.assertRaises(FileNotFoundError):
+                    perf.measure(directory, source, 1)
+
+    def test_measure_rejects_invalid_rss_format(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "prompt.txt"
+            source.write_bytes(b"sample")
+            for rss_text in ("not-a-number\n", "", "12KiB\n"):
+                def fake_check_output(cmd, cwd):
+                    Path(cmd[cmd.index("-o") + 1]).write_text(rss_text)
+                    return json.dumps({"iterations": perf.ITERATIONS})
+                with self.subTest(rss_text=rss_text):
+                    with patch.object(perf.subprocess, "check_output", fake_check_output):
+                        with self.assertRaises(ValueError):
+                            perf.measure(directory, source, 1)
