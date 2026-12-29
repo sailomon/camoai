@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
         }
         failed |= fp || fn || wrong || imperfect_redactions;
         std::cout << camo::Json{{"detector",mode},{"samples",samples},{"precision",double(tp)/std::max(1,tp+fp)},
-            {"recall",double(tp)/(tp+fn)},{"leaks",fn},{"false_positives",fp},{"incorrect_restorations",wrong},
+            {"recall",double(tp)/std::max(1,tp+fn)},{"leaks",fn},{"false_positives",fp},{"incorrect_restorations",wrong},
             {"imperfect_redactions",imperfect_redactions},
             {"mean_mask_us",std::chrono::duration<double,std::micro>(elapsed).count()/(samples*repeats)}}.dump() << '\n';
     }
