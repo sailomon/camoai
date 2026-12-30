@@ -1135,12 +1135,14 @@ if(BUILD_TESTING)
                 string(APPEND filter ":integration/${case}")
             endif()
         endforeach()
+        set_property(DIRECTORY APPEND PROPERTY CAMOAI_REGISTERED_INTEGRATION_CASES ${ARGN})
         add_test(NAME ${name} COMMAND camo_integration_tests
             --run_test=${filter} -- $<TARGET_FILE:camoai>)
         set_tests_properties(${name} PROPERTIES TIMEOUT ${http_timeout}
             FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     endfunction()
     set(http_suites providers gateway stable websocket websocket_shutdown
+        websocket_invalid_completion_preserves_history
         sensitive_routing sensitive_route_mode sensitive_route_mode_protocols
         sensitive_redacted_routing sensitive_redacted_route_mode sensitive_alias_route
         sensitive_provider_rules sensitive_pseudonym_scope sensitive_compressed_route_mode
@@ -1224,9 +1226,15 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "WARNING: ThreadSanitizer|ERROR: AddressSanitizer|runtime error:")
     endforeach()
     add_integration_group(integration_http_encoding compressed_requests encoded_response_keys)
-    add_integration_group(integration_http_limits connection_limit_is_distinct error_metrics_without_management)
-    add_integration_group(integration_keep_alive http_keep_alive_frees_worker keep_alive_idle_eviction keep_alive_hub_trims_large_buffers)
+    add_integration_group(integration_http_limits connection_limit_is_distinct error_metrics_without_management
+        overload_retry_after_header)
+    add_integration_group(integration_keep_alive http_keep_alive_frees_worker keep_alive_idle_eviction
+        keep_alive_hub_trims_large_buffers keep_alive_max_requests_closes_connection)
     add_integration_group(integration_keep_alive_idle keep_alive_idle_timeout)
+    add_integration_group(integration_shutdown_grace shutdown_grace_does_not_delay_idle_exit
+        shutdown_grace_deadline_covers_slow_upload shutdown_grace_completes_in_flight_upload
+        shutdown_grace_drains_parked_keep_alive_request shutdown_cancels_upstream_retry_wait
+        second_shutdown_signal_forces_immediate_exit)
     add_integration_group(integration_streaming passthrough_streaming passthrough_gemini_streaming stream_handoff_frees_http_worker stream_handoff)
     add_integration_group(integration_jobs background_job_scope local_messages_gateway)
     add_integration_group(integration_shadow_mode shadow_mode_audit_only)
@@ -1235,9 +1243,14 @@ if(BUILD_TESTING)
     add_integration_group(integration_discovery_stream discovery_only_stream)
     add_integration_group(integration_dashboard local_dashboard dashboard_inspect_config_and_pagination management_endpoints
         trace_stream_event inspect_enrichment_restore_and_validation
-        doctor_validation_and_configuration doctor_requires_dashboard
+        inspect_credential_fields_keep_stronger_actions inspect_semantic_restore_and_redaction_matching
+        detection_counts_disabled_hides_trace_counts
+        doctor_validation_and_configuration doctor_validation_with_detection_counts_disabled
+        doctor_requires_dashboard
         shadow_trace_metadata passthrough_trace_metadata
-        settings_defaults_and_updates_include_server_keys)
+        settings_defaults_and_updates_include_server_keys
+        settings_concurrent_disjoint_updates_persist settings_partial_revert_reloads_active_policy
+        settings_null_credential_fields_restore_defaults)
     add_integration_group(integration_json_filter json_filter_value_types)
     add_integration_group(integration_management_profiles profiles_and_routes)
     add_integration_group(integration_management_profile_reload management_reload_in_flight
@@ -1258,7 +1271,8 @@ if(BUILD_TESTING)
     add_integration_group(integration_protocol_tool_blocks responses_tool_result_block_lists_are_checked)
     add_integration_group(integration_gateway_auth gateway_auth_scopes_and_management gateway_limits_and_leases)
     add_integration_group(integration_gateway_rotation_reload gateway_rotation_and_reload)
-    add_integration_group(integration_gateway_credential_fingerprint gateway_credential_fingerprint_uses_ephemeral_key)
+    add_integration_group(integration_gateway_credential_fingerprint gateway_credential_fingerprint_uses_ephemeral_key
+        gateway_credential_fingerprint_uses_configured_key)
     add_integration_group(integration_gateway_websocket_jobs gateway_websocket_and_background_jobs)
     add_integration_group(integration_reject_management_settings reject_invalid_management_settings)
     add_integration_group(integration_reject_management_shape reject_invalid_management_shape)
@@ -1274,6 +1288,16 @@ if(BUILD_TESTING)
     add_integration_group(integration_reject_server_limits reject_invalid_server_limits)
     add_integration_group(integration_reject_privacy_fields reject_invalid_privacy_fields)
     add_integration_group(integration_reject_privacy_shape reject_invalid_privacy_shape)
+    add_integration_group(integration_reject_server_network reject_invalid_server_network)
+    get_directory_property(camo_registered_integration_cases CAMOAI_REGISTERED_INTEGRATION_CASES)
+    string(REPLACE ";" "\n" camo_registered_integration_lines "${camo_registered_integration_cases}")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/registered_integration_cases.txt"
+        CONTENT "${camo_registered_integration_lines}\n")
+    add_test(NAME integration_case_registration COMMAND ${CMAKE_COMMAND}
+        -DBINARY=$<TARGET_FILE:camo_integration_tests>
+        -DREGISTERED_FILE=${CMAKE_CURRENT_BINARY_DIR}/registered_integration_cases.txt
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration_case_registration.cmake)
+    set_tests_properties(integration_case_registration PROPERTIES TIMEOUT 60)
 endif()
 
 option(CAMOAI_COVERAGE "Instrument CamoAI sources for LLVM coverage" OFF)

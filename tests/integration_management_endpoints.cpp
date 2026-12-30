@@ -4,8 +4,11 @@
 #include "integration_fixture.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <initializer_list>
 #include <set>
+#include <thread>
 
 namespace {
 
@@ -532,6 +535,202 @@ BOOST_FIXTURE_TEST_CASE(doctor_validation_and_configuration, Fixture) {
     BOOST_CHECK_EQUAL(blocked.at("restore").at("reason"), "blocked");
     BOOST_CHECK_EQUAL(report.at("summary").at("failed"), 0);
     BOOST_CHECK(report.at("summary").at("ok") == true);
+
+}
+
+BOOST_FIXTURE_TEST_CASE(doctor_validation_with_detection_counts_disabled, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {
+        {"management", {{"enabled", true}, {"dashboard", true}, {"include_detection_counts", false},
+                        {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
+        {"disabled", {"aws"}},
+        {"pseudonyms", {{"enabled", true}, {"key_env", "TEST_PSEUDONYM_KEY"}}},
+        {"server", {{"workers", 1}, {"max_connections", 8}, {"max_request_bytes", 1024}}}
+    };
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    tcp::socket socket(io);
+    socket.connect(endpoint);
+    Request request{http::verb::post, "/doctor", 11};
+    request.set(http::field::host, "localhost");
+    request.set(http::field::authorization, "Bearer admin-key");
+    request.set(http::field::content_type, "application/json");
+    request.body() = "{}";
+    request.prepare_payload();
+    http::write(socket, request);
+    const auto response = local(std::move(socket));
+    BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+    const auto report = Json::parse(response.body());
+    const auto& summary = report.at("summary");
+    BOOST_CHECK_EQUAL(summary.at("total"), 9);
+    BOOST_CHECK_EQUAL(summary.at("passed"), 8);
+    BOOST_CHECK_EQUAL(summary.at("failed"), 0);
+    BOOST_CHECK_EQUAL(summary.at("skipped"), 1);
+    BOOST_CHECK(summary.at("ok") == true);
+    bool email_passed = false;
+    for (const auto& result : report.at("results")) {
+        if (result.at("id") == "email") {
+            BOOST_CHECK_EQUAL(result.at("status"), "pass");
+            BOOST_CHECK(result.at("pass") == true);
+            email_passed = true;
+        }
+    }
+    BOOST_CHECK(email_passed);
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(detection_counts_disabled_hides_trace_counts, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {
+        {"management", {{"enabled", true}, {"dashboard", true}, {"include_detection_counts", false},
+                        {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
+        {"disabled", {"aws"}},
+        {"patterns", {{"customer", "CUST-[0-9]{6}"}}},
+        {"server", {{"workers", 1}, {"max_connections", 8}, {"max_request_bytes", 1024}}}
+    };
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto request = [&](http::verb method, const std::string& target, const std::string& body = "") {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request req{method, target, 11};
+        req.set(http::field::host, "localhost");
+        req.set(http::field::authorization, "Bearer admin-key");
+        if (method == http::verb::post) {
+            req.set(http::field::content_type, "application/json");
+            req.body() = body;
+        }
+        req.prepare_payload();
+        http::write(socket, req);
+        return local(std::move(socket));
+    };
+    const auto email = std::string("alice@example.org");
+    const auto key = std::string("sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz123456");
+    const auto response = request(http::verb::post, "/inspect",
+                                  Json{{"text", "Contact " + email + " key " + key}}.dump());
+    BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+    const auto traces_response = request(http::verb::get, "/traces?limit=100");
+    BOOST_REQUIRE_EQUAL(traces_response.result_int(), 200u);
+    const auto events = Json::parse(traces_response.body()).at("events");
+    BOOST_REQUIRE(!events.empty());
+    const auto& trace = events.back();
+    BOOST_CHECK(trace.at("request_id").get<std::string>().starts_with("inspect-"));
+    BOOST_CHECK(!trace.contains("detections"));
+    BOOST_CHECK(!trace.contains("actions"));
+    BOOST_REQUIRE(trace.contains("restore"));
+    BOOST_CHECK(trace.at("restore").at("enabled") == true);
+    BOOST_CHECK(trace.at("restore").at("applied") == true);
+    BOOST_CHECK(!trace.at("restore").contains("masked_tokens"));
+    BOOST_CHECK(!trace.at("restore").contains("redacted_values"));
+    BOOST_CHECK(!trace.at("restore").contains("irreversible_redactions"));
+    BOOST_CHECK(!trace.dump().contains(email));
+    BOOST_CHECK(!trace.dump().contains(key));
+}
+
+BOOST_FIXTURE_TEST_CASE(inspect_semantic_restore_and_redaction_matching, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {
+        {"management", {{"enabled", true}, {"dashboard", true}, {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
+        {"credentials", {{"action", "mask"}}},
+        {"disabled", {"aws"}},
+        {"server", {{"workers", 1}, {"max_connections", 8}, {"max_request_bytes", 4096}}}
+    };
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto request = [&](const Json& body) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request req{http::verb::post, "/inspect", 11};
+        req.set(http::field::host, "localhost");
+        req.set(http::field::authorization, "Bearer admin-key");
+        req.set(http::field::content_type, "application/json");
+        req.body() = body.dump();
+        req.prepare_payload();
+        http::write(socket, req);
+        return local(std::move(socket));
+    };
+    for (const auto* arguments : {
+             R"({"password": "abcdef"})",
+             R"({"note": "neutral", "password": "abcdef"})",
+             R"({"password": "abcdef", "note": "neutral"})"}) {
+        BOOST_TEST_CONTEXT(arguments) {
+            const auto response = request(Json{
+                {"protocol", "responses"}, {"model", "mock"},
+                {"input", Json::array({{{"type", "function_call"}, {"arguments", std::string(arguments)}}})}});
+            BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+            BOOST_CHECK(!response.body().contains("abcdef"));
+            const auto body = Json::parse(response.body());
+            BOOST_CHECK(body.at("blocked") == false);
+            BOOST_CHECK(body.at("restore").at("reversible_verified") == true);
+            BOOST_CHECK(body.at("restore").at("verified") == true);
+        }
+    }
+    for (const auto* text : {
+             R"(alice@example.org password="abc xyz" xyz)",
+             R"(alice@example.org password="x y" x y)",
+             R"(alice@example.org password="abc xyz" middle password="abc xyz" xyz)",
+             R"(alice@example.org password="one two" password="three four")"}) {
+        BOOST_TEST_CONTEXT(text) {
+            const auto response = request(Json{{"text", text}});
+            BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+            const auto body = Json::parse(response.body());
+            BOOST_CHECK(body.at("blocked") == false);
+            BOOST_CHECK(body.at("restore").at("reversible_verified") == true);
+            BOOST_CHECK(body.at("restore").at("verified") == false);
+            BOOST_CHECK_EQUAL(body.at("restore").at("reason"), "irreversible_redactions");
+        }
+    }
+}
+
+BOOST_FIXTURE_TEST_CASE(inspect_credential_fields_keep_stronger_actions, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {
+        {"management", {{"enabled", true}, {"dashboard", true}, {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
+        {"credentials", {{"action", "mask"}}},
+        {"patterns", {{"restricted", {{"literal", "Project [A]+"}, {"action", "block"}}}}},
+        {"server", {{"workers", 1}, {"max_connections", 8}, {"max_request_bytes", 4096}}}
+    };
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto inspect = [&](const Json& body) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request req{http::verb::post, "/inspect", 11};
+        req.set(http::field::host, "localhost");
+        req.set(http::field::authorization, "Bearer admin-key");
+        req.set(http::field::content_type, "application/json");
+        req.body() = body.dump();
+        req.prepare_payload();
+        http::write(socket, req);
+        const auto response = local(std::move(socket));
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body());
+    };
+    auto response_request = [](const std::string& arguments) {
+        return Json{{"protocol", "responses"}, {"model", "mock"},
+                    {"input", Json::array({{{"type", "function_call"}, {"arguments", arguments}}})}};
+    };
+    for (const auto* arguments : {
+             R"({"note":"Project [A]+"})",
+             R"({"password":"Project [A]+"})",
+             R"({"password":["safe","Project [A]+"]})"}) {
+        const auto body = inspect(response_request(arguments));
+        BOOST_CHECK_EQUAL(body.at("blocked"), true);
+    }
+    const std::string aws = "AKIA0000000000000000";
+    auto body = inspect(response_request(Json{{"password", aws}}.dump()));
+    BOOST_CHECK(body.at("blocked") == false);
+    BOOST_CHECK(body.at("masked").dump().contains("[REDACTED]"));
+    BOOST_CHECK(!body.at("masked").dump().contains(aws));
+    BOOST_CHECK_GE(body.at("detections").at("aws").get<std::size_t>(), 1u);
+    BOOST_CHECK_GE(body.at("actions").at("redacted").get<std::size_t>(), 1u);
+    BOOST_CHECK_EQUAL(body.at("restore").at("reason"), "irreversible_redactions");
+    body = inspect(response_request(Json{{"password", Json::array({aws, "abcdef"})}}.dump()));
+    BOOST_CHECK(body.at("blocked") == false);
+    BOOST_CHECK(body.at("masked").dump().contains("[REDACTED]"));
+    BOOST_CHECK(!body.at("masked").dump().contains(aws));
+    BOOST_CHECK_GE(body.at("actions").at("redacted").get<std::size_t>(), 1u);
+    BOOST_CHECK_GE(body.at("actions").at("masked").get<std::size_t>(), 1u);
 }
 
 BOOST_FIXTURE_TEST_CASE(doctor_requires_dashboard, Fixture) {
@@ -805,6 +1004,154 @@ BOOST_FIXTURE_TEST_CASE(settings_defaults_and_updates_include_server_keys, Fixtu
     BOOST_CHECK_EQUAL(after.at("server.upstream_retry_backoff_ms"), 25);
     BOOST_CHECK_EQUAL(after.at("server.shutdown_grace_seconds"), 12);
     BOOST_CHECK_EQUAL(after.at("server.overload_retry_after_seconds"), 9);
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(settings_concurrent_disjoint_updates_persist, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {{"management", {{"enabled", true}, {"dashboard", true}, {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
+                   {"server", {{"workers", 2}, {"max_connections", 8}, {"max_concurrent_requests", 2}}}};
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    std::atomic_bool go{false};
+    std::array<unsigned, 2> statuses{};
+    std::array<std::string, 2> bodies;
+    const std::array<Json, 2> updates = {
+        Json{{"server.keep_alive_max_requests", 8}},
+        Json{{"server.upstream_max_attempts", 2}}
+    };
+    std::array<std::thread, 2> clients;
+    for (std::size_t i = 0; i < clients.size(); ++i) {
+        clients[i] = std::thread([&, i] {
+            while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
+            net::io_context client_io;
+            tcp::socket socket(client_io);
+            socket.connect(endpoint);
+            Request request{http::verb::post, "/settings", 11};
+            request.set(http::field::host, "localhost");
+            request.set(http::field::authorization, "Bearer admin-key");
+            request.set(http::field::content_type, "application/json");
+            request.body() = updates[i].dump();
+            request.prepare_payload();
+            http::write(socket, request);
+            const auto response = receive(std::move(socket));
+            statuses[i] = response.result_int();
+            bodies[i] = response.body();
+        });
+    }
+    go.store(true, std::memory_order_release);
+    for (auto& client : clients) client.join();
+    for (std::size_t i = 0; i < clients.size(); ++i) {
+        BOOST_REQUIRE_EQUAL(statuses[i], 200u);
+        BOOST_CHECK(Json::parse(bodies[i]).at("saved") == true);
+    }
+    net::io_context client_io;
+    tcp::socket socket(client_io);
+    socket.connect(endpoint);
+    Request request{http::verb::get, "/settings", 11};
+    request.set(http::field::host, "localhost");
+    request.set(http::field::authorization, "Bearer admin-key");
+    http::write(socket, request);
+    const auto response = receive(std::move(socket));
+    BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+    const auto values = Json::parse(response.body()).at("values");
+    BOOST_CHECK_EQUAL(values.at("server.keep_alive_max_requests"), 8);
+    BOOST_CHECK_EQUAL(values.at("server.upstream_max_attempts"), 2);
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(settings_partial_revert_reloads_active_policy, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {
+        {"enforcement", "enforce"},
+        {"management", {{"enabled", true}, {"dashboard", true}, {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
+        {"patterns", {{"customer", "CUST-[0-9]{6}"}}},
+        {"server", {{"workers", 1}, {"max_connections", 4}, {"max_concurrent_requests", 1}}}
+    };
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto request = [&](http::verb method, const std::string& target, const Json* body = nullptr) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request req{method, target, 11};
+        req.set(http::field::host, "localhost");
+        req.set(http::field::authorization, "Bearer admin-key");
+        if (body) {
+            req.set(http::field::content_type, "application/json");
+            req.body() = body->dump();
+        }
+        req.prepare_payload();
+        http::write(socket, req);
+        const auto response = local(std::move(socket));
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body());
+    };
+    auto inspect_mode = [&] {
+        const Json inspect = {{"text", "Customer email: alice@example.com"}};
+        return request(http::verb::post, "/inspect", &inspect).at("trace").at("mode");
+    };
+    BOOST_CHECK_EQUAL(inspect_mode(), "enforce");
+    const Json first_updates = {{"enforcement", "shadow"}, {"server.keep_alive_max_requests", 8}};
+    const auto first = request(http::verb::post, "/settings", &first_updates);
+    BOOST_CHECK(first.at("saved") == true);
+    BOOST_CHECK(first.contains("restart_required"));
+    BOOST_CHECK(!first.contains("reloaded"));
+    BOOST_CHECK_EQUAL(request(http::verb::get, "/stats").at("reloads"), 0);
+    BOOST_CHECK_EQUAL(inspect_mode(), "enforce");
+
+    const Json second_updates = {{"server.keep_alive_max_requests", 0}};
+    const auto second = request(http::verb::post, "/settings", &second_updates);
+    BOOST_CHECK(second.at("saved") == true);
+    BOOST_CHECK(second.at("restart_required").empty());
+    BOOST_CHECK(second.at("reloaded") == true);
+    BOOST_CHECK_EQUAL(request(http::verb::get, "/stats").at("reloads"), 1);
+    BOOST_CHECK_EQUAL(inspect_mode(), "shadow");
+    proxy.terminate_cleanly();
+}
+
+BOOST_FIXTURE_TEST_CASE(settings_null_credential_fields_restore_defaults, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    Json config = {{"management", {{"enabled", true}, {"dashboard", true}, {"api_key_env", "CAMOAI_ADMIN_KEY"}}},
+                   {"server", {{"workers", 1}, {"max_connections", 4}, {"max_concurrent_requests", 1}}}};
+    proxy.launch(config, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto request = [&](http::verb method, const std::string& target, const Json& body) {
+        tcp::socket socket(io);
+        socket.connect(endpoint);
+        Request req{method, target, 11};
+        req.set(http::field::host, "localhost");
+        req.set(http::field::authorization, "Bearer admin-key");
+        req.set(http::field::content_type, "application/json");
+        req.body() = body.dump();
+        req.prepare_payload();
+        http::write(socket, req);
+        const auto response = local(std::move(socket));
+        BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
+        return Json::parse(response.body());
+    };
+    auto inspect_password = [&]() {
+        return request(http::verb::post, "/inspect", Json{
+            {"protocol", "responses"}, {"model", "mock"},
+            {"input", Json::array({{{"type", "function_call"},
+                                    {"arguments", R"({"password":"abcdef"})"}}})}});
+    };
+    const auto initial = inspect_password();
+    BOOST_CHECK(!initial.at("masked").dump().contains("abcdef"));
+    BOOST_CHECK_GE(initial.at("detections").at("credential").get<std::size_t>(), 1u);
+
+    const auto restricted = request(http::verb::post, "/settings",
+        Json{{"credentials.fields", Json::array({"custom_secret"})}});
+    BOOST_CHECK_EQUAL(restricted.at("saved"), true);
+    const auto narrowed = inspect_password();
+    BOOST_CHECK(narrowed.at("masked").dump().contains("abcdef"));
+    BOOST_CHECK(!narrowed.at("detections").contains("credential"));
+
+    const auto restored = request(http::verb::post, "/settings",
+        Json{{"credentials.fields", nullptr}});
+    BOOST_CHECK_EQUAL(restored.at("saved"), true);
+    const auto reopened = inspect_password();
+    BOOST_CHECK(!reopened.at("masked").dump().contains("abcdef"));
+    BOOST_CHECK_GE(reopened.at("detections").at("credential").get<std::size_t>(), 1u);
     proxy.terminate_cleanly();
 }
 
