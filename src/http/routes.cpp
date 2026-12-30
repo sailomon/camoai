@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace camo::routes {
 namespace {
@@ -152,46 +153,79 @@ void restore_json_counted(Json& value, Masking& masking, std::size_t& tokens,
 bool redaction_match(std::string_view restored, std::string_view original) {
     constexpr std::string_view marker = "[REDACTED]";
     if (restored.find(marker) == std::string_view::npos) return restored == original;
-    std::size_t offset = 0;
-    std::size_t source = 0;
-    bool wildcard = false;
-    while (true) {
+    std::vector<std::string_view> literals;
+    for (std::size_t offset = 0;;) {
         const auto next = restored.find(marker, offset);
-        const auto segment = restored.substr(offset, next == std::string_view::npos ? std::string_view::npos : next - offset);
-        if (wildcard) {
-            const auto found = original.find(segment, source);
-            if (found == std::string_view::npos) return false;
-            source = found + segment.size();
-        } else {
-            if (original.substr(source, segment.size()) != segment) return false;
-            source += segment.size();
-        }
-        if (next == std::string_view::npos) return source == original.size();
+        literals.push_back(restored.substr(offset, next == std::string_view::npos
+                                                       ? std::string_view::npos : next - offset));
+        if (next == std::string_view::npos) break;
         offset = next + marker.size();
-        wildcard = true;
-        if (offset == restored.size()) return true;
     }
+    const auto& first = literals.front();
+    if (original.size() < first.size() || original.substr(0, first.size()) != first) return false;
+    std::size_t source = first.size();
+    for (std::size_t i = 1; i + 1 < literals.size(); ++i) {
+        const auto found = original.find(literals[i], source);
+        if (found == std::string_view::npos) return false;
+        source = found + literals[i].size();
+    }
+    const auto& last = literals.back();
+    if (last.size() > original.size() - source) return false;
+    if (original.substr(original.size() - last.size()) != last) return false;
+    return true;
 }
 
-bool redaction_json_match(const Json& restored, const Json& original) {
+bool redaction_json_semantic_match(const Json& restored, const Json& original,
+                                   bool decode_tools, bool tool_result) {
     if (restored.is_string() && original.is_string())
         return redaction_match(restored.get_ref<const std::string&>(),
                                original.get_ref<const std::string&>());
     if (restored.is_array() && original.is_array()) {
         if (restored.size() != original.size()) return false;
         for (std::size_t i = 0; i < restored.size(); ++i)
-            if (!redaction_json_match(restored[i], original[i])) return false;
+            if (!redaction_json_semantic_match(restored[i], original[i], decode_tools, tool_result)) return false;
         return true;
     }
     if (restored.is_object() && original.is_object()) {
         if (restored.size() != original.size()) return false;
+        const auto type = restored.find("type");
+        tool_result = tool_result || restored.contains("functionResponse") ||
+            restored.contains("function_response") ||
+            (type != restored.end() && type->is_string() &&
+             (*type == "tool_result" || *type == "function_call_output" ||
+              *type == "custom_tool_call_output" || *type == "mcp_call_output")) ||
+            (restored.contains("role") && restored.at("role") == "tool");
         for (auto it = restored.begin(); it != restored.end(); ++it) {
             const auto found = original.find(it.key());
-            if (found == original.end() || !redaction_json_match(it.value(), *found)) return false;
+            if (found == original.end()) return false;
+            const bool embedded_key = decode_tools &&
+                (it.key() == "arguments" || it.key() == "output" ||
+                 (it.key() == "content" && tool_result));
+            if (embedded_key && it.value().is_string() && found->is_string()) {
+                const auto& restored_text = it.value().get_ref<const std::string&>();
+                const auto& original_text = found->get_ref<const std::string&>();
+                bool parsed = false;
+                try {
+                    const auto r = parse_json(restored_text);
+                    const auto o = parse_json(original_text);
+                    if (r.is_structured() && o.is_structured()) {
+                        if (!redaction_json_semantic_match(r, o, false, tool_result)) return false;
+                        parsed = true;
+                    }
+                } catch (const std::exception&) {
+                }
+                if (!parsed && !redaction_match(restored_text, original_text)) return false;
+            } else if (!redaction_json_semantic_match(it.value(), *found, decode_tools, tool_result)) {
+                return false;
+            }
         }
         return true;
     }
     return restored == original;
+}
+
+bool redaction_json_match(const Json& restored, const Json& original) {
+    return redaction_json_semantic_match(restored, original, true, false);
 }
 
 struct InspectOutcome {
@@ -262,16 +296,14 @@ std::expected<InspectOutcome, RequestError> inspect_request(const Config& config
                             masking, masked.get_ref<const std::string&>(), restored_tokens,
                             [&](std::string_view secret) { return original_text.find(secret) != std::string::npos; });
                         reversible_verified = restored_tokens > 0 &&
-                            (counts.redacted > 0 ? redaction_match(restored, original_text)
-                                                 : restored == original_text);
+                            redaction_match(restored, original_text);
                     } else {
                         Json restored = masked;
                         restore_json_counted(
                             restored, masking, restored_tokens,
                             [&](std::string_view secret) { return json_contains(original, secret); });
                         reversible_verified = restored_tokens > 0 &&
-                            (counts.redacted > 0 ? redaction_json_match(restored, original)
-                                                 : restored == original);
+                            redaction_json_match(restored, original);
                     }
                 } else {
                     reversible_verified = true;

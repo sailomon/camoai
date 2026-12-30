@@ -325,8 +325,12 @@ void Management::record(const RequestEvent& e) {
             trace["actions"] = {{"masked", c.masked}, {"redacted", c.redacted}};
         }
         if (e.masking) {
-            Json restore{{"enabled", e.restore_enabled}, {"masked_tokens", c.masked},
-                         {"redacted_values", c.redacted}, {"irreversible_redactions", c.redacted > 0}};
+            Json restore{{"enabled", e.restore_enabled}};
+            if (settings_.counts) {
+                restore["masked_tokens"] = c.masked;
+                restore["redacted_values"] = c.redacted;
+                restore["irreversible_redactions"] = c.redacted > 0;
+            }
             if (!e.restore_enabled) restore["skipped"] = true;
             else {
                 if (e.restore_applied) restore["applied"] = true;
