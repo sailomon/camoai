@@ -96,6 +96,7 @@ bool Management::matches_query(const Dropped& dropped, const EventQuery& query) 
 
 EventQuery::EventQuery(std::string_view target) {
     audit = target.starts_with("/audit");
+    trace = !audit && target.starts_with("/traces");
     const auto pos = target.find('?');
     stream = target.substr(0, pos).ends_with("/stream");
     if (pos == target.npos) return;
@@ -126,10 +127,15 @@ EventQuery::EventQuery(std::string_view target) {
                 else limit = static_cast<unsigned>(n);
                 filters[key].push_back(value);
             } else {
-                if (!valid_filter_field(key)) throw std::invalid_argument("Unknown filter");
-                if ((!audit && (key == "decision" || key == "would_decision")) ||
-                    (audit && (key == "level" || key == "component")))
-                    throw std::invalid_argument("Unknown filter");
+                if (trace) {
+                    if (key != "request_id" || filters.contains(key))
+                        throw std::invalid_argument("Unknown filter");
+                } else {
+                    if (!valid_filter_field(key)) throw std::invalid_argument("Unknown filter");
+                    if ((!audit && (key == "decision" || key == "would_decision")) ||
+                        (audit && (key == "level" || key == "component")))
+                        throw std::invalid_argument("Unknown filter");
+                }
                 filters[key].push_back(value);
             }
         }
@@ -157,7 +163,7 @@ bool Management::authorized(std::string_view header) const {
 
 void Management::expire(Clock::time_point now) {
     while (!latency_.empty() && now - latency_.front().at > std::chrono::minutes(5)) latency_.pop_front();
-    for (auto history : {&logs_, &audit_}) {
+    for (auto history : {&logs_, &audit_, &traces_}) {
         auto& entries = history->entries;
         while (!entries.empty() && (entries.size() > settings_.capacity ||
                now - entries.front().created >= std::chrono::minutes(settings_.retention_minutes))) {
@@ -176,8 +182,10 @@ void Management::expire(Clock::time_point now) {
 }
 
 void Management::record(const RequestEvent& e) {
-    if (e.blocked) settings_.notifications.emit(Notifications::Kind::blocked);
-    if (e.error_code == errors::detector.code) settings_.notifications.emit(Notifications::Kind::detection);
+    if (!e.inspection) {
+        if (e.blocked) settings_.notifications.emit(Notifications::Kind::blocked);
+        if (e.error_code == errors::detector.code) settings_.notifications.emit(Notifications::Kind::detection);
+    }
     if (!e.provider && !e.ingress) return;
     const bool has_error = !e.error_code.empty();
     if (settings_.bearer.empty() && !output.enabled()) {
@@ -207,7 +215,7 @@ void Management::record(const RequestEvent& e) {
     if (!e.gateway_credential.empty()) base["gateway_credential"] = e.gateway_credential;
     base["transport"] = e.websocket ? "websocket" : "http";
     if (!e.error_code.empty()) base["error_code"] = e.error_code;
-    base["mode"] = e.shadow ? "shadow" : "enforce";
+    base["mode"] = e.shadow ? "shadow" : e.passthrough ? "passthrough" : "enforce";
     if (e.shadow) {
         base["would_decision"] = would_decision;
         base["would_route"] = would_routed;
@@ -218,74 +226,82 @@ void Management::record(const RequestEvent& e) {
     }
     if (settings_.timings) base["duration_ms"] = std::chrono::duration<double, std::milli>(now - e.start).count();
     std::unique_lock lock(mutex_);
-    base["request_id"] = std::to_string(++completed_);
-    latency_.push_back({now, e.processing_ms > 0 ? e.processing_ms : std::chrono::duration<double, std::milli>(now - e.start).count()});
-    if (latency_.size() > 4096) latency_.pop_front();
-    if (e.status) ++status_codes_[e.status];
-    if (has_error) ++errors_[std::string(e.error_code)];
-    input_tokens_ += e.input_tokens;
-    output_tokens_ += e.output_tokens;
-    if (e.input_tokens || e.output_tokens) ++token_reports_;
-    if (e.prompt_bytes && (e.sent_bytes || e.blocked)) {
-        const auto estimate = [](std::uint64_t bytes) { return (bytes + 3) / 4; };
-        std::uint64_t baseline = 0, sent = 0;
-        if (e.input_tokens && e.sent_bytes) {
-            sent = e.input_tokens;
-            baseline = (sent * e.prompt_bytes + e.sent_bytes / 2) / e.sent_bytes;
-        } else {
-            baseline = estimate(e.prompt_bytes);
-            sent = e.sent_bytes ? estimate(e.sent_bytes) : 0;
+    const std::uint64_t request_sequence = e.inspection ? 0 : ++completed_;
+    base["request_id"] = e.inspection
+        ? std::string(e.doctor ? "doctor-" : "inspect-") + std::to_string(++inspection_completed_)
+        : std::to_string(request_sequence);
+    if (!e.inspection) {
+        latency_.push_back({now, e.processing_ms > 0 ? e.processing_ms : std::chrono::duration<double, std::milli>(now - e.start).count()});
+        if (latency_.size() > 4096) latency_.pop_front();
+        if (e.status) ++status_codes_[e.status];
+        if (has_error) ++errors_[std::string(e.error_code)];
+        input_tokens_ += e.input_tokens;
+        output_tokens_ += e.output_tokens;
+        if (e.input_tokens || e.output_tokens) ++token_reports_;
+        if (e.prompt_bytes && (e.sent_bytes || e.blocked)) {
+            const auto estimate = [](std::uint64_t bytes) { return (bytes + 3) / 4; };
+            std::uint64_t baseline = 0, sent = 0;
+            if (e.input_tokens && e.sent_bytes) {
+                sent = e.input_tokens;
+                baseline = (sent * e.prompt_bytes + e.sent_bytes / 2) / e.sent_bytes;
+            } else {
+                baseline = estimate(e.prompt_bytes);
+                sent = e.sent_bytes ? estimate(e.sent_bytes) : 0;
+            }
+            token_baseline_ += baseline;
+            token_sent_ += sent;
+            ++token_impact_reports_;
         }
-        token_baseline_ += baseline;
-        token_sent_ += sent;
-        ++token_impact_reports_;
-    }
-    masked_ += e.counts.masked;
-    redacted_ += e.counts.redacted;
-    would_masked_ += e.counts.would_masked;
-    would_redacted_ += e.counts.would_redacted;
-    would_blocked_ += e.counts.would_blocked;
-    would_flagged_ += e.counts.would_flagged;
-    if (e.shadow && (e.counts.would_masked || e.counts.would_redacted || e.counts.would_blocked ||
-                     e.counts.would_flagged))
-        ++would_act_;
-    would_routed_ += would_routed ? 1 : 0;
-    shadow_errors_ += e.counts.shadow_errors;
-    if (!e.shadow) {
-        const auto breakdown = detection_breakdown(e.counts);
-        for (const auto& [name, value] : breakdown.items()) {
-            const auto count = value.get<std::size_t>();
-            if (count) masked_types_[name] += count;
+        masked_ += e.counts.masked;
+        redacted_ += e.counts.redacted;
+        would_masked_ += e.counts.would_masked;
+        would_redacted_ += e.counts.would_redacted;
+        would_blocked_ += e.counts.would_blocked;
+        would_flagged_ += e.counts.would_flagged;
+        if (e.shadow && (e.counts.would_masked || e.counts.would_redacted || e.counts.would_blocked ||
+                         e.counts.would_flagged))
+            ++would_act_;
+        would_routed_ += would_routed ? 1 : 0;
+        shadow_errors_ += e.counts.shadow_errors;
+        if (!e.shadow) {
+            const auto breakdown = detection_breakdown(e.counts);
+            for (const auto& [name, value] : breakdown.items()) {
+                const auto count = value.get<std::size_t>();
+                if (count) masked_types_[name] += count;
+            }
         }
-    }
-    if (output.enabled() && (failed || !settings_.warnings_only)) {
-        auto metadata = base;
-        metadata["level"] = failed ? "warn" : "info";
-        metadata["decision"] = e.blocked ? "blocked" : failed ? "failed" : e.counts.redacted ? "redacted" : e.counts.masked ? "masked" : "allowed";
-        output.submit(metadata);
+        if (output.enabled() && (failed || !settings_.warnings_only)) {
+            auto metadata = base;
+            metadata["level"] = failed ? "warn" : "info";
+            metadata["decision"] = e.blocked ? "blocked" : failed ? "failed" : e.counts.redacted ? "redacted" : e.counts.masked ? "masked" : "allowed";
+            output.submit(metadata);
+        }
     }
     if (settings_.bearer.empty()) return;
-    if (e.blocked) ++blocked_;
-    else if (failed) ++failed_;
-    auto append = [&](History& history, Json data) {
+    if (!e.inspection) {
+        if (e.blocked) ++blocked_;
+        else if (failed) ++failed_;
+    }
+    auto append = [&](History& history, Json data, std::uint64_t sequence) {
         data.update(base);
-        history.entries.push_back({Clock::now(), completed_, std::make_shared<const Json>(std::move(data))});
+        history.entries.push_back({Clock::now(), sequence, std::make_shared<const Json>(std::move(data))});
         history.facet_valid = false;
     };
-    if (settings_.logs && (failed || !settings_.warnings_only)) {
+    if (!e.inspection && settings_.logs && (failed || !settings_.warnings_only)) {
         append(logs_, {{"level", failed ? "warn" : "info"}, {"component", "proxy"},
                        {"message", e.blocked ? "Request blocked" : e.error_code == errors::stream_interrupted ? "Stream interrupted" :
-                                   failed ? "Request failed" : "Request completed"}});
+                                   failed ? "Request failed" : "Request completed"}}, request_sequence);
     }
-    if (settings_.audit) {
-        Json rules = Json::object();
-        if (e.provider && e.provider->rule_counts.is_object()) rules = e.provider->rule_counts;
-        for (auto key : {"builtin","custom","ner","total"})
-            rules[key] = rule_count(rules, key);
-        rules["custom"] = saturating_add(rules["custom"].get<std::size_t>(), e.app_rules);
-        rules["total"] = saturating_add(rules["total"].get<std::size_t>(), e.app_rules);
-        Json data{{"rules", rules}, {"decision", e.blocked ? "blocked" : failed ? "failed" :
-                               c.redacted ? "redacted" : c.masked ? "masked" : "allowed"},
+    Json rules = Json::object();
+    if (e.provider && e.provider->rule_counts.is_object()) rules = e.provider->rule_counts;
+    for (auto key : {"builtin","custom","ner","total"})
+        rules[key] = rule_count(rules, key);
+    rules["custom"] = saturating_add(rules["custom"].get<std::size_t>(), e.app_rules);
+    rules["total"] = saturating_add(rules["total"].get<std::size_t>(), e.app_rules);
+    const char* decision = e.blocked ? "blocked" : failed ? "failed" :
+        c.redacted ? "redacted" : c.masked ? "masked" : "allowed";
+    if (!e.inspection && settings_.audit) {
+        Json data{{"rules", rules}, {"decision", decision},
                   {"cache_hits", c.hits}, {"cache_misses", c.misses}, {"cache_waits", c.waits}};
         if (settings_.counts) {
             data["detections"] = detection_breakdown(c);
@@ -297,7 +313,42 @@ void Management::record(const RequestEvent& e) {
             data["upstream_backoff_ms"] = e.upstream_backoff_ms;
             data["processing_ms"] = e.processing_ms;
         }
-        append(audit_, std::move(data));
+        append(audit_, std::move(data), request_sequence);
+    }
+    {
+        Json trace = base;
+        trace["decision"] = decision;
+        trace["rules"] = rules;
+        trace["cache"] = {{"hits", c.hits}, {"misses", c.misses}, {"waits", c.waits}};
+        if (settings_.counts) {
+            trace["detections"] = detection_breakdown(c);
+            trace["actions"] = {{"masked", c.masked}, {"redacted", c.redacted}};
+        }
+        if (e.masking) {
+            Json restore{{"enabled", e.restore_enabled}, {"masked_tokens", c.masked},
+                         {"redacted_values", c.redacted}, {"irreversible_redactions", c.redacted > 0}};
+            if (!e.restore_enabled) restore["skipped"] = true;
+            else {
+                if (e.restore_applied) restore["applied"] = true;
+                if (e.restore_verified) restore["verified"] = true;
+            }
+            trace["restore"] = std::move(restore);
+        }
+        if (e.passthrough) trace["passthrough"] = true;
+        if (settings_.timings) {
+            Json stages = Json::object();
+            if (e.prepare_ms > 0 || e.masking) stages["prepare_ms"] = e.prepare_ms;
+            if (e.processing_ms > 0) stages["processing_ms"] = e.processing_ms;
+            if (e.upstream_attempts) stages["upstream_ms"] = e.upstream_ms;
+            if (e.restore_ms > 0 || e.restore_verified) stages["restore_ms"] = e.restore_ms;
+            if (!stages.empty()) trace["stages"] = std::move(stages);
+            if (e.upstream_attempts) {
+                trace["upstream_attempts"] = e.upstream_attempts;
+                trace["upstream_ms"] = e.upstream_ms;
+                if (e.upstream_backoff_ms) trace["upstream_backoff_ms"] = e.upstream_backoff_ms;
+            }
+        }
+        append(traces_, std::move(trace), ++trace_sequence_);
     }
     expire(Clock::now());
     const bool notify = streams_ != 0;
@@ -379,7 +430,7 @@ Json Management::stats(unsigned active, unsigned active_streams) {
     return {{"uptime_seconds", uptime}, {"log_dropped",output.dropped.load()}, {"log_errors",output.errors.load()}, {"reloads",reloads.load()}, {"reload_failures",reload_failures.load()}, {"active", active}, {"completed", completed_}, {"failed", failed_}, {"blocked", blocked_},
             {"token_impact_pct", impact_pct}, {"token_baseline_tokens", token_baseline_},
             {"token_sent_tokens", token_sent_}, {"token_impact_reports", token_impact_reports_},
-            {"streams", streams_}, {"active_streams", active_streams}, {"logs", logs_.entries.size()}, {"audit", audit_.entries.size()},
+            {"streams", streams_}, {"active_streams", active_streams}, {"logs", logs_.entries.size()}, {"audit", audit_.entries.size()}, {"traces", traces_.entries.size()},
             {"masked", masked_}, {"redacted", redacted_}, {"masked_secrets", masked_ + redacted_},
             {"input_tokens", input_tokens_}, {"output_tokens", output_tokens_}, {"token_reports", token_reports_}, {"detections", std::move(detections)},
             {"status_codes", std::move(status_codes)},
@@ -392,11 +443,11 @@ Json Management::stats(unsigned active, unsigned active_streams) {
 EventPage Management::read(const EventQuery& query, std::optional<std::uint64_t> cursor) {
     std::unique_lock lock(mutex_);
     if (cursor) changed_.wait_for(lock, std::chrono::seconds(defaults::heartbeat_seconds),
-                                  [&] { return stopping || completed_ > *cursor; });
+                                  [&] { return stopping || (query.trace ? trace_sequence_ : completed_) > *cursor; });
     expire(Clock::now());
-    auto& history = query.audit ? audit_ : logs_;
+    auto& history = query.audit ? audit_ : query.trace ? traces_ : logs_;
     EventPage page;
-    page.cursor = completed_;
+    page.cursor = query.trace ? trace_sequence_ : completed_;
     if (cursor) page.gap = *cursor < history.dropped;
     else if (history.dropped && query.since <= history.dropped_timestamp) {
         if (query.filters.empty()) page.gap = true;

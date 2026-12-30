@@ -70,7 +70,10 @@ public:
                 client_.end_sse();
                 return;
             }
-            if (sse_->done()) return;
+            if (sse_->done()) {
+                if (!raw_ && masking_->restore_enabled()) client_.event.restore_applied = true;
+                return;
+            }
             if (api_ == Api::gemini && result == CURLE_OK) return client_.end_sse();
             if (client_.event.error_code.empty()) client_.event.error_code = errors::stream_interrupted;
             try {
@@ -131,9 +134,13 @@ public:
         if (api_ == Api::chat && !client_.job && !client_.shadow_job) {
             std::string restored;
             try {
-                if (restore_chat_response_fast(body_, *masking_, client_.event.input_tokens,
-                                               client_.event.output_tokens,
-                                               restored) == FastResponseResult::handled) {
+                const auto restore_start = Clock::now();
+                const auto fast = restore_chat_response_fast(body_, *masking_, client_.event.input_tokens,
+                                                             client_.event.output_tokens, restored);
+                client_.event.restore_ms += std::chrono::duration<double, std::milli>(
+                    Clock::now() - restore_start).count();
+                if (fast == FastResponseResult::handled) {
+                    client_.event.restore_applied = masking_->restore_enabled();
                     client_.reply_body(http::status::ok, std::move(restored), "application/json");
                     return;
                 }
@@ -155,7 +162,13 @@ public:
             if (api_ == Api::mcp) {
                 adapters::McpAdapter::protect(response,*masking_,mcp_id);
                 client_.event.counts = masking_->counts;
-            } else adapters::restore(api_, response, *masking_);
+            } else {
+                const auto restore_start = Clock::now();
+                adapters::restore(api_, response, *masking_);
+                client_.event.restore_ms += std::chrono::duration<double, std::milli>(
+                    Clock::now() - restore_start).count();
+                client_.event.restore_applied = masking_->restore_enabled();
+            }
         } catch (const ProtectedField& field) {
             return client_.error(errors::field(field.kind));
         } catch (const PolicyBlocked&) {
@@ -350,6 +363,11 @@ namespace {
 void forward_impl(CURL* curl, Client& client, const Provider& config, std::string_view payload,
                   camo::Masking* masking, bool streaming, const ForwardHeaders& headers,
                   bool passthrough) {
+    if (passthrough) client.event.passthrough = true;
+    else if (masking) {
+        client.event.masking = true;
+        client.event.restore_enabled = masking->restore_enabled();
+    }
     const int max_attempts = client.server.upstream_max_attempts
         ? static_cast<int>(client.server.upstream_max_attempts) : 1;
     UploadObservation upload;

@@ -28,6 +28,9 @@ struct RequestEvent {
     bool blocked = false;
     bool websocket = false;
     bool ingress = false;
+    // Dry-run management endpoints (never enter logs, audit, or proxy stats).
+    bool inspection = false;
+    bool doctor = false;
     bool shadow = false;
     const Provider* would_route_provider = nullptr;
     std::string application;
@@ -46,10 +49,19 @@ struct RequestEvent {
     // Decoded prompt bytes before local transforms and bytes actually forwarded upstream (0 when blocked).
     std::uint64_t prompt_bytes = 0;
     std::uint64_t sent_bytes = 0;
+    // Safe trace metadata: timing phases and restore outcome, never content.
+    double prepare_ms = 0;
+    double restore_ms = 0;
+    bool masking = false;
+    bool restore_enabled = false;
+    bool restore_applied = false;
+    bool restore_verified = false;
+    bool passthrough = false;
 };
 
 struct EventQuery {
     bool audit = false;
+    bool trace = false;
     bool stream = false;
     unsigned limit = defaults::event_page;
     std::uint64_t since = 0;
@@ -124,11 +136,11 @@ private:
     Clock::time_point started_{Clock::now()};
     std::mutex mutex_;
     std::condition_variable changed_;
-    History logs_, audit_;
+    History logs_, audit_, traces_;
     std::map<std::string,std::uint64_t> errors_;
     std::map<unsigned,std::uint64_t> status_codes_;
     std::map<std::string,std::uint64_t> masked_types_;
-    std::uint64_t completed_{}, failed_{}, blocked_{};
+    std::uint64_t completed_{}, trace_sequence_{}, inspection_completed_{}, failed_{}, blocked_{};
     std::uint64_t masked_{}, redacted_{}, input_tokens_{}, output_tokens_{}, token_reports_{};
     std::uint64_t token_baseline_{}, token_sent_{}, token_impact_reports_{};
     std::uint64_t would_act_{}, would_masked_{}, would_redacted_{}, would_blocked_{}, would_flagged_{}, would_routed_{}, shadow_errors_{};

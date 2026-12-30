@@ -567,6 +567,9 @@ asio::awaitable<void> forward_stream(Client& client, StreamPool& pool,
         client.event.upstream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         observe_upstream_upload(client, curl, *provider, payload);
         state.finish(result);
+        if (client.event.status == 200 && client.event.error_code.empty() &&
+            masking.restore_enabled() && !masking.shadow())
+            client.event.restore_applied = true;
         if (state.has_pending()) {
             const auto executor = co_await asio::this_coro::executor;
             while (state.has_pending() && state.flush_pending()) {
