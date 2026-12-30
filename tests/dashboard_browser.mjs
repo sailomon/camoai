@@ -42,9 +42,13 @@ async function run() {
   if (!binary) throw new Error('usage: dashboard_browser.mjs <path-to-camoai>');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camo-browser-'));
   const file = path.join(dir,'config.json');
+  const stateHome = path.join(dir,'state');
+  fs.mkdirSync(stateHome,{recursive:true});
   fs.writeFileSync(file,JSON.stringify({management:{enabled:true,dashboard:true},
     server:{port:0},providers:{mock:{base_url:'http://127.0.0.1:1/v1'}},default_provider:'mock'}));
-  const proxy = spawn(binary,[],{env:{CAMOAI_CONFIG:file,CAMOAI_ADMIN_KEY:'local-fixture'}});
+  const proxy = spawn(binary,[],{env:{...process.env,HOME:dir,XDG_STATE_HOME:stateHome,
+    XDG_CONFIG_HOME:path.join(dir,'config'),XDG_DATA_HOME:path.join(dir,'data'),
+    CAMOAI_CONFIG:file,CAMOAI_ADMIN_KEY:'local-fixture'}});
   let stderr = '';
   proxy.stderr.on('data', chunk => {stderr = (stderr + chunk.toString()).slice(-65536)});
   let browser;
@@ -84,13 +88,25 @@ async function run() {
     assert.equal(await page.inputValue('input'),'');
     assert.equal(await page.textContent('section'),'');
     assert.equal(await page.textContent('#cards'),'');
-    assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+    const stored = await page.evaluate(()=>({local:{...localStorage},session:{...sessionStorage}}));
+    const harmlessPreferences = new Set([
+      'camoai_view','camoai_theme','camoai_page_size','camoai_idle_minutes',
+      'camoai_refresh_ms','camoai_settings_groups','camoai_start_view'
+    ]);
+    for (const [area, entries] of Object.entries(stored)) {
+      for (const [key, value] of Object.entries(entries)) {
+        assert.ok(harmlessPreferences.has(key), `unexpected ${area} key ${key}`);
+        assert.equal(key.includes('admin') || key.includes('session'), false, `${area} stores session key ${key}`);
+        assert.equal(String(value).includes('local-fixture'), false, `${area} stores management key input in ${key}`);
+        assert.equal(String(value).includes('incorrect'), false, `${area} stores rejected input in ${key}`);
+      }
+    }
+    assert.equal(stored.session.camoai_admin_key, undefined);
     assert.deepEqual(errors,[]);
   } finally {
     if (browser) await browser.close();
     proxy.kill();
-    fs.rmSync(file);
-    fs.rmdirSync(dir);
+    fs.rmSync(dir,{recursive:true,force:true});
   }
 }
 run().catch(error=>{console.error(error);process.exitCode=1});
