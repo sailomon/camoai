@@ -77,10 +77,8 @@ html[data-theme=dark] .settings-info:hover,html[data-theme=dark] .settings-info:
 html[data-theme=dark] .settings-info::after{background:#e3eeeb;color:#0e1716;box-shadow:0 6px 18px rgba(0,0,0,.55)}
 .settings-field small{font-weight:400}
 .settings-field-browser{border-left:3px solid #2f9e44;padding-left:8px}
-.settings-local-badge{display:inline-flex;align-items:center;padding:2px 6px;border-radius:999px;border:1px solid #9bd3b0;background:#eaf7ee;color:#1b6e37;font:700 9px/1 system-ui;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;flex:0 0 auto}
 .settings-field .settings-local-hint{color:#1b6e37}
 html[data-theme=dark] .settings-field-browser{border-left-color:#45a899}
-html[data-theme=dark] .settings-local-badge{background:#143126;border-color:#2f6f58;color:#8fe0b2}
 html[data-theme=dark] .settings-field .settings-local-hint{color:#8fe0b2}
 .settings-field input,.settings-field select,.settings-field textarea{width:100%;box-sizing:border-box}
 .settings-json{min-height:96px;resize:vertical;font:400 12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
@@ -109,3 +107,80 @@ html[data-theme=dark] .settings-field{color:#e3eeeb}
 html[data-theme=dark] .settings-note{background:#182523;border-color:#2e433f;color:#93aaa5}
 html[data-theme=dark] .settings-actions button{background:#1f6b60;color:#fff}
 html[data-theme=dark] .settings-result{color:#93aaa5}
+.diagnose-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.diagnose-title h2{margin:0 0 4px;font-size:20px}
+.diagnose-modes{display:inline-flex;gap:6px;flex-wrap:wrap}
+.diagnose-mode{padding:9px 13px}
+.diagnose-section{display:flex;flex-direction:column;gap:12px;margin-top:0}
+.diagnose-section h3,.diagnose-card h3,.diagnose-card h4{margin:0}
+.diagnose-section-head{display:flex;flex-direction:column;gap:8px}
+.diagnose-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.diagnose-note{margin:0;color:#496d67;font-size:13px;line-height:1.5}
+.diagnose-loading{margin:0;color:#496d67;font-size:13px}
+.diagnose-error{margin:0;color:#c92a2a;font-weight:600}
+.diagnose-blocked{margin:0;padding:10px 12px;border:1px solid #e0a44a;border-radius:8px;background:#fff4e0;color:#8a4b00;font-weight:600}
+.diagnose-empty{margin:0;color:#496d67;font-size:13px}
+.diagnose-privacy{margin:0;color:#496d67;font-size:12px;line-height:1.45}
+.diagnose-counts{margin:0;color:#37524d;font-size:13px}
+.diagnose-card{margin:0;padding:14px;border:1px solid #d5e0dc;border-radius:10px;background:white;display:flex;flex-direction:column;gap:10px;min-width:0}
+.diagnose-input{width:100%;min-height:96px;box-sizing:border-box;resize:vertical}
+.diagnose-card .doctor-results{display:flex;flex-direction:column;gap:10px}
+.diagnose-card .trace-detail{display:flex;flex-direction:column;gap:10px}
+.trace-picker select{max-width:min(100%,560px);width:100%}
+.trace-stages{display:flex;flex-direction:column;gap:8px;margin:0}
+.trace-stage{padding:9px 11px;border-left:3px solid #8bbcb3;border-radius:6px;background:#f7faf9;display:flex;flex-direction:column;gap:4px;min-width:0}
+.trace-stage-title{font-size:12px;letter-spacing:.03em;text-transform:uppercase;color:#12534a}
+.trace-timing{border-left-color:#e0a44a;background:#fffaf0}
+.trace-row{display:grid;grid-template-columns:minmax(130px,190px) minmax(0,1fr);gap:8px;font-size:13px;line-height:1.45}
+.trace-label{color:#496d67;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+.trace-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere;white-space:pre-wrap}
+.trace-explanation{margin:0;padding:10px 12px;border:1px solid #b9d8d2;border-radius:8px;background:#eef6f4;color:#172e32;font-size:14px;line-height:1.45}
+.diff-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.diff-pane{min-width:0;display:flex;flex-direction:column;gap:6px}
+.diff-pane pre{margin:0;padding:10px;border:1px solid #d5e0dc;border-radius:8px;background:#f7faf9;font-size:12px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap;max-height:260px;overflow:auto}
+.doctor-results{display:flex;flex-direction:column;gap:10px}
+.doctor-summary{margin:0;font-weight:700;color:#12534a}
+.doctor-case{padding:10px 12px;border:1px solid #d5e0dc;border-radius:8px;background:#fbfdfc;display:flex;flex-direction:column;gap:8px;min-width:0}
+.doctor-case-summary{cursor:pointer;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px;color:#172e32}
+.doctor-pass{border-left:4px solid #2f9e44}
+.doctor-pass .doctor-case-summary strong{color:#1b6e37}
+.doctor-fail{border-left:4px solid #c92a2a;background:#fff8f8}
+.doctor-fail .doctor-case-summary strong{color:#c92a2a}
+.doctor-skip{border-left:4px solid #e0a44a;background:#fffaf0}
+.doctor-skip .doctor-case-summary strong{color:#8a4b00}
+.doctor-fallback{margin:0;padding:9px 11px;border:1px solid #e0a44a;border-radius:8px;background:#fff4e0;color:#8a4b00;font-size:13px;line-height:1.45}
+.doctor-source{margin:0;color:#496d67;font-size:12px}
+.doctor-scope{margin:0;padding:10px 12px;border:1px solid #b9d8d2;border-radius:8px;background:#eef6f4;color:#172e32;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.doctor-trace{gap:8px}
+.trace-source-note{margin:0;color:#496d67;font-size:12px;line-height:1.45}
+.trace-dry-id{margin:0;padding:9px 11px;border:1px solid #b9d8d2;border-radius:8px;background:#eef6f4;color:#12534a;font-size:13px;font-weight:600;line-height:1.45}
+.diagnose-restore{margin:0;padding:9px 11px;border:1px solid #d5e0dc;border-radius:8px;background:#f7faf9;color:#172e32;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.restore-verified,.restore-reversible{border-color:#9fd3ae;background:#eef9f1;color:#1b6e37}
+.restore-irreversible{border-color:#e0a44a;background:#fffaf0;color:#8a4b00}
+.restore-blocked,.restore-mismatch,.restore-failed{border-color:#e0a44a;background:#fff4e0;color:#8a4b00}
+.restore-unknown{color:#496d67}
+.doctor-reason{margin:0;font-size:13px;line-height:1.45;color:#37524d}
+.doctor-input{margin:0;padding:10px;border:1px solid #d5e0dc;border-radius:8px;background:#f7faf9;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.diagnose-section button:focus-visible,.diagnose-card button:focus-visible,.diagnose-input:focus-visible,.trace-select:focus-visible,.doctor-case-summary:focus-visible{outline:2px solid #11594f;outline-offset:1px}
+html[data-theme=dark] .diagnose-note,html[data-theme=dark] .diagnose-loading,html[data-theme=dark] .diagnose-empty,html[data-theme=dark] .diagnose-privacy,html[data-theme=dark] .diagnose-counts,html[data-theme=dark] .doctor-reason,html[data-theme=dark] .doctor-source,html[data-theme=dark] .trace-source-note,html[data-theme=dark] .restore-unknown{color:#93aaa5}
+html[data-theme=dark] .diagnose-error,html[data-theme=dark] .doctor-fail .doctor-case-summary strong{color:#ff8080}
+html[data-theme=dark] .diagnose-blocked{background:#38290f;border-color:#a66a1f;color:#ffc266}
+html[data-theme=dark] .doctor-fallback,html[data-theme=dark] .restore-irreversible,html[data-theme=dark] .restore-blocked,html[data-theme=dark] .restore-mismatch,html[data-theme=dark] .restore-failed{background:#38290f;border-color:#a66a1f;color:#ffc266}
+html[data-theme=dark] .doctor-scope,html[data-theme=dark] .trace-dry-id{background:#182523;border-color:#2e433f;color:#7fd0c2}
+html[data-theme=dark] .diagnose-card,html[data-theme=dark] .doctor-case{background:#121d1b;border-color:#2e433f}
+html[data-theme=dark] .doctor-fail{background:#2a1717;border-color:#6d3333}
+html[data-theme=dark] .doctor-skip{background:#241f12;border-color:#6d5220}
+html[data-theme=dark] .doctor-skip .doctor-case-summary strong{color:#ffc266}
+html[data-theme=dark] .doctor-summary{color:#7fd0c2}
+html[data-theme=dark] .doctor-case-summary{color:#e3eeeb}
+html[data-theme=dark] .doctor-pass .doctor-case-summary strong{color:#8fe0b2}
+html[data-theme=dark] .diagnose-restore{background:#182523;border-color:#2e433f;color:#e3eeeb}
+html[data-theme=dark] .restore-verified,html[data-theme=dark] .restore-reversible{border-color:#2f6f46;background:#14261b;color:#8fe0b2}
+html[data-theme=dark] .trace-stage{background:#182523;border-left-color:#2f7f75}
+html[data-theme=dark] .trace-timing{background:#241f12;border-left-color:#a66a1f}
+html[data-theme=dark] .trace-stage-title{color:#7fd0c2}
+html[data-theme=dark] .trace-label{color:#93aaa5}
+html[data-theme=dark] .trace-explanation{background:#182523;border-color:#2e433f;color:#e3eeeb}
+html[data-theme=dark] .diff-pane pre,html[data-theme=dark] .doctor-input{background:#0e1716;border-color:#2e433f;color:#e3eeeb}
+html[data-theme=dark] .diagnose-section button:focus-visible,html[data-theme=dark] .diagnose-card button:focus-visible,html[data-theme=dark] .diagnose-input:focus-visible,html[data-theme=dark] .trace-select:focus-visible,html[data-theme=dark] .doctor-case-summary:focus-visible{outline-color:#45a899}
+@media(max-width:560px){.trace-row{grid-template-columns:1fr;gap:1px}}

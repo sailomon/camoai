@@ -7,8 +7,10 @@ const TABS=[
  {name:'Metrics',path:'/metrics',renderer:'raw'},
  {name:'Discovery',path:'/discovery/findings',renderer:'findings',list:true},
  {name:'Recommendations',path:'/discovery/recommendations',renderer:'recommendations'},
- {name:'Inspector',path:null,renderer:'inspector'}
+ {name:'Inspector',path:null,renderer:'inspector'},
+ {name:'Diagnose',path:null,renderer:'diagnose'}
 ];
+const DIAGNOSE_INDEX=TABS.findIndex(tab=>tab.renderer==='diagnose');
 const store={get(){try{return sessionStorage.getItem('camoai_admin_key')||''}catch(e){return''}},set(v){try{sessionStorage.setItem('camoai_admin_key',v)}catch(e){}},remove(){try{sessionStorage.removeItem('camoai_admin_key')}catch(e){}}};
 const DEFAULT_KEY='camoai';
 let key=store.get(), tab=0, generation=0, autoLogin=false, view='dashboard';
@@ -56,6 +58,18 @@ const PAGE_OPTIONS=[10,25,50,100,250];
 const PAGE_KEY='camoai_page_size';
 let page=0, pageSize=25, eventMode='', wouldDecision='';
 const filterState={}, metaField={}, metaQuery={}; let lastData=null;
+let diagnoseMode='selftest', diagnoseDraft='', diagnoseDryRunResult=null;
+let traceEvents=[], traceEventsLoaded=false, traceEventsLoading=false, traceEventsError='';
+let traceSelectedKey='', traceEventFallback=null, traceSource='';
+let doctorResults=[], doctorRunning=false, doctorError='', doctorSource='', doctorSummary=null, doctorScope='', doctorTrace=null, doctorUnsupported=false, doctorFallbackStatus='';
+let authEpoch=0, dryRunSeq=0, traceRequestSeq=0, doctorSeq=0, traceLoadPromise=null;
+function resetDiagnoseState(){
+ authEpoch++;dryRunSeq++;traceRequestSeq++;doctorSeq++;
+ diagnoseMode='selftest';diagnoseDraft='';diagnoseDryRunResult=null;
+ traceEvents=[];traceEventsLoaded=false;traceEventsLoading=false;traceEventsError='';traceLoadPromise=null;
+ traceSelectedKey='';traceEventFallback=null;traceSource='';
+ doctorResults=[];doctorRunning=false;doctorError='';doctorSource='';doctorSummary=null;doctorScope='';doctorTrace=null;doctorUnsupported=false;doctorFallbackStatus='';
+}
 try{const rawPage=localStorage.getItem(PAGE_KEY);if(rawPage!==null){const saved=Number(rawPage);if(PAGE_OPTIONS.includes(saved))pageSize=saved}}catch(e){}
 function resetPaging(){page=0}
 const IDLE_KEY='camoai_idle_minutes';
@@ -139,12 +153,12 @@ function providerCell(td,name){const kind=providerKind(name);
  if(typeof span.setAttribute==='function'){span.setAttribute('role','img');span.setAttribute('aria-label',name)}
  span.innerHTML=PROVIDER_ICONS[kind];td.append(span);
 }
-function disconnect(message){generation++; autoLogin=false; key=''; store.remove(); stopIdle(); resetPaging(); for(const k in filterState)delete filterState[k]; lastData=null; restartPrimed=false; updateRestartIndicator([]); $('main').hidden=true; $('form').hidden=false; $('#logout').hidden=true; if($('#default-password-warning'))$('#default-password-warning').hidden=true; panel.replaceChildren(); $('#cards').replaceChildren(); $('#status').textContent=message}
+function disconnect(message){generation++; autoLogin=false; key=''; store.remove(); stopIdle(); resetPaging(); for(const k in filterState)delete filterState[k]; lastData=null; restartPrimed=false; updateRestartIndicator([]); resetDiagnoseState(); $('main').hidden=true; $('form').hidden=false; $('#logout').hidden=true; if($('#default-password-warning'))$('#default-password-warning').hidden=true; panel.replaceChildren(); $('#cards').replaceChildren(); $('#status').textContent=message}
 async function api(path,method='GET',body){
  const options={method,headers:{Authorization:'Bearer '+key},cache:'no-store',redirect:'error',credentials:'omit'};
  if(body!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
  const r=await fetch(path,options);
- if(!r.ok){let message=r.status===401?'Invalid management key':`HTTP ${r.status} · Check whether this feature is enabled`;try{const data=await r.json();if(data&&data.error){const detail=typeof data.error==='string'?data.error:(data.error.message||'');if(detail&&r.status!==401)message=detail}}catch(e){}throw Error(message)}
+ if(!r.ok){let message=r.status===401?'Invalid management key':`HTTP ${r.status} · Check whether this feature is enabled`;try{const data=await r.json();if(data&&data.error){const detail=typeof data.error==='string'?data.error:(data.error.message||'');if(detail&&r.status!==401)message=detail}}catch(e){}const error=Error(message);error.status=r.status;throw error}
  return path==='/metrics'?r.text():r.json();
 }
 const CARD_LABELS=[
@@ -679,10 +693,652 @@ function renderInspector(){
   }catch(e){node(out,'p',e.message)}
  };
 }
+function element(parent,tag,cls,text){
+ const n=node(parent,tag,text===undefined||text===null?'':String(text));
+ if(cls)n.className=cls;
+ return n;
+}
+function setAttr(n,name,value){if(n&&typeof n.setAttribute==='function')n.setAttribute(name,String(value))}
+function safeJSON(value,space){
+ try{return JSON.stringify(value,null,space)}catch(e){return 'not reported'}
+}
+function validInspectResult(data){
+ if(!data||typeof data!=='object'||Array.isArray(data)||typeof data.blocked!=='boolean'||!Object.prototype.hasOwnProperty.call(data,'masked'))return false;
+ if(data.blocked)return true;
+ return Boolean(data.detections&&typeof data.detections==='object'&&!Array.isArray(data.detections)&&data.actions&&typeof data.actions==='object'&&!Array.isArray(data.actions));
+}
+function traceValue(value){
+ if(value===undefined||value===null||value==='')return 'not reported';
+ if(typeof value==='number')return Number.isFinite(value)?String(value):'not reported';
+ if(typeof value==='boolean')return value?'yes':'no';
+ if(typeof value==='object')return safeJSON(value);
+ const text=String(value);
+ return text||'not reported';
+}
+function traceTimestamp(row){
+ if(!row||(row.timestamp===undefined&&row.first_seen===undefined))return 'not reported';
+ const date=eventDate(row);
+ return Number.isFinite(date.getTime())?date.toLocaleString():'not reported';
+}
+function traceIdInfo(row){
+ row=row||{};
+ const raw=row.request_id!==undefined&&row.request_id!==null?row.request_id:(row.id!==undefined&&row.id!==null?row.id:null);
+ if(raw===null||raw===undefined)return {label:'event',kind:'',dryRun:false};
+ const text=String(raw);
+ if(/^inspect-\d+$/.test(text))return {label:'management dry-run #'+text,kind:'inspect',dryRun:true};
+ if(/^doctor-\d+$/.test(text))return {label:'management dry-run #'+text,kind:'doctor',dryRun:true};
+ return {label:'#'+text,kind:'',dryRun:false};
+}
+function stagesText(stages){
+ if(!stages||typeof stages!=='object')return 'not reported';
+ if(Array.isArray(stages)){
+  const parts=stages.map(stage=>{
+   if(stage&&typeof stage==='object'&&!Array.isArray(stage)){
+    const name=stage.name||stage.stage||stage.id||'stage';
+    const ms=stage.ms!==undefined?stage.ms:(stage.duration_ms!==undefined?stage.duration_ms:stage.value);
+    return name+': '+traceValue(ms);
+   }
+   return traceValue(stage);
+  });
+  return parts.length?parts.join(', '):'not reported';
+ }
+ const entries=Object.entries(stages);
+ if(!entries.length)return 'not reported';
+ return entries.map(([name,value])=>name+': '+traceValue(value)).join(', ');
+}
+function detectorText(detector){
+ if(!detector||typeof detector!=='object'||Array.isArray(detector))return 'not reported';
+ const entries=['enabled','active_rules','neural_engine'].filter(key=>detector[key]!==undefined&&detector[key]!==null)
+  .map(key=>key+': '+traceValue(detector[key]));
+ if(entries.length)return entries.join(', ');
+ const all=Object.entries(detector).filter(([,value])=>value!==undefined&&value!==null).map(([key,value])=>key+': '+traceValue(value));
+ return all.length?all.join(', '):'not reported';
+}
+function cacheText(cache){
+ if(!cache||typeof cache!=='object'||Array.isArray(cache))return traceValue(cache);
+ const entries=Object.entries(cache).filter(([,value])=>value!==undefined&&value!==null).map(([key,value])=>key+': '+traceValue(value));
+ return entries.length?entries.join(', '):'not reported';
+}
+function restoreText(restore){
+ if(!restore||typeof restore!=='object'||Array.isArray(restore))return traceValue(restore);
+ const entries=['enabled','supported','skipped','applied','verified','reversible_verified','masked_tokens','redacted_values','irreversible_redactions','reason']
+  .filter(key=>restore[key]!==undefined&&restore[key]!==null).map(key=>key+': '+traceValue(restore[key]));
+ return entries.length?entries.join(', '):'not reported';
+}
+function restoreVerification(restore,blocked){
+ if(blocked){
+  const skipped=restore&&restore.skipped===true?' Restore was skipped.':'';
+  return {state:'blocked',label:'Restore not verified: the request was blocked by policy; nothing would be sent upstream.'+skipped};
+ }
+ if(!restore||typeof restore!=='object'||Array.isArray(restore))return {state:'unknown',label:'Restore verification: not reported by the server.'};
+ const irreversible=restore.irreversible_redactions===true||Number(restore.irreversible_redactions)>0;
+ if(restore.skipped===true||restore.enabled===false||(restore.supported===false&&restore.enabled!==true)){
+  return {state:'skipped',label:'Restore skipped (not applied); irreversible redactions are never restored.'};
+ }
+ if(restore.reason==='restore_mismatch'||(restore.verified===false&&restore.reversible_verified===false&&!irreversible)){
+  return {state:'mismatch',label:'Restore mismatch: reversible tokens were not verified as restored (reason: '+traceValue(restore.reason)+').'};
+ }
+ if(irreversible||restore.reason==='irreversible_redactions'){
+  if(restore.reversible_verified===true)return {state:'irreversible',label:'Reversible masked tokens were restored and verified, but irreversible redactions remain [REDACTED] and cannot be restored; overall restore is not fully verified.'};
+  if(restore.verified===true)return {state:'irreversible',label:'Restore verified for reversible masked tokens, but irreversible redactions remain [REDACTED] and cannot be restored.'};
+  return {state:'irreversible',label:'Irreversible redactions remain [REDACTED] and cannot be restored; masked tokens were not confirmed as restored.'};
+ }
+ if(restore.verified===true)return {state:'verified',label:'Restore verified: reversible masked tokens were restored and matched the original in memory (restored content is not returned or stored).'};
+ if(restore.reversible_verified===true)return {state:'reversible',label:'Reversible masked tokens were restored and verified; overall restore is not marked verified.'};
+ if(restore.verified===false)return {state:'failed',label:'Restore was not verified (reason: '+traceValue(restore.reason)+').'};
+ return {state:'unknown',label:'Restore verification: not reported by the server.'};
+}
+function detectionText(detections){
+ if(!detections||typeof detections!=='object')return 'not reported';
+ const entries=Object.entries(detections).filter(([,value])=>Number(value)>0).map(([name,value])=>name+': '+value);
+ return entries.length?entries.join(', '):'none';
+}
+function actionText(actions){
+ if(!actions||typeof actions!=='object')return 'not reported';
+ const entries=['masked','redacted','blocked','flagged'].filter(key=>actions[key]!==undefined&&actions[key]!==null)
+  .map(key=>key+': '+traceValue(actions[key]));
+ return entries.length?entries.join(', '):'not reported';
+}
+function rulesText(rules){
+ if(!rules||typeof rules!=='object')return 'not reported';
+ const entries=Object.entries(rules).filter(([,value])=>value!==undefined&&value!==null).map(([key,value])=>key+': '+traceValue(value));
+ return entries.length?entries.join(', '):'not reported';
+}
+function decisionValue(row){
+ const value=row&&row.decision!==undefined?row.decision:(row&&row.would_decision);
+ return traceValue(value);
+}
+function traceRowBlocked(row){
+ if(!row||typeof row!=='object'||Array.isArray(row))return false;
+ if(String(row.mode||'').toLowerCase()==='shadow')return false;
+ return String(row.decision||'').toLowerCase()==='blocked'||Boolean(row.restore&&row.restore.reason==='blocked');
+}
+function explainDecision(row){
+ row=row||{};
+ const decision=String(row.decision||'').toLowerCase();
+ const would=String(row.would_decision||'').toLowerCase();
+ const mode=String(row.mode||'').toLowerCase();
+ const status=Number(row.status);
+ if(mode==='shadow')return 'Shadow mode forwarded the original request unchanged. Would-be decision: '+(would||'not reported')+'.';
+ if(decision==='blocked')return 'Blocked by policy: the request did not reach an upstream provider.';
+ if(decision==='failed'||row.error_code||(Number.isFinite(status)&&status>=400))return 'The request failed. Check status and error details in the trace.';
+ if(decision==='masked')return 'Sensitive data was masked before the request was forwarded upstream.';
+ if(decision==='redacted')return 'Sensitive data was redacted before the request was forwarded upstream.';
+ if(decision==='routed')return 'The request was routed to another provider.';
+ if(decision==='allowed')return 'Allowed: no blocking, masking, or redaction action was applied.';
+ if(row.status===undefined&&row.decision===undefined&&row.message)return 'This live log event does not include a policy decision.';
+ return 'Decision was not reported for this event.';
+}
+function buildTraceStages(row){
+ const r=row||{};
+ const idInfo=traceIdInfo(r);
+ const cache=r.cache&&typeof r.cache==='object'&&!Array.isArray(r.cache)?r.cache:null;
+ const cacheValue=(flat,nested)=>r[flat]!==undefined?r[flat]:(cache&&cache[nested]!==undefined?cache[nested]:undefined);
+ const metadataRows=[
+  ['request_id',traceValue(r.request_id)],['timestamp',traceTimestamp(r)],['mode',traceValue(r.mode)],
+  ['provider',traceValue(r.provider)],['model',traceValue(r.model)],['effort',traceValue(r.effort)],
+  ['protocol',traceValue(r.protocol)],['transport',traceValue(r.transport)],
+  ['project',traceValue(r.project)],['application',traceValue(r.application)],
+  ['gateway_credential',traceValue(r.gateway_credential)]
+ ];
+ if(r.id!==undefined&&r.id!==null&&(r.request_id===undefined||r.request_id===null))metadataRows.splice(1,0,['id',traceValue(r.id)]);
+ if(idInfo.dryRun)metadataRows.push(['trace_kind','management dry-run'+(idInfo.kind?' ('+idInfo.kind+')':'')+' — trace-only ID, no upstream traffic']);
+ metadataRows.push(['passthrough',traceValue(r.passthrough)]);
+ return [
+  {title:'Request metadata & routing',rows:metadataRows},
+  {title:'Cache',rows:[
+   ['cache_hits',traceValue(cacheValue('cache_hits','hits'))],
+   ['cache_misses',traceValue(cacheValue('cache_misses','misses'))],
+   ['cache_waits',traceValue(cacheValue('cache_waits','waits'))]
+  ]},
+  {title:'Policy, detection, rules & actions',rows:[
+   ['rules',rulesText(r.rules)],['detections',detectionText(r.detections)],['actions',actionText(r.actions)]
+  ]},
+  {title:'Decision & outcome',rows:[
+   ['decision',decisionValue(r)],['would_decision',traceValue(r.would_decision)],
+   ['would_actions',actionText(r.would_actions)],['would_route',traceValue(r.would_route)],
+   ['would_route_provider',traceValue(r.would_route_provider)],
+   ['restore',restoreText(r.restore)],['restore_verification',r.restore===undefined||r.restore===null?'not reported':restoreVerification(r.restore,traceRowBlocked(r)).label]
+  ]},
+  {title:'Upstream attempts, backoff & timing',rows:[
+   ['stages',stagesText(r.stages)],
+   ['upstream_attempts',traceValue(r.upstream_attempts)],['upstream_backoff_ms',traceValue(r.upstream_backoff_ms)],
+   ['upstream_ms',traceValue(r.upstream_ms)],['processing_ms',traceValue(r.processing_ms)],
+   ['duration_ms',traceValue(r.duration_ms)]
+  ]},
+  {title:'Shadow, error & status',rows:[
+   ['status',traceValue(r.status)],['error_code',traceValue(r.error_code)],
+   ['shadow_errors',traceValue(r.shadow_errors)],['level',traceValue(r.level)],
+   ['component',traceValue(r.component)],['message',traceValue(r.message)]
+  ]}
+ ];
+}
+function renderTraceStages(parent,stages){
+ const wrap=element(parent,'div','trace-stages');
+ for(const stage of stages){
+  const block=element(wrap,'div','trace-stage'+(/timing/i.test(stage.title)?' trace-timing':''));
+  element(block,'strong','trace-stage-title',stage.title);
+  for(const [label,value] of stage.rows){
+   const line=element(block,'div','trace-row');
+   element(line,'span','trace-label',label);
+   element(line,'span','trace-value',value);
+  }
+ }
+ return wrap;
+}
+function maskedDisplay(data){
+ if(!data||data.masked===undefined||data.masked===null)return 'not reported';
+ return typeof data.masked==='string'?data.masked:safeJSON(data.masked,2);
+}
+function renderMaskedDiff(parent,original,data,labels){
+ const wrap=element(parent,'div','diff-grid');
+ const left=element(wrap,'div','diff-pane');
+ element(left,'small',null,(labels&&labels.original)||'Original (never sent upstream)');
+ element(left,'pre','diff-original',original===undefined||original===null?'not reported':String(original));
+ const right=element(wrap,'div','diff-pane');
+ element(right,'small',null,(labels&&labels.masked)||'Masked (dry run)');
+ element(right,'pre','diff-masked',maskedDisplay(data));
+ return wrap;
+}
+function inspectTraceStages(original,data,kind,extras){
+ extras=extras||{};
+ const blocked=Boolean(data&&data.blocked);
+ const detections=detectionText(data&&data.detections);
+ const actions=actionText(data&&data.actions);
+ const outcome=blocked?'blocked by policy':(data&&data.detections&&Object.values(data.detections).some(value=>Number(value)>0)?'sensitive data handled in dry run':'allowed');
+ const restore=extras.restore!==undefined?extras.restore:(data&&data.restore);
+ const trace=extras.trace!==undefined?extras.trace:(data&&data.trace);
+ const detector=extras.detector!==undefined?extras.detector:((data&&data.detector)||(trace&&trace.detector));
+ const verification=restoreVerification(restore,blocked);
+ const stages=trace&&trace.stages;
+ const duration=trace&&trace.duration_ms!==undefined?trace.duration_ms:(data&&data.duration_ms);
+ return [
+  {title:'Dry-run input',rows:[
+   ['mode','dry run / POST /inspect'],['format',kind||'text'],
+   ['privacy','the backend stores no prompt text; nothing was sent upstream']
+  ]},
+  {title:'Detection → masking trace',rows:[
+   ['detections',detections],['actions',actions],
+   ['masked output',blocked?'not reported (blocked)':(data&&data.masked!==undefined&&data.masked!==null?'present':'not reported')]
+  ]},
+  {title:'Restore verification',rows:[
+   ['verification',verification.label],
+   ['supported',traceValue(restore&&restore.supported)],
+   ['masked_tokens',traceValue(restore&&restore.masked_tokens)],
+   ['redacted_values',traceValue(restore&&restore.redacted_values)],
+   ['irreversible_redactions',traceValue(restore&&restore.irreversible_redactions)],
+   ['reversible_verified',traceValue(restore&&restore.reversible_verified)],
+   ['verified',traceValue(restore&&restore.verified)],
+   ['reason',restore&&restore.reason!==undefined?traceValue(restore.reason):'not reported'],
+   ['restore',restoreText(restore)]
+  ]},
+  {title:'Detector & trace metadata',rows:[
+   ['detector',detectorText(detector)],
+   ['dry_run',trace&&trace.dry_run!==undefined?traceValue(trace.dry_run):'not reported'],
+   ['trace_mode',trace&&trace.mode!==undefined?traceValue(trace.mode):'not reported'],
+   ['trace_stages',stagesText(stages)],
+   ['trace_cache',trace&&trace.cache!==undefined?cacheText(trace.cache):'not reported'],
+   ['trace_actions',trace&&trace.actions!==undefined?actionText(trace.actions):'not reported']
+  ]},
+  {title:'Decision & outcome',rows:[
+   ['blocked',blocked?'yes':'no'],['outcome',outcome]
+  ]},
+  {title:'Timing',rows:[
+   ['duration_ms',traceValue(duration)],
+   ['mask_ms',traceValue(stages&&stages.mask_ms)],
+   ['restore_ms',traceValue(stages&&stages.restore_ms)],
+   ['processing_ms',traceValue(data&&data.processing_ms)],
+   ['upstream_ms',traceValue(data&&data.upstream_ms)]
+  ]}
+ ];
+}
+function renderDryRunResult(out,raw,data){
+ out.replaceChildren();
+ element(out,'p','diagnose-dry-note','Dry run — nothing was sent upstream.');
+ if(data&&data.blocked)element(out,'p','diagnose-blocked','Blocked by policy — dry run stopped; nothing would be sent upstream.');
+ const restore=data&&data.restore;
+ const verification=restoreVerification(restore,Boolean(data&&data.blocked));
+ element(out,'p','diagnose-restore restore-'+verification.state,verification.label);
+ element(out,'h4',null,'Original → masked');
+ renderMaskedDiff(out,raw,data,{original:'Original (not stored)',masked:data&&data.blocked?'Masked (blocked)':'Masked (dry run)'});
+ element(out,'p','diagnose-counts','Detections: '+detectionText(data&&data.detections)+' · Actions: '+actionText(data&&data.actions));
+ renderTraceStages(out,inspectTraceStages(raw,data,'text or JSON request body'));
+}
+function renderDryRunSection(){
+ const wrap=element(panel,'section','diagnose-card dry-run-card');
+ element(wrap,'h3',null,'Dry-run trace');
+ element(wrap,'p','diagnose-note','Paste plain text or an optional JSON request body. Dry run only: nothing is sent upstream.');
+ const area=element(wrap,'textarea','diagnose-input');
+ area.value=diagnoseDraft;area.placeholder='Paste text or JSON request body…';area.rows=6;
+ setAttr(area,'aria-label','Text or JSON for dry-run trace');
+ area.oninput=()=>{diagnoseDraft=area.value};
+ const actions=element(wrap,'div','diagnose-actions');
+ const run=element(actions,'button','diagnose-run','Trace dry run');
+ setAttr(run,'type','button');
+ const out=element(wrap,'div','diagnose-dry-output');
+ if(diagnoseDryRunResult){
+  if(diagnoseDryRunResult.error)element(out,'p','diagnose-error','Dry-run error: '+diagnoseDryRunResult.error);
+  else renderDryRunResult(out,diagnoseDryRunResult.raw,diagnoseDryRunResult.data);
+ }
+ run.onclick=async()=>{
+  diagnoseDraft=area.value;
+  const raw=area.value;
+  if(!raw.trim()){out.replaceChildren();element(out,'p','diagnose-error','Enter text or JSON to trace.');return}
+  let body={text:raw};
+  try{const parsed=JSON.parse(raw);if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))body=parsed}catch(e){}
+  const epoch=authEpoch, sessionKey=key, seq=++dryRunSeq;
+  run.disabled=true;out.replaceChildren();element(out,'p','diagnose-loading','Running dry-run trace…');
+  try{
+   const data=await api('/inspect','POST',body);
+   if(epoch!==authEpoch||key!==sessionKey||seq!==dryRunSeq)return;
+   if(!validInspectResult(data))throw Error('Malformed /inspect response.');
+   diagnoseDryRunResult={raw,data};
+   renderDryRunResult(out,raw,data);
+  }catch(e){
+   if(epoch!==authEpoch||key!==sessionKey||seq!==dryRunSeq)return;
+   const message=(e&&e.message)||String(e);
+   diagnoseDryRunResult={raw,error:message};
+   out.replaceChildren();element(out,'p','diagnose-error','Dry-run error: '+message);
+  }finally{if(epoch===authEpoch&&key===sessionKey&&seq===dryRunSeq)run.disabled=false}
+ };
+}
+function traceEventLabel(row){
+ row=row||{};
+ const info=traceIdInfo(row);
+ const decision=row.decision||row.would_decision||row.message||'decision not reported';
+ const provider=row.provider||'provider not reported';
+ return info.label+' · '+decision+' · '+provider+' · '+traceTimestamp(row);
+}
+function sameEvent(a,b){
+ if(!a||!b)return false;
+ const aReq=a.request_id!==undefined&&a.request_id!==null, bReq=b.request_id!==undefined&&b.request_id!==null;
+ if(aReq&&bReq)return String(a.request_id)===String(b.request_id);
+ if(a.id!==undefined&&a.id!==null&&b.id!==undefined&&b.id!==null&&String(a.id)===String(b.id))return true;
+ return rowKey(a)===rowKey(b);
+}
+function selectedTraceEvent(){
+ if(!traceEvents.length)return traceEventFallback;
+ const byKey=traceEvents.find(row=>rowKey(row)===traceSelectedKey);
+ if(byKey)return byKey;
+ if(traceEventFallback){const match=traceEvents.find(row=>sameEvent(row,traceEventFallback));if(match)return match}
+ return traceEventFallback||traceEvents[traceEvents.length-1];
+}
+async function loadTraceEvents(){
+ if(traceEventsLoading&&traceLoadPromise)return traceLoadPromise;
+ const epoch=authEpoch, sessionKey=key, seq=++traceRequestSeq;
+ traceEventsLoading=true;traceEventsError='';
+ const stale=()=>epoch!==authEpoch||key!==sessionKey||seq!==traceRequestSeq;
+ const request=(async()=>{
+  try{
+   let source='traces', data;
+   try{
+    data=await api('/traces?limit=100');
+    if(stale())return false;
+   }catch(e){
+    if(stale())return false;
+    const status=e&&e.status;
+    if(status!==404&&status!==405)throw e;
+    source='audit';
+    data=await api('/audit?limit=100');
+    if(stale())return false;
+   }
+   if(!data||typeof data!=='object'||!Array.isArray(data.events))throw Error('Malformed /'+source+' response: events list missing.');
+   const events=data.events.filter(row=>row&&typeof row==='object'&&!Array.isArray(row));
+   traceEvents=events.slice();traceEventsLoaded=true;traceSource=source;
+   if(traceEventFallback){const match=events.find(row=>sameEvent(row,traceEventFallback));if(match){traceEventFallback=match;traceSelectedKey=rowKey(match)}}
+   if(!traceSelectedKey&&events.length)traceSelectedKey=rowKey(events[events.length-1]);
+   return true;
+  }catch(e){
+   if(stale())return false;
+   traceEventsError=(e&&e.message)||String(e);traceEventsLoaded=false;traceSource='';
+   return false;
+  }
+ })();
+ traceLoadPromise=request;
+ try{return await request}finally{
+  if(traceLoadPromise===request)traceLoadPromise=null;
+  if(!stale())traceEventsLoading=false;
+ }
+}
+function renderRequestTrace(container,row){
+ if(!row){element(container,'p','diagnose-empty','Select a trace event to reconstruct its trace.');return}
+ const card=element(container,'section','diagnose-card trace-card');
+ element(card,'h3',null,'Request trace');
+ element(card,'p','diagnose-note','Trace reconstructed from recorded metadata only.');
+ const info=traceIdInfo(row);
+ if(info.dryRun)element(card,'p','trace-dry-id','Management dry-run trace ('+info.label.replace('management dry-run ','')+'): a trace-only management ID, not a proxied request; no upstream traffic.');
+ const restoreState=restoreVerification(row.restore,traceRowBlocked(row));
+ element(card,'p','diagnose-restore restore-'+restoreState.state,restoreState.label);
+ element(card,'p','trace-explanation',explainDecision(row));
+ renderTraceStages(card,buildTraceStages(row));
+ element(card,'p','diagnose-privacy','Privacy: the backend stores no prompt text; this trace uses recorded metadata only.');
+}
+function renderRequestTraceSection(){
+ const section=element(panel,'section','diagnose-section trace-section');
+ const head=element(section,'div','diagnose-section-head');
+ element(head,'h3',null,'Recent requests');
+ element(head,'p','diagnose-note','Pick a recorded request trace and inspect its stages. No new request is sent to a provider.');
+ const actions=element(head,'div','diagnose-actions');
+ const refreshBtn=element(actions,'button','diagnose-refresh','Refresh trace');
+ setAttr(refreshBtn,'type','button');
+ refreshBtn.onclick=async()=>{
+  const epoch=authEpoch, sessionKey=key;
+  traceEventsError='';traceEventsLoaded=false;traceSource='';renderDiagnose();
+  await loadTraceEvents();
+  if(epoch===authEpoch&&key===sessionKey&&tab===DIAGNOSE_INDEX&&diagnoseMode==='trace'&&view==='console')renderDiagnose();
+ };
+ if(traceSource==='audit'&&!traceEventsError)element(section,'p','trace-source-note','/traces is unavailable (HTTP 404/405); falling back to events reconstructed from /audit metadata. No new request is sent to a provider.');
+ else if(traceSource==='traces'&&!traceEventsError)element(section,'p','trace-source-note','Source: recorded /traces metadata. No new request is sent to a provider.');
+ if(traceEventsError)element(section,'p','diagnose-error','Could not load recent trace events: '+traceEventsError);
+ if(traceEventsLoading||(!traceEventsLoaded&&!traceEventsError))element(section,'p','diagnose-loading','Loading recent trace events…');
+ const ordered=traceEvents.slice().reverse();
+ const fallbackMissing=traceEventFallback&&!ordered.some(row=>sameEvent(row,traceEventFallback));
+ if(ordered.length||fallbackMissing){
+  const picker=element(actions,'span','trace-picker');
+  const select=element(picker,'select','trace-select');
+  setAttr(select,'aria-label','Recent trace event');
+  if(fallbackMissing){
+   const option=element(select,'option',null,traceEventLabel(traceEventFallback)+' (from Audit / Live logs)');
+   option.value=rowKey(traceEventFallback);
+   if(traceSelectedKey===rowKey(traceEventFallback))option.selected=true;
+  }
+  for(const row of ordered){
+   const option=element(select,'option',null,traceEventLabel(row));
+   option.value=rowKey(row);
+   if(rowKey(row)===traceSelectedKey)option.selected=true;
+  }
+  select.onchange=()=>{traceSelectedKey=select.value;renderDiagnose()};
+  const traceBtn=element(actions,'button','diagnose-trace-selected','Trace selected');
+  setAttr(traceBtn,'type','button');
+  traceBtn.onclick=()=>{const chosen=selectedTraceEvent();if(chosen){traceSelectedKey=rowKey(chosen);traceEventFallback=chosen}renderDiagnose()};
+ }else if(traceEventsLoaded&&!traceEventsError){
+  element(section,'p','diagnose-empty','No recent trace events reported.');
+ }
+ const detail=element(section,'div','trace-detail');
+ const selected=selectedTraceEvent();
+ if(selected&&!traceEventsLoading)renderRequestTrace(detail,selected);
+}
+const DOCTOR_CASES=[
+ {id:'email',name:'Email address',body:{text:'Customer email: alice.Example@example.com'},display:'Customer email: alice.Example@example.com',sensitive:['alice.Example@example.com'],expectedDetections:['email']},
+ {id:'phone',name:'Phone number',body:{text:'Call +48 512 345 678 for support.'},display:'Call +48 512 345 678 for support.',sensitive:['+48 512 345 678'],expectedDetections:['phone']},
+ {id:'ip',name:'IPv4 address',body:{text:'Client IP 192.0.2.10 connected.'},display:'Client IP 192.0.2.10 connected.',sensitive:['192.0.2.10'],expectedDetections:['ipv4','ip']},
+ {id:'card',name:'Payment card (Luhn)',body:{text:'Card 4111 1111 1111 1111 expires 12/30.'},display:'Card 4111 1111 1111 1111 expires 12/30.',sensitive:['4111 1111 1111 1111','4111111111111111'],expectedDetections:['payment_card','credit_card','card']},
+ {id:'iban',name:'IBAN',body:{text:'IBAN PL61 1090 1014 0000 0712 1981 2874'},display:'IBAN PL61 1090 1014 0000 0712 1981 2874',sensitive:['PL61 1090 1014 0000 0712 1981 2874','PL61109010140000071219812874'],expectedDetections:['iban']},
+ {id:'pesel',name:'PESEL (Polish PII)',body:{text:'PESEL: 44051401359'},display:'PESEL: 44051401359',sensitive:['44051401359'],expectedDetections:['pesel']},
+ {id:'api_key',name:'API key / secret',body:{text:'OPENAI_API_KEY=sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz123456'},display:'OPENAI_API_KEY=sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz123456',sensitive:['sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz123456'],expectedDetections:['openai','api_key','credential','github']},
+ {id:'json',name:'JSON / protocol shape',body:{protocol:'chat',model:'gpt-4o',messages:[{role:'user',content:'Email bob@example.com and use sk-proj-ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234'}]},display:JSON.stringify({protocol:'chat',model:'gpt-4o',messages:[{role:'user',content:'Email bob@example.com and use sk-proj-ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234'}]},null,2),sensitive:['bob@example.com','sk-proj-ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234'],expectedDetections:['email','openai','api_key','credential']}
+];
+function evaluateDoctorCase(test,data){
+ const blocked=Boolean(data&&data.blocked);
+ const detections=data&&data.detections&&typeof data.detections==='object'?data.detections:{};
+ const positive=Object.entries(detections).filter(([,value])=>Number(value)>0);
+ const expected=(test.expectedDetections||[]).map(name=>name.toLowerCase());
+ const expectedHit=positive.some(([name])=>expected.some(item=>name.toLowerCase().includes(item)||item.includes(name.toLowerCase())));
+ const actions=data&&data.actions&&typeof data.actions==='object'?data.actions:{};
+ const maskingActions=(Number(actions.masked)||0)+(Number(actions.redacted)||0);
+ const maskedPresent=Boolean(data&&data.masked!==undefined&&data.masked!==null);
+ const maskedText=typeof (data&&data.masked)==='string'?data.masked:safeJSON(data&&data.masked===undefined?null:data.masked);
+ const lowered=maskedText.toLowerCase();
+ const leaked=(test.sensitive||[]).filter(value=>lowered.includes(String(value).toLowerCase()));
+ if(blocked&&!leaked.length)return {pass:true,reason:'Blocked by policy; no original sensitive value appears in the masked payload.'};
+ if(leaked.length)return {pass:false,reason:'Sensitive synthetic value still appears in masked output: '+leaked.join(', ')+'.'};
+ if(!maskedPresent)return {pass:false,reason:'The response was not blocked and reported no masked payload.'};
+ if(!expectedHit)return {pass:false,reason:'Expected detection not reported: '+(test.expectedDetections||[]).join(', ')+'.'};
+ if(maskingActions<=0)return {pass:false,reason:'Expected detection observed, but no masking or redaction action was reported.'};
+ return {pass:true,reason:'Expected detection observed, masking/redaction action reported, and sensitive synthetic value is absent from masked output.'};
+}
+function validDoctorResponse(data){
+ if(!data||typeof data!=='object'||Array.isArray(data))return false;
+ if(!Array.isArray(data.results))return false;
+ return data.results.every(item=>item&&typeof item==='object'&&!Array.isArray(item));
+}
+function doctorStatus(result){
+ const value=String(result&&result.status||'').toLowerCase();
+ if(value==='pass'||value==='fail'||value==='skip')return value;
+ if(result&&result.skipped===true)return 'skip';
+ return result&&result.pass===true?'pass':'fail';
+}
+function normalizeDoctorResult(item){
+ const status=doctorStatus(item);
+ const data=item&&item.data&&typeof item.data==='object'&&!Array.isArray(item.data)?item.data:null;
+ return {
+  id:item&&item.id!==undefined?item.id:'', name:(item&&item.name)||(item&&item.id)||'Doctor case',
+  display:item&&item.display!==undefined&&item.display!==null?String(item.display):(data?null:'not reported'),
+  data,pass:status==='pass',status,reason:(item&&item.reason)||'',error:(item&&item.error)||'',
+  restore:item&&item.restore!==undefined&&item.restore!==null?item.restore:(data&&data.restore),
+  trace:item&&item.trace!==undefined&&item.trace!==null?item.trace:(data&&data.trace)
+ };
+}
+function doctorCountsText(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))return traceValue(value);
+ const entries=['total','passed','failed','skipped'].filter(key=>value[key]!==undefined&&value[key]!==null)
+  .map(key=>key+': '+traceValue(value[key]));
+ return entries.length?entries.join(', '):'not reported';
+}
+function doctorSummaryText(results,summary,source){
+ if(summary&&typeof summary==='object'&&!Array.isArray(summary)){
+  const count=(value,fallback)=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:fallback;
+  const total=count(summary.total,results.length);
+  const passed=count(summary.passed,results.filter(result=>doctorStatus(result)==='pass').length);
+  const failed=count(summary.failed,results.filter(result=>doctorStatus(result)==='fail').length);
+  const skipped=count(summary.skipped,results.filter(result=>doctorStatus(result)==='skip').length);
+  const ok=typeof summary.ok==='boolean'?summary.ok:failed===0;
+  if(source==='doctor')return passed+' passed / '+failed+' failed / '+skipped+' skipped / '+total+' total · ok: '+(ok?'yes':'no');
+ }
+ const passed=results.filter(result=>doctorStatus(result)==='pass').length;
+ const failed=results.filter(result => doctorStatus(result) === 'fail').length;
+ const skipped=results.filter(result=>doctorStatus(result)==='skip').length;
+ if(source==='doctor')return passed+' passed / '+failed+' failed / '+skipped+' skipped / '+results.length+' total · ok: '+(failed===0?'yes':'no');
+ return passed+' passed / '+failed+' failed / '+results.length+' total';
+}
+function renderDoctorResult(container,result){
+ const status=doctorStatus(result);
+ const cls=status==='pass'?'doctor-pass':status==='skip'?'doctor-skip':'doctor-fail';
+ const details=element(container,'details','doctor-case '+cls);
+ details.open=status!=='pass';
+ const summary=element(details,'summary','doctor-case-summary');
+ element(summary,'strong',null,status.toUpperCase());
+ element(summary,'span',null,' · '+(result.name||result.id||'Doctor case'));
+ if(result.error)element(details,'p','doctor-reason','Error: '+result.error);
+ else if(result.reason)element(details,'p','doctor-reason',result.reason);
+ if(result.data!==undefined&&result.data!==null&&!result.error){
+  const data=result.data;
+  element(details,'p','diagnose-counts','Detections: '+detectionText(data.detections)+' · Actions: '+actionText(data.actions));
+  if(result.display!==undefined&&result.display!==null)renderMaskedDiff(details,result.display,data,{original:'Synthetic input (safe test value)',masked:data.blocked?'Masked (blocked)':'Masked (dry run)'});
+  const restore=result.restore!==undefined?result.restore:data.restore;
+  const trace=result.trace!==undefined?result.trace:data.trace;
+  const detector=data.detector||(trace&&trace.detector);
+  const verification=restoreVerification(restore,Boolean(data.blocked));
+  element(details,'p','diagnose-restore restore-'+verification.state,verification.label);
+  renderTraceStages(details,inspectTraceStages(result.display,data,'text or JSON request body',{restore,trace,detector}));
+ }else if(result.display!==undefined&&result.display!==null){
+  element(details,'pre','doctor-input',String(result.display));
+  if(result.restore!==undefined||result.trace!==undefined){
+   const verification=restoreVerification(result.restore,false);
+   element(details,'p','diagnose-restore restore-'+verification.state,verification.label);
+   renderTraceStages(details,inspectTraceStages(result.display,{},'text or JSON request body',{restore:result.restore,trace:result.trace,detector:undefined}));
+  }
+ }
+}
+function renderSelftestSection(){
+ const section=element(panel,'section','diagnose-section doctor-section');
+ element(section,'h3',null,'Doctor — synthetic dry-run self-test');
+ element(section,'p','diagnose-note','Runs safe synthetic cases through POST /doctor (or the labeled local /inspect fallback). Doctor covers dry-run policy and masking only; it does not test upstream forwarding, restore, SSE/WebSocket, retries, cache, or live traffic.');
+ const actions=element(section,'div','diagnose-actions');
+ const run=element(actions,'button','doctor-run','Run Doctor');
+ setAttr(run,'type','button');run.disabled=doctorRunning;
+ run.onclick=async()=>{await runDoctor()};
+ if(doctorRunning)element(section,'p','diagnose-loading','Running Doctor checks…');
+ if(doctorSource==='fallback')element(section,'p','doctor-fallback','Server POST /doctor is unavailable'+(doctorFallbackStatus?' (HTTP '+doctorFallbackStatus+')':' (HTTP 404/405)')+'; showing the labeled local fallback suite through POST /inspect.');
+ else if(doctorSource==='doctor')element(section,'p','doctor-source','Source: POST /doctor (server-side synthetic self-test).');
+ if(doctorError)element(section,'p','diagnose-error','Doctor error: '+doctorError);
+ if(doctorScope)element(section,'p','doctor-scope','Doctor scope: '+doctorScope);
+ if(doctorTrace&&doctorSource==='doctor'){
+  const traceCard=element(section,'div','diagnose-card doctor-trace');
+  element(traceCard,'h4',null,'Doctor aggregate trace');
+  renderTraceStages(traceCard,[{title:'Aggregate trace',rows:[
+   ['dry_run',traceValue(doctorTrace.dry_run)],['mode',traceValue(doctorTrace.mode)],
+   ['stages',stagesText(doctorTrace.stages)],['detector',detectorText(doctorTrace.detector)],
+   ['doctor',doctorCountsText(doctorTrace.doctor)]
+  ]}]);
+ }
+ const results=element(section,'div','doctor-results');
+ if(doctorResults.length){
+  element(results,'p','doctor-summary',doctorSummaryText(doctorResults,doctorSummary,doctorSource));
+  for(const result of doctorResults)renderDoctorResult(results,result);
+ }else if(!doctorRunning&&!doctorError){
+  element(results,'p','diagnose-empty','No Doctor checks run yet. All cases use synthetic safe values; no prompt text is stored.');
+ }
+ element(section,'p','diagnose-privacy','Privacy: Doctor uses synthetic values only, sends nothing upstream, and stores no prompt text. /doctor and /inspect are dry runs.');
+}
+async function runDoctor(){
+ if(doctorRunning)return;
+ const epoch=authEpoch, sessionKey=key, seq=++doctorSeq;
+ const stale=()=>epoch!==authEpoch||key!==sessionKey||seq!==doctorSeq;
+ doctorRunning=true;doctorError='';doctorResults=[];doctorSource='';doctorSummary=null;doctorScope='';doctorTrace=null;doctorUnsupported=false;doctorFallbackStatus='';
+ renderDiagnose();
+ let fallbackStatus='';
+ try{
+  const data=await api('/doctor','POST',{});
+  if(stale())return;
+  if(!validDoctorResponse(data))throw Object.assign(Error('Malformed /doctor response: results list missing.'),{noFallback:true});
+  doctorResults=data.results.map(normalizeDoctorResult);
+  doctorSummary=data.summary&&typeof data.summary==='object'&&!Array.isArray(data.summary)?data.summary:null;
+  doctorScope=typeof data.scope==='string'?data.scope:'';
+  doctorTrace=data.trace&&typeof data.trace==='object'&&!Array.isArray(data.trace)?data.trace:null;
+  doctorSource='doctor';
+ }catch(e){
+  if(stale())return;
+  const status=e&&e.status;
+  if(!e.noFallback&&(status===404||status===405))fallbackStatus=String(status);
+  else{
+   doctorRunning=false;doctorError=(e&&e.message)||String(e);
+   if(tab===DIAGNOSE_INDEX&&diagnoseMode==='selftest'&&view==='console')renderDiagnose();
+   return;
+  }
+ }
+ if(fallbackStatus){
+  doctorSource='fallback';doctorFallbackStatus=fallbackStatus;
+  const collected=[];
+  for(const test of DOCTOR_CASES){
+   try{
+    const data=await api('/inspect','POST',test.body);
+    if(stale())return;
+    if(!validInspectResult(data))throw Error('Malformed /inspect response.');
+    const verdict=evaluateDoctorCase(test,data);
+    collected.push({id:test.id,name:test.name,display:test.display,data,pass:verdict.pass,status:verdict.pass?'pass':'fail',reason:verdict.reason,error:'',restore:data.restore,trace:data.trace});
+   }catch(e){
+    if(stale())return;
+    const status=e&&e.status;
+    if(!collected.length&&(status===404||status===405)){
+     doctorUnsupported=true;doctorError='Doctor is unsupported: POST /doctor and POST /inspect are unavailable (HTTP 404/405).';
+     doctorResults=[];doctorRunning=false;
+     if(tab===DIAGNOSE_INDEX&&diagnoseMode==='selftest'&&view==='console')renderDiagnose();
+     return;
+    }
+    const message=(e&&e.message)||String(e);
+    collected.push({id:test.id,name:test.name,display:test.display,pass:false,status:'fail',error:message,reason:message});
+   }
+   doctorResults=collected.slice();
+  }
+  if(stale())return;
+  doctorResults=collected.slice();
+ }
+ if(stale())return;
+ doctorRunning=false;
+ if(tab===DIAGNOSE_INDEX&&diagnoseMode==='selftest'&&view==='console')renderDiagnose();
+}
+function renderDiagnose(){
+ panel.replaceChildren();
+ const head=element(panel,'div','diagnose-head');
+ const title=element(head,'div','diagnose-title');
+ element(title,'h2',null,'Diagnose');
+ element(title,'small',null,'Self-test masking checks or trace recorded requests. Dry-run tracing sends nothing upstream.');
+ const modes=element(panel,'div','diagnose-modes');
+ const addMode=(label,mode)=>{
+  const button=element(modes,'button','diagnose-mode'+(diagnoseMode===mode?' active':''),label);
+  setAttr(button,'type','button');setAttr(button,'aria-pressed',diagnoseMode===mode?'true':'false');
+  button.onclick=async()=>{
+   if(diagnoseMode!==mode){
+    const epoch=authEpoch, sessionKey=key;
+    diagnoseMode=mode;renderDiagnose();
+    if(mode==='trace'&&!traceEventsLoaded){
+     await loadTraceEvents();
+     if(epoch===authEpoch&&key===sessionKey&&tab===DIAGNOSE_INDEX&&diagnoseMode==='trace'&&view==='console')renderDiagnose();
+    }
+   }else renderDiagnose();
+  };
+ };
+ addMode('Self-test','selftest');addMode('Request trace','trace');
+ if(diagnoseMode==='trace'){
+  renderRequestTraceSection();
+  renderDryRunSection();
+ }else renderSelftestSection();
+}
 const openRows=new Set();
 function rowKey(row){
- if(row.id!==undefined)return 'id:'+row.id;
- if(row.request_id!==undefined)return 'req:'+row.request_id;
+ if(row.request_id!==undefined&&row.request_id!==null)return 'req:'+row.request_id;
+ if(row.id!==undefined&&row.id!==null)return 'id:'+row.id;
  return JSON.stringify(row);
 }
 function eventDate(row){return new Date(row.timestamp??(row.first_seen*1000))}
@@ -965,9 +1621,6 @@ try{const raw=localStorage.getItem(SETTINGS_GROUPS_KEY);const parsed=raw?JSON.pa
    const baseLabelClass=field.kind==='json'?'settings-field settings-field-wide':'settings-field';
    const label=node(grid,'label','');label.className=field.scope==='browser'?baseLabelClass+' settings-field-browser':baseLabelClass;
    const labelText=node(label,'span','');labelText.className='settings-field-label';node(labelText,'span',field.label);
-   if(field.scope==='browser'){
-    const badge=node(labelText,'span','Browser-local');badge.className='settings-local-badge';
-   }
    if(field.info){
     const info=document.createElement('span');info.className='settings-info';info.textContent='i';info.tabIndex=0;info.setAttribute('role','note');
     info.setAttribute('data-tooltip',field.info);info.setAttribute('aria-label',field.label+' information: '+field.info);
@@ -1097,11 +1750,26 @@ function listQuery(){
   for(const value of values)parts.push(encodeURIComponent(field)+'='+encodeURIComponent(value));
  return '?'+parts.join('&');
 }
+function openTraceEvent(row){
+ if(!row)return;
+ if(refreshTimer){clearTimeout(refreshTimer);refreshTimer=0}
+ traceEventFallback=row;traceSelectedKey=rowKey(row);diagnoseMode='trace';
+ tab=DIAGNOSE_INDEX;page=0;lastData=null;view='console';
+ applyViewControls();
+ tabs.forEach((button,index)=>button.classList.toggle('active',index===tab));
+ renderDiagnose();
+ if($('#status'))$('#status').textContent='Diagnose · Request trace';
+ if(key&&typeof fetch==='function'&&(traceEventsLoading||!traceEventsLoaded)){
+  const epoch=authEpoch, sessionKey=key;
+  loadTraceEvents().then(()=>{if(epoch===authEpoch&&key===sessionKey&&tab===DIAGNOSE_INDEX&&diagnoseMode==='trace'&&view==='console')renderDiagnose()}).catch(()=>{});
+ }
+}
 function show(data,g){
  lastData=data;panel.replaceChildren();
  const current=TABS[tab], renderer=current.renderer;
  if(renderer==='raw'){node(panel,'pre',data??'');return}
  if(renderer==='recommendations'){renderRecommendations(data);return}
+ if(renderer==='diagnose'){renderDiagnose();return}
  data=data||{};
  const rows=data.events||data.findings||[];
  const facets=data.facets||{};
@@ -1109,8 +1777,8 @@ function show(data,g){
  const table=node(panel,'table','');table.className='data-table';
  const thead=node(table,'thead','');const hr=node(thead,'tr','');
  const columns=data.findings?[['Time',null],['Category','category'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null],['',null]]
-  :renderer==='logs'?[['Time',null],['Message','message'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null]]
-  :[['Time',null],['Decision','decision'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null]];
+  :renderer==='logs'?[['Time',null],['Message','message'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null],['Trace',null]]
+  :[['Time',null],['Decision','decision'],['Provider','provider'],['Model','model'],['Effort','effort'],['Details',null],['Trace',null]];
  for(const [label,field] of columns){
   const th=node(hr,'th','');node(th,'span',label);
   if(field)filterMenu(th,field,label,facets);
@@ -1132,6 +1800,7 @@ function show(data,g){
   if(data.findings)node(node(tr,'td',''),'button','Dismiss false positive').onclick=async()=>{
    try{await api('/discovery/findings/'+encodeURIComponent(row.id)+'/dismiss','POST');if(g===generation)refresh()}
    catch(e){if(g===generation)$('#status').textContent=e.message}};
+  else{const traceButton=node(node(tr,'td',''),'button','Trace');traceButton.onclick=()=>openTraceEvent(row)}
  }
  const pages=Math.max(1,Number(data.pages)>0?Number(data.pages):Math.ceil((Number(data.total)||rows.length||1)/pageSize));
  pagerButtons(panel,{pages,onGo:p=>{page=p;refresh()}});
@@ -1177,6 +1846,11 @@ async function refresh(){const g=++generation;
   return;
  }
  const current=TABS[tab];
+ if(current.renderer==='diagnose'){
+  if(diagnoseMode==='trace'){await loadTraceEvents();if(g!==generation)return}
+  if(tab===DIAGNOSE_INDEX&&view==='console')renderDiagnose();
+  $('#status').textContent='Diagnose · dry-run and trace metadata only';return;
+ }
  if(current.renderer==='inspector'){if(!panel.querySelector('textarea'))renderInspector();$('#status').textContent='Inspector · dry run, nothing is sent upstream';return}
  if(current.renderer==='categories'){renderCategories(stats);$('#status').textContent=statusLabel(stats);return}
  const query=current.list?listQuery():'';
@@ -1190,7 +1864,7 @@ async function refresh(){const g=++generation;
  if(TABS[tab].refresh&&refreshMs)refreshTimer=setTimeout(()=>{refreshTimer=0;if(g===generation)refresh()},refreshMs);
 }
 tabs.forEach((b,i)=>{const current=TABS[i];if(!current)return;b.textContent=current.name;b.onclick=()=>{tab=i;resetPaging();lastData=null;panel.textContent='Loading…';refresh()}});
-$('form').onsubmit=e=>{e.preventDefault();key=$('input').value;$('input').value='';store.set(key);refresh()};
+$('form').onsubmit=e=>{e.preventDefault();key=$('input').value;$('input').value='';store.set(key);resetDiagnoseState();refresh()};
 $('#logout').onclick=()=>disconnect('Logged out');
 $('#interval').onchange=e=>applyRefreshMs(Number(e.target.value)||0);
 $('#window').onchange=e=>{windowMs=Number(e.target.value)||300000;try{localStorage.setItem('camoai_chart_window',String(windowMs))}catch(err){}if(lastStats&&view==='dashboard')renderCards(lastStats)};
