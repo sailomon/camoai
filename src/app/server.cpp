@@ -211,6 +211,46 @@ public:
         return ::recv(client->stream.socket().native_handle(), &byte, 1,
                       MSG_PEEK | MSG_DONTWAIT) > 0;
     }
+    // A request written just before shutdown may still be in flight through the
+    // kernel loopback path. Give parked sockets a short bounded settle window
+    // before classifying them as truly idle and closing them.
+    static void settle_pending(const std::vector<Idle>& idle) {
+        if (idle.empty()) return;
+        std::vector<pollfd> fds;
+        fds.reserve(idle.size());
+        for (const auto& entry : idle)
+            fds.push_back({entry.client->stream.socket().native_handle(), POLLIN, 0});
+        const auto deadline = Clock::now() + std::chrono::milliseconds(50);
+        for (;;) {
+            for (const auto& entry : idle)
+                if (has_pending_request(entry.client)) return;
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - Clock::now()).count();
+            if (remaining <= 0) return;
+            const int ready = ::poll(fds.data(), fds.size(), static_cast<int>(remaining));
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0) return;
+            bool readable = false;
+            for (const auto& fd : fds)
+                if (fd.revents & POLLIN) readable = true;
+            if (!readable) return;
+        }
+    }
+    static bool wait_pending(const std::shared_ptr<Client>& client) {
+        if (has_pending_request(client)) return true;
+        const auto deadline = Clock::now() + std::chrono::milliseconds(50);
+        for (;;) {
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - Clock::now()).count();
+            if (remaining <= 0) return false;
+            pollfd pending{client->stream.socket().native_handle(), POLLIN, 0};
+            const int ready = ::poll(&pending, 1, static_cast<int>(remaining));
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0) return false;
+            if (has_pending_request(client)) return true;
+            if (pending.revents & (POLLHUP | POLLERR | POLLNVAL)) return false;
+        }
+    }
     void stop(bool keep_ready = false) {
         {
             std::lock_guard lock(mutex_);
@@ -225,7 +265,11 @@ public:
             std::lock_guard lock(mutex_);
             idle.swap(idle_);
             if (!keep_ready) ready.swap(ready_);
-            else for (auto& entry : idle) {
+        }
+        if (keep_ready) {
+            settle_pending(idle);
+            std::lock_guard lock(mutex_);
+            for (auto& entry : idle) {
                 if (has_pending_request(entry.client)) {
                     ready_.push_back(std::move(entry.client));
                     added = true;
@@ -246,16 +290,23 @@ public:
         // can reuse its capacity, then release it while the socket is parked.
         const auto trim_deadline = client->buffer.capacity() > 64 * 1024
             ? now + std::chrono::milliseconds(250) : Clock::time_point{};
+        bool stopping = false;
+        bool keep_ready = false;
         {
             std::lock_guard lock(mutex_);
-            if (stopping_.load(std::memory_order_relaxed)) {
-                if (!keep_ready_ || !has_pending_request(client)) return false;
-                ready_.push_back(std::move(client));
-                wake(worker_write_);
-                return true;
+            stopping = stopping_.load(std::memory_order_relaxed);
+            keep_ready = keep_ready_;
+            if (!stopping) {
+                if (pipelined) ready_.push_back(std::move(client));
+                else idle_.push_back({std::move(client), now + timeout, trim_deadline});
             }
-            if (pipelined) ready_.push_back(std::move(client));
-            else idle_.push_back({std::move(client), now + timeout, trim_deadline});
+        }
+        if (stopping) {
+            if (!keep_ready || !wait_pending(client)) return false;
+            std::lock_guard lock(mutex_);
+            ready_.push_back(std::move(client));
+            wake(worker_write_);
+            return true;
         }
         if (pipelined) wake(worker_write_);
         else wake(notify_write_);
@@ -381,12 +432,14 @@ void serve(Config& config) {
         listener.stop();
     };
     const auto begin_shutdown = [&] {
+        const auto grace = snapshot->server.shutdown_grace_seconds;
+        // Stop the hub before workers observe stop_accepting so requests found
+        // during the settle window cannot be stranded by an exited worker.
+        hub.stop(grace > 0);
         if (stop_accepting.exchange(true)) {
             finalize_stop();
             return;
         }
-        const auto grace = snapshot->server.shutdown_grace_seconds;
-        hub.stop(grace > 0);
         if (grace == 0 || in_flight_done()) {
             finalize_stop();
             return;
