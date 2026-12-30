@@ -28,7 +28,7 @@ BUILTINS = [
     "private_key", "email", "openai", "aws", "github", "gitlab", "azure", "google",
     "stripe", "connection_string", "api_key", "cookie_header", "github_pat", "slack",
     "jwt", "phone", "ipv4", "ipv6", "payment_card", "iban", "pesel", "nip", "regon",
-    "ssn", "bearer", "date_of_birth",
+    "ssn", "bearer", "calendar_date",
     "atlassian", "azure_ad_secret", "teams_webhook", "sendgrid", "shopify", "digitalocean",
     "notion", "linear", "hashicorp", "postman", "square", "databricks", "grafana",
     "docker", "doppler", "onepassword", "mailchimp", "groq", "perplexity", "mapbox",
@@ -161,13 +161,13 @@ def main() -> int:
         for detector in tasks:
             if detector is None:
                 config_path = Path(directory) / "combined.json"
-                config_path.write_text(json.dumps({"enabled": ["date_of_birth"]}))
+                config_path.write_text(json.dumps({"enabled": ["calendar_date"]}))
                 results.append(evaluate(args.binary, fixture, None, config_path))
                 continue
             config_path = Path(directory) / f"{detector}.json"
             config = {"disabled": [name for name in BUILTINS if name != detector]}
-            if detector == "date_of_birth":
-                config["enabled"] = ["date_of_birth"]
+            if detector == "calendar_date":
+                config["enabled"] = ["calendar_date"]
             config_path.write_text(json.dumps(config))
             results.append(evaluate(args.binary, fixture, detector, config_path))
     report = {

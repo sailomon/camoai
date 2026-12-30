@@ -13,7 +13,7 @@
 
 namespace camo::detail {
 
-std::shared_ptr<const Pattern::FastScanner> fast_scanner_date_of_birth() {
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_calendar_date() {
     return make_fast_scanner([](std::string_view text, std::string_view, std::vector<Detection>& out) {
         const auto n = text.size();
         auto digit = [&](std::size_t position) {

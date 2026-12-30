@@ -285,9 +285,9 @@ groups. Overlapping matches from separate detectors are merged. Rules apply
 to message text and stop sequences. A matching model ID causes HTTP 400.
 
 To disable individual built-ins, set e.g. `"disabled": ["aws", "slack"]`.
-`nl_bsn`, `regon` and `date_of_birth` are disabled by default to reduce false
+`nl_bsn`, `regon` and `calendar_date` are disabled by default to reduce false
 positives on unrelated numeric identifiers and ordinary calendar dates; enable
-them explicitly with `"enabled": ["nl_bsn", "regon", "date_of_birth"]`. An
+them explicitly with `"enabled": ["nl_bsn", "regon", "calendar_date"]`. An
 explicit `disabled` entry still wins.
 Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
@@ -295,7 +295,7 @@ tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `atlassian`, `azure_ad_secret`, `teams_webhook`, `sendgrid`, `shopify`,
 `digitalocean`, `notion`, `linear`, `hashicorp`, `postman`, `square`,
 `databricks`, `grafana`, `docker`, `doppler`, `onepassword`, `mailchimp`,
-`groq`, `perplexity`, `mapbox`, `date_of_birth`,
+`groq`, `perplexity`, `mapbox`, `calendar_date`,
 `filesystem_path`, `crypto_wallet`, `phone`, `ipv4`, `ipv6`, `mac_address`,
 `payment_card`, `iban`, `bic_swift`, `vin`, `imei`, `iccid`, `pesel`, `nip`,
 `regon`, `ssn`, `de_steuer_id`, `de_ust_idnr`, `fr_nir`, `fr_siren`,
@@ -640,7 +640,7 @@ restore them. `email` and deterministic PII detectors such as `phone`, `ipv4`,
 `iban`, `pesel`, `nip`, `regon`, `ssn`, `de_steuer_id`, `de_ust_idnr`, `fr_nir`,
 `fr_siren`, `fr_siret`, `es_dni`, `it_codice_fiscale`, `it_partita_iva`,
 `nl_bsn`, `pt_nif`, `sv_personnummer`, `sv_organisationsnummer`, `uk_nino`,
-`uk_nhs`, `uk_utr`, `crypto_wallet`, `date_of_birth` and
+`uk_nhs`, `uk_utr`, `crypto_wallet`, `calendar_date` and
 `filesystem_path` remain reversible masks by default.
 
 Existing policies that depended on reversible tokens for credentials should

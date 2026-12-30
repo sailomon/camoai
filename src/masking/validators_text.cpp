@@ -13,7 +13,7 @@
 
 namespace camo::detail {
 
-bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end) {
+bool validate_calendar_date(std::string_view text, std::size_t start, std::size_t end) {
     auto word = [](unsigned char c) { return std::isalnum(c) != 0 || c == '_'; };
     if (start > 0 && word(static_cast<unsigned char>(text[start - 1]))) return false;
     if (end < text.size()) {
@@ -94,7 +94,7 @@ bool validate_docker_token(std::string_view text, std::size_t start, std::size_t
            (end == text.size() || !token(static_cast<unsigned char>(text[end])));
 }
 
-std::string date_of_birth_expression() {
+std::string calendar_date_expression() {
     return R"(\b(?i:(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})))";
 }
 

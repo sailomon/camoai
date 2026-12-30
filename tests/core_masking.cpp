@@ -1843,7 +1843,7 @@ BOOST_AUTO_TEST_CASE(crypto_wallet_masking) {
 
 BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
     camo::Masking masking(
-        camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
+        camo::load_patterns(Json::parse(R"({"enabled":["calendar_date"]})")));
     const auto hex_ipv6 = masking.mask("host abcd::cafe");
     BOOST_CHECK(!hex_ipv6.contains("abcd::cafe"));
     const auto dated = "DOB: 1990-01-019";
@@ -2207,14 +2207,14 @@ BOOST_AUTO_TEST_CASE(validator_digit_parsing_is_overflow_safe) {
     BOOST_CHECK_EQUAL(camo::detail::parse_digits(huge), -1);
     BOOST_CHECK_EQUAL(camo::detail::parse_digits("12a"), -1);
     const auto trailing = std::string("31.12.") + huge;
-    BOOST_CHECK(!camo::detail::validate_date_of_birth(trailing, 0, trailing.size()));
+    BOOST_CHECK(!camo::detail::validate_calendar_date(trailing, 0, trailing.size()));
     const auto leading = huge + ".12.2020";
-    BOOST_CHECK(!camo::detail::validate_date_of_birth(leading, 0, leading.size()));
+    BOOST_CHECK(!camo::detail::validate_calendar_date(leading, 0, leading.size()));
 }
 
-BOOST_AUTO_TEST_CASE(date_of_birth_rejects_future_and_token_fragments) {
+BOOST_AUTO_TEST_CASE(calendar_date_rejects_future_and_token_fragments) {
     camo::Masking masking(
-        camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
+        camo::load_patterns(Json::parse(R"({"enabled":["calendar_date"]})")));
     const auto future_day = std::chrono::sys_days{
         std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())} + std::chrono::days{2};
     const std::chrono::year_month_day date{future_day};

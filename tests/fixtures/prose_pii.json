@@ -2,7 +2,7 @@
   "cases": [
     {
       "id": "dob_en_numeric_label",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "Alice was born on 12.04.1990 in London.",
       "gold": [
         "12.04.1990"
@@ -13,7 +13,7 @@
     },
     {
       "id": "dob_en_iso_label",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "Date of birth: 1985-04-03 for the account.",
       "gold": [
         "1985-04-03"
@@ -22,7 +22,7 @@
     },
     {
       "id": "dob_en_ambiguous_slash",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "Customer DOB 03/04/1985 confirmed.",
       "gold": [
         "03/04/1985"
@@ -31,7 +31,7 @@
     },
     {
       "id": "dob_pl_numeric",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "Data urodzenia: 15.03.1990.",
       "gold": [
         "15.03.1990"
@@ -40,7 +40,7 @@
     },
     {
       "id": "dob_pl_inflected",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "Urodzona 03.04.1985 w Krakowie.",
       "gold": [
         "03.04.1985"
@@ -51,7 +51,7 @@
     },
     {
       "id": "dob_en_numeric_born",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "Born 04/12/1990 in the old hospital.",
       "gold": [
         "04/12/1990"
@@ -60,7 +60,7 @@
     },
     {
       "id": "dob_invalid_calendar",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "DOB: 31/02/1990 is invalid and must stay untouched.",
       "gold": [],
       "unrelated": [
@@ -69,7 +69,7 @@
     },
     {
       "id": "dob_unrelated_dates",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "The meeting notes version v1.2.3 and build 1234-56-789 today.",
       "gold": [],
       "unrelated": [
@@ -79,7 +79,7 @@
     },
     {
       "id": "dob_future_label",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "Born on 2099-01-01 is not a valid historical birth date.",
       "gold": [],
       "unrelated": [
@@ -88,7 +88,7 @@
     },
     {
       "id": "dob_invalid_lookalike",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "Order IDs 1234-56-78 and 2020-13-01 are not valid calendar dates.",
       "gold": [],
       "unrelated": [
@@ -98,7 +98,7 @@
     },
     {
       "id": "dob_version_and_suffix_lookalikes",
-      "category": "date_of_birth",
+      "category": "calendar_date",
       "text": "Release tag v1.2.2024 and build 1999-01-01abc stay untouched.",
       "gold": [],
       "unrelated": [

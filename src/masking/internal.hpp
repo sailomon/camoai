@@ -357,7 +357,7 @@ inline bool digits_at(std::string_view text, std::size_t position, std::size_t c
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view name);
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_email();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_bearer();
-std::shared_ptr<const Pattern::FastScanner> fast_scanner_date_of_birth();
+std::shared_ptr<const Pattern::FastScanner> fast_scanner_calendar_date();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_pesel();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_regon();
 std::shared_ptr<const Pattern::FastScanner> fast_scanner_ssn();
@@ -388,7 +388,7 @@ int parse_digits(std::string_view value);
 bool validate_bearer_token(std::string_view text, std::size_t start, std::size_t end);
 bool validate_azure_ad_secret(std::string_view text, std::size_t start, std::size_t end);
 bool validate_docker_token(std::string_view text, std::size_t start, std::size_t end);
-bool validate_date_of_birth(std::string_view text, std::size_t start, std::size_t end);
+bool validate_calendar_date(std::string_view text, std::size_t start, std::size_t end);
 bool validate_phone(std::string_view text, std::size_t start, std::size_t end);
 std::vector<std::pair<std::size_t, std::size_t>> split_phone_candidates(std::string_view text, std::size_t start, std::size_t end);
 bool validate_uuid(std::string_view text, std::size_t start, std::size_t end);
@@ -409,7 +409,7 @@ bool validate_imei(std::string_view text, std::size_t start, std::size_t end);
 bool validate_iccid(std::string_view text, std::size_t start, std::size_t end);
 bool validate_crypto_wallet(std::string_view text, std::size_t start, std::size_t end);
 
-std::string date_of_birth_expression();
+std::string calendar_date_expression();
 
 Patterns build_patterns(const Json& config, bool classify = false,
                         const CredentialSettings* configured = nullptr,

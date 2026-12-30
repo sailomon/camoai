@@ -517,7 +517,7 @@ set(CAMO_MASKING_SOURCES
     src/masking/pattern_scanners.cpp
     src/masking/scanners/email.cpp
     src/masking/scanners/bearer.cpp
-    src/masking/scanners/date_of_birth.cpp
+    src/masking/scanners/calendar_date.cpp
     src/masking/scanners/pesel.cpp
     src/masking/scanners/regon.cpp
     src/masking/scanners/ssn.cpp
@@ -1051,7 +1051,7 @@ if(BUILD_TESTING)
             set_tests_properties(multimodal_synthetic_${system} PROPERTIES TIMEOUT 300)
         endforeach()
         foreach(detector IN ITEMS email connection_string phone
-                ipv4 date_of_birth)
+                ipv4 calendar_date)
             add_test(NAME detector_evidence_synthetic_${detector} COMMAND ${CAMOAI_PYTHON3}
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/compare_detector_evidence.py
                 --binary $<TARGET_FILE:camoai> --detector ${detector}

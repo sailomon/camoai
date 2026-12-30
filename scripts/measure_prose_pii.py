@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sailomon
 # SPDX-License-Identifier: Apache-2.0
 
-"""Measure prose date-of-birth coverage and precision.
+"""Measure prose calendar-date coverage and precision.
 
 Runs `camoai scan --stdin --json` over a synthetic prose fixture, derives masked
 character spans from the preview and reports coverage and precision for the
@@ -24,7 +24,7 @@ from camoai_pbench import _align_masked_spans
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "prose_pii.json"
-CATEGORIES = ("date_of_birth",)
+CATEGORIES = ("calendar_date",)
 
 
 def scan(binary: Path, text: str, config: Path) -> tuple[int, dict]:
@@ -69,7 +69,7 @@ def main() -> int:
                         "false_positives": 0, "unrelated_leaks": 0}
              for category in CATEGORIES}
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
-        json.dump({"enabled": ["date_of_birth"]}, handle)
+        json.dump({"enabled": ["calendar_date"]}, handle)
         config = Path(handle.name)
     try:
         for case in cases:

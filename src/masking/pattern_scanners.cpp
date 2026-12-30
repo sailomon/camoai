@@ -624,7 +624,7 @@ std::shared_ptr<const Pattern::FastScanner> fast_scanner_for(std::string_view na
     static constexpr std::pair<std::string_view, Factory> scanners[] = {
         {"email", fast_scanner_email},
         {"bearer", fast_scanner_bearer},
-        {"date_of_birth", fast_scanner_date_of_birth},
+        {"calendar_date", fast_scanner_calendar_date},
         {"pesel", fast_scanner_pesel},
         {"regon", fast_scanner_regon},
         {"ssn", fast_scanner_ssn},
@@ -784,7 +784,7 @@ GuardPtr builtin_prefilter(std::string_view name) {
         return text.find('-') != std::string_view::npos && count_ascii_digits(text) >= 9;
     });
     if (name == "bearer") return any_literal({{"bearer", true}});
-    if (name == "date_of_birth") return guard([](std::string_view text, std::string_view) {
+    if (name == "calendar_date") return guard([](std::string_view text, std::string_view) {
         return has_ascii_digit(text) &&
                (text.find('-') != std::string_view::npos ||
                 text.find('/') != std::string_view::npos ||

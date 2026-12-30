@@ -221,7 +221,7 @@ BOOST_AUTO_TEST_CASE(prose_pii_fixture) {
         const auto text = sample.at("text").get<std::string>();
         BOOST_TEST_CONTEXT(sample.at("id").get<std::string>()) {
             camo::Masking masking(
-                camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
+                camo::load_patterns(Json::parse(R"({"enabled":["calendar_date"]})")));
             const auto masked = masking.mask(text);
             if (sample.at("gold").empty()) {
                 BOOST_CHECK_EQUAL(masked, text);
@@ -238,20 +238,20 @@ BOOST_AUTO_TEST_CASE(prose_pii_fixture) {
     }
 }
 
-BOOST_AUTO_TEST_CASE(default_disabled_date_of_birth_can_be_enabled) {
+BOOST_AUTO_TEST_CASE(default_disabled_calendar_date_can_be_enabled) {
     const std::string text = "Date of birth: 1990-01-01";
     camo::Masking defaults;
     BOOST_CHECK_EQUAL(defaults.mask(text), text);
 
     camo::Masking enabled(
-        camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
+        camo::load_patterns(Json::parse(R"({"enabled":["calendar_date"]})")));
     const auto masked = enabled.mask(text);
     BOOST_CHECK(masked != text);
     BOOST_CHECK(!masked.contains("1990-01-01"));
     BOOST_CHECK_EQUAL(enabled.restore(masked), text);
 
     camo::Masking disabled(
-        camo::load_patterns(Json::parse(R"({"disabled":["date_of_birth"],"enabled":["date_of_birth"]})")));
+        camo::load_patterns(Json::parse(R"({"disabled":["calendar_date"],"enabled":["calendar_date"]})")));
     BOOST_CHECK_EQUAL(disabled.mask(text), text);
 }
 

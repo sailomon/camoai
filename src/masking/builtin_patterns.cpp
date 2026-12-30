@@ -72,7 +72,7 @@ std::size_t builtin_cost(std::string_view name, std::string_view expression) {
         {"vin", 85583}, {"imei", 87083}, {"iccid", 85750},
         {"pesel", 44208},
         {"nip", 47291}, {"regon", 43833}, {"ssn", 43333},
-        {"bearer", 80166}, {"date_of_birth", 109124},
+        {"bearer", 80166}, {"calendar_date", 109124},
         {"filesystem_path", 363666}, {"crypto_wallet", 146499},
         {"de_steuer_id", 38583}, {"de_ust_idnr", 33791},
         {"fr_nir", 65833}, {"fr_siren", 34166}, {"fr_siret", 99666},
@@ -146,7 +146,7 @@ Patterns build_patterns(const Json& config, bool classify,
         {"regon", {}},
         {"ssn", {}},
         {"bearer", {}},
-        {"date_of_birth", {}},
+        {"calendar_date", {}},
         {"credential", {}},
         {"filesystem_path", {}},
         {"crypto_wallet", {}},
@@ -220,7 +220,7 @@ Patterns build_patterns(const Json& config, bool classify,
             R"RE((?i:(\bBearer\s+([A-Za-z0-9._~+/=-]{12,}))))RE",
             validate_bearer_token, PatternAction::redact, 2, {2}
         }},
-        {"date_of_birth", {date_of_birth_expression(), validate_date_of_birth}},
+        {"calendar_date", {calendar_date_expression(), validate_calendar_date}},
         {"filesystem_path", {{}, {}, PatternAction::mask}},
         {"crypto_wallet", {R"((?:\b(?:bc1|BC1)[02-9ac-hj-np-zAC-HJ-NP-Z]{11,71}\b|\b[13][1-9A-HJ-NP-Za-km-z]{24,33}\b|\b0x[0-9a-fA-F]{40}\b|\bT[1-9A-HJ-NP-Za-km-z]{33}\b))", validate_crypto_wallet}},
         {"de_steuer_id", {{}, named("de_steuer_id"), PatternAction::mask}},
@@ -252,7 +252,7 @@ Patterns build_patterns(const Json& config, bool classify,
     if (!enabled.is_array() || !disabled.is_array() || !custom.is_object()) {
         throw std::runtime_error("Expected enabled and disabled arrays and a patterns object");
     }
-    static const std::set<std::string> default_disabled = {"nl_bsn", "regon", "date_of_birth"};
+    static const std::set<std::string> default_disabled = {"nl_bsn", "regon", "calendar_date"};
     std::set<std::string> enabled_names;
     for (const auto& name : enabled) {
         if (!name.is_string()) throw std::runtime_error("Unknown or repeated enabled detector");

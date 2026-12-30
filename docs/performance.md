@@ -77,7 +77,7 @@ into the report.
 | `regon` | 75.208 | 86.375 | 94.042 | 13,106 |
 | `ssn` | 76.750 | 84.458 | 89.583 | 13,008 |
 | `bearer` | 78.458 | 89.792 | 94.334 | 12,505 |
-| `date_of_birth` | 83.625 | 93.625 | 97.458 | 11,736 |
+| `calendar_date` | 83.625 | 93.625 | 97.458 | 11,736 |
 | `filesystem_path` | 113.750 | 124.209 | 129.000 | 8,757 |
 | `crypto_wallet` | 90.583 | 103.416 | 110.458 | 10,795 |
 
@@ -96,7 +96,7 @@ to 67.0 ms across detectors (median 51.4 ms).
 With the default detection cache enabled and the same repeated fixed input,
 all profiled built-in detectors had a p50 of 2.4 µs or less on the Apple MacBook M3 Pro.
 The slowest cache-hit p50 values were `crypto_wallet` (2.333 µs),
-`email` (2.125 µs), `date_of_birth` (2.042 µs), `payment_card` (1.875 µs),
+`email` (2.125 µs), `calendar_date` (2.042 µs), `payment_card` (1.875 µs),
 `phone` (1.834 µs), `regon` (1.750 µs),
 `filesystem_path` (1.750 µs) and `bic_swift` (1.708 µs); the rest were
 1.708 µs or faster. The cache only stores matched spans for repeated identical

@@ -1,5 +1,5 @@
 {
-  "detectors": ["email", "connection_string", "phone", "ipv4", "date_of_birth"],
+  "detectors": ["email", "connection_string", "phone", "ipv4", "calendar_date"],
   "cases": [
     {
       "id": "email_phone_ip",
@@ -14,7 +14,7 @@
       "irreversible": true
     },
     {
-      "id": "date_of_birth",
+      "id": "calendar_date",
       "text": "Date of birth: 1985-04-03 confirmed.",
       "gold": ["1985-04-03"],
       "unrelated": ["confirmed."]

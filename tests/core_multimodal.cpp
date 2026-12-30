@@ -688,7 +688,7 @@ BOOST_AUTO_TEST_CASE(autoreview_round2_evidence_and_context_fixes) {
     BOOST_CHECK_THROW(camo::mask_tool_fields(nested_media, nested_reject_masking), std::invalid_argument);
 
     camo::Masking dob_enabled(
-        camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
+        camo::load_patterns(Json::parse(R"({"enabled":["calendar_date"]})")));
     const std::string dob_r = "Date of birth: 1990-01-01 R.";
     const auto masked_dob_r = dob_enabled.mask(dob_r);
     BOOST_CHECK(masked_dob_r.find("1990") == std::string::npos);
