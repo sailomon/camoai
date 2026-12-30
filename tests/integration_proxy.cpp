@@ -255,7 +255,7 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_hub_trims_large_buffers, Fixture) {
         parked.push_back(std::move(socket));
     }
     auto metric = [&](std::string_view name) {
-        const auto response = local(send({}, "/metrics", "", "application/json", http::verb::get));
+        const auto response = local(send({}, "/metrics", "", "application/json", http::verb::get, true));
         BOOST_REQUIRE_EQUAL(response.result_int(), 200u);
         const auto body = response.body();
         const auto line = "\n" + std::string(name) + " ";
