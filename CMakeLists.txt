@@ -1039,6 +1039,7 @@ if(BUILD_TESTING)
             add_test(NAME multilingual_local_pii_${shard} COMMAND ${CAMOAI_PYTHON3}
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_multilingual_coverage.py
                 --binary $<TARGET_FILE:camoai> --shard ${shard}/3
+                --enabled nl_bsn --enabled regon
                 --output ${CMAKE_CURRENT_BINARY_DIR}/multilingual_local_pii_${shard}.json)
             set_tests_properties(multilingual_local_pii_${shard} PROPERTIES TIMEOUT 300)
         endforeach()

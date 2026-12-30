@@ -1184,7 +1184,7 @@ BOOST_AUTO_TEST_CASE(reject_invalid_codex_models) {
 BOOST_AUTO_TEST_CASE(reject_invalid_root_fields) {
     expect_invalid_settings({
         {R"({"unknown":1})", "Unknown configuration field: unknown"},
-        {R"({"patterns":[]})", "Expected a disabled array and a patterns object"},
+        {R"({"patterns":[]})", "Expected enabled and disabled arrays and a patterns object"},
         {R"({"server":true})", "server must be an object"},
     });
 }

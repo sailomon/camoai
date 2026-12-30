@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,11 +26,14 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "multilingual_local_pii.json"
 
 
-def scan(binary: Path, text: str) -> tuple[int, dict]:
+def scan(binary: Path, text: str, config: Path | None = None) -> tuple[int, dict]:
     env = os.environ.copy()
     env.pop("CAMOAI_CONFIG", None)
+    command = [str(binary), "scan", "--stdin", "--json"]
+    if config is not None:
+        command += ["--config", str(config)]
     result = subprocess.run(
-        [str(binary), "scan", "--stdin", "--json"], input=text,
+        command, input=text,
         capture_output=True, text=True, env=env, timeout=120,
     )
     try:
@@ -67,6 +71,7 @@ def main() -> int:
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
     parser.add_argument("--shard", type=parse_shard, metavar="INDEX/COUNT")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--enabled", action="append", default=[], metavar="DETECTOR")
     args = parser.parse_args()
     fixture = json.loads(args.fixture.read_text())
     cases = fixture["cases"]
@@ -74,6 +79,11 @@ def main() -> int:
         index, count = args.shard
         cases = [case for position, case in enumerate(cases)
                  if position % count == index - 1]
+    config_path = None
+    if args.enabled:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump({"enabled": args.enabled}, handle)
+            config_path = Path(handle.name)
     by_language: dict[str, dict[str, dict]] = {}
     for case in cases:
         language = case.get("language", "unspecified")
@@ -81,7 +91,7 @@ def main() -> int:
         stats = by_language.setdefault(language, {}).setdefault(category, _stats())
         stats["cases"] += 1
         text = case["text"]
-        code, payload = scan(args.binary, text)
+        code, payload = scan(args.binary, text, config_path)
         if code not in (0, 1) or payload.get("error"):
             raise SystemExit(f"scan failed for fixture case {case['id']}: {payload}")
         preview = payload.get("preview", "")
@@ -117,6 +127,8 @@ def main() -> int:
         for value in case.get("unrelated", []):
             if value not in preview:
                 stats["unrelated_leaks"] += 1
+    if config_path is not None:
+        config_path.unlink(missing_ok=True)
 
     def finalize(stats: dict) -> dict:
         return {
