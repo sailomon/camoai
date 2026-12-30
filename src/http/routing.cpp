@@ -35,6 +35,7 @@ std::expected<Scope, RequestError> parse_scope(std::string target, const Config&
 ManagementKind management_kind(std::string_view path) {
     if (path == "/logs" || path == "/logs/stream") return ManagementKind::logs;
     if (path == "/audit" || path == "/audit/stream") return ManagementKind::audit;
+    if (path == "/traces" || path == "/traces/stream") return ManagementKind::traces;
     if (path == "/stats") return ManagementKind::stats;
     if (path == "/version") return ManagementKind::version;
     return ManagementKind::none;

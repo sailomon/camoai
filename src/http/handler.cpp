@@ -87,29 +87,31 @@ void handle_request(const std::shared_ptr<Client>& connection,
     const auto read_header = client.run([&](auto done) {
         http::async_read_header(client.stream, buffer, parser, done);
     });
+    const auto& request = parser.get();
+    const bool dashboard_endpoint = config.management.dashboard &&
+        (request.target() == "/inspect" || request.target() == "/doctor");
     if (read_header) {
         if (read_header == http::error::header_limit) {
-            client.event.ingress = true;
+            if (!dashboard_endpoint) client.event.ingress = true;
             client.error(errors::headers_too_large);
         } else if (read_header == http::error::body_limit) {
-            client.event.ingress = true;
+            if (!dashboard_endpoint) client.event.ingress = true;
             client.error(errors::body_too_large);
         }
         return;
     }
 
-    const auto& request = parser.get();
     client.version = request.version();
     const bool allow_keep_alive = request.keep_alive() && request.version() == 11 &&
                                   client.keep_alive_allowed();
     const bool dashboard_action = config.management.dashboard && request.method() == http::verb::post &&
-        (request.target() == "/inspect" || request.target() == "/settings" ||
+        (request.target() == "/inspect" || request.target() == "/doctor" || request.target() == "/settings" ||
          (request.target().starts_with("/discovery/findings/") && request.target().ends_with("/dismiss")));
     if (request.count(http::field::host) != 1 || !routing::local_host(request[http::field::host], config.server.port) ||
         (request.count(http::field::origin) != 0 && !(dashboard_action &&
          request.count(http::field::origin) == 1 &&
          request[http::field::origin] == "http://" + std::string(request[http::field::host])))) {
-        client.event.ingress = true;
+        if (!dashboard_endpoint) client.event.ingress = true;
         client.error(errors::access_denied);
         return;
     }
@@ -122,7 +124,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         client.keep_alive = allow_keep_alive && parser.is_done();
         return client.reply_body(http::status::ok, dashboard_html, "text/html; charset=utf-8");
     }
-    if (config.management.dashboard && request.target() == "/inspect") {
+    if (config.management.dashboard && (request.target() == "/inspect" || request.target() == "/doctor")) {
         client.keep_alive = false;
         if (request.method() != http::verb::post || request.version() != 11 || request.count(http::field::expect) != 0)
             return client.error(request.method() == http::verb::post ? errors::unsupported_http : errors::method_not_allowed);
@@ -142,7 +144,10 @@ void handle_request(const std::shared_ptr<Client>& connection,
             return;
         }
         client.keep_alive = allow_keep_alive && parser.is_done();
-        routes::handle_inspect(connection, config, parser.get().body());
+        if (request.target() == "/doctor")
+            routes::handle_doctor(connection, config, parser.get().body());
+        else
+            routes::handle_inspect(connection, config, parser.get().body());
         return;
     }
     if (config.management.dashboard && request.target() == "/settings") {
@@ -542,14 +547,18 @@ void handle_request(const std::shared_ptr<Client>& connection,
                 return;
             }
             auto& turn = *turn_opt;
+            channel.event.masking = !passthrough;
+            channel.event.passthrough = passthrough;
             turn.set_shadow(shadow || passthrough);
             if (shadow || passthrough) turn.disable_restore();
             if (!warmup) channel.event.prompt_bytes = payload.size();
             RequestTelemetry telemetry;
+            const auto prepare_start = Clock::now();
             auto prepared = passthrough
                 ? std::expected<adapters::PreparedRequest, RequestError>(
                       adapters::PreparedRequest{payload, false, {}, {}})
                 : adapters::prepare(payload,route->second.api,route->second.operation,turn,&telemetry);
+            channel.event.prepare_ms = std::chrono::duration<double,std::milli>(Clock::now()-prepare_start).count();
             if (prepared && route->second.api == Api::gemini && !gemini_model.empty())
                 telemetry.model = gemini_model;
             sanitize_telemetry(telemetry, turn);
@@ -565,6 +574,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
             }
             if (raw_sensitive) turn.disable_restore();
             else if (prepared && route_sensitive) turn.rescope(prepared->payload, scope_for(selected));
+            channel.event.restore_enabled = turn.restore_enabled();
             channel.event.provider = &selected;
             channel.event.counts = std::move(turn.counts);
             if (!prepared && !warmup) channel.event.prompt_bytes = payload.size();
@@ -646,6 +656,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         if (!gemini_suffix.empty()) selected.upstream_url += gemini_suffix;
         client.event.provider = &route->second;
         client.event.sent_bytes = body.size();
+        client.event.passthrough = true;
         forward_passthrough(curl, client, selected, body,
                             request_wants_stream(body) || gemini_stream, headers);
         return;
@@ -663,6 +674,10 @@ void handle_request(const std::shared_ptr<Client>& connection,
     auto& masking = *masking_opt;
     masking.set_shadow(shadow);
     if (shadow) masking.disable_restore();
+    if (!passthrough) {
+        client.event.masking = true;
+        client.event.restore_enabled = masking.restore_enabled();
+    }
     if (!gemini_suffix.empty() || !query.empty()) {
         try {
             if (!gemini_suffix.empty()) masking.protect_field(gemini_suffix, ProtectedField::Kind::identifier);
@@ -678,6 +693,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         auto provider = route->second;
         provider.upstream_url += query;
         if (passthrough) {
+            client.event.passthrough = true;
             forward_passthrough(curl, client, provider, {}, false, headers);
         } else {
             forward(curl, client, provider, {}, masking, false, headers);
@@ -699,7 +715,9 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     client.event.prompt_bytes = body.size();
     RequestTelemetry telemetry;
+    const auto prepare_start = Clock::now();
     auto prepared = adapters::prepare(body, route->second.api, route->second.operation, masking, &telemetry);
+    client.event.prepare_ms = std::chrono::duration<double, std::milli>(Clock::now() - prepare_start).count();
     if (prepared && route->second.api == Api::gemini && !gemini_model.empty())
         telemetry.model = gemini_model;
     sanitize_telemetry(telemetry, masking);
@@ -720,6 +738,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
     }
     if (raw_sensitive) masking.disable_restore();
     else if (route_sensitive) masking.rescope(prepared->payload, scope_for(selected));
+    client.event.restore_enabled = masking.restore_enabled();
     std::string prepared_payload;
     std::string_view routed_payload;
     if (shadow || raw_sensitive) {

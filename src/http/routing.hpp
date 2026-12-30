@@ -21,7 +21,7 @@ struct Scope {
     const Patterns* app_rules = nullptr;
 };
 
-enum class ManagementKind { none, logs, audit, stats, version };
+enum class ManagementKind { none, logs, audit, traces, stats, version };
 
 std::expected<Scope, RequestError> parse_scope(std::string target, const Config& config);
 ManagementKind management_kind(std::string_view path);
