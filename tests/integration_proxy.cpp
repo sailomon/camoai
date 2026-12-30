@@ -430,6 +430,28 @@ BOOST_FIXTURE_TEST_CASE(shutdown_grace_drains_parked_keep_alive_request, Fixture
     proxy.await_clean_exit();
 }
 
+BOOST_FIXTURE_TEST_CASE(shutdown_cancels_upstream_retry_wait, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"providers", {{"mock", {{"base_url", root + "/v1"}, {"api_key_env", "FIRST_KEY"}}}}},
+                  {"default_provider", "mock"}, {"fallback_provider", "mock"},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"upstream_max_attempts", 4}, {"upstream_retry_backoff_ms", 3000},
+                              {"shutdown_grace_seconds", 0}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    auto client = send({}, "/v1/models", "", "application/json", http::verb::get);
+    Exchange upstream(listener, http::verb::get);
+    upstream.reply("{}", 503);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto start = std::chrono::steady_clock::now();
+    proxy.terminate_cleanly();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    BOOST_CHECK_LT(elapsed, 2500);
+    pollfd pending{listener.native_handle(), POLLIN, 0};
+    BOOST_CHECK_EQUAL(::poll(&pending, 1, 200), 0);
+}
+
 BOOST_FIXTURE_TEST_CASE(second_shutdown_signal_forces_immediate_exit, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     proxy.launch({{"disabled", {"aws"}},

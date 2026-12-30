@@ -13,7 +13,9 @@
 #include <curl/curl.h>
 
 #include <algorithm>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -412,16 +414,27 @@ void forward_impl(CURL* curl, Client& client, const Provider& config, std::strin
         long status = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
         const bool retryable = config.operation == Operation::models && status >= 500 && status <= 599;
-        const bool cancelled = (client.stop.stop_possible() && client.stop.stop_requested()) ||
-                               client.peer_disconnected();
-        if (retryable && !streaming && attempt + 1 < max_attempts && !cancelled) {
+        const auto cancelled = [&] {
+            return (client.stop.stop_possible() && client.stop.stop_requested()) ||
+                   client.peer_disconnected();
+        };
+        if (retryable && !streaming && attempt + 1 < max_attempts && !cancelled()) {
             const auto wait_start = Clock::now();
             const auto delay = std::chrono::milliseconds(
                 static_cast<unsigned long long>(client.server.upstream_retry_backoff_ms) << attempt);
-            if (delay.count() > 0) std::this_thread::sleep_for(delay);
+            if (delay.count() > 0 && !cancelled()) {
+                std::mutex mutex;
+                std::condition_variable ready;
+                std::stop_callback wake(client.stop, [&] {
+                    std::lock_guard lock(mutex);
+                    ready.notify_all();
+                });
+                std::unique_lock lock(mutex);
+                ready.wait_for(lock, delay, [&] { return client.stop.stop_requested(); });
+            }
             client.event.upstream_backoff_ms +=
                 std::chrono::duration<double, std::milli>(Clock::now() - wait_start).count();
-            continue;
+            if (!cancelled()) continue;
         }
         submit_upstream_upload(client, config, payload, upload);
         transfer.finish(result);
