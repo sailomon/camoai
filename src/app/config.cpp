@@ -373,7 +373,8 @@ static Config build_config(Json settings, const std::string& path,
     const auto regex_shards = policy.workers->parallel_regex_enabled()
         ? policy.workers->max_workers_per_request() : 1u;
     if (adaptive_weights) adaptive_weights = adaptive_weights->clone();
-    policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() && management.audit && management.counts),
+    policy.patterns = camo::load_patterns(settings, classify || (!management.bearer.empty() &&
+                                          ((management.audit && management.counts) || management.dashboard)),
                                           policy.credentials.get(), regex_shards,
                                           policy.workers->parallel_strategy(),
                                           std::move(adaptive_weights));
