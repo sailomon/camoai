@@ -285,10 +285,11 @@ groups. Overlapping matches from separate detectors are merged. Rules apply
 to message text and stop sequences. A matching model ID causes HTTP 400.
 
 To disable individual built-ins, set e.g. `"disabled": ["aws", "slack"]`.
-`nl_bsn`, `regon` and `calendar_date` are disabled by default to reduce false
-positives on unrelated numeric identifiers and ordinary calendar dates; enable
-them explicitly with `"enabled": ["nl_bsn", "regon", "calendar_date"]`. An
-explicit `disabled` entry still wins.
+`nl_bsn`, `regon`, `calendar_date` and `bic_swift` are disabled by default to
+reduce false positives on unrelated numeric identifiers, ordinary calendar
+dates and ambiguous BIC/SWIFT lookalikes; enable them explicitly with
+`"enabled": ["nl_bsn", "regon", "calendar_date", "bic_swift"]`. An explicit
+`disabled` entry still wins.
 Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,
@@ -365,6 +366,9 @@ country code plus the SWIFT-assigned `XK` code for Kosovo, a two-character
 alphanumeric location code and an optional three-character alphanumeric branch
 code (for example `DEUTDEFF`, `DEUTDEFF500`, `BPKOPLPW`, `BARCGB22`,
 `CHASUS33`, `NLBXXKPR` or `DEUTXKFF500`), with token boundaries.
+`bic_swift` is disabled by default because unlabeled codes overlap with
+ordinary abbreviations and identifiers; enable it explicitly with
+`"enabled": ["bic_swift"]`.
 
 - Any token whose first eight characters are all hexadecimal digits or `A`-`F`
   (case-insensitively) is rejected, with or without a label. This also catches

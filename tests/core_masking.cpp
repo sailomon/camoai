@@ -1159,7 +1159,8 @@ BOOST_AUTO_TEST_CASE(mac_address_masking) {
 }
 
 BOOST_AUTO_TEST_CASE(bic_swift_masking) {
-    camo::Masking masking;
+    camo::Masking masking(
+        camo::load_patterns(Json::parse(R"({"enabled":["bic_swift"]})")));
     const std::vector<std::string> codes = {
         "DEUTDEFF",
         "DEUTDEFF500",
@@ -1252,7 +1253,8 @@ BOOST_AUTO_TEST_CASE(bic_swift_masking) {
     BOOST_CHECK(masked_hyphen.ends_with("-report"));
     BOOST_CHECK_EQUAL(masking.restore(masked_hyphen), hyphen);
 
-    const auto classified = camo::load_patterns(Json::object(), true);
+    const auto classified = camo::load_patterns(
+        Json::parse(R"({"enabled":["bic_swift"]})"), true);
     camo::Masking classify_masking(classified);
     const auto classified_bic = classify_masking.mask("DEUTDEFF500");
     BOOST_CHECK(classified_bic.starts_with("CAMO_"));
@@ -1371,22 +1373,42 @@ BOOST_AUTO_TEST_CASE(bic_swift_masking) {
     BOOST_CHECK_EQUAL(disabled.mask("DEUTDEFF500"), "DEUTDEFF500");
 
     camo::Masking redact(
-        camo::load_patterns(Json::parse(R"({"builtin_actions":{"bic_swift":"redact"}})")));
+        camo::load_patterns(Json::parse(
+            R"({"enabled":["bic_swift"],"builtin_actions":{"bic_swift":"redact"}})")));
     BOOST_CHECK_EQUAL(redact.mask("DEUTDEFF"), "[REDACTED]");
     BOOST_CHECK_EQUAL(redact.restore("[REDACTED]"), "[REDACTED]");
 
     camo::Masking blocked(
-        camo::load_patterns(Json::parse(R"({"builtin_actions":{"bic_swift":"block"}})")));
+        camo::load_patterns(Json::parse(
+            R"({"enabled":["bic_swift"],"builtin_actions":{"bic_swift":"block"}})")));
     BOOST_CHECK_THROW(blocked.mask("DEUTDEFF"), camo::PolicyBlocked);
     BOOST_CHECK_EQUAL(blocked.mask("ordinary text"), "ordinary text");
 
     camo::Masking allowed(camo::load_patterns(Json::parse(R"({
+        "enabled": ["bic_swift"],
         "allowlist": {"builtin": {"bic_swift": ["DEUTDEFF"]}}
     })")));
     BOOST_CHECK_EQUAL(allowed.mask("DEUTDEFF"), "DEUTDEFF");
     const auto still_masked = allowed.mask("BPKOPLPW");
     BOOST_CHECK(still_masked.starts_with("CAMO_"));
     BOOST_CHECK_EQUAL(allowed.restore(still_masked), "BPKOPLPW");
+}
+
+BOOST_AUTO_TEST_CASE(default_disabled_bic_swift_can_be_enabled) {
+    const std::string text = "BIC: DEUTDEFF";
+    camo::Masking defaults;
+    BOOST_CHECK_EQUAL(defaults.mask(text), text);
+
+    camo::Masking enabled(
+        camo::load_patterns(Json::parse(R"({"enabled":["bic_swift"]})")));
+    const auto masked = enabled.mask(text);
+    BOOST_CHECK(masked != text);
+    BOOST_CHECK(!masked.contains("DEUTDEFF"));
+    BOOST_CHECK_EQUAL(enabled.restore(masked), text);
+
+    camo::Masking disabled(
+        camo::load_patterns(Json::parse(R"({"disabled":["bic_swift"],"enabled":["bic_swift"]})")));
+    BOOST_CHECK_EQUAL(disabled.mask(text), text);
 }
 
 BOOST_AUTO_TEST_CASE(vin_masking) {
