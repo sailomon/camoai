@@ -87,6 +87,8 @@ def benchmark_once(binary: Path, config: dict, input_file: Path, iterations: int
 def profile_detector(binary: Path, name: str, input_file: Path, repeats: int,
                      warm_iterations: int, cold_runs: int) -> dict:
     config = {"cache": {"enabled": False}, "disabled": [item for item in BUILTINS if item != name]}
+    if name == "date_of_birth":
+        config["enabled"] = ["date_of_birth"]
     cold = []
     for _ in range(cold_runs):
         data = benchmark_once(binary, config, input_file, 1, name)

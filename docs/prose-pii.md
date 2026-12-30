@@ -22,7 +22,9 @@ future dates, ambiguous formats and version/ID lookalikes.
   calendar date is treated as a date of birth.
 
 It supports `disabled`, `builtin_actions` and `allowlist.builtin` like other
-built-ins and defaults to reversible `mask` as a PII detector.
+built-ins and defaults to reversible `mask` as a PII detector. Because any
+historical calendar date matches without a label, `date_of_birth` is disabled
+by default; enable it explicitly with `"enabled": ["date_of_birth"]`.
 
 ## Measured coverage and precision
 
@@ -37,6 +39,6 @@ python3 scripts/measure_prose_pii.py --binary build/camoai \
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Date of birth | 6 | 6 | 100% | 60 | 60 | 100% | 0/5 negative cases | 0 |
 
-Measured on the pinned fixture with the default policy: coverage protects all
-positive spans including ambiguous date formats, with no false positives on
-unrelated dates, versions or numbers.
+Measured on the pinned fixture with `date_of_birth` explicitly enabled:
+coverage protects all positive spans including ambiguous date formats, with no
+false positives on unrelated dates, versions or numbers.

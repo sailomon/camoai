@@ -160,12 +160,15 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="camoai-evidence-") as directory:
         for detector in tasks:
             if detector is None:
-                results.append(evaluate(args.binary, fixture, None, None))
+                config_path = Path(directory) / "combined.json"
+                config_path.write_text(json.dumps({"enabled": ["date_of_birth"]}))
+                results.append(evaluate(args.binary, fixture, None, config_path))
                 continue
             config_path = Path(directory) / f"{detector}.json"
-            config_path.write_text(json.dumps({
-                "disabled": [name for name in BUILTINS if name != detector]
-            }))
+            config = {"disabled": [name for name in BUILTINS if name != detector]}
+            if detector == "date_of_birth":
+                config["enabled"] = ["date_of_birth"]
+            config_path.write_text(json.dumps(config))
             results.append(evaluate(args.binary, fixture, detector, config_path))
     report = {
         "schema": "camoai-detector-evidence-comparison-v1",

@@ -1842,7 +1842,8 @@ BOOST_AUTO_TEST_CASE(crypto_wallet_masking) {
 }
 
 BOOST_AUTO_TEST_CASE(guard_and_fast_scanner_regressions) {
-    camo::Masking masking;
+    camo::Masking masking(
+        camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
     const auto hex_ipv6 = masking.mask("host abcd::cafe");
     BOOST_CHECK(!hex_ipv6.contains("abcd::cafe"));
     const auto dated = "DOB: 1990-01-019";
@@ -2212,7 +2213,8 @@ BOOST_AUTO_TEST_CASE(validator_digit_parsing_is_overflow_safe) {
 }
 
 BOOST_AUTO_TEST_CASE(date_of_birth_rejects_future_and_token_fragments) {
-    camo::Masking masking;
+    camo::Masking masking(
+        camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
     const auto future_day = std::chrono::sys_days{
         std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())} + std::chrono::days{2};
     const std::chrono::year_month_day date{future_day};

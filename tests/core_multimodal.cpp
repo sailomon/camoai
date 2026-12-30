@@ -687,11 +687,13 @@ BOOST_AUTO_TEST_CASE(autoreview_round2_evidence_and_context_fixes) {
     camo::Masking nested_reject_masking(nested_reject);
     BOOST_CHECK_THROW(camo::mask_tool_fields(nested_media, nested_reject_masking), std::invalid_argument);
 
+    camo::Masking dob_enabled(
+        camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
     const std::string dob_r = "Date of birth: 1990-01-01 R.";
-    const auto masked_dob_r = fresh.mask(dob_r);
+    const auto masked_dob_r = dob_enabled.mask(dob_r);
     BOOST_CHECK(masked_dob_r.find("1990") == std::string::npos);
     BOOST_CHECK(masked_dob_r.ends_with(" R."));
-    BOOST_CHECK_EQUAL(fresh.restore(masked_dob_r), dob_r);
+    BOOST_CHECK_EQUAL(dob_enabled.restore(masked_dob_r), dob_r);
 
     // Remembered entity inherits merged irreversible redaction from an overlapping rule.
     struct NamedDetector final : camo::EntityDetector {

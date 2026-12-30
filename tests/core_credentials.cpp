@@ -220,7 +220,8 @@ BOOST_AUTO_TEST_CASE(prose_pii_fixture) {
     for (const auto& sample : fixture.at("cases")) {
         const auto text = sample.at("text").get<std::string>();
         BOOST_TEST_CONTEXT(sample.at("id").get<std::string>()) {
-            camo::Masking masking;
+            camo::Masking masking(
+                camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
             const auto masked = masking.mask(text);
             if (sample.at("gold").empty()) {
                 BOOST_CHECK_EQUAL(masked, text);
@@ -235,6 +236,23 @@ BOOST_AUTO_TEST_CASE(prose_pii_fixture) {
                 BOOST_CHECK(masked.contains(value.get<std::string>()));
         }
     }
+}
+
+BOOST_AUTO_TEST_CASE(default_disabled_date_of_birth_can_be_enabled) {
+    const std::string text = "Date of birth: 1990-01-01";
+    camo::Masking defaults;
+    BOOST_CHECK_EQUAL(defaults.mask(text), text);
+
+    camo::Masking enabled(
+        camo::load_patterns(Json::parse(R"({"enabled":["date_of_birth"]})")));
+    const auto masked = enabled.mask(text);
+    BOOST_CHECK(masked != text);
+    BOOST_CHECK(!masked.contains("1990-01-01"));
+    BOOST_CHECK_EQUAL(enabled.restore(masked), text);
+
+    camo::Masking disabled(
+        camo::load_patterns(Json::parse(R"({"disabled":["date_of_birth"],"enabled":["date_of_birth"]})")));
+    BOOST_CHECK_EQUAL(disabled.mask(text), text);
 }
 
 BOOST_AUTO_TEST_CASE(multilingual_local_pii_fixture) {

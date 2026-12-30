@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 import sys
@@ -26,12 +27,12 @@ DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "prose_pii.json"
 CATEGORIES = ("date_of_birth",)
 
 
-def scan(binary: Path, text: str) -> tuple[int, dict]:
+def scan(binary: Path, text: str, config: Path) -> tuple[int, dict]:
     env = os.environ.copy()
     env.pop("CAMOAI_CONFIG", None)
     result = subprocess.run(
-        [str(binary), "scan", "--stdin", "--json"], input=text,
-        capture_output=True, text=True, env=env, timeout=120,
+        [str(binary), "scan", "--stdin", "--json", "--config", str(config)],
+        input=text, capture_output=True, text=True, env=env, timeout=120,
     )
     try:
         payload = json.loads(result.stdout)
@@ -67,13 +68,54 @@ def main() -> int:
                         "masked_chars": 0, "masked_gold_chars": 0,
                         "false_positives": 0, "unrelated_leaks": 0}
              for category in CATEGORIES}
-    for case in cases:
-        category = case["category"]
-        stats[category]["cases"] += 1
-        text = case["text"]
-        code, payload = scan(args.binary, text)
-        if code not in (0, 1) or payload.get("error") or "preview" not in payload:
-            raise SystemExit(f"scan failed for fixture case {case['id']}: {payload}")
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+        json.dump({"enabled": ["date_of_birth"]}, handle)
+        config = Path(handle.name)
+    try:
+        for case in cases:
+            category = case["category"]
+            stats[category]["cases"] += 1
+            text = case["text"]
+            code, payload = scan(args.binary, text, config)
+            if code not in (0, 1) or payload.get("error") or "preview" not in payload:
+                raise SystemExit(f"scan failed for fixture case {case['id']}: {payload}")
+            preview = payload.get("preview", "")
+            spans = _align_masked_spans(text, preview) if preview != text else []
+            masked = [False] * len(text)
+            for begin, end, _label in spans:
+                for index in range(max(0, begin), min(len(text), end)):
+                    masked[index] = True
+            gold_flags = [False] * len(text)
+            gold_spans = []
+            for value in case["gold"]:
+                position = text.find(value)
+                if position < 0:
+                    raise SystemExit(f"gold value missing in fixture case {case['id']}")
+                for found in range(position, position + len(value)):
+                    if found < len(text):
+                        gold_flags[found] = True
+                gold_spans.append((position, position + len(value)))
+            protected = 0
+            for begin, end in gold_spans:
+                if all(masked[index] for index in range(begin, end)
+                       if not text[index].isspace()):
+                    protected += 1
+            masked_total = sum(1 for index, flag in enumerate(masked)
+                               if flag and not text[index].isspace())
+            masked_gold = sum(1 for index, flag in enumerate(masked)
+                              if flag and gold_flags[index] and not text[index].isspace())
+            stats[category]["gold_spans"] += len(gold_spans)
+            stats[category]["protected_spans"] += protected
+            stats[category]["masked_chars"] += masked_total
+            stats[category]["masked_gold_chars"] += masked_gold
+            if preview != text:
+                if not gold_spans:
+                    stats[category]["false_positives"] += 1
+            for value in case.get("unrelated", []):
+                if value not in preview:
+                    stats[category]["unrelated_leaks"] += 1
+    finally:
+        config.unlink(missing_ok=True)
         preview = payload.get("preview", "")
         spans = _align_masked_spans(text, preview) if preview != text else []
         masked = [False] * len(text)

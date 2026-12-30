@@ -252,7 +252,7 @@ Patterns build_patterns(const Json& config, bool classify,
     if (!enabled.is_array() || !disabled.is_array() || !custom.is_object()) {
         throw std::runtime_error("Expected enabled and disabled arrays and a patterns object");
     }
-    static const std::set<std::string> default_disabled = {"nl_bsn", "regon"};
+    static const std::set<std::string> default_disabled = {"nl_bsn", "regon", "date_of_birth"};
     std::set<std::string> enabled_names;
     for (const auto& name : enabled) {
         if (!name.is_string()) throw std::runtime_error("Unknown or repeated enabled detector");
