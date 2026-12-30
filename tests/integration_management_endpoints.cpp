@@ -466,7 +466,8 @@ BOOST_FIXTURE_TEST_CASE(doctor_validation_and_configuration, Fixture) {
     BOOST_CHECK(get_json("/logs").at("events").empty());
     BOOST_CHECK(get_json("/audit").at("events").empty());
     bool found_doctor_trace = false;
-    for (const auto& event : get_json("/traces?limit=100").at("events")) {
+    const auto traces = get_json("/traces?limit=100");
+    for (const auto& event : traces.at("events")) {
         const auto id = event.at("request_id").get<std::string>();
         if (!id.starts_with("doctor-")) continue;
         found_doctor_trace = true;
