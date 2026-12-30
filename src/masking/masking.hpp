@@ -281,7 +281,10 @@ private:
         std::string label;
     };
     std::vector<Detection> detect_spans(std::string_view text, bool inspect_entities,
-                                        DetectionCounts* observed, bool remember);
+                                        DetectionCounts* observed, bool remember,
+                                        bool credential_field = false);
+    std::string mask_impl(std::string_view text, bool inspect_entities,
+                          std::vector<Detection>* detected, bool credential_field);
     void remember_entities(std::string_view text, const std::vector<Detection>& ner_spans,
                            const std::vector<Detection>& resolved);
     void apply_repeated_mentions(std::string_view text, std::vector<Detection>& spans) const;

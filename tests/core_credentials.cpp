@@ -333,6 +333,87 @@ BOOST_AUTO_TEST_CASE(phone_pair_split_matches_individual_masks) {
     BOOST_CHECK_EQUAL(masking.mask(first + " 90210"), masked_first + " 90210");
 }
 
+BOOST_AUTO_TEST_CASE(credential_context_keeps_stronger_content_actions) {
+    const auto credentials = std::make_shared<camo::CredentialSettings>(camo::load_credentials(Json{
+        {"credentials", {{"action", "mask"}}}
+    }));
+    const auto pattern_config = Json::parse(R"({
+        "patterns": {"restricted": {"literal": "Project [A]+", "action": "block"}}
+    })");
+    camo::DetectionPolicy policy;
+    policy.patterns = camo::load_patterns(pattern_config, false, credentials.get());
+    policy.credentials = credentials;
+    camo::Masking masking(policy);
+    for (const auto* arguments : {
+             R"({"note":"Project [A]+"})",
+             R"({"password":"Project [A]+"})",
+             R"({"password":["safe","Project [A]+"]})"}) {
+        Json request = Json{{"model", "mock"}, {"input", Json::array({
+            {{"type", "function_call"}, {"arguments", std::string(arguments)}}})}};
+        BOOST_CHECK_THROW(camo::mask_native(request, masking, camo::Api::responses), camo::PolicyBlocked);
+    }
+    Json mcp = Json::parse(R"({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"save","arguments":{"password":["safe","Project [A]+"]}}
+    })");
+    BOOST_CHECK_THROW(camo::prepare_mcp(mcp, masking), camo::PolicyBlocked);
+
+    const std::string aws = "AKIA0000000000000000";
+    Json native = Json{{"model", "mock"}, {"input", Json::array({
+        {{"type", "function_call"}, {"arguments", Json{{"password", aws}}.dump()}}})}};
+    camo::Masking native_masking(policy);
+    camo::mask_native(native, native_masking, camo::Api::responses);
+    const auto native_args = Json::parse(native["input"][0]["arguments"].get<std::string>());
+    BOOST_CHECK_EQUAL(native_args.at("password"), "[REDACTED]");
+    BOOST_CHECK_EQUAL(native_masking.counts.redacted, 1u);
+    BOOST_CHECK_EQUAL(native_masking.counts.masked, 0u);
+
+    Json array = Json{{"model", "mock"}, {"input", Json::array({
+        {{"type", "function_call"}, {"arguments", Json{{"password", Json::array({aws, "abcdef"})}}.dump()}}})}};
+    camo::Masking array_masking(policy);
+    camo::mask_native(array, array_masking, camo::Api::responses);
+    const auto array_args = Json::parse(array["input"][0]["arguments"].get<std::string>());
+    BOOST_CHECK_EQUAL(array_args.at("password")[0], "[REDACTED]");
+    BOOST_CHECK_NE(array_args.at("password")[1], "abcdef");
+    BOOST_CHECK_EQUAL(array_masking.counts.redacted, 1u);
+    BOOST_CHECK_EQUAL(array_masking.counts.masked, 1u);
+
+    Json mcp_redact = Json::parse(R"({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"save","arguments":{"password":"AKIA0000000000000000"}}
+    })");
+    camo::Masking mcp_masking(policy);
+    camo::prepare_mcp(mcp_redact, mcp_masking);
+    BOOST_CHECK_EQUAL(mcp_redact["params"]["arguments"]["password"], "[REDACTED]");
+    BOOST_CHECK_EQUAL(mcp_masking.counts.redacted, 1u);
+    BOOST_CHECK_EQUAL(mcp_masking.counts.masked, 0u);
+}
+
+BOOST_AUTO_TEST_CASE(credential_field_validation_matches_schema) {
+    BOOST_CHECK_THROW(camo::load_credentials(Json{{"credentials", {
+        {"fields", Json::array({"abc", "ABC"})}}}}), std::invalid_argument);
+    BOOST_CHECK_THROW(camo::load_credentials(Json{{"credentials", {
+        {"fields", Json::array({"password"})},
+        {"additional_fields", Json::array({"PASSWORD"})}}}}), std::invalid_argument);
+    Json max_additional = Json::array();
+    for (int i = 0; i < 182; ++i) max_additional.push_back("extra" + std::to_string(i));
+    const auto loaded = camo::load_credentials(Json{{"credentials", {
+        {"additional_fields", max_additional}}}});
+    BOOST_CHECK_EQUAL(loaded.fields.size(), 256u);
+    max_additional.push_back("extra182");
+    BOOST_CHECK_THROW(camo::load_credentials(Json{{"credentials", {
+        {"additional_fields", max_additional}}}}), std::invalid_argument);
+    Json fields = Json::array();
+    for (int i = 0; i < 200; ++i) fields.push_back("field" + std::to_string(i));
+    Json additional = Json::array();
+    for (int i = 0; i < 56; ++i) additional.push_back("extra" + std::to_string(i));
+    BOOST_CHECK_EQUAL(camo::load_credentials(Json{{"credentials", {
+        {"fields", fields}, {"additional_fields", additional}}}}).fields.size(), 256u);
+    additional.push_back("extra56");
+    BOOST_CHECK_THROW(camo::load_credentials(Json{{"credentials", {
+        {"fields", fields}, {"additional_fields", additional}}}}), std::invalid_argument);
+}
+
 BOOST_AUTO_TEST_CASE(gateway_credential_fingerprint_is_keyed) {
     const auto key = camo::parse_pseudonym_key(std::string(64, 'a'));
     const auto rotated = camo::parse_pseudonym_key(std::string(64, 'b'));

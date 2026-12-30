@@ -383,32 +383,7 @@ std::string Masking::mask_credential(std::string_view text) {
         (credential_exceptions_ && credential_exceptions_->contains(text)) ||
         (credentials_ && text.size() < credentials_->min_length))
         return std::string(text);
-    const auto action = credential_action();
-    if (action == PatternAction::flag) {
-        ++counts.regex;
-        ++counts.types["credential"];
-        if (shadow_) ++counts.would_flagged; else ++counts.flagged;
-        return std::string(text);
-    }
-    if (action == PatternAction::block) {
-        if (shadow_) {
-            ++counts.regex;
-            ++counts.types["credential"];
-            ++counts.would_blocked;
-            return std::string(text);
-        }
-        throw PolicyBlocked();
-    }
-    ++counts.regex;
-    ++counts.types["credential"];
-    if (action == PatternAction::redact) {
-        if (shadow_) { ++counts.would_redacted; return std::string(text); }
-        ++counts.redacted;
-        return "[REDACTED]";
-    }
-    if (shadow_) { ++counts.would_masked; return std::string(text); }
-    ++counts.masked;
-    return mapping_token(text);
+    return mask_impl(text, true, nullptr, true);
 }
 
 static Detections scan_patterns(std::string_view text, const Patterns& patterns_, const auto& workers_,
@@ -683,7 +658,8 @@ static void document_surnames(std::string_view text, const Detections& entities,
 }
 
 std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect_entities,
-                                             DetectionCounts* observed, bool remember) {
+                                             DetectionCounts* observed, bool remember,
+                                             bool credential_field) {
     DetectionCounts scratch;
     auto& observed_counts = observed ? *observed : scratch;
     auto active = adaptive_ ? active_patterns() : nullptr;
@@ -729,7 +705,17 @@ std::vector<Detection> Masking::detect_spans(std::string_view text, bool inspect
                 return cache ? cache->detect(text, true, compute, &ner_observed, true) : compute();
             });
     }
-    auto spans = cache_ ? cache_->detect(text, false, regex, observed) : regex();
+    auto spans = cache_ && !credential_field ? cache_->detect(text, false, regex, observed) : regex();
+    if (credential_field) {
+        Detection forced{0, text.size()};
+        const auto action = credential_action();
+        if (action == PatternAction::flag) forced.flag = true;
+        else if (action == PatternAction::block) forced.block = true;
+        else if (action == PatternAction::redact) forced.redact = true;
+        forced.source = DetectionSource::context;
+        forced.label = "credential";
+        spans.push_back(forced);
+    }
     std::vector<std::pair<std::size_t, std::size_t>> regex_spans;
     regex_spans.reserve(spans.size());
     for (const auto& span : spans) regex_spans.emplace_back(span.start, span.end);
@@ -872,7 +858,12 @@ bool Masking::has_detection(std::string_view text, bool inspect_entities) {
 }
 
 std::string Masking::mask(std::string_view text, bool inspect_entities, std::vector<Detection>* detected) {
-    auto spans = detect_spans(text, inspect_entities, &counts, true);
+    return mask_impl(text, inspect_entities, detected, false);
+}
+
+std::string Masking::mask_impl(std::string_view text, bool inspect_entities,
+                               std::vector<Detection>* detected, bool credential_field) {
+    auto spans = detect_spans(text, inspect_entities, &counts, true, credential_field);
     if (detected) *detected = spans;
     std::string output;
     output.reserve(text.size());
