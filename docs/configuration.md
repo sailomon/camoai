@@ -245,8 +245,8 @@ Edit the schema and regenerate this file instead of editing the table by hand.
 | `encoded.max_depth` | integer, minimum: 1, maximum: 6 | Maximum decoding depth. |
 | `encoded.max_decoded_bytes` | integer, minimum: 1, maximum: 16777216 | Decoded byte budget per request. |
 | `credentials` | object, no extra keys | Context-based credential field detection in logs, assignments, JSON and tool output. |
-| `credentials.fields` | array, minimum items: 1, maximum items: 256, unique items: True | Exact case-insensitive credential field names, replacing the default list. |
-| `credentials.additional_fields` | array, minimum items: 1, maximum items: 256, unique items: True | Additional credential field names appended to the defaults. |
+| `credentials.fields` | array, minimum items: 1, maximum items: 256, unique items: True | Exact case-insensitive credential field names, replacing the default list; combined with additional_fields at most 256 effective names are allowed and names must be unique ignoring case. |
+| `credentials.additional_fields` | array, minimum items: 1, maximum items: 256, unique items: True | Additional credential field names appended to the defaults; combined with fields at most 256 effective names are allowed and names must be unique ignoring case. |
 | `credentials.action` | string, enum: mask, redact, block, flag | Action for context-detected credential values. |
 | `credentials.min_length` | integer, minimum: 1, maximum: 256 | Minimum value length for a credential field match. |
 | `json_context` | object, no extra keys | Field-path and alias policy for PII in nested JSON, serialized tool arguments and results. |

@@ -316,6 +316,43 @@ void serve(Config& config) {
     StreamPool streams(settings.stream_workers, std::max(settings.stream_workers, settings.max_concurrent_requests));
     std::mutex snapshot_mutex;
     std::shared_ptr<const Config> snapshot = std::make_shared<Config>(std::move(config));
+    std::mutex reload_mutex;
+    const auto reload_config = [&] {
+        const std::lock_guard reload_lock(reload_mutex);
+        std::shared_ptr<AdaptiveWeights> weights;
+        {
+            std::lock_guard lock(snapshot_mutex);
+            for (const auto& pattern : snapshot->detection.patterns) {
+                if (pattern.adaptive_scheduler && pattern.adaptive_scheduler->weights()) {
+                    weights = pattern.adaptive_scheduler->weights();
+                    break;
+                }
+            }
+        }
+        auto next = std::make_shared<Config>(config_from_env(scheduler, std::move(weights)));
+        if (const auto changes = restart_required_changes(requested, admin, parallelism, pseudonym_key, *next);
+            !changes.empty()) {
+            std::string fields;
+            for (const auto& field : changes) fields += (fields.empty() ? "" : ", ") + field;
+            throw std::invalid_argument("Restart required: " + fields);
+        }
+        next->server = settings;
+        {
+            std::lock_guard lock(snapshot_mutex);
+            snapshot = std::shared_ptr<const Config>(std::move(next));
+        }
+        ++management.reloads;
+        std::cerr << "CamoAI configuration reloaded\n";
+    };
+    const ConfigReloadCallback reload_for_settings = [&] {
+        try {
+            reload_config();
+        } catch (const std::exception&) {
+            ++management.reload_failures;
+            std::cerr << "CamoAI reload rejected, previous configuration retained\n";
+            throw;
+        }
+    };
     net::signal_set reload(listener, SIGHUP);
     net::signal_set shutdown_signals(listener, SIGINT, SIGTERM);
     KeepAliveHub hub;
@@ -376,29 +413,7 @@ void serve(Config& config) {
             if (ec) return;
             arm();
             try {
-                std::shared_ptr<AdaptiveWeights> weights;
-                {
-                    std::lock_guard lock(snapshot_mutex);
-                    for (const auto& pattern : snapshot->detection.patterns) {
-                        if (pattern.adaptive_scheduler && pattern.adaptive_scheduler->weights()) {
-                            weights = pattern.adaptive_scheduler->weights();
-                            break;
-                        }
-                    }
-                }
-                auto next = std::make_shared<Config>(config_from_env(scheduler, std::move(weights)));
-                if (const auto changes = restart_required_changes(requested, admin, parallelism, pseudonym_key, *next); !changes.empty()) {
-                    std::string fields;
-                    for (const auto& field : changes) fields += (fields.empty() ? "" : ", ") + field;
-                    throw std::invalid_argument("Restart required: " + fields);
-                }
-                next->server = settings;
-                {
-                    std::lock_guard lock(snapshot_mutex);
-                    snapshot = std::shared_ptr<const Config>(std::move(next));
-                }
-                ++management.reloads;
-                std::cerr << "CamoAI configuration reloaded\n";
+                reload_config();
             } catch (const std::exception&) {
                 ++management.reload_failures;
                 std::cerr << "CamoAI reload rejected, previous configuration retained\n";
@@ -445,6 +460,7 @@ void serve(Config& config) {
                     client->stream.socket().set_option(tcp::no_delay(true), error);
                     client->keep_alive_requests = 0;
                 }
+                client->stop = shutdown.get_token();
                 auto current = [&] {
                     std::lock_guard lock(snapshot_mutex);
                     return snapshot;
@@ -455,7 +471,8 @@ void serve(Config& config) {
                         parked.active = connections.load(std::memory_order_relaxed);
                         return parked;
                     };
-                    handle_request(client, current, curl.get(), active, management, streams, connection_stats);
+                    handle_request(client, current, curl.get(), active, management, streams,
+                                   connection_stats, reload_for_settings);
                 } catch (const std::exception&) {
                     // Never record exception text, which can carry request data.
                     if (!client->handed_off && client->event.error_code.empty())

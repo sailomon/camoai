@@ -8,6 +8,7 @@
 #include "core/notifications.hpp"
 
 #include <chrono>
+#include <functional>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -124,9 +125,11 @@ std::vector<std::string> restart_required_changes(const ServerSettings& requeste
                                                   const Json& parallelism,
                                                   const std::optional<PseudonymKey>& pseudonym_key,
                                                   const Config& candidate);
+using ConfigReloadCallback = std::function<void()>;
 Json config_preview(const Config& config);
 Json editable_settings(const Config& running);
-Json save_settings_updates(const Json& updates, const Config* running = nullptr);
+Json save_settings_updates(const Json& updates, const Config* running = nullptr,
+                           const ConfigReloadCallback& reload = {});
 
 Config config_from_env(std::shared_ptr<WorkSharing> scheduler = {},
                        std::shared_ptr<AdaptiveWeights> adaptive_weights = {});

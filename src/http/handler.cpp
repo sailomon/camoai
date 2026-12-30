@@ -74,7 +74,8 @@ bool request_wants_stream(std::string_view body) {
 void handle_request(const std::shared_ptr<Client>& connection,
                     const std::shared_ptr<const Config>& config_owner, CURL* curl,
                     std::atomic_uint& active, Management& management, StreamPool& streams,
-                    const ConnectionStatsProvider& connection_stats) {
+                    const ConnectionStatsProvider& connection_stats,
+                    const ConfigReloadCallback& reload) {
     const Config& config = *config_owner;
     const bool shadow = config.enforcement == Enforcement::shadow;
     const bool passthrough = config.enforcement == Enforcement::passthrough;
@@ -185,7 +186,7 @@ void handle_request(const std::shared_ptr<Client>& connection,
         if (body.is_discarded() || !body.is_object())
             return client.reply(http::status::bad_request, {{"error", "Expected a settings JSON object"}});
         try {
-            client.reply(http::status::ok, save_settings_updates(body, &config));
+            client.reply(http::status::ok, save_settings_updates(body, config_owner.get(), reload));
         } catch (const std::exception& error) {
             client.reply(http::status::bad_request, {{"error", error.what()}});
         }

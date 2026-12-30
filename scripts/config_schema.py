@@ -18,6 +18,24 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCHEMA_PATH = ROOT / "schema" / "config.schema.json"
 DOCS_PATH = ROOT / "docs" / "configuration.md"
 
+DEFAULT_CREDENTIAL_FIELDS = frozenset((
+    "password", "passwd", "pwd", "passphrase", "secret", "client_secret",
+    "smtp_secret", "smtp_password", "secret_key", "secret_access_key",
+    "aws_secret_access_key", "token", "access_token", "refresh_token",
+    "auth_token", "id_token", "session_token", "bearer_token", "api_token",
+    "api_key", "apikey", "api key", "backup_api_key", "access_key", "private_key",
+    "presented_key", "signing_key", "master_key", "credential", "credentials",
+    "authorization", "auth_header", "cookie", "session_cookie", "http_cookie",
+    "http cookie", "set_cookie", "set-cookie",
+    "pin", "pin_code", "pin code", "account_pin", "account pin", "card_pin",
+    "card pin", "atm_pin", "passcode", "cvv", "cvc", "cvv2", "cvc2", "card_cvv",
+    "card_cvc", "cvv code", "cvc code", "security_code", "security code",
+    "card_security_code", "card security code", "credit_card_security_code",
+    "otp", "otp_secret", "otp_secret_key", "mot_de_passe", "passwort",
+    "contrasena", "contraseña", "senha", "parola", "wachtwoord", "haslo", "hasło",
+    "api_nyckel", "api-nyckel",
+))
+
 
 def schema_load():
     return json.loads(SCHEMA_PATH.read_text())
@@ -217,16 +235,32 @@ def semantic_errors(config):
         if isinstance(pattern, str) and len(pattern.encode("utf-8")) > 2048:
             errors.append("discovery.candidate_patterns value exceeds 2048 UTF-8 bytes")
     credentials = config.get("credentials") if isinstance(config.get("credentials"), dict) else {}
-    seen_fields: set[str] = set()
-    for key in ("fields", "additional_fields"):
-        values = credentials.get(key)
+    explicit_values = credentials.get("fields")
+    additional_values = credentials.get("additional_fields")
+    explicit_fields = (
+        {value.lower() for value in explicit_values if isinstance(value, str)}
+        if isinstance(explicit_values, list) else set()
+    )
+    additional_fields = (
+        {value.lower() for value in additional_values if isinstance(value, str)}
+        if isinstance(additional_values, list) else set()
+    )
+    duplicate_fields = bool(explicit_fields & additional_fields)
+    for values in (explicit_values, additional_values):
         if isinstance(values, list):
+            seen: set[str] = set()
             for value in values:
                 if isinstance(value, str):
                     normalized = value.lower()
-                    if normalized in seen_fields:
-                        errors.append("credentials contains duplicate field names ignoring case")
-                    seen_fields.add(normalized)
+                    if normalized in seen:
+                        duplicate_fields = True
+                    seen.add(normalized)
+    if duplicate_fields:
+        errors.append("credentials contains duplicate field names ignoring case")
+    effective_fields = set(explicit_fields) if "fields" in credentials else set(DEFAULT_CREDENTIAL_FIELDS)
+    effective_fields |= additional_fields
+    if len(effective_fields) > 256:
+        errors.append("credentials has more than 256 effective field names")
     ner = config.get("ner") if isinstance(config.get("ner"), dict) else {}
     exceptions = ner.get("exceptions") if isinstance(ner.get("exceptions"), dict) else {}
     for words in exceptions.values():
@@ -353,6 +387,7 @@ VALID_KEY_GROUPS = {
     "parallelism": "valid_runtime_controls",
     "enforcement": "valid_runtime_controls",
     "patterns": "valid_routing",
+    "credentials": "valid_routing",
     "json_context": "valid_routing",
     "providers": "valid_routing",
     "gateway": "valid_gateway",
@@ -489,6 +524,10 @@ def check(proxy, groups=None):
         {"discovery": {"detectors": ["internal_ips"], "candidate_patterns": {"x" * 40: "abc"}}},
         {"discovery": {"detectors": ["internal_ips"], "candidate_patterns": {"p": "\u00e9" * 1500}}},
         {"credentials": {"fields": ["abc", "ABC"]}},
+        {"credentials": {"fields": ["password"], "additional_fields": ["PASSWORD"]}},
+        {"credentials": {"additional_fields": [f"extra{i}" for i in range(183)]}},
+        {"credentials": {"fields": [f"field{i}" for i in range(200)],
+                         "additional_fields": [f"extra{i}" for i in range(57)]}},
         {"json_context": {"enabled": False, "fields": {"bad name": ["x"]}}},
         {"json_context": {"fields": {"record_id": {"paths": ["a..b"]}}}},
         {"gateway": []},
@@ -553,6 +592,9 @@ def check(proxy, groups=None):
         {"enforcement": "passthrough"},
         {"patterns": {"customer": "CUST-[0-9]{6}"},
          "allowlist": {"builtin": {"email": ["public@example.org"]}, "custom": {"customer": ["CUST-000000"]}}},
+        {"credentials": {"additional_fields": [f"extra{i}" for i in range(182)]}},
+        {"credentials": {"fields": [f"field{i}" for i in range(200)],
+                         "additional_fields": [f"extra{i}" for i in range(56)]}},
         {"json_context": {"fields": {"record_id": {
             "aliases": ["rec"], "paths": ["records[*].id", "**.invoice.id"]}}}},
         {"providers": {"cloud": {"base_url": "https://example.org/v1"},

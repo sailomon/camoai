@@ -14,6 +14,7 @@ namespace camo::config_parse {
 using Json = camo::Json;
 
 std::string env_value(const char* name, const char* fallback = "");
+Json parse_settings_content(std::string_view content);
 Json load_settings_file(const char* path);
 ServerSettings parse_server(Json options);
 ManagementSettings parse_management(Json options);

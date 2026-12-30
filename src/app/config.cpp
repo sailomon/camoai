@@ -19,11 +19,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <cstdlib>
+#include <fcntl.h>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -639,6 +642,103 @@ void assign_setting(Json& settings, std::string_view path, const Json& value) {
     else (*current)[parts.back()] = value;
 }
 
+struct ConfigFileSnapshot {
+    bool exists = false;
+    dev_t device = 0;
+    ino_t inode = 0;
+    off_t size = 0;
+    std::chrono::nanoseconds modified{};
+    std::string content;
+};
+
+ConfigFileSnapshot read_config_snapshot(const std::string& path) {
+    ConfigFileSnapshot snapshot;
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT) return snapshot;
+        throw std::runtime_error("Cannot open CAMOAI_CONFIG");
+    }
+    struct stat info{};
+    if (::fstat(fd, &info) != 0) {
+        ::close(fd);
+        throw std::runtime_error("Cannot read CAMOAI_CONFIG");
+    }
+    snapshot.exists = true;
+    snapshot.device = info.st_dev;
+    snapshot.inode = info.st_ino;
+    snapshot.size = info.st_size;
+#ifdef __APPLE__
+    const auto& modified = info.st_mtimespec;
+#else
+    const auto& modified = info.st_mtim;
+#endif
+    snapshot.modified = std::chrono::seconds(modified.tv_sec) +
+                        std::chrono::nanoseconds(modified.tv_nsec);
+    char buffer[4096];
+    for (;;) {
+        const auto received = ::read(fd, buffer, sizeof(buffer));
+        if (received > 0) {
+            snapshot.content.append(buffer, static_cast<std::size_t>(received));
+            continue;
+        }
+        if (received == 0) break;
+        if (errno == EINTR) continue;
+        ::close(fd);
+        throw std::runtime_error("Cannot read CAMOAI_CONFIG");
+    }
+    if (::close(fd) != 0) throw std::runtime_error("Cannot read CAMOAI_CONFIG");
+    return snapshot;
+}
+
+bool same_config_version(const ConfigFileSnapshot& left, const ConfigFileSnapshot& right) {
+    return left.exists == right.exists && left.device == right.device &&
+           left.inode == right.inode && left.size == right.size &&
+           left.modified == right.modified && left.content == right.content;
+}
+
+struct TemporaryFile {
+    std::string path;
+    bool active = true;
+    ~TemporaryFile() {
+        if (active) ::unlink(path.c_str());
+    }
+};
+
+TemporaryFile write_temporary_settings(const std::string& path, const std::string& content,
+                                       const struct stat& original, bool had_original) {
+    static std::atomic_uint sequence{0};
+    int fd = -1;
+    std::string temporary;
+    for (unsigned attempt = 0; attempt < 100; ++attempt) {
+        temporary = path + ".tmp." + std::to_string(::getpid()) + "." +
+                    std::to_string(sequence.fetch_add(1));
+        fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd >= 0) break;
+        if (errno != EEXIST) throw std::runtime_error("Cannot write CAMOAI_CONFIG");
+    }
+    if (fd < 0) throw std::runtime_error("Cannot write CAMOAI_CONFIG");
+    TemporaryFile guard{std::move(temporary)};
+    if (had_original && ::fchmod(fd, original.st_mode & 0777) != 0) {
+        ::close(fd);
+        throw std::runtime_error("Cannot write CAMOAI_CONFIG");
+    }
+    std::size_t offset = 0;
+    bool failed = false;
+    while (offset < content.size()) {
+        const auto written = ::write(fd, content.data() + offset, content.size() - offset);
+        if (written > 0) {
+            offset += static_cast<std::size_t>(written);
+            continue;
+        }
+        if (written < 0 && errno == EINTR) continue;
+        failed = true;
+        break;
+    }
+    if (::close(fd) != 0) failed = true;
+    if (failed) throw std::runtime_error("Cannot write CAMOAI_CONFIG");
+    return guard;
+}
+
 } // namespace
 
 Json editable_settings(const Config& running) {
@@ -695,11 +795,16 @@ Json editable_settings(const Config& running) {
     return {{"values", std::move(values)}, {"restart_required", std::move(restart_required)}};
 }
 
-Json save_settings_updates(const Json& updates, const Config* running) {
+Json save_settings_updates(const Json& updates, const Config* running,
+                           const ConfigReloadCallback& reload) {
     if (!updates.is_object()) throw std::invalid_argument("Expected settings updates object");
     const auto path = env("CAMOAI_CONFIG");
     if (path.empty()) throw std::invalid_argument("CAMOAI_CONFIG is not set");
-    const auto settings_before = config_parse::load_settings_file(path.c_str());
+    static std::mutex save_mutex;
+    const std::lock_guard save_lock(save_mutex);
+    const auto before = read_config_snapshot(path);
+    if (!before.exists) throw std::runtime_error("Cannot open CAMOAI_CONFIG");
+    const auto settings_before = config_parse::parse_settings_content(before.content);
     auto settings = settings_before;
     static const std::set<std::string> editable = [] {
         std::set<std::string> keys;
@@ -714,29 +819,15 @@ Json save_settings_updates(const Json& updates, const Config* running) {
     auto baseline = build_config(settings_before, path, nullptr, false, false, nullptr);
     auto changes = restart_required_changes(baseline.server, baseline.management, baseline.parallelism,
                                             baseline.pseudonym_key, candidate);
-    static std::atomic_uint sequence{0};
-    const auto temporary = path + ".tmp." + std::to_string(::getpid()) + "." +
-                           std::to_string(sequence.fetch_add(1));
     struct stat original{};
     const bool had_original = ::stat(path.c_str(), &original) == 0;
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        if (!file) throw std::runtime_error("Cannot write CAMOAI_CONFIG");
-        file << settings.dump(2) << '\n';
-        file.flush();
-        if (!file) {
-            ::unlink(temporary.c_str());
-            throw std::runtime_error("Cannot write CAMOAI_CONFIG");
-        }
-    }
-    const auto mode = had_original ? (original.st_mode & 0777) : 0600;
-    if (::chmod(temporary.c_str(), mode) != 0 || ::rename(temporary.c_str(), path.c_str()) != 0) {
-        ::unlink(temporary.c_str());
+    auto temporary = write_temporary_settings(path, settings.dump(2) + '\n', original, had_original);
+    const auto current = read_config_snapshot(path);
+    if (!same_config_version(before, current))
+        throw std::runtime_error("CAMOAI_CONFIG changed on disk; retry saving settings");
+    if (::rename(temporary.path.c_str(), path.c_str()) != 0)
         throw std::runtime_error("Cannot replace CAMOAI_CONFIG");
-    }
-    if (changes.empty()) ::raise(SIGHUP);
-    Json result = Json::object();
-    result["saved"] = true;
+    temporary.active = false;
     Json required = Json::array();
     if (running) {
         auto requested = running->server;
@@ -747,6 +838,20 @@ Json save_settings_updates(const Json& updates, const Config* running) {
             required.push_back(change);
     } else {
         for (const auto& change : changes) required.push_back(change);
+    }
+    Json result = Json::object();
+    result["saved"] = true;
+    if (required.empty()) {
+        if (reload) {
+            try {
+                reload();
+            } catch (const std::exception& error) {
+                throw std::runtime_error(std::string("Settings saved, but reload failed: ") + error.what());
+            }
+            result["reloaded"] = true;
+        } else if (!running) {
+            ::raise(SIGHUP);
+        }
     }
     result["restart_required"] = std::move(required);
     return result;

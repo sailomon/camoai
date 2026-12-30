@@ -25,9 +25,7 @@ std::string env_value(const char* name, const char* fallback) {
     return fallback;
 }
 
-Json load_settings_file(const char* path) {
-    std::ifstream file(path);
-    if (!file) throw std::runtime_error("Cannot open CAMOAI_CONFIG");
+Json parse_settings_content(std::string_view content) {
     std::vector<std::set<std::string>> keys;
     auto unique_keys = [&](int, Json::parse_event_t event, Json& value) {
         using Event = Json::parse_event_t;
@@ -37,9 +35,17 @@ Json load_settings_file(const char* path) {
             throw std::invalid_argument("Duplicate configuration key");
         return true;
     };
-    auto settings = Json::parse(file, unique_keys, false);
+    auto settings = Json::parse(std::string(content), unique_keys, false);
     if (!settings.is_object()) throw std::runtime_error("Invalid CAMOAI_CONFIG JSON object");
     return settings;
+}
+
+Json load_settings_file(const char* path) {
+    std::ifstream file(path);
+    if (!file) throw std::runtime_error("Cannot open CAMOAI_CONFIG");
+    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (file.bad()) throw std::runtime_error("Cannot open CAMOAI_CONFIG");
+    return parse_settings_content(content);
 }
 
 ServerSettings parse_server(Json options) {

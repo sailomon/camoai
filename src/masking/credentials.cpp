@@ -311,7 +311,7 @@ CredentialSettings load_credentials(const Json& settings) {
                 return std::isalnum(c) || c == '_' || c == '-' || c == '.';
             });
         };
-        auto read_fields = [&](const Json& value, bool replace) {
+        auto read_fields = [&](const Json& value) {
             if (!value.is_array() || value.empty() || value.size() > 256)
                 throw std::invalid_argument("Expected 1-256 credential field names");
             std::set<std::string, std::less<>> fields;
@@ -323,15 +323,22 @@ CredentialSettings load_credentials(const Json& settings) {
                 if (!fields.insert(normalized).second)
                     throw std::invalid_argument("Duplicate credential field name");
             }
-            if (replace) credentials.fields = std::move(fields);
-            else {
-                credentials.fields.insert(fields.begin(), fields.end());
-                if (credentials.fields.size() > 256)
-                    throw std::invalid_argument("Too many credential field names");
-            }
+            return fields;
         };
-        if (options.contains("fields")) read_fields(options.at("fields"), true);
-        if (options.contains("additional_fields")) read_fields(options.at("additional_fields"), false);
+        const bool has_fields = options.contains("fields");
+        const auto explicit_fields = has_fields ? read_fields(options.at("fields"))
+                                                : std::set<std::string, std::less<>>{};
+        const auto additional_fields = options.contains("additional_fields")
+                                           ? read_fields(options.at("additional_fields"))
+                                           : std::set<std::string, std::less<>>{};
+        for (const auto& field : additional_fields) {
+            if (explicit_fields.contains(field))
+                throw std::invalid_argument("Duplicate credential field name");
+        }
+        if (has_fields) credentials.fields = explicit_fields;
+        credentials.fields.insert(additional_fields.begin(), additional_fields.end());
+        if (credentials.fields.size() > 256)
+            throw std::invalid_argument("Too many credential field names");
         for (const auto& [key, value] : options.items()) {
             if (key == "fields" || key == "additional_fields") continue;
             if (key == "action") {

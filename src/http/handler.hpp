@@ -28,6 +28,7 @@ using ConnectionStatsProvider = std::function<ConnectionStats()>;
 void handle_request(const std::shared_ptr<Client>& connection,
                     const std::shared_ptr<const Config>& config, CURL* curl,
                     std::atomic_uint& active, Management& management, StreamPool& streams,
-                    const ConnectionStatsProvider& connection_stats);
+                    const ConnectionStatsProvider& connection_stats,
+                    const ConfigReloadCallback& reload = {});
 
 } // namespace camo

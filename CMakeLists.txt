@@ -654,7 +654,7 @@ if(BUILD_TESTING)
     check_cli(duplicate_iterations 2)
     check_cli(validate 0)
     foreach(group IN ITEMS server_capacity server_logging_config
-            privacy_profiles privacy_media privacy_ocr
+            privacy_profiles privacy_media privacy_ocr credentials_json
             json_context providers_sensitive providers_sensitive_aggregation
             gateway_basics gateway_scopes ner_backend)
         add_test(NAME config_regressions_${group} COMMAND ${CMAKE_COMMAND}
