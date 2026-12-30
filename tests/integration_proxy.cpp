@@ -406,6 +406,30 @@ BOOST_FIXTURE_TEST_CASE(shutdown_grace_completes_in_flight_upload, Fixture) {
     proxy.await_clean_exit();
 }
 
+BOOST_FIXTURE_TEST_CASE(shutdown_grace_drains_parked_keep_alive_request, Fixture) {
+    const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    proxy.launch({{"disabled", {"aws"}},
+                  {"server", {{"workers", 1}, {"max_connections", 2}, {"max_concurrent_requests", 1},
+                              {"keep_alive_timeout_seconds", 30},
+                              {"shutdown_grace_seconds", 10}}}}, root);
+    endpoint = {net::ip::address_v4::loopback(), proxy.port()};
+    const auto request = [&] {
+        Request value{http::verb::get, "/healthz", 11};
+        value.set(http::field::host, "127.0.0.1:" + std::to_string(endpoint.port()));
+        value.keep_alive(true);
+        value.prepare_payload();
+        return value;
+    };
+    tcp::socket keep(io);
+    keep.connect(endpoint);
+    http::write(keep, request());
+    BOOST_REQUIRE_EQUAL(receive(keep).result_int(), 200u);
+    http::write(keep, request());
+    proxy.request_termination();
+    BOOST_CHECK_EQUAL(receive(keep).result_int(), 200u);
+    proxy.await_clean_exit();
+}
+
 BOOST_FIXTURE_TEST_CASE(second_shutdown_signal_forces_immediate_exit, Fixture) {
     const auto root = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
     proxy.launch({{"disabled", {"aws"}},

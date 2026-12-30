@@ -195,9 +195,9 @@ BOOST_AUTO_TEST_CASE(config_parse_validation_helpers) {
     BOOST_CHECK_THROW(camo::config_parse::parse_management(Json{{"level", "debug"}}), std::invalid_argument);
     BOOST_CHECK_THROW(camo::config_parse::parse_management(
                           Json{{"enabled", true}, {"api_key_env", "bad-name"}}), std::invalid_argument);
-    auto default_management = camo::config_parse::parse_management(
-        Json{{"enabled", true}, {"api_key_env", "CAMOAI_COV_MISSING"}});
-    BOOST_CHECK_EQUAL(default_management.bearer, "Bearer camoai");
+    BOOST_CHECK_THROW(camo::config_parse::parse_management(
+                          Json{{"enabled", true}, {"api_key_env", "CAMOAI_COV_MISSING"}}),
+                      std::invalid_argument);
     env.set("CAMOAI_COV_BADKEY", "bad key!");
     BOOST_CHECK_THROW(camo::config_parse::parse_management(
                           Json{{"enabled", true}, {"api_key_env", "CAMOAI_COV_BADKEY"}}), std::invalid_argument);
@@ -907,6 +907,35 @@ BOOST_AUTO_TEST_CASE(config_from_env_sections_overrides_and_errors) {
                                {"gateway", {{"credentials", {{"gw", {{"api_key_env", "CAMOAI_COV_GW"},
                                                                      {"previous_api_key_env", "CAMOAI_COV_GW_PREV"}}}}}}}}),
                 "Gateway credential must differ from management key");
+}
+
+BOOST_AUTO_TEST_CASE(editable_settings_reflect_validated_env_overrides) {
+    EnvGuard env;
+    for (const char* name : {"CAMOAI_CONFIG", "CAMOAI_PORT", "CAMOAI_HOST", "CAMOAI_UPSTREAM",
+                             "CAMOAI_API_KEY", "CAMOAI_ADMIN_KEY", "XDG_STATE_HOME"}) {
+        env.save(name);
+    }
+    TempDir temp;
+    env.set("XDG_STATE_HOME", (temp.path / "state").string());
+    env.set("CAMOAI_UPSTREAM", "http://127.0.0.1:9000/");
+    env.set("CAMOAI_API_KEY", "synthetic-upstream-key");
+    env.set("CAMOAI_CONFIG", temp.file("settings.json", Json{
+        {"disabled", {"aws"}},
+        {"server", {{"host", "0.0.0.0"}, {"port", 8080}}}
+    }));
+    env.set("CAMOAI_PORT", "0");
+    env.set("CAMOAI_HOST", "127.0.0.2");
+    const auto running = camo::config_from_env();
+    const auto settings = camo::editable_settings(running);
+    BOOST_CHECK_EQUAL(settings.at("values").at("server.host"), "127.0.0.2");
+    BOOST_CHECK_EQUAL(settings.at("values").at("server.port"), 0);
+    BOOST_CHECK(settings.at("restart_required").empty());
+
+    env.set("CAMOAI_PORT", "70000");
+    BOOST_CHECK_THROW(camo::editable_settings(running), camo::ConfigErrors);
+    env.set("CAMOAI_PORT", "0");
+    env.set("CAMOAI_HOST", "999.1.1.1");
+    BOOST_CHECK_THROW(camo::editable_settings(running), camo::ConfigErrors);
 }
 
 BOOST_AUTO_TEST_CASE(config_pseudonym_defaults_and_key_files) {

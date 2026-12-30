@@ -156,7 +156,7 @@ ManagementSettings parse_management(Json options) {
         if (variable.empty() || variable.find_first_not_of(characters::environment_variable) != std::string::npos)
             throw std::invalid_argument("Invalid management.api_key_env");
         auto key = env_value(variable.c_str());
-        if (key.empty()) key = "camoai";
+        if (key.empty()) throw std::invalid_argument("Missing management key in " + variable);
         if (key.find_first_not_of(characters::bearer_token) != std::string::npos)
             throw std::invalid_argument("Invalid management key");
         m.bearer = "Bearer " + key;

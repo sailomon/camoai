@@ -207,8 +207,11 @@ public:
         response.body() = std::move(payload);
         response.prepare_payload();
         // A sequential client can submit its next request before async_write returns.
+        const auto write_failed = run([&](auto done) {
+            boost::beast::http::async_write(stream, response, done);
+        });
         finish_processing();
-        if (run([&](auto done) { boost::beast::http::async_write(stream, response, done); })) {
+        if (write_failed) {
             keep_alive = false;
             if (event.error_code.empty()) event.error_code = errors::client_write_failed;
         }

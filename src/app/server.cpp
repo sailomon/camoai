@@ -210,11 +210,27 @@ public:
         if (thread_.joinable()) thread_.join();
         std::vector<Idle> idle;
         std::deque<std::shared_ptr<Client>> ready;
+        bool added = false;
         {
             std::lock_guard lock(mutex_);
             idle.swap(idle_);
             if (!keep_ready) ready.swap(ready_);
+            else for (auto& entry : idle) {
+                if (entry.client->buffer.size() != 0) {
+                    ready_.push_back(std::move(entry.client));
+                    added = true;
+                    continue;
+                }
+                char byte{};
+                const auto peek = ::recv(entry.client->stream.socket().native_handle(), &byte, 1,
+                                         MSG_PEEK | MSG_DONTWAIT);
+                if (peek > 0) {
+                    ready_.push_back(std::move(entry.client));
+                    added = true;
+                }
+            }
         }
+        if (added) wake(worker_write_);
     }
     bool has_ready() const {
         std::lock_guard lock(mutex_);
@@ -292,7 +308,7 @@ void serve(Config& config) {
     std::atomic_bool finalizing{false};
     struct DrainGuard {
         std::atomic_uint& count;
-        ~DrainGuard() { count.fetch_sub(1, std::memory_order_relaxed); }
+        ~DrainGuard() { count.fetch_sub(1); }
     };
     std::atomic_uint connections{0};
     auto scheduler = config.detection.workers;
@@ -306,7 +322,7 @@ void serve(Config& config) {
     std::stop_source shutdown;
     std::function<void(boost::system::error_code)> wait_for_drain;
     const auto in_flight_done = [&] {
-        return draining.load(std::memory_order_relaxed) == 0 &&
+        return draining.load(std::memory_order_seq_cst) == 0 &&
                active.load(std::memory_order_relaxed) == 0 &&
                streams.active() == 0 && !hub.has_ready();
     };
@@ -320,7 +336,7 @@ void serve(Config& config) {
         listener.stop();
     };
     const auto begin_shutdown = [&] {
-        if (stop_accepting.exchange(true, std::memory_order_relaxed)) {
+        if (stop_accepting.exchange(true)) {
             finalize_stop();
             return;
         }
@@ -457,9 +473,9 @@ void serve(Config& config) {
                 return true;
             };
             const auto pop_ready = [&] {
-                draining.fetch_add(1, std::memory_order_relaxed);
+                draining.fetch_add(1);
                 auto client = hub.try_pop();
-                if (!client) draining.fetch_sub(1, std::memory_order_relaxed);
+                if (!client) draining.fetch_sub(1);
                 return client;
             };
             const auto resume = [&](std::shared_ptr<Client> client) {
@@ -528,6 +544,14 @@ void serve(Config& config) {
                     reusable.reset();
                     return;
                 }
+                // Cover the connection from accept through overload rejection and response write.
+                draining.fetch_add(1);
+                DrainGuard guard{draining};
+                if (stop_accepting.load()) {
+                    client->reset_for_reuse();
+                    reusable.reset();
+                    continue;
+                }
                 client->event.start = Clock::now();
                 if (!reserve_connection()) {
                     client->event.ingress = true;
@@ -539,11 +563,7 @@ void serve(Config& config) {
                 client->hold_connection(&connections);
                 client->reset_request();
                 client->event.start = Clock::now();
-                {
-                    draining.fetch_add(1, std::memory_order_relaxed);
-                    DrainGuard guard{draining};
-                    if (!run_client(client, true)) reusable.reset();
-                }
+                if (!run_client(client, true)) reusable.reset();
             }
             reusable.reset();
         });

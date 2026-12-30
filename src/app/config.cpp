@@ -645,6 +645,7 @@ Json editable_settings(const Config& running) {
     const auto path = env("CAMOAI_CONFIG");
     if (path.empty()) throw std::invalid_argument("CAMOAI_CONFIG is not set");
     const auto settings = config_parse::load_settings_file(path.c_str());
+    auto candidate = build_config(settings, path, nullptr, false, false, nullptr);
     auto value = [&](const char* section, const char* key, Json fallback) {
         if (!section) return settings.contains(key) ? settings.at(key) : std::move(fallback);
         if (!settings.contains(section) || !settings.at(section).is_object() ||
@@ -671,14 +672,10 @@ Json editable_settings(const Config& running) {
         value("server", "max_concurrent_requests", std::min(workers, defaults::max_concurrent_requests));
     values["server.connect_timeout_seconds"] =
         value("server", "connect_timeout_seconds", std::min(defaults::connect_timeout_seconds, timeout));
-    if (const auto host = env("CAMOAI_HOST"); !host.empty()) values["server.host"] = host;
-    if (const auto port = env("CAMOAI_PORT"); !port.empty()) {
-        unsigned parsed = 0;
-        const auto* first = port.data();
-        const auto* last = first + port.size();
-        const auto result = std::from_chars(first, last, parsed);
-        if (result.ec == std::errc{} && result.ptr == last) values["server.port"] = parsed;
-    }
+    // Display effective host/port including environment overrides, validated
+    // by the same configuration path as server startup.
+    values["server.host"] = candidate.server.listen_address;
+    values["server.port"] = candidate.server.port;
     const auto configured_entries = value("cache", "max_entries", defaults::cache_entries);
     const unsigned entries = configured_entries.is_number_unsigned()
         ? configured_entries.get<unsigned>() : defaults::cache_entries;
@@ -689,7 +686,6 @@ Json editable_settings(const Config& running) {
         "parallelism", "reserved_workers",
         std::min(workers ? workers - 1 : 0u, defaults::reserved_workers));
     Json restart_required = Json::array();
-    auto candidate = build_config(settings, path, nullptr, false, false, nullptr);
     auto requested = running.server;
     requested.port = running.requested_port;
     for (const auto& change : restart_required_changes(

@@ -4,7 +4,7 @@
 
 ## Local dashboard and JSON logs
 
-Merge these options into your [server configuration](server.md). Both outputs and the dashboard default to off. The management key comes from `CAMOAI_ADMIN_KEY` (default `camoai` when unset). Restart the process after changing management settings. When the default key is active the dashboard logs in automatically and shows a red warning to change the password.
+Merge these options into your [server configuration](server.md). Both outputs and the dashboard default to off. The management key comes from `CAMOAI_ADMIN_KEY` and must be set when management is enabled. Restart the process after changing management settings.
 
 ```json
 {

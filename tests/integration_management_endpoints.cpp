@@ -239,6 +239,7 @@ BOOST_FIXTURE_TEST_CASE(settings_defaults_and_updates_include_server_keys, Fixtu
     const auto initial = request_settings(http::verb::get);
     const auto values = initial.at("values");
     BOOST_CHECK_EQUAL(values.at("server.host"), "127.0.0.1");
+    BOOST_CHECK_EQUAL(values.at("server.port"), 0);
     BOOST_CHECK_EQUAL(values.at("server.keep_alive_timeout_seconds"), 15);
     BOOST_CHECK_EQUAL(values.at("server.keep_alive_max_requests"), 0);
     BOOST_CHECK_EQUAL(values.at("server.upstream_max_attempts"), 4);
