@@ -315,6 +315,83 @@ assert.deepEqual(fetchCalls[2].body, {'entropy.min_bits': 4.25, 'privacy.ocr.com
 assert.equal(floatSaveAll.disabled, true);
 assert.equal(ocrCommand.value, JSON.stringify(['tesseract', '{input}', '--psm', '6'], null, 2));
 
+// Edits made while a save is in flight stay dirty and are not overwritten by the saved response.
+{
+  renderSettings({values: {enforcement: 'enforce', 'privacy.ocr.command': ['tesseract', '{input}'], 'credentials.fields': ['password']}});
+  const delayedForm = panel.children.find(child => child.tag === 'form');
+  const delayedGroups = delayedForm.children.filter(child => child.tag === 'details');
+  const delayedGeneral = groupByTitle(delayedGroups, 'General');
+  const delayedEncoded = groupByTitle(delayedGroups, 'Encoded & Credentials');
+  const delayedEnforcement = settingsControl(delayedGeneral, 'Enforcement');
+  const delayedOcr = settingsControl(groupByTitle(delayedGroups, 'Privacy'), 'OCR command');
+  delayedEnforcement.value = 'passthrough'; delayedEnforcement.onchange();
+  delayedOcr.value = '["one"]'; delayedOcr.oninput();
+  let releaseSave;
+  context.fetch = (requestPath, options = {}) => {
+    fetchCalls.push({path: requestPath, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : undefined});
+    return new Promise(resolve => {releaseSave = () => resolve({ok: true, status: 200, json: async () => ({saved: true, restart_required: []})});});
+  };
+  const beforeDelayedSave = fetchCalls.length;
+  const pendingSave = delayedForm.onsubmit(cancelEvent);
+  assert.equal(fetchCalls.length, beforeDelayedSave + 1);
+  assert.deepEqual(fetchCalls.at(-1).body, {enforcement: 'passthrough', 'privacy.ocr.command': ['one']});
+  delayedEnforcement.value = 'shadow'; delayedEnforcement.onchange();
+  delayedOcr.value = '["two"]'; delayedOcr.oninput();
+  releaseSave();
+  await pendingSave;
+  assert.equal(fetchCalls.length, beforeDelayedSave + 1);
+  assert.equal(delayedEnforcement.value, 'shadow');
+  assert.equal(delayedOcr.value, '["two"]');
+  assert.ok(renderedText(delayedGroups.find(group => group === delayedGeneral)).length > 0);
+  const delayedSaveAll = delayedForm.children.find(child => child.className === 'settings-actions').children.find(child => child.tag === 'button');
+  const delayedResult = delayedForm.children.find(child => child.className === 'settings-actions').children.find(child => child.className === 'settings-result');
+  assert.equal(delayedSaveAll.disabled, false);
+  assert.equal(groupSaveIcon(delayedGeneral).hidden, false);
+  assert.equal(groupSaveIcon(delayedEncoded).hidden, true);
+  assert.match(delayedResult.textContent, /^Saved and reloaded\./);
+}
+
+// Restoring built-in credential fields explicitly sends null instead of an invalid empty array.
+{
+  context.fetch = async (requestPath, options = {}) => {
+    fetchCalls.push({path: requestPath, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : undefined});
+    return {ok: true, status: 200, json: async () => ({saved: true, restart_required: []})};
+  };
+  renderSettings({values: {'credentials.fields': ['password']}});
+  const restoreForm = panel.children.find(child => child.tag === 'form');
+  const restoreGroups = restoreForm.children.filter(child => child.tag === 'details');
+  const restoreEncoded = groupByTitle(restoreGroups, 'Encoded & Credentials');
+  const restoreControl = settingsControl(restoreEncoded, 'Credential fields');
+  const restoreButton = findNode(restoreEncoded, node => node.tag === 'button' && node.textContent === 'Restore default');
+  assert.ok(restoreButton, 'restore default button rendered');
+  const beforeRestore = fetchCalls.length;
+  await restoreButton.onclick(cancelEvent);
+  assert.equal(fetchCalls.length, beforeRestore + 1);
+  assert.deepEqual(fetchCalls.at(-1).body, {'credentials.fields': null});
+  assert.equal(restoreControl.value, '');
+  assert.equal(groupSaveIcon(restoreEncoded).hidden, true);
+  const restoreResult = restoreForm.children.find(child => child.className === 'settings-actions').children.find(child => child.className === 'settings-result');
+  assert.match(restoreResult.textContent, /Saved Encoded & Credentials group and reloaded\./);
+
+  renderSettings({values: {'credentials.fields': ['password']}});
+  const emptyForm = panel.children.find(child => child.tag === 'form');
+  const emptyGroups = emptyForm.children.filter(child => child.tag === 'details');
+  const emptyControl = settingsControl(groupByTitle(emptyGroups, 'Encoded & Credentials'), 'Credential fields');
+  emptyControl.value = ''; emptyControl.oninput();
+  await emptyForm.onsubmit(cancelEvent);
+  assert.deepEqual(fetchCalls.at(-1).body, {'credentials.fields': null});
+
+  renderSettings({values: {}});
+  const defaultForm = panel.children.find(child => child.tag === 'form');
+  const defaultGroups = defaultForm.children.filter(child => child.tag === 'details');
+  const defaultEncoded = groupByTitle(defaultGroups, 'Encoded & Credentials');
+  assert.equal(settingsControl(defaultEncoded, 'Credential fields').value, '');
+  const defaultButton = findNode(defaultEncoded, node => node.tag === 'button' && node.textContent === 'Restore default');
+  const beforeDefaultClick = fetchCalls.length;
+  await defaultButton.onclick(cancelEvent);
+  assert.equal(fetchCalls.length, beforeDefaultClick);
+}
+
 // Browser-local General settings
 renderSettings({values: {enforcement: 'enforce'}});
 settingsForm = panel.children.find(child => child.tag === 'form');
@@ -556,6 +633,17 @@ diagnoseText = renderedText(panel);
 assert.match(diagnoseText, /management dry-run #doctor-3/);
 assert.match(diagnoseText, /management dry-run #inspect-12/);
 assert.match(diagnoseText, /Management dry-run trace \(#doctor-3\)/);
+assert.match(diagnoseText, /Allowed: no blocking, masking, or redaction action would be applied\. This local dry run did not send a request upstream\./);
+assert.doesNotMatch(diagnoseText, /forwarded upstream/);
+const dryRunTraceSelect = findNode(panel, node => node.tag === 'select' && String(node.className).includes('trace-select'));
+const inspectOption = dryRunTraceSelect.children.find(option => option.textContent.includes('inspect-12'));
+assert.ok(inspectOption, 'inspect dry-run option rendered');
+dryRunTraceSelect.value = inspectOption.value;
+dryRunTraceSelect.onchange();
+diagnoseText = renderedText(panel);
+assert.match(diagnoseText, /Management dry-run trace \(#inspect-12\)/);
+assert.match(diagnoseText, /Sensitive data would be masked\. This local dry run did not send a request upstream\./);
+assert.doesNotMatch(diagnoseText, /forwarded upstream/);
 assert.match(diagnoseText, /stages\s+not reported/);
 assert.match(diagnoseText, /passthrough\s+not reported/);
 assert.match(diagnoseText, /restore\s+not reported/);

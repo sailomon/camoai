@@ -813,19 +813,23 @@ function traceRowBlocked(row){
  if(String(row.mode||'').toLowerCase()==='shadow')return false;
  return String(row.decision||'').toLowerCase()==='blocked'||Boolean(row.restore&&row.restore.reason==='blocked');
 }
-function explainDecision(row){
+function explainDecision(row,dryRun){
  row=row||{};
  const decision=String(row.decision||'').toLowerCase();
  const would=String(row.would_decision||'').toLowerCase();
  const mode=String(row.mode||'').toLowerCase();
  const status=Number(row.status);
- if(mode==='shadow')return 'Shadow mode forwarded the original request unchanged. Would-be decision: '+(would||'not reported')+'.';
+ const probe=dryRun?' This local dry run did not send a request upstream.':'';
+ if(mode==='shadow'){
+  if(dryRun)return 'Shadow mode would evaluate the request unchanged.'+probe+' Would-be decision: '+(would||'not reported')+'.';
+  return 'Shadow mode forwarded the original request unchanged. Would-be decision: '+(would||'not reported')+'.';
+ }
  if(decision==='blocked')return 'Blocked by policy: the request did not reach an upstream provider.';
  if(decision==='failed'||row.error_code||(Number.isFinite(status)&&status>=400))return 'The request failed. Check status and error details in the trace.';
- if(decision==='masked')return 'Sensitive data was masked before the request was forwarded upstream.';
- if(decision==='redacted')return 'Sensitive data was redacted before the request was forwarded upstream.';
- if(decision==='routed')return 'The request was routed to another provider.';
- if(decision==='allowed')return 'Allowed: no blocking, masking, or redaction action was applied.';
+ if(decision==='masked')return dryRun?'Sensitive data would be masked.'+probe:'Sensitive data was masked before the request was forwarded upstream.';
+ if(decision==='redacted')return dryRun?'Sensitive data would be redacted.'+probe:'Sensitive data was redacted before the request was forwarded upstream.';
+ if(decision==='routed')return dryRun?'The request would be routed to another provider.'+probe:'The request was routed to another provider.';
+ if(decision==='allowed')return dryRun?'Allowed: no blocking, masking, or redaction action would be applied.'+probe:'Allowed: no blocking, masking, or redaction action was applied.';
  if(row.status===undefined&&row.decision===undefined&&row.message)return 'This live log event does not include a policy decision.';
  return 'Decision was not reported for this event.';
 }
@@ -1069,7 +1073,7 @@ function renderRequestTrace(container,row){
  if(info.dryRun)element(card,'p','trace-dry-id','Management dry-run trace ('+info.label.replace('management dry-run ','')+'): a trace-only management ID, not a proxied request; no upstream traffic.');
  const restoreState=restoreVerification(row.restore,traceRowBlocked(row));
  element(card,'p','diagnose-restore restore-'+restoreState.state,restoreState.label);
- element(card,'p','trace-explanation',explainDecision(row));
+ element(card,'p','trace-explanation',explainDecision(row,info.dryRun));
  renderTraceStages(card,buildTraceStages(row));
  element(card,'p','diagnose-privacy','Privacy: the backend stores no prompt text; this trace uses recorded metadata only.');
 }
@@ -1471,7 +1475,7 @@ const SETTINGS_GROUPS=[
   {key:'encoded.enabled',label:'Encoded guard enabled',kind:'boolean',options:[['true','Enabled'],['false','Disabled']],info:'Enable recursive base64, percent and JSON inspection. Enabled: decode and inspect nested content; Disabled: skip encoded content.'},
   {key:'encoded.max_depth',label:'Encoded max depth',kind:'number',min:1,max:6,info:'Maximum decoding depth. Allowed: integer 1–6.'},
   {key:'encoded.max_decoded_bytes',label:'Encoded max decoded bytes',kind:'number',min:1,max:16777216,info:'Decoded byte budget per request. Allowed: integer 1–16777216.'},
-  {key:'credentials.fields',label:'Credential fields',kind:'json',hint:'JSON array of field names.',info:'Exact case-insensitive credential field names, replacing the default list. JSON array of 1–256 names.'},
+  {key:'credentials.fields',label:'Credential fields',kind:'json',nullable:true,hint:'JSON array of field names. Leave empty or use Restore default for the built-in list.',info:'Exact case-insensitive credential field names, replacing the default list. JSON array of 1–256 names; empty restores the built-in default list.'},
   {key:'credentials.additional_fields',label:'Credential additional fields',kind:'json',hint:'JSON array of field names.',info:'Additional credential field names appended to the defaults. JSON array of 1–256 names.'},
   {key:'credentials.action',label:'Credential action',kind:'select',options:[['mask','Mask'],['redact','Redact'],['block','Block'],['flag','Flag']],info:'Action for context-detected credential values. mask: replace with reversible token; redact: remove value; block: reject request; flag: record detection without changing text.'},
   {key:'credentials.min_length',label:'Credential min length',kind:'number',min:1,max:256,info:'Minimum value length for a credential field match. Allowed: integer 1–256.'}
@@ -1654,6 +1658,17 @@ try{const raw=localStorage.getItem(SETTINGS_GROUPS_KEY);const parsed=raw?JSON.pa
    }
    controls[field.key]=control;initial[field.key]=String(control.value);labels[field.key]=label;label.append(control);fieldGroups[field.key]=group;
    control.oninput=()=>updateDirty(track);control.onchange=()=>updateDirty(track);
+   if(field.nullable){
+    const restore=node(label,'button','Restore default');restore.type='button';restore.className='settings-field-restore';
+    restore.title='Restore the built-in default for '+field.label;
+    restore.onmousedown=e=>{e.preventDefault();e.stopPropagation()};
+    restore.onclick=async e=>{
+     e.preventDefault();e.stopPropagation();
+     control.value='';control.oninput();
+     if(!fieldDirty(field)){result.textContent=field.label+' is already using the built-in default.';return}
+     await saveFields([field],restore,groupDefinition.title);
+    };
+   }
    if(field.hint){
     const hint=node(label,'small',field.hint);
     if(field.scope==='browser')hint.className='settings-local-hint';
@@ -1690,9 +1705,10 @@ try{const raw=localStorage.getItem(SETTINGS_GROUPS_KEY);const parsed=raw?JSON.pa
     continue;
    }
    if(field.kind==='json'){
+    if(field.nullable&&control.value.trim()===''){target[field.key]=null;continue}
     let parsed;
     try{parsed=JSON.parse(control.value)}catch(e){result.textContent='Invalid JSON for '+field.label+': '+e.message;return null}
-    if(parsed===null){result.textContent='Invalid JSON for '+field.label+': value cannot be null.';return null}
+    if(parsed===null&&!field.nullable){result.textContent='Invalid JSON for '+field.label+': value cannot be null.';return null}
     target[field.key]=parsed;
     continue;
    }
@@ -1708,6 +1724,17 @@ try{const raw=localStorage.getItem(SETTINGS_GROUPS_KEY);const parsed=raw?JSON.pa
   const {updates,localUpdates}=collected;
   const serverKeys=Object.keys(updates),localKeys=Object.keys(localUpdates);
   if(!serverKeys.length&&!localKeys.length){result.textContent='No changes to save.';return}
+  const snapshots={};
+  for(const field of fields){
+   if(Object.prototype.hasOwnProperty.call(updates,field.key)||Object.prototype.hasOwnProperty.call(localUpdates,field.key))
+    snapshots[field.key]=controls[field.key].value;
+  }
+  const savedText=(field,value)=>{
+   if(value===null||value===undefined)return field.kind==='json'?'':'';
+   if(field.kind==='number'||field.kind==='float')return String(Number(value));
+   if(field.kind==='json')return JSON.stringify(value,null,2);
+   return String(value);
+  };
   trigger.disabled=true;result.textContent='Saving…';
   try{
    let response=null;
@@ -1715,18 +1742,17 @@ try{const raw=localStorage.getItem(SETTINGS_GROUPS_KEY);const parsed=raw?JSON.pa
     response=await api('/settings','POST',updates);
     for(const field of fields){
      if(field.scope==='browser'||!Object.prototype.hasOwnProperty.call(updates,field.key))continue;
-     const control=controls[field.key];
-     if(field.kind==='number'||field.kind==='float')control.value=String(Number(control.value));
-     if(field.kind==='json')control.value=JSON.stringify(updates[field.key],null,2);
-     initial[field.key]=String(control.value);
+     const control=controls[field.key],sent=savedText(field,updates[field.key]);
+     initial[field.key]=sent;
+     if(control.value===snapshots[field.key])control.value=sent;
     }
    }
    for(const field of fields){
     if(field.scope!=='browser'||!Object.prototype.hasOwnProperty.call(localUpdates,field.key))continue;
     field.write(localUpdates[field.key]);
-    const control=controls[field.key];
-    if(field.kind==='number'||field.kind==='float')control.value=String(Number(control.value));
-    initial[field.key]=String(control.value);
+    const control=controls[field.key],sent=savedText(field,localUpdates[field.key]);
+    initial[field.key]=sent;
+    if(control.value===snapshots[field.key])control.value=sent;
    }
    for(const track of groups)updateDirty(track);
    if(serverKeys.length){
