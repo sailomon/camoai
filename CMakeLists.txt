@@ -775,7 +775,8 @@ if(BUILD_TESTING)
         async_log_file_append_rotation_and_recovery)
     add_core_group(config_parse
         config_parse_validation_helpers config_parse_providers_gateway_and_issues
-        config_from_env_sections_overrides_and_errors config_pseudonym_defaults_and_key_files)
+        config_from_env_sections_overrides_and_errors config_pseudonym_defaults_and_key_files
+        editable_settings_reflect_validated_env_overrides)
     add_core_group(credentials
         credential_context_detection credentials_redacted_by_default_with_explicit_overrides
         secret_format_fixture prose_pii_fixture multilingual_local_pii_fixture
@@ -847,7 +848,8 @@ if(BUILD_TESTING)
         fast_response_tool_arguments_valid_and_invalid_json
         fast_response_usage_capture_matches_legacy
         fast_response_fallbacks_preserve_state_and_errors
-        fast_response_enforces_restored_byte_limit)
+        fast_response_enforces_restored_byte_limit
+        fast_response_rejects_excessive_raw_nesting_before_parsing)
     add_core_group(adapters adapter_dispatch_and_text_scan)
     add_core_group(streaming
         byte_budget_leases_and_reset framer_accepts_arbitrary_chunks
@@ -1231,7 +1233,11 @@ if(BUILD_TESTING)
     add_integration_group(integration_sensitive_jobs sensitive_background_jobs sensitive_background_jobs_route_mode)
     add_integration_group(integration_discovery_projects discovery_projects_and_mcp)
     add_integration_group(integration_discovery_stream discovery_only_stream)
-    add_integration_group(integration_dashboard local_dashboard dashboard_inspect_config_and_pagination management_endpoints)
+    add_integration_group(integration_dashboard local_dashboard dashboard_inspect_config_and_pagination management_endpoints
+        trace_stream_event inspect_enrichment_restore_and_validation
+        doctor_validation_and_configuration doctor_requires_dashboard
+        shadow_trace_metadata passthrough_trace_metadata
+        settings_defaults_and_updates_include_server_keys)
     add_integration_group(integration_json_filter json_filter_value_types)
     add_integration_group(integration_management_profiles profiles_and_routes)
     add_integration_group(integration_management_profile_reload management_reload_in_flight
