@@ -828,6 +828,60 @@ BOOST_AUTO_TEST_CASE(filesystem_path_extended_edges) {
     BOOST_CHECK_EQUAL(masking.restore(masked_url_query), suppressed_url_query);
 }
 
+BOOST_AUTO_TEST_CASE(filesystem_path_xml_tags) {
+    camo::Masking masking;
+
+    for (const std::string& text : {
+             std::string("</root>"),
+             std::string("<root></root>"),
+             std::string("</root><root></root>"),
+             std::string("</Users/alice>"),
+             std::string("</home/alice>")}) {
+        BOOST_CHECK_EQUAL(masking.mask(text), text);
+        BOOST_CHECK_EQUAL(masking.restore(text), text);
+    }
+
+    for (const std::string& path : {
+             std::string("/home/alice"),
+             std::string("/root/.ssh/id_rsa"),
+             std::string("/Users/alice/project")}) {
+        const auto masked_path = masking.mask(path);
+        BOOST_REQUIRE(masked_path.starts_with("CAMO_"));
+        const std::string xml_path = "<root>" + path + "</root>";
+        const auto masked_xml_path = masking.mask(xml_path);
+        BOOST_CHECK_EQUAL(masked_xml_path, "<root>" + masked_path + "</root>");
+        BOOST_CHECK_EQUAL(masking.restore(masked_xml_path), xml_path);
+    }
+
+    for (const std::string& path : {
+             std::string("/root/.ssh/id_rsa"),
+             std::string("/Users/alice/project"),
+             std::string("/home/alice/project"),
+             std::string("~/.ssh/id_rsa"),
+             std::string("file:///Users/alice/project"),
+             std::string("C:\\Users\\Bob\\Documents"),
+             std::string("\\\\server\\share\\alice\\file.txt")}) {
+        const std::string text = "path=" + path + ".";
+        const auto masked = masking.mask(text);
+        BOOST_CHECK_MESSAGE(masked.starts_with("path=CAMO_"), path << " => " << masked);
+        BOOST_CHECK_MESSAGE(masked.ends_with("."), path << " => " << masked);
+        BOOST_CHECK_MESSAGE(!masked.contains(path), path << " => " << masked);
+        BOOST_CHECK_EQUAL(masking.restore(masked), text);
+    }
+
+    const std::string max_results = "<max-results>622948787</max-results>";
+    const auto masked_max_results = masking.mask(max_results);
+    BOOST_CHECK(masked_max_results.contains("<max-results>"));
+    BOOST_CHECK(masked_max_results.contains("</max-results>"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_max_results), max_results);
+
+    const std::string key = R"(<key name="$skip">252480571</key>)";
+    const auto masked_key = masking.mask(key);
+    BOOST_CHECK(masked_key.contains(R"(<key name="$skip">)"));
+    BOOST_CHECK(masked_key.contains("</key>"));
+    BOOST_CHECK_EQUAL(masking.restore(masked_key), key);
+}
+
 BOOST_AUTO_TEST_CASE(filesystem_path_list_boundaries) {
     camo::Masking masking;
     const std::string prefix = "file:///tmp/a";

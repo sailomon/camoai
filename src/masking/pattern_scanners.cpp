@@ -392,8 +392,8 @@ bool filesystem_start_boundary(std::string_view text, std::size_t start) {
     if (path_component_word(cp)) return false;
     if (cp < 0x80) {
         const auto c = static_cast<unsigned char>(cp);
-        if (c == '.' || c == '~' || c == '/' || c == '\\' || c == '@' || c == '%' ||
-            c == '+' || c == '$') return false;
+        if (c == '<' || c == '.' || c == '~' || c == '/' || c == '\\' || c == '@' ||
+            c == '%' || c == '+' || c == '$') return false;
     }
     return true;
 }
@@ -401,7 +401,7 @@ bool filesystem_start_boundary(std::string_view text, std::size_t start) {
 bool filesystem_end_boundary(std::string_view text, std::size_t end) {
     if (end >= text.size()) return true;
     const auto [cp, size] = decode_codepoint(text, end);
-    if (path_component_word(cp)) return false;
+    if (cp == '>' || path_component_word(cp)) return false;
     if (cp == '.' && end + size < text.size()) {
         const auto [next_cp, next_size] = decode_codepoint(text, end + size);
         (void)next_size;
