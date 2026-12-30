@@ -531,3 +531,225 @@ BOOST_AUTO_TEST_CASE(management_dropped_entries_honor_model_and_effort_filters) 
     BOOST_CHECK(!kept_effort.gap);
     BOOST_CHECK_EQUAL(kept_effort.events.size(), 1u);
 }
+
+BOOST_AUTO_TEST_CASE(management_trace_metadata_and_query) {
+    auto settings = audit_settings();
+    settings.logs = true;
+    settings.timings = true;
+    camo::Management management(settings);
+    camo::Provider provider = provider_with_rules();
+    provider.name = "openai";
+    camo::RequestEvent event;
+    event.provider = &provider;
+    event.status = 200;
+    event.project = "project-a";
+    event.application = "app-a";
+    event.model = "gpt-4o";
+    event.effort = "high";
+    event.gateway_credential = "fingerprint";
+    event.prepare_ms = 2.5;
+    event.processing_ms = 5.0;
+    event.restore_ms = 1.25;
+    event.masking = true;
+    event.restore_enabled = true;
+    event.restore_applied = true;
+    event.upstream_attempts = 2;
+    event.upstream_ms = 12.5;
+    event.upstream_backoff_ms = 3.0;
+    event.counts.masked = 2;
+    event.counts.redacted = 1;
+    event.counts.hits = 4;
+    event.counts.misses = 1;
+    event.counts.waits = 0;
+    event.counts.types["email"] = 2;
+    management.record(event);
+    auto traces = management.read(camo::EventQuery("/traces"));
+    BOOST_REQUIRE_EQUAL(traces.events.size(), 1u);
+    const auto& trace = *traces.events.front();
+    BOOST_CHECK_EQUAL(trace.at("request_id"), "1");
+    BOOST_CHECK_EQUAL(trace.at("provider"), "openai");
+    BOOST_CHECK_EQUAL(trace.at("protocol"), "chat");
+    BOOST_CHECK_EQUAL(trace.at("transport"), "http");
+    BOOST_CHECK_EQUAL(trace.at("mode"), "enforce");
+    BOOST_CHECK_EQUAL(trace.at("decision"), "redacted");
+    BOOST_CHECK_EQUAL(trace.at("project"), "project-a");
+    BOOST_CHECK_EQUAL(trace.at("application"), "app-a");
+    BOOST_CHECK_EQUAL(trace.at("model"), "gpt-4o");
+    BOOST_CHECK_EQUAL(trace.at("effort"), "high");
+    BOOST_CHECK_EQUAL(trace.at("gateway_credential"), "fingerprint");
+    BOOST_CHECK_EQUAL(trace.at("rules").at("total").get<std::size_t>(), 1u);
+    BOOST_CHECK_EQUAL(trace.at("cache").at("hits").get<std::size_t>(), 4u);
+    BOOST_CHECK_EQUAL(trace.at("detections").at("email").get<std::size_t>(), 2u);
+    BOOST_CHECK_EQUAL(trace.at("actions").at("masked").get<std::size_t>(), 2u);
+    BOOST_CHECK_EQUAL(trace.at("actions").at("redacted").get<std::size_t>(), 1u);
+    const auto& restore = trace.at("restore");
+    BOOST_CHECK(restore.at("enabled") == true);
+    BOOST_CHECK_EQUAL(restore.at("masked_tokens").get<std::size_t>(), 2u);
+    BOOST_CHECK_EQUAL(restore.at("redacted_values").get<std::size_t>(), 1u);
+    BOOST_CHECK(restore.at("irreversible_redactions") == true);
+    BOOST_CHECK(restore.at("applied") == true);
+    BOOST_CHECK(!restore.contains("verified"));
+    BOOST_CHECK(!restore.contains("skipped"));
+    BOOST_CHECK_CLOSE(trace.at("stages").at("prepare_ms").get<double>(), 2.5, 0.001);
+    BOOST_CHECK_CLOSE(trace.at("stages").at("processing_ms").get<double>(), 5.0, 0.001);
+    BOOST_CHECK_CLOSE(trace.at("stages").at("restore_ms").get<double>(), 1.25, 0.001);
+    BOOST_CHECK_EQUAL(trace.at("upstream_attempts").get<unsigned>(), 2u);
+    BOOST_CHECK_CLOSE(trace.at("upstream_backoff_ms").get<double>(), 3.0, 0.001);
+    BOOST_CHECK(!trace.contains("passthrough"));
+    BOOST_CHECK(!trace.contains("would_decision"));
+    auto logs = management.read(camo::EventQuery("/logs?request_id=1"));
+    auto audit = management.read(camo::EventQuery("/audit?request_id=1"));
+    BOOST_REQUIRE_EQUAL(logs.events.size(), 1u);
+    BOOST_REQUIRE_EQUAL(audit.events.size(), 1u);
+    BOOST_CHECK_EQUAL(logs.events.front()->at("request_id"), "1");
+    BOOST_CHECK_EQUAL(audit.events.front()->at("request_id"), "1");
+    BOOST_CHECK_EQUAL(management.read(camo::EventQuery("/traces?request_id=1")).events.size(), 1u);
+    BOOST_CHECK(management.read(camo::EventQuery("/traces?request_id=2")).events.empty());
+    for (auto target : {"/traces?provider=openai", "/traces?decision=masked",
+                        "/traces?request_id=1&request_id=1", "/traces?limit=0",
+                        "/traces?limit=1001", "/traces?bad", "/traces?since=x"})
+        BOOST_CHECK_THROW((camo::EventQuery(target)), std::invalid_argument);
+    auto query = camo::EventQuery("/traces?request_id=1&limit=1&page=1&since=0");
+    BOOST_CHECK(query.trace);
+    BOOST_CHECK_EQUAL(query.limit, 1u);
+}
+
+BOOST_AUTO_TEST_CASE(management_traces_cleanup_and_dry_run_separation) {
+    auto settings = audit_settings();
+    settings.logs = true;
+    settings.capacity = 2;
+    camo::Management management(settings);
+    auto provider = provider_with_rules();
+    for (unsigned i = 0; i < 3; ++i) {
+        camo::RequestEvent event;
+        event.provider = &provider;
+        event.status = 200;
+        management.record(event);
+    }
+    auto traces = management.read(camo::EventQuery("/traces"));
+    BOOST_REQUIRE_EQUAL(traces.events.size(), 2u);
+    BOOST_CHECK_EQUAL(traces.events[0]->at("request_id"), "2");
+    BOOST_CHECK_EQUAL(traces.events[1]->at("request_id"), "3");
+    auto truncated = management.read(camo::EventQuery("/traces?limit=1"));
+    BOOST_CHECK(truncated.gap);
+    BOOST_REQUIRE_EQUAL(truncated.events.size(), 1u);
+    BOOST_CHECK_EQUAL(truncated.events.front()->at("request_id"), "3");
+    BOOST_CHECK_EQUAL(management.read(camo::EventQuery("/logs")).events.size(), 2u);
+    BOOST_CHECK_EQUAL(management.read(camo::EventQuery("/audit")).events.size(), 2u);
+    const auto completed = management.stats(0).at("completed").get<std::uint64_t>();
+    camo::RequestEvent inspect;
+    inspect.ingress = true;
+    inspect.inspection = true;
+    inspect.status = 200;
+    inspect.masking = true;
+    inspect.restore_enabled = true;
+    inspect.restore_verified = true;
+    inspect.counts.masked = 1;
+    management.record(inspect);
+    camo::RequestEvent doctor = inspect;
+    doctor.doctor = true;
+    management.record(doctor);
+    auto inspect_trace = management.read(camo::EventQuery("/traces?request_id=inspect-1"));
+    BOOST_REQUIRE_EQUAL(inspect_trace.events.size(), 1u);
+    BOOST_CHECK(inspect_trace.events.front()->at("restore").at("verified") == true);
+    BOOST_CHECK_EQUAL(management.read(camo::EventQuery("/traces?request_id=doctor-2")).events.size(), 1u);
+    BOOST_CHECK(management.read(camo::EventQuery("/traces?request_id=doctor-1")).events.empty());
+    BOOST_CHECK_EQUAL(management.stats(0).at("completed").get<std::uint64_t>(), completed);
+    BOOST_CHECK_EQUAL(management.read(camo::EventQuery("/logs")).events.size(), 2u);
+    BOOST_CHECK_EQUAL(management.read(camo::EventQuery("/audit")).events.size(), 2u);
+    BOOST_CHECK(management.stats(0).at("masked").get<std::uint64_t>() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(management_trace_stream_cursor_includes_dry_runs) {
+    auto settings = audit_settings();
+    settings.logs = true;
+    camo::Management management(settings);
+    auto provider = provider_with_rules();
+    camo::RequestEvent normal;
+    normal.provider = &provider;
+    normal.status = 200;
+    management.record(normal);
+    auto initial = management.read(camo::EventQuery("/traces"));
+    BOOST_REQUIRE_EQUAL(initial.events.size(), 1u);
+    BOOST_CHECK_EQUAL(initial.events.front()->at("request_id"), "1");
+
+    camo::RequestEvent inspect;
+    inspect.ingress = true;
+    inspect.inspection = true;
+    inspect.status = 200;
+    management.record(inspect);
+    auto after_inspect = management.read(camo::EventQuery("/traces"), initial.cursor);
+    BOOST_REQUIRE_EQUAL(after_inspect.events.size(), 1u);
+    BOOST_CHECK_EQUAL(after_inspect.events.front()->at("request_id"), "inspect-1");
+
+    management.record(normal);
+    auto after_normal = management.read(camo::EventQuery("/traces"), after_inspect.cursor);
+    BOOST_REQUIRE_EQUAL(after_normal.events.size(), 1u);
+    BOOST_CHECK_EQUAL(after_normal.events.front()->at("request_id"), "2");
+    BOOST_CHECK_EQUAL(management.stats(0).at("completed").get<std::uint64_t>(), 2u);
+
+    auto before_inspect = management.read(camo::EventQuery("/traces?before=3"));
+    BOOST_REQUIRE_EQUAL(before_inspect.events.size(), 2u);
+    BOOST_CHECK_EQUAL(before_inspect.events[0]->at("request_id"), "1");
+    BOOST_CHECK_EQUAL(before_inspect.events[1]->at("request_id"), "inspect-1");
+}
+
+BOOST_AUTO_TEST_CASE(management_trace_shadow_and_passthrough_metadata) {
+    auto settings = audit_settings();
+    settings.timings = true;
+    camo::Provider provider = provider_with_rules();
+    provider.name = "cloud";
+    camo::Provider local = provider_with_rules();
+    local.name = "local";
+    camo::Management management(settings);
+    camo::RequestEvent shadow;
+    shadow.provider = &provider;
+    shadow.status = 200;
+    shadow.shadow = true;
+    shadow.would_route_provider = &local;
+    shadow.counts.would_masked = 2;
+    shadow.counts.would_routed = 1;
+    shadow.counts.shadow_errors = 1;
+    management.record(shadow);
+    camo::RequestEvent passthrough;
+    passthrough.ingress = true;
+    passthrough.status = 200;
+    passthrough.counts.masked = 2;
+    management.record(passthrough);
+    camo::RequestEvent passthrough_masked = passthrough;
+    passthrough_masked.passthrough = true;
+    passthrough_masked.masking = true;
+    passthrough_masked.restore_enabled = false;
+    passthrough_masked.counts.masked = 2;
+    management.record(passthrough_masked);
+    auto page = management.read(camo::EventQuery("/traces"));
+    BOOST_REQUIRE_EQUAL(page.events.size(), 3u);
+    const auto& shadow_trace = *page.events[0];
+    BOOST_CHECK_EQUAL(shadow_trace.at("request_id"), "1");
+    BOOST_CHECK_EQUAL(shadow_trace.at("provider"), "cloud");
+    BOOST_CHECK_EQUAL(shadow_trace.at("mode"), "shadow");
+    BOOST_CHECK_EQUAL(shadow_trace.at("decision"), "allowed");
+    BOOST_CHECK_EQUAL(shadow_trace.at("would_decision"), "routed");
+    BOOST_CHECK(shadow_trace.at("would_route") == true);
+    BOOST_CHECK_EQUAL(shadow_trace.at("would_route_provider"), "local");
+    BOOST_CHECK_EQUAL(shadow_trace.at("would_actions").at("masked").get<std::size_t>(), 2u);
+    BOOST_CHECK_EQUAL(shadow_trace.at("shadow_errors").get<std::size_t>(), 1u);
+    const auto& ingress_trace = *page.events[1];
+    BOOST_CHECK_EQUAL(ingress_trace.at("request_id"), "2");
+    BOOST_CHECK_EQUAL(ingress_trace.at("provider"), "ingress");
+    BOOST_CHECK_EQUAL(ingress_trace.at("protocol"), "http");
+    BOOST_CHECK_EQUAL(ingress_trace.at("mode"), "enforce");
+    BOOST_CHECK_EQUAL(ingress_trace.at("decision"), "masked");
+    BOOST_CHECK(!ingress_trace.contains("restore"));
+    BOOST_CHECK(!ingress_trace.contains("passthrough"));
+    const auto& skipped = *page.events[2];
+    BOOST_CHECK_EQUAL(skipped.at("request_id"), "3");
+    BOOST_CHECK_EQUAL(skipped.at("mode"), "passthrough");
+    BOOST_CHECK(skipped.at("passthrough") == true);
+    BOOST_CHECK(skipped.at("restore").at("enabled") == false);
+    BOOST_CHECK(skipped.at("restore").at("skipped") == true);
+    BOOST_CHECK(!skipped.at("restore").contains("applied"));
+    BOOST_CHECK(skipped.contains("stages"));
+    BOOST_CHECK(skipped.at("stages").contains("prepare_ms"));
+}
+
