@@ -1526,7 +1526,11 @@ function renderSettings(data){
  updateRestartIndicator(data&&data.restart_required);
  restartPrimed=true;
  const values=(data&&data.values)||{};
- node(panel,'small','Editable configuration · saves to CAMOAI_CONFIG, secrets and password are hidden');
+ const banner=node(panel,'div','');
+  banner.className='settings-banner';
+  const bannerLead=node(banner,'strong','Editable configuration');
+  bannerLead.append(' · saves to CAMOAI_CONFIG, secrets and password are hidden.');
+  node(banner,'span','The management password cannot be changed from the dashboard. Change it manually outside the UI (management.api_key_env in the configuration file/environment) and restart CamoAI.');
  const form=node(panel,'form','');form.className='settings-form';
  const controls={},initial={},labels={},searchable=[],fieldGroups={};
  const fieldDirty=field=>{
@@ -1657,8 +1661,6 @@ try{const raw=localStorage.getItem(SETTINGS_GROUPS_KEY);const parsed=raw?JSON.pa
    searchable.push({field,group:groupDefinition.title});
   }
  }
- const note=node(form,'p','The management password cannot be changed from the dashboard. Change it manually outside the UI (management.api_key_env in the configuration file/environment) and restart CamoAI.');
- note.className='settings-note';
  const actions=node(form,'div','');actions.className='settings-actions';
  const save=node(actions,'button','Save changes');save.type='submit';save.disabled=true;
  updateSaveButton=()=>{save.disabled=!groups.some(track=>track.fields.some(field=>fieldDirty(field)))};

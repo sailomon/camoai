@@ -83,7 +83,10 @@ html[data-theme=dark] .settings-field .settings-local-hint{color:#8fe0b2}
 .settings-field input,.settings-field select,.settings-field textarea{width:100%;box-sizing:border-box}
 .settings-json{min-height:96px;resize:vertical;font:400 12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
 .settings-field-wide{grid-column:1/-1}
-.settings-note{grid-column:1/-1;margin:0;padding:10px 12px;border:1px solid #d5e0dc;border-radius:8px;background:#f3f6f5;color:#496d67;font-size:13px}
+.settings-banner{display:flex;flex-direction:column;gap:4px;margin:0 0 12px;padding:12px 14px;border:1px solid #b9d6ee;border-radius:12px;background:#eef6fd;color:#2a5673;font-size:13px;line-height:1.45}
+.settings-banner strong{color:#17425e;font-weight:600}
+html[data-theme=dark] .settings-banner{background:#14242f;border-color:#2b4a63;color:#a8cfe8}
+html[data-theme=dark] .settings-banner strong{color:#d5e9f7}
 .settings-actions{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .settings-actions button{background:#11594f;color:white}
 .settings-actions button:disabled{opacity:.45;filter:grayscale(.35);cursor:not-allowed}
@@ -104,7 +107,7 @@ html[data-theme=dark] .settings-group-count{color:#93aaa5}
 html[data-theme=dark] .settings-group-save{background:#182523;border-color:#2e433f;color:#7fd0c2}
 html[data-theme=dark] .settings-group-save:hover{background:#21332f}
 html[data-theme=dark] .settings-field{color:#e3eeeb}
-html[data-theme=dark] .settings-note{background:#182523;border-color:#2e433f;color:#93aaa5}
+
 html[data-theme=dark] .settings-actions button{background:#1f6b60;color:#fff}
 html[data-theme=dark] .settings-result{color:#93aaa5}
 .diagnose-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
