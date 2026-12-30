@@ -85,7 +85,7 @@ An optional `language` label (letters, digits, `_` or `-`, up to 32 bytes, for e
 All endpoints share the [server port](server.md#server-limits) on the IPv4
 listen address, loopback by default (`CAMOAI_HOST` changes it).
 The default configuration exposes only `/healthz` and `/metrics` for monitoring.
-To enable the six additional routes, copy the `management` object from
+To enable the management routes, copy the `management` object from
 [the example](../examples/camoai.management.example.json) into your JSON file. Supply
 a dedicated secret in the named environment variable. Startup fails if the
 key is missing or invalid. Keep it separate from [provider credentials](providers.md).
@@ -120,36 +120,48 @@ trial server. With a custom port, update `base` as well.
 
 ## HTTP reference
 
-Use HTTP/1.1 GET with a local Host header and no Origin header. The six
-management routes require exactly one `Authorization: Bearer <key>` header.
-Keep credentials out of URLs. Management authorization applies only to
-these six endpoints. Other local processes can still use inference routes.
+Use HTTP/1.1 GET with a local Host header and no Origin header for the
+read-only management routes. The management routes require exactly one
+`Authorization: Bearer <key>` header. Keep credentials out of URLs.
+Management authorization applies only to these endpoints. Other local
+processes can still use inference routes. The dashboard POST routes
+(`/inspect`, `/doctor`, `/settings` and discovery dismissal) additionally
+require `management.dashboard: true`, HTTP/1.1, `Content-Type: application/json`
+for JSON routes, no `Content-Encoding`, and either no `Origin` header or an
+exact same-origin `Origin: http://<Host>`.
 
 | Route | Result |
 |---|---|
 | `/healthz` | Local liveness JSON, independent of upstream availability |
 | `/metrics` | Prometheus text, see [Metrics](#metrics) |
 | `/version` | Application name and CMake project version |
-| `/stats` | Active requests, completed requests, failures, policy blocks, open streams and retained log and audit counts |
+| `/stats` | Active requests, completed requests, failures, policy blocks, open streams and retained log, audit and trace counts |
 | `/logs` | JSON object with an `events` array of request outcomes |
 | `/logs/stream` | Live SSE with event type `log` |
 | `/audit` | JSON object with an `events` array of privacy decisions |
 | `/audit/stream` | Live SSE with event type `audit` |
+| `/traces` | JSON object with an `events` array of bounded safe request trace metadata |
+| `/traces/stream` | Live SSE with event type `trace` |
+| `/inspect` | Dashboard-gated dry-run POST returning masked content, detections, actions, restore verification and trace metadata |
+| `/doctor` | Dashboard-gated deterministic synthetic self-test with structured results and summary |
 
 Disabled routes return 404. Missing or incorrect credentials return 401.
-Malformed, duplicate or unsupported filters return 400. A full stream pool
+Malformed, duplicate or unsupported filters return 400 (`invalid_request`). A full stream pool
 returns 503. Each live connection uses a dedicated stream worker after the
 initial HTTP handshake. Disconnected clients release their slots when a write fails.
 
 ### Filters and replay
 
 Use exact, case-sensitive values as plain query parameters. For example,
-`/audit?provider=openai&decision=masked&limit=20`. Both snapshots and streams
-accept `application`, `provider`, `request_id`, `mode=enforce|shadow`, `since` (inclusive Unix milliseconds) and
-`limit` (1–1000, default 100). Logs also accept `component=proxy` and
-`level=info|warn`. Audit decisions are `allowed`, `masked`, `redacted`,
-`blocked` or `failed`; shadow audits additionally filter by
-`would_decision=allowed|masked|redacted|flagged|blocked|routed`.
+`/audit?provider=openai&decision=masked&limit=20`. Log and audit snapshots and
+streams accept `application`, `provider`, `request_id`, `mode=enforce|shadow`,
+`since` (inclusive Unix milliseconds) and `limit` (1–1000, default 100). Logs
+also accept `component=proxy` and `level=info|warn`. Audit decisions are
+`allowed`, `masked`, `redacted`, `blocked` or `failed`; shadow audits additionally
+filter by `would_decision=allowed|masked|redacted|flagged|blocked|routed`.
+Trace snapshots and streams accept only `request_id` plus the numeric `since`,
+`limit`, `before` and `page` parameters; unknown or duplicate parameters are
+rejected with 400.
 
 The newest matching records appear in chronological order. Streams replay
 that initial page and continue with new matches. Idle streams send comment
@@ -176,13 +188,93 @@ when validation or detection stops early. Processing time covers JSON parsing,
 masking and serialization. Upstream time includes the curl transfer and any
 stream writes during that transfer.
 
-Only requests matched to a provider route enter the histories. Early HTTP
-parser failures, unknown routes, local model catalogs and monitoring calls
-are excluded. Completed includes failures and blocks. Failed excludes blocks.
-Counters reset on restart. For WebSocket turns the status describes the bridged request outcome. The buffers contain metadata only and are volatile.
-Prompts, replies, headers, raw URLs, token mappings and exception text are
-excluded. Provider aliases, timings and detection counts can still reveal
-activity, so restrict access to the key.
+Only requests that reach ingress or a provider route enter the histories. Early
+HTTP parser failures, local model catalogs and monitoring calls are excluded.
+Completed includes failures and blocks. Failed excludes blocks. Counters reset
+on restart. For WebSocket turns the status describes the bridged request
+outcome. The buffers contain metadata only and are volatile. Prompts, replies,
+headers, raw URLs, token mappings and exception text are excluded. Provider
+aliases, timings and detection counts can still reveal activity, so restrict
+access to the key.
+
+### Trace metadata
+
+Traces use the same bounded capacity (`buffer_size`), retention
+(`retention_minutes`) and eviction/gap semantics as logs and audit, and appear
+in `/stats` as `traces`. Entries carry safe per-request metadata only:
+`request_id`, `timestamp`, `provider`, `protocol`, `transport`, status,
+`decision`, `rules`, `cache`, detection/action counts when
+`include_detection_counts` is enabled, and optional `project`, `application`,
+`model`, `effort`, `gateway_credential`, `error_code`, shadow would-fields,
+restore metadata, `passthrough`, timings/stages and upstream attempt metadata.
+Missing values are omitted. No raw prompt, response, matched value, token
+mapping or secret is stored.
+
+For proxy requests `request_id` matches logs and audit (a decimal string).
+Management dry-runs use separate trace-only IDs `inspect-N` and `doctor-N` and a
+separate trace sequence so they advance trace cursors and `before` positions
+without advancing proxy sequences or stats. `/inspect` and `/doctor` events are
+excluded from notifications,
+logs, audit, proxy stats and metrics, but are appended to traces. Route-level
+validation failures on those endpoints also create trace-only entries; failed
+dashboard preflight checks (method, Origin, authentication, content type, body
+limit or unsupported HTTP) are not recorded.
+
+The optional `restore` object reports `enabled`, `masked_tokens`,
+`redacted_values` and `irreversible_redactions` (true when redacted values
+exist), plus `skipped: true` when restore is disabled. When enabled it adds
+`applied: true` and/or `verified: true` when those facts are established.
+Shadow traces report `mode: "shadow"` with `would_decision`, `would_route`,
+`would_actions`, optional `would_route_provider` and `shadow_errors`; restore
+is not applied. Passthrough traces report `mode: "passthrough"` and
+`passthrough: true`, and omit masking/restoration metadata.
+
+### Dry-run inspection and self-test
+
+Both `/inspect` and `/doctor` load the current configuration into a fresh
+detection policy and cache, run the real masking and protocol preparation paths,
+and never contact an upstream. They require the same authentication and
+CSRF/preflight rules as other dashboard POST routes; with
+`management.dashboard` disabled they behave as unknown routes (404).
+
+`POST /inspect` accepts a JSON object containing either a string `text` field
+for plain-text inspection or a protocol-shaped body with optional
+`"protocol": "chat" | "messages" | "responses" | "gemini"` (default `chat`).
+The response preserves `masked` (`null` when blocked), `detections`,
+`actions` (`masked`, `redacted`) and `blocked`, and adds `restore`, `detector`
+and `trace`. `restore` contains `supported`, `masked_tokens`, `redacted_values`,
+`irreversible_redactions`, `reversible_verified`, `verified` and an optional
+`reason` (`blocked`, `irreversible_redactions` or `restore_mismatch`). Values
+redacted to irreversible `[REDACTED]` placeholders are counted separately;
+when reversible tokens restore correctly but redactions exist,
+`reversible_verified` is `true` while `verified` is `false` with reason
+`irreversible_redactions`. Restored content is never returned or persisted.
+`detector` reports `{"enabled": bool}` plus `active_rules` and `neural_engine`
+when a NER detector is configured. `trace` contains `dry_run: true`, `mode`,
+`stages` (`mask_ms`, `restore_ms`), `duration_ms`, `cache`,
+`detector` and optional nonzero `actions`. Unknown protocols, malformed bodies
+and unexpected failures return 400 `invalid_request`.
+
+`POST /doctor` accepts a JSON object (its contents do not select probes) and
+runs nine deterministic synthetic cases using only reserved/test values:
+`email`, `phone`, `ip`, `card`, `iban`, `pesel`, `api_key`, `json` and
+`custom_policy`. Every case uses the current detection, masking and policy
+configuration without network upstream forwarding, transport/TLS, SSE or
+WebSocket, retries, live response restore or persistence. The response is
+`{"results": [...], "summary": {"total", "passed", "failed", "skipped", "ok"},
+"scope": "...", "trace": {...}}`. Each result contains `id`, `name`, `display`
+(the synthetic probe or pretty JSON body), `data` (the full `/inspect`
+payload), `pass`, `status` (`pass`, `fail` or `skip`), `reason`, optional
+`error`, `restore` and `trace`. A configured rule/block policy probe passes
+when handled; with no matching custom rule or block policy it skips. An
+allowlisted value with no detection skips, a blocked case passes when no
+sensitive probe leaks, and leaks, missing expected detections or missing
+actions fail. `passed` counts only `status: "pass"`; `skipped` is counted
+separately and `ok` is true when `failed` is zero. The aggregate trace has
+`dry_run: true`, `mode`, `stages` (`prepare_ms`, `restore_ms`), `detector` and
+`doctor` counts. `scope` states that only synthetic values are used, no prompt
+text is stored, and upstream network/transport and live response paths are
+excluded.
 
 ### Shadow (audit-only) mode
 
@@ -293,7 +385,8 @@ and monitoring.
 | `retention_minutes` | 60 | Age limit, 1–10080 minutes, checked on writes and reads |
 | `max_streams` | 4 | Shared stream pool size, 1–32 |
 | `include_timings` | true | Include duration, processing, upstream transfer, attempt and backoff timings |
-| `include_detection_counts` | true | Include detection and action counts in audit records |
+| `include_detection_counts` | true | Include detection and action counts in audit and trace records |
+| `dashboard` | false | Serve `/dashboard`, protect `/metrics`, and enable dashboard POST routes including `/inspect`, `/doctor` and `/settings` |
 
 See [server tuning](server.md) for request concurrency and [privacy policy](privacy.md)
 for the actions that produce these events. `upstream_ms` sums transfer time across
