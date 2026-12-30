@@ -205,7 +205,17 @@ public:
         for (int fd : {notify_read_, notify_write_, worker_read_, worker_write_})
             if (fd >= 0) ::close(fd);
     }
+    static bool has_pending_request(const std::shared_ptr<Client>& client) {
+        if (client->buffer.size() != 0) return true;
+        char byte{};
+        return ::recv(client->stream.socket().native_handle(), &byte, 1,
+                      MSG_PEEK | MSG_DONTWAIT) > 0;
+    }
     void stop(bool keep_ready = false) {
+        {
+            std::lock_guard lock(mutex_);
+            keep_ready_ = keep_ready;
+        }
         if (!stopping_.exchange(true)) wake(notify_write_);
         if (thread_.joinable()) thread_.join();
         std::vector<Idle> idle;
@@ -216,15 +226,7 @@ public:
             idle.swap(idle_);
             if (!keep_ready) ready.swap(ready_);
             else for (auto& entry : idle) {
-                if (entry.client->buffer.size() != 0) {
-                    ready_.push_back(std::move(entry.client));
-                    added = true;
-                    continue;
-                }
-                char byte{};
-                const auto peek = ::recv(entry.client->stream.socket().native_handle(), &byte, 1,
-                                         MSG_PEEK | MSG_DONTWAIT);
-                if (peek > 0) {
+                if (has_pending_request(entry.client)) {
                     ready_.push_back(std::move(entry.client));
                     added = true;
                 }
@@ -246,7 +248,12 @@ public:
             ? now + std::chrono::milliseconds(250) : Clock::time_point{};
         {
             std::lock_guard lock(mutex_);
-            if (stopping_.load(std::memory_order_relaxed)) return false;
+            if (stopping_.load(std::memory_order_relaxed)) {
+                if (!keep_ready_ || !has_pending_request(client)) return false;
+                ready_.push_back(std::move(client));
+                wake(worker_write_);
+                return true;
+            }
             if (pipelined) ready_.push_back(std::move(client));
             else idle_.push_back({std::move(client), now + timeout, trim_deadline});
         }
@@ -287,6 +294,7 @@ private:
     int worker_read_ = -1, worker_write_ = -1;
     std::uint64_t evict_requested_ = 0, evict_done_ = 0;
     std::condition_variable evict_ready_;
+    bool keep_ready_ = false;
     std::atomic_bool stopping_{false};
     std::jthread thread_;
 };
