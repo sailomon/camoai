@@ -146,6 +146,8 @@ void resolve_detections(std::vector<Detection>& spans) {
         if (source_rank(a.source) != source_rank(b.source))
             return source_rank(a.source) > source_rank(b.source);
         if (a.end != b.end) return a.end > b.end;
+        if ((a.end - a.start) != (b.end - b.start))
+            return (a.end - a.start) > (b.end - b.start);
         return a.group < b.group;
     };
     std::ranges::sort(spans, [&](const Detection& a, const Detection& b) {
