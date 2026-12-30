@@ -226,7 +226,8 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_hub_trims_large_buffers, Fixture) {
                   {"default_provider", "mock"}, {"fallback_provider", "mock"},
                   {"server", {{"workers", 1}, {"max_connections", connections + 4},
                               {"max_concurrent_requests", 1}, {"max_request_bytes", 2 * 1024 * 1024},
-                              {"client_timeout_seconds", 600}}}}, root);
+                              {"client_timeout_seconds", 600}, {"keep_alive_timeout_seconds", 600}}}},
+                 root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     BOOST_REQUIRE_EQUAL(local(send({}, "/healthz", "", "application/json", http::verb::get, true)).result_int(), 200u);
     const auto post_large = [&](tcp::socket& socket, int index) {
@@ -308,7 +309,7 @@ BOOST_FIXTURE_TEST_CASE(keep_alive_idle_eviction, Fixture) {
     proxy.launch({{"disabled", {"aws"}},
                   {"patterns", {{"customer", "CUST-[0-9]{6}"}, {"domain", "intranet[.]corp[.]example"}}},
                   {"server", {{"workers", 1}, {"max_connections", 1}, {"max_concurrent_requests", 1},
-                              {"client_timeout_seconds", 3}}}}, root);
+                              {"client_timeout_seconds", 3}, {"keep_alive_timeout_seconds", 3}}}}, root);
     endpoint = {net::ip::address_v4::loopback(), proxy.port()};
     tcp::socket keep(io);
     keep.connect(endpoint);
