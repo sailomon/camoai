@@ -396,7 +396,7 @@ std::vector<std::string> collect_issues(const Json& settings) {
         "restore", "privacy", "secrets", "entropy", "parallelism",
         "cache", "ner", "project_rules", "provider_rules", "application_rules",
         "mcp_servers", "jobs", "notifications", "discovery", "encoded",
-        "credentials", "json_context", "disabled", "patterns", "builtin_actions", "allowlist",
+        "credentials", "json_context", "enabled", "disabled", "patterns", "builtin_actions", "allowlist",
         "gateway"
     };
     for (const auto& [key, value] : settings.items()) {

@@ -241,17 +241,36 @@ Patterns build_patterns(const Json& config, bool classify,
     };
     if (!config.is_object()) throw std::runtime_error("Expected a JSON object in CAMOAI_CONFIG");
     for (const auto& key : config.items()) {
-        if (key.key() != "disabled" && key.key() != "patterns" && key.key() != "builtin_actions" && key.key() != "allowlist") {
+        if (key.key() != "enabled" && key.key() != "disabled" && key.key() != "patterns" &&
+            key.key() != "builtin_actions" && key.key() != "allowlist") {
             throw std::runtime_error("Unknown CAMOAI_CONFIG field: " + key.key());
         }
     }
+    const auto enabled = config.value("enabled", Json::array());
     const auto disabled = config.value("disabled", Json::array());
     const auto custom = config.value("patterns", Json::object());
-    if (!disabled.is_array() || !custom.is_object()) {
-        throw std::runtime_error("Expected a disabled array and a patterns object");
+    if (!enabled.is_array() || !disabled.is_array() || !custom.is_object()) {
+        throw std::runtime_error("Expected enabled and disabled arrays and a patterns object");
     }
+    static const std::set<std::string> default_disabled = {"nl_bsn", "regon"};
+    std::set<std::string> enabled_names;
+    for (const auto& name : enabled) {
+        if (!name.is_string()) throw std::runtime_error("Unknown or repeated enabled detector");
+        const auto detector = name.get<std::string>();
+        if (!default_disabled.contains(detector) || !enabled_names.insert(detector).second) {
+            throw std::runtime_error("Unknown or repeated enabled detector");
+        }
+    }
+    for (const auto& detector : default_disabled) {
+        if (!enabled_names.contains(detector)) builtins.erase(detector);
+    }
+    std::set<std::string> disabled_names;
     for (const auto& name : disabled) {
-        if (!name.is_string() || !builtins.erase(name.get<std::string>())) {
+        if (!name.is_string()) throw std::runtime_error("Unknown or repeated disabled detector");
+        const auto detector = name.get<std::string>();
+        if (!disabled_names.insert(detector).second ||
+            (!builtins.erase(detector) &&
+             !(default_disabled.contains(detector) && !enabled_names.contains(detector)))) {
             throw std::runtime_error("Unknown or repeated disabled detector");
         }
     }

@@ -244,7 +244,8 @@ BOOST_AUTO_TEST_CASE(multilingual_local_pii_fixture) {
     for (const auto& sample : fixture.at("cases")) {
         const auto text = sample.at("text").get<std::string>();
         BOOST_TEST_CONTEXT(sample.at("id").get<std::string>()) {
-            camo::Masking masking;
+            camo::Masking masking(
+                camo::load_patterns(Json::parse(R"({"enabled":["nl_bsn","regon"]})")));
             const auto masked = masking.mask(text);
             for (const auto& value : sample.at("gold"))
                 BOOST_CHECK(!masked.contains(value.get<std::string>()));
@@ -256,7 +257,8 @@ BOOST_AUTO_TEST_CASE(multilingual_local_pii_fixture) {
 }
 
 BOOST_AUTO_TEST_CASE(deterministic_pii_detection) {
-    camo::Masking masking;
+    camo::Masking masking(
+        camo::load_patterns(Json::parse(R"({"enabled":["nl_bsn","regon"]})")));
     const std::vector<std::string> valid = {
         "+1-415-555-0134", "+44 20 7946 0958", "+48 22 123 45 67",
         "(415) 555-0134", "415-555-0134", "415.555.0134",

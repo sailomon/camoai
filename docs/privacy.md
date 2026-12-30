@@ -285,6 +285,9 @@ groups. Overlapping matches from separate detectors are merged. Rules apply
 to message text and stop sequences. A matching model ID causes HTTP 400.
 
 To disable individual built-ins, set e.g. `"disabled": ["aws", "slack"]`.
+`nl_bsn` and `regon` are disabled by default to reduce false positives on
+unrelated numeric identifiers; enable them explicitly with
+`"enabled": ["nl_bsn", "regon"]`. An explicit `disabled` entry still wins.
 Available names are `email`, `private_key`, `openai`, `aws`, `github` (classic
 tokens), `github_pat` (fine-grained tokens), `slack`, `jwt`, `gitlab`, `azure`,
 `google`, `stripe`, `connection_string`, `api_key`, `cookie_header`, `bearer`,

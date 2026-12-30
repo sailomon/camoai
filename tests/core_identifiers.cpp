@@ -5,6 +5,7 @@
 #include "masking/masking.hpp"
 
 #include <boost/test/unit_test.hpp>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,8 +45,8 @@ void check_checksum_identifiers() {
         {"943 476 5919", "943 476 5910", "uk_nhs"},
         {"1234567808", "1234567800", "uk_utr"},
     };
-    auto strict = make_masking(false);
-    auto relaxed = make_masking(true);
+    auto strict = make_masking(false, Json::parse(R"({"enabled":["nl_bsn","regon"]})"));
+    auto relaxed = make_masking(true, Json::parse(R"({"enabled":["nl_bsn","regon"]})"));
     for (const auto& [valid, invalid, type] : fixtures) {
         const auto valid_text = std::string("value ") + valid + " end";
         const auto masked_valid = strict.mask(valid_text);
@@ -68,6 +69,31 @@ void check_checksum_identifiers() {
 
 BOOST_AUTO_TEST_CASE(identifier_checksum_and_shape_only_policy) {
     check_checksum_identifiers();
+}
+
+BOOST_AUTO_TEST_CASE(default_disabled_identifiers_can_be_enabled) {
+    auto defaults = make_masking(false);
+    BOOST_CHECK_EQUAL(defaults.mask("value 123456785 end"), "value 123456785 end");
+    BOOST_CHECK_EQUAL(defaults.mask("value 100000022 end"), "value 100000022 end");
+
+    auto enabled = make_masking(false, Json::parse(R"({"enabled":["nl_bsn","regon"]})"));
+    const auto regon_out = enabled.mask("value 123456785 end");
+    const auto bsn_out = enabled.mask("value 100000022 end");
+    BOOST_CHECK(regon_out.contains("CAMO_"));
+    BOOST_CHECK(!regon_out.contains("123456785"));
+    BOOST_CHECK(bsn_out.contains("CAMO_"));
+    BOOST_CHECK(!bsn_out.contains("100000022"));
+
+    BOOST_CHECK_THROW(
+        make_masking(false, Json::parse(R"({"enabled":["email"]})")),
+        std::runtime_error);
+    BOOST_CHECK_THROW(
+        make_masking(false, Json::parse(R"({"enabled":["nl_bsn","nl_bsn"]})")),
+        std::runtime_error);
+    BOOST_CHECK_EQUAL(
+        make_masking(false, Json::parse(R"({"disabled":["regon"],"enabled":["regon"]})"))
+            .mask("value 123456785 end"),
+        "value 123456785 end");
 }
 
 BOOST_AUTO_TEST_CASE(identifier_actions_disabled_and_allowlist) {
