@@ -220,6 +220,15 @@ void CredentialScanner::scan(std::string_view text, std::string_view lowered,
         std::size_t full_end = 0, value_start = 0, value_end = 0;
         if (!parse_credential_value(text, end, min_length_, full_end, value_start, value_end))
             return;
+        // Leave XSRF-TOKEN to cookie_pair and bare token cookies outside its allowlist.
+        if (lowered.substr(start, end - start) == "token" && text[end] == '=') {
+            if (start >= 5 && lowered.substr(start - 5, 5) == "xsrf-") return;
+            if (start == 0 && value_end < text.size() && text[value_end] == ';') {
+                const auto next = text.find_first_not_of(" \t", value_end + 1);
+                const auto separator = text.find_first_of("=; \t\r\n", next);
+                if (separator != text.npos && separator > next && text[separator] == '=') return;
+            }
+        }
         found.push_back({start, full_end, value_start, value_end});
     };
     if (fields_) {
