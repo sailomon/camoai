@@ -3,6 +3,8 @@
 
 #include "masking/media_internal.hpp"
 
+#include <chrono>
+
 #include <charconv>
 
 #include "masking/masking.hpp"
@@ -244,6 +246,10 @@ bool scan_zip(std::string_view bytes, Masking& masking) {
         return true;
     if (directory_offset > bytes.size() || directory_size > bytes.size() - directory_offset)
         return true;
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(masking.privacy.ocr_timeout_ms);
+    unsigned images = 0;
+    bool remove = false;
     std::size_t offset = directory_offset;
     std::size_t budget = max_media_bytes;
     for (unsigned index = 0; index < entries; ++index) {
@@ -277,25 +283,38 @@ bool scan_zip(std::string_view bytes, Masking& masking) {
         const auto name_extra = 30 + static_cast<std::size_t>(local_name) + local_extra;
         if (name_extra > bytes.size() - local_offset) return true;
         const auto data = static_cast<std::size_t>(local_offset) + name_extra;
-        if (compressed > bytes.size() - data) return true;
-        if (!name.empty() && name.back() == '/') continue;
-        const auto payload = bytes.substr(data, compressed);
-        if (method == 0) {
-            if (compressed != expanded_size || compressed > budget) return true;
-            budget -= compressed;
-            if (scan_runs(payload, masking) || scan_runs_utf16(payload, masking)) return true;
-        } else if (method == 8) {
-            std::string expanded;
+        if (data > directory_offset || compressed > directory_offset - data ||
+            bytes.substr(local_offset + 30, local_name) != name || expanded_size > budget)
+            return true;
+        if (name.ends_with('/')) {
+            if (expanded_size) return true;
+            continue;
+        }
+        auto payload = bytes.substr(data, compressed);
+        std::string expanded;
+        if (method == 8) {
             if (!inflate_bytes(payload, -MAX_WBITS, budget, expanded)) return true;
-            if (expanded.size() != expanded_size) return true;
-            budget -= expanded.size();
-            if (scan_runs(expanded, masking) || scan_runs_utf16(expanded, masking)) return true;
-        } else {
+            payload = expanded;
+        } else if (method != 0) {
             return true;
         }
+        if (payload.size() != expanded_size) return true;
+        budget -= payload.size();
+        if (scan_runs(payload, masking) || scan_runs_utf16(payload, masking)) remove = true;
+        if (masking.privacy.ocr_command.empty()) {
+            if (remove) return true;
+            continue;
+        }
+        const auto path = lower(name);
+        if (path.starts_with("word/media/") || path.starts_with("ppt/media/") ||
+            path.starts_with("xl/media/")) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+            if (++images > 32 || left.count() <= 0) return true;
+            if (!inspect_embedded_image(payload, static_cast<unsigned>(left.count()), masking))
+                remove = true;
+        }
     }
-    if (offset != directory_offset + directory_size) return true;
-    return false;
+    return remove || offset != directory_offset + directory_size;
 }
 
 } // namespace
@@ -303,15 +322,16 @@ bool scan_zip(std::string_view bytes, Masking& masking) {
 bool has_sensitive_binary(std::string_view bytes, std::string_view mime, Masking& masking) {
     const auto base = lower(base_mime(mime));
     const bool rendered = bytes.starts_with("%PDF-") && !masking.privacy.ocr_command.empty();
-    if ((rendered ? scan_runs(without_xref_numbers(bytes), masking) : scan_runs(bytes, masking)) ||
-        scan_runs_utf16(bytes, masking)) return true;
+    const bool remove = (rendered ? scan_runs(without_xref_numbers(bytes), masking) :
+                                    scan_runs(bytes, masking)) || scan_runs_utf16(bytes, masking);
+    if (remove && masking.privacy.ocr_command.empty()) return true;
     if (base == "application/pdf" || bytes.starts_with("%PDF-")) {
         if (scan_pdf_streams(bytes, masking)) return true;
     }
     if (is_zip_mime(base) || bytes.starts_with("PK\x03\x04") || bytes.starts_with("PK\x05\x06")) {
         if (scan_zip(bytes, masking)) return true;
     }
-    return false;
+    return remove;
 }
 
 } // namespace camo::media::detail

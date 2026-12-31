@@ -45,6 +45,7 @@ struct OcrResult {
 };
 
 bool inspect_scan(std::string& bytes, std::string_view mime, bool& rewritten, Masking& masking);
+bool inspect_embedded_image(std::string_view bytes, unsigned timeout, Masking& masking);
 bool inspect_pdf_pages(std::string_view bytes, Masking& masking);
 
 std::optional<OcrResult> run_ocr(const std::vector<std::string>& command, unsigned timeout_ms,

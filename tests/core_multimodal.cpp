@@ -548,18 +548,28 @@ BOOST_AUTO_TEST_CASE(autoreview_round1_media_inspection_boundaries) {
         out.push_back(static_cast<char>((value >> 24) & 0xffu));
     };
     const auto build_zip = [&](std::string_view payload, std::string_view comment,
-                               std::uint32_t local_offset, int comment_delta) {
-        constexpr std::string_view name = "note.txt";
+                               std::uint32_t local_offset, int comment_delta,
+                               std::string_view name = "note.txt", bool deflate = false) {
+        const auto size = static_cast<unsigned>(payload.size());
+        std::string block;
+        if (deflate) {
+            // Single final uncompressed DEFLATE block.
+            block.push_back('\x01');
+            append16(block, size);
+            append16(block, ~size & 0xffffu);
+            block += payload;
+            payload = block;
+        }
         std::string local;
         append32(local, 0x04034b50u);
         append16(local, 20);
         append16(local, 0);
-        append16(local, 0);
+        append16(local, deflate ? 8 : 0);
         append16(local, 0);
         append16(local, 0);
         append32(local, 0);
         append32(local, static_cast<std::uint32_t>(payload.size()));
-        append32(local, static_cast<std::uint32_t>(payload.size()));
+        append32(local, size);
         append16(local, static_cast<unsigned>(name.size()));
         append16(local, 0);
         local += name;
@@ -569,12 +579,12 @@ BOOST_AUTO_TEST_CASE(autoreview_round1_media_inspection_boundaries) {
         append16(central, 20);
         append16(central, 20);
         append16(central, 0);
-        append16(central, 0);
+        append16(central, deflate ? 8 : 0);
         append16(central, 0);
         append16(central, 0);
         append32(central, 0);
         append32(central, static_cast<std::uint32_t>(payload.size()));
-        append32(central, static_cast<std::uint32_t>(payload.size()));
+        append32(central, size);
         append16(central, static_cast<unsigned>(name.size()));
         append16(central, 0);
         append16(central, 0);
@@ -609,6 +619,49 @@ BOOST_AUTO_TEST_CASE(autoreview_round1_media_inspection_boundaries) {
             std::string("data:application/zip;base64,") + encode(zip);
         return request;
     };
+
+    for (const auto& [path, type] : std::vector<std::pair<std::string, std::string>>{
+             {"word/media/image.png", "wordprocessingml.document"},
+             {"ppt/media/image.png", "presentationml.presentation"},
+             {"xl/media/image.png", "spreadsheetml.sheet"}}) {
+        BOOST_TEST_CONTEXT(path) {
+            const auto mime = "application/vnd.openxmlformats-officedocument." + type;
+            const auto inspect = [&](std::string_view image, bool compressed,
+                                     const camo::DetectionPolicy& policy) {
+                camo::Masking masking(policy);
+                return camo::media::detail::has_sensitive_binary(
+                    build_zip(image, "", 0, 0, path, compressed), mime, masking);
+            };
+            constexpr std::string_view png = "\x89PNG\r\n\x1a\npublic";
+            camo::DetectionPolicy policy{camo::default_patterns()};
+            policy.privacy.ocr_timeout_ms = 2000;
+            BOOST_CHECK(!inspect(png, false, policy));
+            policy.privacy.ocr_command = {"/bin/echo", "approved"};
+            BOOST_CHECK(!inspect(png, true, policy));
+            BOOST_CHECK(inspect("broken", false, policy));
+            auto oversized = build_zip(png, "", 0, 0, path, true);
+            // High byte of the central record's expanded size (over 16 MiB).
+            oversized.at(oversized.find("PK\x01\x02") + 27) = 2;
+            camo::Masking limited(policy);
+            BOOST_CHECK(camo::media::detail::has_sensitive_binary(oversized, mime, limited));
+            policy.privacy.ocr_command = {"/bin/echo", "alice@example.org"};
+            BOOST_CHECK(inspect(png, false, policy));
+            BOOST_CHECK(inspect(png, true, policy));
+            policy.privacy.media = camo::PrivacySettings::Media::strip;
+            camo::Masking stripping(policy);
+            auto request = file_request(build_zip(png, "", 0, 0, path, true));
+            camo::mask_request(request, stripping);
+            BOOST_CHECK(!request.dump().contains("file_data"));
+            BOOST_CHECK(request.dump().contains("keep"));
+            policy.privacy.ocr_command = {"/usr/bin/false", "{input}"};
+            BOOST_CHECK(inspect(png, true, policy));
+            camo::DetectionPolicy deny{camo::load_patterns(Json{{"patterns", {{"deny", {
+                {"literal", "BLOCKME"}, {"action", "block"}}}}}})};
+            deny.privacy.ocr_command = {"/bin/echo", "BLOCKME"};
+            deny.privacy.ocr_timeout_ms = 2000;
+            BOOST_CHECK_THROW(inspect(png, true, deny), camo::PolicyBlocked);
+        }
+    }
 
     camo::Masking zip_masking;
     // Valid ZIP archives with no comment and with a trailing archive comment

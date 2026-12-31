@@ -413,6 +413,20 @@ with Image.open(path, formats=['PNG', 'JPEG']) as src:
     return true;
 }
 
+bool inspect_embedded_image(std::string_view bytes, unsigned timeout, Masking& masking) {
+    if (!timeout || !has_raster_magic(bytes)) return false;
+    const auto mime = bytes.starts_with("\x89PNG") ? "image/png" :
+        bytes.starts_with("\xff\xd8") ? "image/jpeg" :
+        bytes.starts_with("GIF") ? "image/gif" :
+        bytes.starts_with("RIFF") ? "image/webp" :
+        bytes.starts_with("BM") ? "image/bmp" : "image/tiff";
+    std::vector<std::string> boxes;
+    const auto result = inspect_page(bytes, mime, timeout, masking, boxes);
+    if (!result) return false;
+    // Evaluate text even if a sensitive barcode already requires removal.
+    return (result->no_text() || !masking.has_detection(result->text)) && boxes.empty();
+}
+
 bool inspect_pdf_pages(std::string_view bytes, Masking& masking) {
     const auto& policy = masking.privacy;
     const auto deadline = Clock::now() + std::chrono::milliseconds(policy.ocr_timeout_ms);
