@@ -750,6 +750,52 @@ BOOST_AUTO_TEST_CASE(autoreview_round2_media_inspection_boundaries) {
 }
 
 #ifdef CAMOAI_TEST_TESSERACT
+#include "masking/ocr_pool.hpp"
+#include <future>
+#include <set>
+
+BOOST_AUTO_TEST_CASE(multimodal_ocr_pool) {
+    auto pool = std::make_unique<camo::media::detail::OcrPool>();
+    const std::vector<std::string> command{"/usr/bin/env", "python3", "-I", "-c", R"py(
+import os,struct,sys,time
+s=sys.stdin.buffer
+while h:=s.read(8):
+    serial,n=struct.unpack('!II',h)
+    data=s.read(n)
+    if data==b'crash': os._exit(1)
+    time.sleep(2 if data==b'hang' else .04)
+    result=str(os.getpid()).encode()+b':'+data
+    sys.stdout.buffer.write(struct.pack('!II',serial,len(result))+result)
+    sys.stdout.buffer.flush()
+)py"};
+    auto run = [&](std::string value, unsigned timeout = 3000) {
+        std::string path = std::string("PATH=") + std::getenv("PATH");
+        char* env[]{path.data(), nullptr};
+        return pool->run(command, env, timeout, 128, value).value_or("");
+    };
+    auto first = run("a");
+    BOOST_REQUIRE(first.ends_with(":a"));
+    BOOST_CHECK_EQUAL(first, run("a"));
+    BOOST_CHECK(run("crash").empty());
+    BOOST_CHECK_NE(first, run("a"));
+    BOOST_CHECK(run("hang", 100).empty());
+    std::vector<std::future<std::string>> jobs;
+    for (int i = 0; i < 10; ++i)
+        jobs.push_back(std::async(std::launch::async, [&, i] { return run(std::to_string(i)); }));
+    std::set<std::string> pids;
+    for (size_t i = 0; i < jobs.size(); ++i) {
+        auto value = jobs[i].get();
+        BOOST_REQUIRE(value.ends_with(":" + std::to_string(i)));
+        pids.insert(value.substr(0, value.find(':')));
+    }
+    BOOST_CHECK_EQUAL(pids.size(), 2u);
+    pool.reset();
+    for (const auto& pid : pids) {
+        BOOST_CHECK_EQUAL(waitpid(std::stoi(pid), nullptr, WNOHANG), -1);
+        BOOST_CHECK_EQUAL(errno, ECHILD);
+    }
+}
+
 BOOST_AUTO_TEST_CASE(multimodal_ocr_codes) {
     const auto* directory = std::getenv("CAMOAI_CODES_DIR");
     if (!directory) return;

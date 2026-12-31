@@ -22,7 +22,10 @@ def enhance(image):
 
 def tesseract(image, args):
     import tesserocr as tess
-    with tess.PyTessBaseAPI(path=args.tessdata, lang=args.lang) as api:
+    if not hasattr(args, 'api'):
+        args.api = tess.PyTessBaseAPI(path=args.tessdata, lang=args.lang)
+    api = args.api
+    try:
         api.SetImage(image)
         if not api.Recognize():
             raise ValueError()
@@ -37,6 +40,9 @@ def tesseract(image, args):
             text = word.GetUTF8Text(tess.RIL.WORD)
             if text.strip():
                 yield line, word.BoundingBox(tess.RIL.WORD), word.Confidence(tess.RIL.WORD), text
+    finally:
+        api.Clear()
+        api.ClearAdaptiveClassifier()
 
 
 def rectangle(points, image):
@@ -48,7 +54,9 @@ def rectangle(points, image):
 def rapidocr(image, args):
     import numpy as np
     from rapidocr_onnxruntime import RapidOCR
-    rows, _ = RapidOCR()(np.asarray(image.convert('RGB')))
+    if not hasattr(args, 'rapid'):
+        args.rapid = RapidOCR()
+    rows, _ = args.rapid(np.asarray(image.convert('RGB')))
     for line, (points, text, score) in enumerate(rows or [], 1):
         yield line, rectangle(points, image), float(score) * 100, text
 
@@ -105,7 +113,26 @@ def main():
     if (len(set(engines)) != len(engines) or not set(engines) <= ENGINES.keys()
             or not 0 <= args.min_confidence <= 100):
         raise ValueError()
-    with Image.open(args.input, formats=['PNG', 'JPEG', 'TIFF', 'BMP', 'GIF', 'WEBP']) as src:
+    if args.input != '@pool-v1':
+        return process(args.input, args, sys.stdout.buffer)
+    import io
+    import struct
+    stream = sys.stdin.buffer
+    while header := stream.read(8):
+        serial, length = struct.unpack('!II', header)
+        if not 0 < length <= 64 * 1024 * 1024:
+            raise ValueError()
+        with io.BytesIO(stream.read(length)) as src, io.BytesIO() as dst:
+            if src.getbuffer().nbytes != length:
+                raise EOFError()
+            process(src, args, dst)
+            sys.stdout.buffer.write(struct.pack('!II', serial, dst.tell()))
+            sys.stdout.buffer.write(dst.getbuffer())
+            sys.stdout.buffer.flush()
+
+
+def process(source, args, out):
+    with Image.open(source, formats=['PNG', 'JPEG', 'TIFF', 'BMP', 'GIF', 'WEBP']) as src:
         if (src.width * src.height > 20000000 or getattr(src, 'n_frames', 1) != 1
                 or src.getexif().get(274, 1) != 1):
             raise ValueError()
@@ -116,7 +143,6 @@ def main():
         image = src.convert('RGB')
     found = list(codes(image))
     words = recognize(image if args.no_enhance else enhance(image), args)
-    out = sys.stdout.buffer
     for (x, y, r, b), data in found:
         out.write(f'{x}\t{y}\t{r-x}\t{b-y}\t{len(data)}\t\n'.encode() + data)
     out.write(b'END\nlevel\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n')

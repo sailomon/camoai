@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "masking/media_internal.hpp"
+#include "masking/ocr_pool.hpp"
 
 #include "masking/masking.hpp"
 
@@ -194,6 +195,26 @@ std::optional<std::string> execute(const std::vector<std::string>& command, unsi
                                    unsigned max_output_bytes, std::string_view bytes,
                                    std::string_view mime) {
     if (command.empty() || !timeout_ms) return std::nullopt;
+    // Never pass proxy credentials to a worker, including long-lived processes.
+    std::vector<std::string> environment;
+    for (char** item = environ; item && *item; ++item) {
+        const std::string_view entry(*item);
+        const auto name = entry.substr(0, entry.find('='));
+        if (name == "PATH" || name == "HOME" || name == "TMPDIR" || name == "TMP" ||
+            name == "TEMP" || name == "LANG" || name == "LC_ALL" || name == "LC_CTYPE" ||
+            name == "TESSDATA_PREFIX")
+            environment.emplace_back(entry);
+    }
+    std::vector<char*> environment_argv;
+    for (auto& entry : environment) environment_argv.push_back(entry.data());
+    environment_argv.push_back(nullptr);
+    if (command.back() == "tsv" && std::find(command.begin(), command.end(), "--codes-v1") != command.end() &&
+        std::any_of(command.begin(), command.end(), [](const auto& a) {
+            return a == "media_ocr.py" || a.ends_with("/media_ocr.py");
+        })) {
+        static OcrPool pool;
+        return pool.run(command, environment_argv.data(), timeout_ms, max_output_bytes, bytes);
+    }
     // Poppler may report damaged streams on stderr and still return success.
     // A separate pipe keeps diagnostics out of both logs and rendered bytes.
     struct Diagnostics {
@@ -227,21 +248,6 @@ std::optional<std::string> execute(const std::vector<std::string>& command, unsi
     argv.reserve(arguments.size() + 1);
     for (auto& arg : arguments) argv.push_back(arg.data());
     argv.push_back(nullptr);
-    // Do not expose proxy credentials or other secrets through inherited env.
-    std::vector<std::string> environment;
-    for (char** item = environ; item && *item; ++item) {
-        const std::string_view entry(*item);
-        const auto equals = entry.find('=');
-        const auto name = entry.substr(0, equals);
-        if (name == "PATH" || name == "HOME" || name == "TMPDIR" || name == "TMP" ||
-            name == "TEMP" || name == "LANG" || name == "LC_ALL" || name == "LC_CTYPE" ||
-            name == "TESSDATA_PREFIX")
-            environment.emplace_back(entry);
-    }
-    std::vector<char*> environment_argv;
-    environment_argv.reserve(environment.size() + 1);
-    for (auto& entry : environment) environment_argv.push_back(entry.data());
-    environment_argv.push_back(nullptr);
     posix_spawn_file_actions_t actions;
     if (posix_spawn_file_actions_init(&actions) != 0) {
         close(output[0]);
