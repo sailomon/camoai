@@ -322,15 +322,6 @@ Patterns build_patterns(const Json& config, bool classify,
         }
     }
     const bool adaptive = strategy == ParallelStrategy::adaptive;
-    // LPT can merge an action group into a single alternation shard: one scan over
-    // the text is cheaper than several shards scanning independently, and the OR
-    // guard still skips the whole group cheaply when no member prefilter matches.
-    // Keep splitting when the other tasks alone cannot fill the worker budget.
-    std::size_t other_tasks = custom.size();
-    for (const auto& [name, rule] : deterministic)
-        if (builtins.contains(name)) ++other_tasks;
-    const bool merge_lpt_groups = strategy == ParallelStrategy::lpt &&
-        other_tasks + action_groups.size() >= std::max<std::size_t>(1, regex_shards);
     std::vector<AdaptiveDetector> adaptive_detectors;
     std::vector<AdaptiveShardLayout> adaptive_layouts;
     const auto target_shards = std::max<std::size_t>(1, std::min(regex_shards, detectors_total));
@@ -465,12 +456,7 @@ Patterns build_patterns(const Json& config, bool classify,
             }
             continue;
         }
-        if (strategy == ParallelStrategy::lpt && merge_lpt_groups) {
-            std::vector<const Candidate*> members;
-            members.reserve(group.candidates.size());
-            for (const auto& candidate : group.candidates) members.push_back(&candidate);
-            add_shard(group, members);
-        } else if (strategy == ParallelStrategy::lpt) {
+        if (strategy == ParallelStrategy::lpt) {
             std::vector<std::vector<const Candidate*>> shards(group.shards);
             std::vector<std::size_t> loads(group.shards, 0);
             std::vector<std::size_t> order(group.candidates.size());
