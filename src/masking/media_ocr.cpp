@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <filesystem>
 #include <optional>
@@ -118,11 +120,78 @@ bool read_pipe(int fd, std::string& output, Clock::time_point deadline,
     }
 }
 
+constexpr std::string_view tsv_header =
+    "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext";
+
+std::string_view take_line(std::string_view& input) {
+    auto line = input.substr(0, input.find('\n'));
+    input.remove_prefix(line.size() + (line.size() < input.size()));
+    if (line.ends_with('\r')) line.remove_suffix(1);
+    return line;
+}
+
+bool take_number(std::string_view& row, auto& value) {
+    const auto tab = row.find('\t');
+    if (tab == row.npos) return false;
+    const auto end = row.data() + tab;
+    const auto parsed = std::from_chars(row.data(), end, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
+    row.remove_prefix(tab + 1);
+    return true;
+}
+
+std::optional<OcrResult> parse_tsv(std::string_view input) {
+    if (take_line(input) != tsv_header) return std::nullopt;
+    OcrResult result;
+    std::array<int, 4> previous{};
+    int current_page = 0;
+    int page_width = 0, page_height = 0;
+    int pending_level = 0;
+    while (!input.empty()) {
+        auto row = take_line(input);
+        if (row.empty()) continue;
+        std::array<int, 10> fields{};
+        for (auto& field : fields)
+            if (!take_number(row, field) || field < 0) return std::nullopt;
+        const auto [level, page, block, paragraph, line, index, left, top, width, height] = fields;
+        double confidence;
+        if (!take_number(row, confidence) || !std::isfinite(confidence) ||
+            level < 1 || level > 5 || page == 0) return std::nullopt;
+        if (width == 0 || height == 0 || level <= pending_level) return std::nullopt;
+        if (level == 1) {
+            if (page <= current_page || left || top || block || paragraph || line || index)
+                return std::nullopt;
+            current_page = page;
+            page_width = width;
+            page_height = height;
+        }
+        if (page != current_page || left > page_width - width || top > page_height - height)
+            return std::nullopt;
+        if (level != 5) {
+            if (!row.empty() || confidence != -1) return std::nullopt;
+            // A blank page is valid, but a layout group must contain a word.
+            pending_level = level == 1 ? 0 : level;
+            continue;
+        }
+        pending_level = 0;
+        if (row.empty() || row.find('\t') != row.npos || confidence < 0 || confidence > 100)
+            return std::nullopt;
+        const std::array current{page, block, paragraph, line};
+        if (!result.words.empty()) result.text += current == previous ? ' ' : '\n';
+        previous = current;
+        result.text.append(row);
+        result.words.push_back({std::string(row), page, left, top, width, height, confidence});
+    }
+    if (!current_page || pending_level) return std::nullopt;
+    return result;
+}
+
 } // namespace
 
-std::optional<std::string> run_ocr(const std::vector<std::string>& command, unsigned timeout_ms,
+std::optional<OcrResult> run_ocr(const std::vector<std::string>& command, unsigned timeout_ms,
                                    unsigned max_output_bytes, std::string_view bytes,
                                    std::string_view mime) {
+    if (command.empty()) return std::nullopt;
     auto file = write_temp(bytes, mime);
     if (!file) return std::nullopt;
     int output[2]{-1, -1};
@@ -213,7 +282,8 @@ std::optional<std::string> run_ocr(const std::vector<std::string>& command, unsi
         poll(nullptr, 0, 10);
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return std::nullopt;
-    return text;
+    if (command.back() == "tsv") return parse_tsv(text);
+    return OcrResult{std::move(text), {}};
 }
 
 } // namespace camo::media::detail

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 sailomon
 // SPDX-License-Identifier: Apache-2.0
 
+#include "masking/media_internal.hpp"
+
 #include "api/protocol.hpp"
 #include "api/mcp.hpp"
 
@@ -315,6 +317,40 @@ BOOST_AUTO_TEST_CASE(multimodal_inspect_passes_and_redacts_text_media) {
 BOOST_AUTO_TEST_CASE(multimodal_ocr_and_mcp_media_inspection) {
     // Optional OCR detects rendered text; sensitive OCR output removes raster media.
     camo::DetectionPolicy ocr_policy{camo::default_patterns()};
+    const std::string header =
+        "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\r\n";
+    const auto page = header + "1\t1\t0\t0\t0\t0\t0\t0\t400\t200\t-1\t\n";
+    const auto rows = page +
+        "4\t1\t1\t1\t1\t0\t10\t20\t70\t40\t-1\t\n"
+        "5\t1\t1\t1\t1\t1\t10\t20\t30\t40\t97.25\tHello\n"
+        "5\t1\t1\t1\t1\t2\t50\t20\t30\t40\t82\tŁódź\n"
+        "5\t1\t1\t1\t2\t1\t10\t70\t200\t40\t0\talice@example.org";
+    const auto command = [](const std::string& data) {
+        return std::vector<std::string>{"/usr/bin/printf", "%s%.0s", data, "tsv"};
+    };
+    const auto recognize = [&](const std::string& data) {
+        return camo::media::detail::run_ocr(command(data), 2000, 4096, "image", "image/png");
+    };
+    const auto result = recognize(rows);
+    BOOST_REQUIRE(result);
+    BOOST_CHECK_EQUAL(result->text, "Hello Łódź\nalice@example.org");
+    BOOST_REQUIRE_EQUAL(result->words.size(), 3u);
+    const auto& word = result->words.front();
+    BOOST_CHECK_EQUAL(word.text, "Hello");
+    BOOST_CHECK(word.page == 1 && word.left == 10 && word.top == 20);
+    BOOST_CHECK(word.width == 30 && word.height == 40);
+    BOOST_CHECK_EQUAL(word.confidence, 97.25);
+    BOOST_CHECK_EQUAL(result->words.back().confidence, 0.0);
+    BOOST_CHECK(!recognize("invalid"));
+    BOOST_CHECK(!recognize(rows + "\n5\t1"));
+    const auto blank = recognize(page);
+    BOOST_REQUIRE(blank);
+    BOOST_CHECK(blank->text.empty() && blank->words.empty());
+    BOOST_CHECK(!recognize(header + "1\t1\t0\t0\t0\t0\t0\t0\t0\t0\t-1\t"));
+    BOOST_CHECK(!recognize(header + "1\t1\t0\t0\t0\t0\t0\t0\t400\t200\t99\t"));
+    BOOST_CHECK(!recognize(page + "4\t1\t1\t1\t1\t0\t10\t20\t70\t40\t-1\t"));
+    BOOST_CHECK(!recognize(page + "5\t1\t1\t1\t1\t1\t10\t20\t30\t40\tnan\tbad"));
+    BOOST_CHECK(!recognize(page + "5\t1\t1\t1\t1\t1\t390\t20\t30\t40\t99\tbad"));
     ocr_policy.privacy.ocr_command = {"/bin/echo", "alice@example.org"};
     ocr_policy.privacy.ocr_timeout_ms = 2000;
     camo::Masking ocr_masking(ocr_policy);
@@ -325,6 +361,17 @@ BOOST_AUTO_TEST_CASE(multimodal_ocr_and_mcp_media_inspection) {
             {"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}
         ]}]
     })");
+    const auto check_tsv = [&](const std::string& data, bool keep) {
+        auto policy = ocr_policy;
+        policy.privacy.ocr_command = command(data);
+        camo::Masking masking(policy);
+        auto request = raster;
+        BOOST_CHECK(!camo::mask_request(request, masking));
+        BOOST_CHECK_EQUAL(request.dump().find("image_url") != std::string::npos, keep);
+    };
+    check_tsv(rows, false);
+    check_tsv(rows.substr(0, rows.rfind('\n')), true);
+    check_tsv(page + "5\t1", false);
     BOOST_CHECK(!camo::mask_request(raster, ocr_masking));
     BOOST_CHECK(raster.dump().find("image_url") == std::string::npos);
     BOOST_CHECK(raster.dump().find("describe") != std::string::npos);

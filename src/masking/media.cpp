@@ -47,11 +47,10 @@ bool inspect_bytes(std::string& bytes, std::string_view mime, bool& rewritten, M
     if (raster) {
         if (detail::has_sensitive_binary(bytes, mime, masking)) return false;
         if (!masking.privacy.ocr_command.empty()) {
-            const auto text = detail::run_ocr(masking.privacy.ocr_command,
+            const auto ocr = detail::run_ocr(masking.privacy.ocr_command,
                                               masking.privacy.ocr_timeout_ms,
                                               masking.privacy.ocr_max_output_bytes, bytes, mime);
-            if (!text) return false;
-            if (masking.has_detection(*text)) return false;
+            if (!ocr || masking.has_detection(ocr->text)) return false;
         }
         return true;
     }

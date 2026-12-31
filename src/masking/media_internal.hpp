@@ -31,7 +31,18 @@ bool looks_utf8_text(std::string_view bytes);
 
 bool has_sensitive_binary(std::string_view bytes, std::string_view mime, Masking& masking);
 
-std::optional<std::string> run_ocr(const std::vector<std::string>& command, unsigned timeout_ms,
+struct OcrWord {
+    std::string text;
+    int page, left, top, width, height;
+    double confidence; // Tesseract scale, 0..100
+};
+
+struct OcrResult {
+    std::string text;
+    std::vector<OcrWord> words;
+};
+
+std::optional<OcrResult> run_ocr(const std::vector<std::string>& command, unsigned timeout_ms,
                                    unsigned max_output_bytes, std::string_view bytes,
                                    std::string_view mime);
 
