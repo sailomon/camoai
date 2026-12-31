@@ -28,7 +28,7 @@ bool inspect_bytes(std::string& bytes, std::string_view mime, bool& rewritten, M
     const bool raster = detail::has_raster_magic(bytes);
     const bool textual = detail::is_text_mime(mime) ||
         (mime.empty() && !pdf && !zip && !raster && detail::looks_utf8_text(bytes));
-    if (textual) {
+    if (textual && !pdf && !raster && !zip) {
         const std::string_view view(bytes);
         auto redacted_text = masking.redact_in_place(view);
         if (redacted_text != view) {
@@ -39,20 +39,18 @@ bool inspect_bytes(std::string& bytes, std::string_view mime, bool& rewritten, M
     }
     if (pdf) {
         if (!bytes.starts_with("%PDF-")) return false;
-        return !detail::has_sensitive_binary(bytes, mime, masking);
+        // A binary finding removes the attachment, but OCR can still block the request.
+        const bool remove = detail::has_sensitive_binary(bytes, "application/pdf", masking);
+        if (masking.privacy.ocr_command.empty()) return !remove;
+        return detail::inspect_pdf_pages(bytes, masking) && !remove;
     }
     if (zip) {
         return !detail::has_sensitive_binary(bytes, mime, masking);
     }
     if (raster) {
-        if (detail::has_sensitive_binary(bytes, mime, masking)) return false;
-        if (!masking.privacy.ocr_command.empty()) {
-            const auto ocr = detail::run_ocr(masking.privacy.ocr_command,
-                                              masking.privacy.ocr_timeout_ms,
-                                              masking.privacy.ocr_max_output_bytes, bytes, mime);
-            if (!ocr || masking.has_detection(ocr->text)) return false;
-        }
-        return true;
+        const bool remove = detail::has_sensitive_binary(bytes, mime, masking);
+        if (masking.privacy.ocr_command.empty()) return !remove;
+        return detail::inspect_scan(bytes, mime, rewritten, masking) && !remove;
     }
     // Unsupported or unreadable binary attachments fail closed rather than
     // forwarding bytes whose textual content cannot be inspected.

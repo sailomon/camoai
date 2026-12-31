@@ -3,6 +3,8 @@
 
 #include "masking/media_internal.hpp"
 
+#include <charconv>
+
 #include "masking/masking.hpp"
 
 #include <array>
@@ -20,6 +22,32 @@ namespace {
 // Policy blocks propagate through has_detection.
 bool sensitive_run(std::string_view run, Masking& masking) {
     return masking.has_detection(run);
+}
+
+// Classic PDF cross-reference records contain byte offsets and generation
+// numbers that otherwise look like identifiers. Preserve all other bytes.
+std::string without_xref_numbers(std::string_view bytes) {
+    std::string copy(bytes);
+    const auto marker = bytes.rfind("startxref");
+    if (marker == bytes.npos) return copy;
+    const auto number = bytes.find_first_not_of(" \r\n\t", marker + 9);
+    if (number == bytes.npos) return copy;
+    std::size_t start = 0;
+    if (std::from_chars(bytes.data() + number, bytes.data() + bytes.size(), start).ec != std::errc{} ||
+        start >= marker || bytes.substr(start, 4) != "xref") return copy;
+    while (start < marker) {
+        const auto end = bytes.find_first_of("\r\n", start);
+        auto line = bytes.substr(start, end - start);
+        if (line.starts_with("trailer")) break;
+        if ((line.size() == 18 || (line.size() == 19 && line.back() == ' ')) &&
+            line[10] == ' ' && line[16] == ' ' && (line[17] == 'n' || line[17] == 'f') &&
+            line.substr(0, 10).find_first_not_of("0123456789") == line.npos &&
+            line.substr(11, 5).find_first_not_of("0123456789") == line.npos)
+            copy.replace(start, 16, 16, ' ');
+        if (end == bytes.npos) break;
+        start = end + 1;
+    }
+    return copy;
 }
 
 bool scan_runs(std::string_view bytes, Masking& masking) {
@@ -273,8 +301,10 @@ bool scan_zip(std::string_view bytes, Masking& masking) {
 } // namespace
 
 bool has_sensitive_binary(std::string_view bytes, std::string_view mime, Masking& masking) {
-    if (scan_runs(bytes, masking) || scan_runs_utf16(bytes, masking)) return true;
     const auto base = lower(base_mime(mime));
+    const bool rendered = bytes.starts_with("%PDF-") && !masking.privacy.ocr_command.empty();
+    if ((rendered ? scan_runs(without_xref_numbers(bytes), masking) : scan_runs(bytes, masking)) ||
+        scan_runs_utf16(bytes, masking)) return true;
     if (base == "application/pdf" || bytes.starts_with("%PDF-")) {
         if (scan_pdf_streams(bytes, masking)) return true;
     }

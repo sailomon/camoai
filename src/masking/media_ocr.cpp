@@ -3,6 +3,8 @@
 
 #include "masking/media_internal.hpp"
 
+#include "masking/masking.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -159,11 +161,13 @@ std::optional<OcrResult> parse_tsv(std::string_view input) {
             level < 1 || level > 5 || page == 0) return std::nullopt;
         if (width == 0 || height == 0 || level <= pending_level) return std::nullopt;
         if (level == 1) {
-            if (page <= current_page || left || top || block || paragraph || line || index)
+            if (current_page || page != 1 || left || top || block || paragraph || line || index)
                 return std::nullopt;
             current_page = page;
             page_width = width;
             page_height = height;
+            result.width = width;
+            result.height = height;
         }
         if (page != current_page || left > page_width - width || top > page_height - height)
             return std::nullopt;
@@ -186,12 +190,18 @@ std::optional<OcrResult> parse_tsv(std::string_view input) {
     return result;
 }
 
-} // namespace
-
-std::optional<OcrResult> run_ocr(const std::vector<std::string>& command, unsigned timeout_ms,
+std::optional<std::string> execute(const std::vector<std::string>& command, unsigned timeout_ms,
                                    unsigned max_output_bytes, std::string_view bytes,
                                    std::string_view mime) {
-    if (command.empty()) return std::nullopt;
+    if (command.empty() || !timeout_ms) return std::nullopt;
+    // Poppler may report damaged streams on stderr and still return success.
+    // A separate pipe keeps diagnostics out of both logs and rendered bytes.
+    struct Diagnostics {
+        int ends[2]{-1, -1};
+        ~Diagnostics() { for (int fd : ends) if (fd >= 0) close(fd); }
+    } diagnostics;
+    const bool strict = mime == "application/pdf";
+    if (strict && pipe(diagnostics.ends) != 0) return std::nullopt;
     auto file = write_temp(bytes, mime);
     if (!file) return std::nullopt;
     int output[2]{-1, -1};
@@ -240,7 +250,8 @@ std::optional<OcrResult> run_ocr(const std::vector<std::string>& command, unsign
     }
     if (posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO) != 0 ||
         posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) != 0 ||
-        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) != 0 ||
+        (strict ? posix_spawn_file_actions_adddup2(&actions, diagnostics.ends[1], STDERR_FILENO)
+                : posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)) != 0 ||
         posix_spawn_file_actions_addclose(&actions, output[0]) != 0 ||
         posix_spawn_file_actions_addclose(&actions, output[1]) != 0) {
         posix_spawn_file_actions_destroy(&actions);
@@ -282,8 +293,130 @@ std::optional<OcrResult> run_ocr(const std::vector<std::string>& command, unsign
         poll(nullptr, 0, 10);
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return std::nullopt;
-    if (command.back() == "tsv") return parse_tsv(text);
-    return OcrResult{std::move(text), {}};
+    if (strict) {
+        pollfd errors{diagnostics.ends[0], POLLIN, 0};
+        if (poll(&errors, 1, 0) != 0) return std::nullopt;
+    }
+    return text;
+}
+
+} // namespace
+
+std::optional<OcrResult> run_ocr(const std::vector<std::string>& command, unsigned timeout_ms,
+                                unsigned max_output_bytes, std::string_view bytes,
+                                std::string_view mime) {
+    auto text = execute(command, timeout_ms, max_output_bytes, bytes, mime);
+    if (!text || text->find('\0') != text->npos || (!text->empty() && !looks_utf8_text(*text)))
+        return std::nullopt;
+    if (command.back() == "tsv") return parse_tsv(*text);
+    OcrResult result{std::move(*text), {}};
+    // Plain stdout has no page record proving that recognition completed.
+    if (result.no_text()) return std::nullopt;
+    return result;
+}
+
+bool inspect_scan(std::string& bytes, std::string_view mime, bool& rewritten, Masking& masking) {
+    const auto& policy = masking.privacy;
+    auto result = run_ocr(policy.ocr_command, policy.ocr_timeout_ms, policy.ocr_max_output_bytes,
+                          bytes, mime);
+    if (!result) return false;
+    if (result->no_text()) return true;
+    const auto spans = masking.media_detections(result->text);
+    if (spans.empty()) return true;
+    if (result->words.empty() || masking.shadow()) return false;
+
+    // Only numeric geometry crosses argv. Decode and re-encode in a bounded child,
+    // dropping metadata, thumbnails and the original compressed pixel stream.
+    constexpr auto paint = R"py(
+import sys
+from PIL import Image, ImageDraw
+path, width, height, *boxes = sys.argv[1:]
+with Image.open(path, formats=['PNG', 'JPEG']) as src:
+    if (src.size != (int(width), int(height)) or src.width * src.height > 20000000
+            or getattr(src, 'n_frames', 1) != 1 or src.getexif().get(274, 1) != 1):
+        sys.exit(1)
+    image = src.convert('RGBA' if src.format == 'PNG' else 'RGB')
+    image.info.clear()
+    draw = ImageDraw.Draw(image)
+    for box in boxes:
+        x, y, w, h = map(int, box.split(','))
+        draw.rectangle((x-2, y-2, x+w+1, y+h+1), fill='black')
+    image.save(sys.stdout.buffer, src.format, quality=98, subsampling=0)
+)py";
+    std::vector<std::string> args{"/usr/bin/env", "python3", "-I", "-c", paint, "{input}",
+                                  std::to_string(result->width), std::to_string(result->height)};
+    std::size_t offset = 0, index = 0;
+    for (const auto& span : spans) {
+        if (span.start >= span.end || span.end > result->text.size()) return false;
+        bool covered = false;
+        while (index < result->words.size() && offset < span.end) {
+            const auto& word = result->words[index];
+            if (offset + word.text.size() > span.start) {
+                covered = true;
+                if (args.size() > 4096) return false;
+                args.push_back(std::to_string(word.left) + ',' + std::to_string(word.top) + ',' +
+                               std::to_string(word.width) + ',' + std::to_string(word.height));
+            }
+            if (offset + word.text.size() >= span.end) break;
+            ++index;
+            offset += word.text.size() + 1; // one space or newline in parse_tsv
+        }
+        if (!covered) return false;
+    }
+    auto output = execute(args, policy.ocr_timeout_ms, max_media_bytes, bytes, mime);
+    if (!output || !has_raster_magic(*output) || *output == bytes) return false;
+    bytes = std::move(*output);
+    rewritten = true;
+    return true;
+}
+
+bool inspect_pdf_pages(std::string_view bytes, Masking& masking) {
+    const auto& policy = masking.privacy;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(policy.ocr_timeout_ms);
+    const auto remaining = [&]() -> unsigned {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+        return ms.count() > 0 ? static_cast<unsigned>(ms.count()) : 0;
+    };
+    const auto info = execute({"/usr/bin/env", "pdfinfo", "{input}"}, remaining(), 65536, bytes,
+                              "application/pdf");
+    if (!info) return false;
+    int pages = 0;
+    std::string_view lines(*info);
+    while (!lines.empty()) {
+        auto line = take_line(lines);
+        if (!line.starts_with("Pages:")) continue;
+        line.remove_prefix(6);
+        while (line.starts_with(' ')) line.remove_prefix(1);
+        const auto end = line.data() + line.size();
+        if (pages || std::from_chars(line.data(), end, pages).ptr != end || pages < 1 || pages > 32)
+            return false;
+    }
+    if (!pages) return false;
+    bool keep = true;
+    for (int page = 1; page <= pages; ++page) {
+        const auto number = std::to_string(page);
+        auto png = execute({"/usr/bin/env", "pdftoppm", "-scale-to", "2400", "-singlefile", "-png",
+                            "-f", number, "-l", number, "{input}"}, remaining(), max_media_bytes,
+                           bytes, "application/pdf");
+        if (!png || !png->starts_with("\x89PNG\r\n\x1a\n") || !png->ends_with("IEND\xae\x42\x60\x82"))
+            return false;
+        auto result = run_ocr(policy.ocr_command, remaining(), policy.ocr_max_output_bytes,
+                              *png, "image/png");
+        if (!result || png->size() < 33) return false;
+        if (policy.ocr_command.back() == "tsv") {
+            const auto dimension = [&](int start) {
+                unsigned value = 0;
+                for (int i = start; i < start + 4; ++i)
+                    value = value * 256 + static_cast<unsigned char>((*png)[i]);
+                return value;
+            };
+            if (dimension(16) != static_cast<unsigned>(result->width) ||
+                dimension(20) != static_cast<unsigned>(result->height)) return false;
+        }
+        // Continue after a removal because a later page may trigger a block.
+        if (!result->no_text() && masking.has_detection(result->text)) keep = false;
+    }
+    return keep;
 }
 
 } // namespace camo::media::detail

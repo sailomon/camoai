@@ -838,15 +838,16 @@ std::string Masking::redact_in_place(std::string_view text, bool inspect_entitie
 }
 
 bool Masking::has_detection(std::string_view text, bool inspect_entities) {
-    const auto spans = detect_spans(text, inspect_entities, nullptr, false);
-    if (spans.empty()) return false;
-    const bool actionable = std::ranges::any_of(spans, [](const Detection& span) { return !span.flag; });
-    if (!actionable) {
-        for (const auto& span : spans) if (span.flag) {
-            if (shadow_) ++counts.would_flagged; else ++counts.flagged;
-        }
-        return false;
+    return !media_detections(text, inspect_entities).empty();
+}
+
+std::vector<Detection> Masking::media_detections(std::string_view text, bool inspect_entities) {
+    auto spans = detect_spans(text, inspect_entities, nullptr, false);
+    for (const auto& span : spans) if (span.flag) {
+        if (shadow_) ++counts.would_flagged; else ++counts.flagged;
     }
+    std::erase_if(spans, [](const Detection& span) { return span.flag; });
+    if (spans.empty()) return {};
     // The caller is inspecting an opaque binary payload that will be removed
     // instead of ring-fencing individual spans; mark the request sensitive.
     // In shadow, blocked spans are already counted by detect_spans; do not also
@@ -854,7 +855,7 @@ bool Masking::has_detection(std::string_view text, bool inspect_entities) {
     const bool blocked = std::ranges::any_of(spans, &Detection::block);
     if (shadow_) { if (!blocked) ++counts.would_redacted; }
     else ++counts.redacted;
-    return true;
+    return spans;
 }
 
 std::string Masking::mask(std::string_view text, bool inspect_entities, std::vector<Detection>* detected) {

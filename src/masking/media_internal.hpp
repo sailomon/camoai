@@ -40,7 +40,12 @@ struct OcrWord {
 struct OcrResult {
     std::string text;
     std::vector<OcrWord> words;
+    int width = 0, height = 0;
+    bool no_text() const { return text.find_first_not_of(" \t\r\n\f\v") == text.npos; }
 };
+
+bool inspect_scan(std::string& bytes, std::string_view mime, bool& rewritten, Masking& masking);
+bool inspect_pdf_pages(std::string_view bytes, Masking& masking);
 
 std::optional<OcrResult> run_ocr(const std::vector<std::string>& command, unsigned timeout_ms,
                                    unsigned max_output_bytes, std::string_view bytes,

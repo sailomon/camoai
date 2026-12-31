@@ -254,6 +254,7 @@ public:
     std::string mask(std::string_view text, bool inspect_entities = true,
                      std::vector<Detection>* detected = nullptr);
     std::string redact_in_place(std::string_view text, bool inspect_entities = true);
+    std::vector<Detection> media_detections(std::string_view text, bool inspect_entities = true);
     bool has_detection(std::string_view text, bool inspect_entities = true);
     std::string restore(std::string_view text);
     std::string restore_fragment(std::string_view text, std::string& pending, bool final, bool json_string = false);

@@ -9,6 +9,8 @@
 #include <boost/test/unit_test.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include "masking/media.hpp"
 #include <fstream>
 #include <stdexcept>
 #include <tuple>
@@ -345,7 +347,12 @@ BOOST_AUTO_TEST_CASE(multimodal_ocr_and_mcp_media_inspection) {
     BOOST_CHECK(!recognize(rows + "\n5\t1"));
     const auto blank = recognize(page);
     BOOST_REQUIRE(blank);
-    BOOST_CHECK(blank->text.empty() && blank->words.empty());
+    BOOST_CHECK(blank->no_text() && blank->words.empty());
+    BOOST_CHECK(!result->no_text());
+    BOOST_CHECK(!recognize(page + "1\t2\t0\t0\t0\t0\t0\t0\t400\t200\t-1\t"));
+    BOOST_CHECK(!recognize(rows + std::string(1, '\xff')));
+    BOOST_CHECK(!recognize(""));
+    BOOST_CHECK(!camo::media::detail::run_ocr({"/usr/bin/true"}, 2000, 4096, "image", "image/png"));
     BOOST_CHECK(!recognize(header + "1\t1\t0\t0\t0\t0\t0\t0\t0\t0\t-1\t"));
     BOOST_CHECK(!recognize(header + "1\t1\t0\t0\t0\t0\t0\t0\t400\t200\t99\t"));
     BOOST_CHECK(!recognize(page + "4\t1\t1\t1\t1\t0\t10\t20\t70\t40\t-1\t"));
@@ -369,6 +376,26 @@ BOOST_AUTO_TEST_CASE(multimodal_ocr_and_mcp_media_inspection) {
         BOOST_CHECK(!camo::mask_request(request, masking));
         BOOST_CHECK_EQUAL(request.dump().find("image_url") != std::string::npos, keep);
     };
+    // A removable metadata finding must not suppress a rendered block.
+    const auto rules = camo::load_patterns(Json{{"patterns", {{"deny", {
+        {"literal", "BLOCKME"}, {"action", "block"}}}}}});
+    camo::DetectionPolicy mixed{rules};
+    mixed.privacy.ocr_command = {"/bin/echo", "BLOCKME"};
+    mixed.privacy.ocr_timeout_ms = 2000;
+    camo::Masking mixed_masking(mixed);
+    Json metadata = {{"mime_type", "image/png"},
+                     {"data", base64_encode("\x89PNG\r\n\x1a\ncontact alice@example.org")}};
+    BOOST_CHECK_THROW(camo::media::inspect(metadata, mixed_masking, false), camo::PolicyBlocked);
+    const auto flag_rules = camo::load_patterns(Json{{"patterns", {{"notice", {
+        {"literal", "NOTICE"}, {"action", "flag"}}}}}});
+    camo::DetectionPolicy flag_policy{flag_rules};
+    flag_policy.privacy.ocr_command = command(page +
+        "5\t1\t1\t1\t1\t1\t10\t20\t30\t40\t90\tNOTICE");
+    camo::Masking flag_masking(flag_policy);
+    auto flagged = raster;
+    BOOST_CHECK(camo::media::inspect(flagged, flag_masking, false));
+    BOOST_CHECK_EQUAL(flagged.dump(), raster.dump());
+    BOOST_CHECK_EQUAL(flag_masking.counts.flagged, 1u);
     check_tsv(rows, false);
     check_tsv(rows.substr(0, rows.rfind('\n')), true);
     check_tsv(page + "5\t1", false);
@@ -670,6 +697,46 @@ BOOST_AUTO_TEST_CASE(autoreview_round2_media_inspection_boundaries) {
 }
 
 #ifdef CAMOAI_TEST_TESSERACT
+BOOST_AUTO_TEST_CASE(multimodal_ocr_benchmark) {
+    // scripts/ocr_benchmark.py supplies an isolated fixture directory.
+    const auto* directory = std::getenv("CAMOAI_OCR_BENCH_DIR");
+    if (!directory) return;
+    const std::string root = std::string(directory) + '/';
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    policy.privacy.ocr_command = {CAMOAI_TEST_TESSERACT, "{input}", "stdout", "tsv"};
+    policy.privacy.ocr_timeout_ms = 30000;
+    for (const std::string name : {"clean.png", "invoice.png", "invoice.jpg", "blank.png",
+                                   "clean.pdf", "second.pdf", "metadata.pdf", "broken.pdf"}) {
+        std::ifstream file(root + name, std::ios::binary);
+        BOOST_REQUIRE(file);
+        const std::string bytes((std::istreambuf_iterator<char>(file)), {});
+        const auto mime = name.ends_with("pdf") ? "application/pdf" :
+                          name.ends_with("jpg") ? "image/jpeg" : "image/png";
+        Json node = {{"mime_type", mime}, {"data", base64_encode(bytes)}};
+        camo::Masking masking(policy);
+        if (name == "metadata.pdf") {
+            camo::Masking metadata_only(policy);
+            BOOST_REQUIRE(camo::media::detail::has_sensitive_binary(bytes, mime, metadata_only));
+        }
+        if (name == "second.pdf" || name == "metadata.pdf" || name == "invoice.png") {
+            const auto deny = camo::load_patterns(Json{{"patterns", {{"deny", {
+                {"literal", "alice@example.org"}, {"action", "block"}}}}}});
+            camo::DetectionPolicy block_policy{deny};
+            block_policy.privacy = policy.privacy;
+            camo::Masking blocked(block_policy);
+            BOOST_CHECK_THROW(camo::media::inspect(node, blocked, false), camo::PolicyBlocked);
+        }
+        const bool kept = camo::media::inspect(node, masking, false);
+        BOOST_CHECK_MESSAGE(kept == (name != "second.pdf" && name != "metadata.pdf" && name != "broken.pdf"), name);
+        if (!kept) continue;
+        bool ok = false;
+        const auto output = camo::media::detail::decode_base64(node.at("data").get<std::string>(), ok);
+        BOOST_REQUIRE(ok);
+        BOOST_CHECK_MESSAGE((output != bytes) == name.starts_with("invoice"), name);
+        std::ofstream(root + "out-" + name, std::ios::binary) << output;
+    }
+}
+
 BOOST_AUTO_TEST_CASE(multimodal_real_ocr_jpeg_media) {
     camo::DetectionPolicy policy{camo::default_patterns()};
     policy.privacy.ocr_command = {CAMOAI_TEST_TESSERACT, "{input}", "stdout"};
