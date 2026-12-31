@@ -1072,6 +1072,9 @@ BOOST_AUTO_TEST_CASE(sharded_builtins_match_serial_detection) {
             for (std::size_t shards : {2u, 4u, 8u}) {
                 const auto split = camo::load_patterns(options, classify, nullptr, shards, strategy);
                 if (strategy == camo::ParallelStrategy::lpt) {
+                    const auto serial_split = camo::load_patterns(
+                        options, classify, nullptr, shards, camo::ParallelStrategy::serial);
+                    BOOST_CHECK_EQUAL(split.size(), serial_split.size());
                     for (std::size_t i = 1; i < split.size(); ++i) {
                         BOOST_CHECK_GE(split[i - 1].estimated_cost, split[i].estimated_cost);
                     }

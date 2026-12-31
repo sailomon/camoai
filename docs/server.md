@@ -114,7 +114,7 @@ A single window or single compiled regex stays on the calling thread.
 | `work_stealing` | true | Set to false to prevent workers from taking another request's tasks. `fixed` mode requires this setting to be true. |
 | `max_workers_per_request` | 6 | Includes the owner. The implicit default is capped at the worker count. |
 | `reserved_workers` | 2 | Keep this many workers available for HTTP, counting the acceptor. The implicit default is capped at workers minus one. |
-| `min_parallel_bytes` | 4096 | Minimum bytes in one fragment for adaptive scheduling. |
+| `min_parallel_bytes` | 1024 | Minimum bytes in one fragment for adaptive scheduling. |
 | `parallel_ner` | true | Distribute NER windows among available workers. |
 | `parallel_regex` | true | Distribute independent expressions. Built-ins are sharded into up to `max_workers_per_request` expressions so separate detector groups can run on different workers. |
 | `parallel_strategy` | `serial` | `serial` preserves alphabetical built-in order, count-based shard splits and in-order task dispatch. `lpt` (Longest Processing Time first) dispatches highest-cost detectors and shards first and balances shard costs across workers. `adaptive` starts from the static `lpt` layout, measures each detector with `steady_clock` inside per-detector shards (cache hits are not measured), and atomically publishes rebalanced shard snapshots using EMA weights with outlier clamping, hysteresis, swaps, per-detector cooldowns and a fixed shard budget. Per-detector shards avoid one combined alternation regex, so adaptive mode trades some combined-regex scan efficiency for per-detector timing and runtime balancing; `serial` and `lpt` keep the combined-regex fast path. |

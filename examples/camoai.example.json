@@ -31,7 +31,7 @@
     "work_stealing": true,
     "max_workers_per_request": 6,
     "reserved_workers": 2,
-    "min_parallel_bytes": 4096,
+    "min_parallel_bytes": 1024,
     "parallel_ner": true,
     "parallel_regex": false
   },
