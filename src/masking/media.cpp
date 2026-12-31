@@ -42,6 +42,8 @@ bool inspect_bytes(std::string& bytes, std::string_view mime, bool& rewritten, M
         // A binary finding removes the attachment, but OCR can still block the request.
         const bool remove = detail::has_sensitive_binary(bytes, "application/pdf", masking);
         if (masking.privacy.ocr_command.empty()) return !remove;
+        if (masking.privacy.ocr_command.back() == "tsv" && !masking.shadow())
+            return detail::redact_pdf(bytes, rewritten, masking);
         return detail::inspect_pdf_pages(bytes, masking) && !remove;
     }
     if (zip) {

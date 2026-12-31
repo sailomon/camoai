@@ -805,7 +805,7 @@ BOOST_AUTO_TEST_CASE(multimodal_ocr_codes) {
                                   "--codes-v1", "--tessdata", root + "tessdata", "{input}", "tsv"};
     policy.privacy.ocr_timeout_ms = 30000;
     for (const std::string name : {"qr.png", "linear.png", "clean.png", "clean.pdf", "second.pdf",
-                                   "linear.pdf", "contrast.png", "opaque.png", "transparent.png", "binary.png"}) {
+                                   "linear.pdf", "mixed.pdf", "text.pdf", "contrast.png", "opaque.png", "transparent.png", "binary.png"}) {
         BOOST_TEST_CONTEXT(name) {
             const bool invalid = name == "binary.png" || name == "transparent.png";
             std::ifstream file(root + name, std::ios::binary);
@@ -822,12 +822,12 @@ BOOST_AUTO_TEST_CASE(multimodal_ocr_codes) {
             }
             camo::Masking masking(policy);
             const bool kept = camo::media::inspect(node, masking, false);
-            BOOST_REQUIRE_EQUAL(kept, name.starts_with("clean") || (!pdf && !invalid));
+            BOOST_REQUIRE_EQUAL(kept, !invalid);
             if (!kept) continue;
             bool ok = false;
             const auto output = camo::media::detail::decode_base64(node.at("data").get<std::string>(), ok);
             BOOST_REQUIRE(ok);
-            BOOST_CHECK_EQUAL(output == bytes, name.starts_with("clean"));
+            BOOST_CHECK_EQUAL(output == bytes, !pdf && name.starts_with("clean"));
             std::ofstream(root + "out-" + name, std::ios::binary) << output;
         }
     }
@@ -866,12 +866,12 @@ BOOST_AUTO_TEST_CASE(multimodal_ocr_benchmark) {
             BOOST_CHECK_THROW(camo::media::inspect(node, blocked, false), camo::PolicyBlocked);
         }
         const bool kept = camo::media::inspect(node, masking, false);
-        BOOST_CHECK_MESSAGE(kept == (name != "second.pdf" && name != "metadata.pdf" && name != "broken.pdf"), name);
+        BOOST_CHECK_MESSAGE(kept == (name != "broken.pdf"), name);
         if (!kept) continue;
         bool ok = false;
         const auto output = camo::media::detail::decode_base64(node.at("data").get<std::string>(), ok);
         BOOST_REQUIRE(ok);
-        BOOST_CHECK_MESSAGE((output != bytes) == name.starts_with("invoice"), name);
+        BOOST_CHECK_MESSAGE((output != bytes) == (name.starts_with("invoice") || name.ends_with(".pdf")), name);
         std::ofstream(root + "out-" + name, std::ios::binary) << output;
     }
 }

@@ -363,15 +363,16 @@ std::optional<OcrResult> inspect_page(std::string_view bytes, std::string_view m
 }
 } // namespace
 
-bool inspect_scan(std::string& bytes, std::string_view mime, bool& rewritten, Masking& masking) {
-    const auto& policy = masking.privacy;
+namespace {
+bool paint_page(std::string& bytes, std::string_view mime, bool& rewritten, Masking& masking,
+                unsigned timeout, const OcrResult* native = nullptr) {
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout);
     std::vector<std::string> boxes;
-    auto result = inspect_page(bytes, mime, policy.ocr_timeout_ms, masking, boxes);
-    if (!result) return false;
-    if (result->no_text() && boxes.empty()) return true;
-    const auto spans = masking.media_detections(result->text);
-    if (spans.empty() && boxes.empty()) return true;
-    if ((!spans.empty() && result->words.empty()) || masking.shadow()) return false;
+    auto recognized = inspect_page(bytes, mime, timeout, masking, boxes);
+    if (!recognized || (native && (native->width != recognized->width || native->height != recognized->height))) {
+        if (native) (void)masking.has_detection(native->text);
+        return false;
+    }
 
     // Only numeric geometry crosses argv. Decode and re-encode in a bounded child,
     // dropping metadata, thumbnails and the original compressed pixel stream.
@@ -392,8 +393,12 @@ with Image.open(path, formats=['PNG', 'JPEG']) as src:
     image.save(sys.stdout.buffer, src.format, quality=98, subsampling=0)
 )py";
     std::vector<std::string> args{"/usr/bin/env", "python3", "-I", "-c", paint, "{input}",
-                                  std::to_string(result->width), std::to_string(result->height)};
+                                  std::to_string(recognized->width), std::to_string(recognized->height)};
+    const auto fixed_args = args.size();
     args.insert(args.end(), boxes.begin(), boxes.end());
+    const auto append = [&](const OcrResult* result) {
+    if (!result || result->no_text()) return true;
+    const auto spans = masking.media_detections(result->text);
     std::size_t offset = 0, index = 0;
     for (const auto& span : spans) {
         if (span.start >= span.end || span.end > result->text.size()) return false;
@@ -412,11 +417,24 @@ with Image.open(path, formats=['PNG', 'JPEG']) as src:
         }
         if (!covered) return false;
     }
-    auto output = execute(args, policy.ocr_timeout_ms, max_media_bytes, bytes, mime);
+    return true;
+    };
+    if (!append(native) || !append(&*recognized)) return false;
+    if (args.size() == fixed_args) return true;
+    if (masking.shadow()) return false;
+    auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+    if (left <= 0) return false;
+    auto output = execute(args, static_cast<unsigned>(left), max_media_bytes, bytes, mime);
     if (!output || !has_raster_magic(*output) || *output == bytes) return false;
     bytes = std::move(*output);
     rewritten = true;
     return true;
+}
+
+} // namespace
+
+bool inspect_scan(std::string& bytes, std::string_view mime, bool& rewritten, Masking& masking) {
+    return paint_page(bytes, mime, rewritten, masking, masking.privacy.ocr_timeout_ms);
 }
 
 bool inspect_embedded_image(std::string_view bytes, unsigned timeout, Masking& masking) {
@@ -431,6 +449,88 @@ bool inspect_embedded_image(std::string_view bytes, unsigned timeout, Masking& m
     if (!result) return false;
     // Evaluate text even if a sensitive barcode already requires removal.
     return (result->no_text() || !masking.has_detection(result->text)) && boxes.empty();
+}
+
+bool redact_pdf(std::string& bytes, bool& rewritten, Masking& masking) {
+    const auto deadline = Clock::now() + std::chrono::milliseconds(masking.privacy.ocr_timeout_ms);
+    const auto left = [&]() -> unsigned {
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        return ms > 0 ? static_cast<unsigned>(ms) : 0;
+    };
+    // Extract native words and render with the same transform. Only newly encoded
+    // pixels and numeric page dimensions may reach the second interpreter.
+    constexpr auto render = R"py(
+import math, sys, pymupdf as pdf
+out = sys.stdout.buffer
+with pdf.open(sys.argv[1], filetype='pdf') as doc:
+    if not doc.is_pdf or doc.is_repaired or doc.needs_pass or not 1 <= len(doc) <= 32:
+        raise ValueError()
+    for page in doc:
+        w, h = page.rect.width, page.rect.height
+        if not (1 <= w <= 14400 and 1 <= h <= 14400): raise ValueError()
+        scale = 2400 / max(w,h)
+        matrix = pdf.Matrix(scale,scale)
+        pix = page.get_pixmap(matrix=matrix, alpha=False)
+        rows = ['level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext',
+                f'1\t1\t0\t0\t0\t0\t0\t0\t{pix.width}\t{pix.height}\t-1\t']
+        for x,y,r,b,text,block,line,i in page.get_text('words'):
+            if any(ord(c)<32 or c=='\ufffd' for c in text): raise ValueError()
+            rect = pdf.Rect(x,y,r,b) * page.rotation_matrix * matrix
+            x,y,r,b = map(int, rect.irect)
+            rows.append(f'5\t1\t{block}\t0\t{line}\t{i}\t{x}\t{y}\t{r-x}\t{b-y}\t100\t{text}')
+        tsv = ('\n'.join(rows)+'\n').encode()
+        png = pix.tobytes('png')
+        out.write(f'{len(tsv)}\t{len(png)}\t{w} {h}\n'.encode()+tsv+png)
+    if pdf.TOOLS.mupdf_warnings(): raise ValueError()
+)py";
+    auto pages = execute({"/usr/bin/env", "python3", "-I", "-c", render, "{input}"}, left(),
+                         max_media_bytes, bytes, "application/pdf");
+    if (!pages || pages->empty() || bytes.find("/Encrypt") != bytes.npos) return false;
+    std::string_view input(*pages);
+    std::string clean;
+    bool valid = true;
+    while (!input.empty()) {
+        auto row = take_line(input);
+        size_t text_size = 0, image_size = 0;
+        if (!take_number(row, text_size) || !take_number(row, image_size) ||
+            text_size > masking.privacy.ocr_max_output_bytes || text_size > input.size() ||
+            image_size > input.size() - text_size) return false;
+        auto native = parse_tsv(input.substr(0, text_size));
+        input.remove_prefix(text_size);
+        std::string png(input.substr(0, image_size));
+        input.remove_prefix(image_size);
+        bool changed = false;
+        if (!native || !paint_page(png, "image/png", changed, masking, left(), &*native)) {
+            valid = false;
+            continue;
+        }
+        if (changed) {
+            std::vector<std::string> boxes;
+            auto check = inspect_page(png, "image/png", left(), masking, boxes);
+            if (!check || check->width != native->width || check->height != native->height ||
+                masking.has_detection(check->text) || !boxes.empty()) valid = false;
+        }
+        if (!valid) continue;
+        clean += std::to_string(png.size()) + ' ' + std::string(row) + '\n';
+        clean += png;
+        if (clean.size() > max_media_bytes) valid = false;
+    }
+    if (!valid) return false;
+    constexpr auto assemble = R"py(
+import sys, pymupdf as pdf
+with open(sys.argv[1],'rb') as src, pdf.open() as doc:
+    while header := src.readline():
+        n,w,h = header.split()
+        page = doc.new_page(width=float(w),height=float(h))
+        page.insert_image(page.rect,stream=src.read(int(n)),keep_proportion=False)
+    sys.stdout.buffer.write(doc.tobytes(deflate=True, garbage=4))
+)py";
+    auto output = execute({"/usr/bin/env", "python3", "-I", "-c", assemble, "{input}"}, left(),
+                          max_media_bytes, clean, "application/pdf");
+    if (!output || !output->starts_with("%PDF-") || !output->ends_with("%%EOF\n")) return false;
+    bytes = std::move(*output);
+    rewritten = true;
+    return true;
 }
 
 bool inspect_pdf_pages(std::string_view bytes, Masking& masking) {

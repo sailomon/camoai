@@ -24,7 +24,7 @@ With OCR enabled, a redacting detection covers every overlapping word and a two-
 
 ## Scanned PDFs
 
-With OCR configured, install Poppler `pdfinfo` and `pdftoppm` on the service PATH. Existing binary and stream checks still run. Classic xref offsets are excluded from identifier matching. Each page renders separately to PNG with a 2400-pixel long edge. The configured timeout covers the whole PDF, so allow enough time for all pages (the benchmark uses 30000 ms). The stdout limit applies per OCR invocation. The maximum is 32 pages and 16 MiB per rendered PNG. Renderer diagnostics, missing tools, page errors and timeouts reject the attachment. Redaction removes the entire PDF. A later block still wins over an earlier OCR redaction. There is no PDF reconstruction. OCR covers visible rendered content and cannot certify hidden layers or recover every glyph.
+For TSV masking, install PyMuPDF and Pillow in the service's `python3 -I` environment. See [PDF reconstruction and worker lifetime](media-ocr.md#worker-lifetime-and-pdf-output). Plain output and shadow inspection require Poppler `pdfinfo` and `pdftoppm` on PATH. Existing binary and stream checks still run. Classic xref offsets are excluded from identifier matching. Each page renders to PNG with a 2400-pixel long edge. The timeout covers the whole PDF (30000 ms in the benchmark). Allow up to 32 pages and 16 MiB for the combined rendered stream. Missing tools, page errors and timeouts reject the attachment. A later block still wins over an earlier OCR redaction. OCR can miss visible content.
 
 ## Reproducing the benchmark
 
