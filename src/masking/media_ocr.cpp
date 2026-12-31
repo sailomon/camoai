@@ -315,15 +315,57 @@ std::optional<OcrResult> run_ocr(const std::vector<std::string>& command, unsign
     return result;
 }
 
+namespace {
+// Each decoded payload is an independent policy input, even on a textless page.
+std::optional<OcrResult> inspect_page(std::string_view bytes, std::string_view mime,
+                                      unsigned timeout, Masking& masking,
+                                      std::vector<std::string>& sensitive_boxes) {
+    const auto& policy = masking.privacy;
+    const auto& command = policy.ocr_command;
+    if (std::find(command.begin(), command.end(), "--codes-v1") == command.end())
+        return run_ocr(command, timeout, policy.ocr_max_output_bytes, bytes, mime);
+    if (command.back() != "tsv") return std::nullopt;
+    auto output = execute(command, timeout, policy.ocr_max_output_bytes, bytes, mime);
+    if (!output || output->find('\0') != output->npos) return std::nullopt;
+    std::string_view input(*output);
+    struct Code { int x, y, w, h; std::string_view data; };
+    std::vector<Code> codes;
+    while (true) {
+        auto row = take_line(input);
+        if (row == "END") break;
+        Code code{};
+        std::size_t length = 0;
+        if (codes.size() >= 4096 || !take_number(row, code.x) || !take_number(row, code.y) ||
+            !take_number(row, code.w) || !take_number(row, code.h) || !take_number(row, length) ||
+            !row.empty() || !length || length > input.size()) return std::nullopt;
+        code.data = input.substr(0, length);
+        if (!looks_utf8_text(code.data)) return std::nullopt;
+        input.remove_prefix(length);
+        codes.push_back(code);
+    }
+    if (!looks_utf8_text(input)) return std::nullopt;
+    auto result = parse_tsv(input);
+    if (!result) return std::nullopt;
+    for (const auto& [x, y, w, h, data] : codes) {
+        if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > result->width - w || y > result->height - h)
+            return std::nullopt;
+        if (masking.has_detection(std::string(data)))
+            sensitive_boxes.push_back(std::to_string(x) + ',' + std::to_string(y) + ',' +
+                                      std::to_string(w) + ',' + std::to_string(h));
+    }
+    return result;
+}
+} // namespace
+
 bool inspect_scan(std::string& bytes, std::string_view mime, bool& rewritten, Masking& masking) {
     const auto& policy = masking.privacy;
-    auto result = run_ocr(policy.ocr_command, policy.ocr_timeout_ms, policy.ocr_max_output_bytes,
-                          bytes, mime);
+    std::vector<std::string> boxes;
+    auto result = inspect_page(bytes, mime, policy.ocr_timeout_ms, masking, boxes);
     if (!result) return false;
-    if (result->no_text()) return true;
+    if (result->no_text() && boxes.empty()) return true;
     const auto spans = masking.media_detections(result->text);
-    if (spans.empty()) return true;
-    if (result->words.empty() || masking.shadow()) return false;
+    if (spans.empty() && boxes.empty()) return true;
+    if ((!spans.empty() && result->words.empty()) || masking.shadow()) return false;
 
     // Only numeric geometry crosses argv. Decode and re-encode in a bounded child,
     // dropping metadata, thumbnails and the original compressed pixel stream.
@@ -345,6 +387,7 @@ with Image.open(path, formats=['PNG', 'JPEG']) as src:
 )py";
     std::vector<std::string> args{"/usr/bin/env", "python3", "-I", "-c", paint, "{input}",
                                   std::to_string(result->width), std::to_string(result->height)};
+    args.insert(args.end(), boxes.begin(), boxes.end());
     std::size_t offset = 0, index = 0;
     for (const auto& span : spans) {
         if (span.start >= span.end || span.end > result->text.size()) return false;
@@ -400,8 +443,9 @@ bool inspect_pdf_pages(std::string_view bytes, Masking& masking) {
                            bytes, "application/pdf");
         if (!png || !png->starts_with("\x89PNG\r\n\x1a\n") || !png->ends_with("IEND\xae\x42\x60\x82"))
             return false;
-        auto result = run_ocr(policy.ocr_command, remaining(), policy.ocr_max_output_bytes,
-                              *png, "image/png");
+        std::vector<std::string> boxes;
+        auto result = inspect_page(*png, "image/png", remaining(), masking, boxes);
+        if (!boxes.empty()) keep = false;
         if (!result || png->size() < 33) return false;
         if (policy.ocr_command.back() == "tsv") {
             const auto dimension = [&](int start) {

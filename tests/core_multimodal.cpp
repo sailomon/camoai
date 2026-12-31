@@ -697,6 +697,43 @@ BOOST_AUTO_TEST_CASE(autoreview_round2_media_inspection_boundaries) {
 }
 
 #ifdef CAMOAI_TEST_TESSERACT
+BOOST_AUTO_TEST_CASE(multimodal_ocr_codes) {
+    const auto* directory = std::getenv("CAMOAI_CODES_DIR");
+    if (!directory) return;
+    const std::string root = std::string(directory) + '/';
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    policy.privacy.ocr_command = {"/usr/bin/env", "python3", "-I", "scripts/media_ocr.py",
+                                  "--codes-v1", "--tessdata", root + "tessdata", "{input}", "tsv"};
+    policy.privacy.ocr_timeout_ms = 30000;
+    for (const std::string name : {"qr.png", "linear.png", "clean.png", "clean.pdf", "second.pdf",
+                                   "linear.pdf", "contrast.png", "opaque.png", "transparent.png", "binary.png"}) {
+        BOOST_TEST_CONTEXT(name) {
+            const bool invalid = name == "binary.png" || name == "transparent.png";
+            std::ifstream file(root + name, std::ios::binary);
+            BOOST_REQUIRE(file);
+            const std::string bytes((std::istreambuf_iterator<char>(file)), {});
+            const bool pdf = name.ends_with("pdf");
+            Json node = {{"mime_type", pdf ? "application/pdf" : "image/png"}, {"data", base64_encode(bytes)}};
+            if (!name.starts_with("clean") && !invalid) {
+                camo::DetectionPolicy deny{camo::load_patterns(Json{{"patterns", {{"deny", {
+                    {"literal", "alice@example.org"}, {"action", "block"}}}}}})};
+                deny.privacy = policy.privacy;
+                camo::Masking blocked(deny);
+                BOOST_CHECK_THROW(camo::media::inspect(node, blocked, false), camo::PolicyBlocked);
+            }
+            camo::Masking masking(policy);
+            const bool kept = camo::media::inspect(node, masking, false);
+            BOOST_REQUIRE_EQUAL(kept, name.starts_with("clean") || (!pdf && !invalid));
+            if (!kept) continue;
+            bool ok = false;
+            const auto output = camo::media::detail::decode_base64(node.at("data").get<std::string>(), ok);
+            BOOST_REQUIRE(ok);
+            BOOST_CHECK_EQUAL(output == bytes, name.starts_with("clean"));
+            std::ofstream(root + "out-" + name, std::ios::binary) << output;
+        }
+    }
+}
+
 BOOST_AUTO_TEST_CASE(multimodal_ocr_benchmark) {
     // scripts/ocr_benchmark.py supplies an isolated fixture directory.
     const auto* directory = std::getenv("CAMOAI_OCR_BENCH_DIR");
@@ -704,6 +741,9 @@ BOOST_AUTO_TEST_CASE(multimodal_ocr_benchmark) {
     const std::string root = std::string(directory) + '/';
     camo::DetectionPolicy policy{camo::default_patterns()};
     policy.privacy.ocr_command = {CAMOAI_TEST_TESSERACT, "{input}", "stdout", "tsv"};
+    if (const auto* tessdata = std::getenv("CAMOAI_BENCH_TESSDATA"))
+        policy.privacy.ocr_command = {"/usr/bin/env", "python3", "-I", "scripts/media_ocr.py",
+                                      "--codes-v1", "--tessdata", tessdata, "{input}", "tsv"};
     policy.privacy.ocr_timeout_ms = 30000;
     for (const std::string name : {"clean.png", "invoice.png", "invoice.jpg", "blank.png",
                                    "clean.pdf", "second.pdf", "metadata.pdf", "broken.pdf"}) {
