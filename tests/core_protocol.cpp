@@ -13,6 +13,23 @@
 
 using camo::Json;
 
+BOOST_AUTO_TEST_CASE(chat_counts_each_image_detection_once) {
+    const auto rules = camo::load_patterns(Json{{"patterns", {{"notice", {
+        {"literal", "NOTICE"}, {"action", "flag"}}}}}});
+    const auto image = camo::parse_json(R"({"type":"image_url","image_url":{
+        "url":"data:image/svg+xml;base64,PHN2Zz5OT1RJQ0U8L3N2Zz4="}})");
+    for (unsigned count : {1u, 2u}) {
+        auto request = camo::parse_json(R"({"model":"mock","messages":[{"role":"user","content":[]}]})");
+        auto& content = request["messages"][0]["content"];
+        for (unsigned i = 0; i < count; ++i) content.push_back(image);
+        const auto original = request.dump();
+        camo::Masking masking(rules);
+        camo::mask_request(request, masking);
+        BOOST_CHECK_EQUAL(masking.counts.flagged, count);
+        BOOST_CHECK_EQUAL(request.dump(), original);
+    }
+}
+
 namespace {
 template <typename Visit>
 void for_each_chat_frame(std::string_view output, Visit&& visit) {

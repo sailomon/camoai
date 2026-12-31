@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "core/constants.hpp"
-#include "masking/media.hpp"
 #include "api/protocol.hpp"
 
 #include <algorithm>
@@ -268,8 +267,6 @@ bool mask_request(Json& request, Masking& masking) {
         }
     }
 
-    bool saw_media = false;
-    bool media_only = false;
     for (auto& message : messages) {
         require(message.is_object());
         require(message.contains("role") && message.at("role").is_string());
@@ -282,25 +279,15 @@ bool mask_request(Json& request, Masking& masking) {
         if (message.contains("tool_calls")) require(message.at("tool_calls").is_array());
         if (!message.contains("content") || message.at("content").is_null()) require(message.contains("tool_calls"));
         else if (message.at("content").is_array()) {
-            auto& content = message.at("content");
-            const bool had_parts = !content.empty();
-            Json kept = Json::array();
-            for (auto& part : content) {
+            // Validate chat parts here. mask_tool_fields inspects media and applies policy once.
+            for (const auto& part : message.at("content")) {
                 require(part.is_object() && part.contains("type") && part.at("type").is_string());
                 if (part.at("type") == "text") {
                     require(part.contains("text") && part.at("text").is_string());
-                    kept.push_back(part);
-                } else if (media_part_type(part)) {
-                    saw_media = true;
-                    const bool safe = media::inspect(part, masking);
-                    if (!masking.shadow() && (masking.privacy.media == PrivacySettings::Media::strip || !safe)) continue;
-                    kept.push_back(std::move(part));
                 } else {
-                    require(false);
+                    require(media_part_type(part));
                 }
             }
-            content = std::move(kept);
-            if (had_parts && content.empty()) media_only = true;
         } else require(message.at("content").is_string());
         if (role == "tool") mask_tool_fields(message, masking);
         else {
@@ -308,9 +295,6 @@ bool mask_request(Json& request, Masking& masking) {
             if (message.contains("tool_calls")) mask_tool_fields(message.at("tool_calls"), masking);
         }
     }
-    if (media_only && !masking.shadow()) throw std::invalid_argument("Unsupported media-only content");
-    if (saw_media && !masking.shadow() && masking.privacy.media == PrivacySettings::Media::reject)
-        throw std::invalid_argument("Unsupported media");
     return streaming;
 }
 
