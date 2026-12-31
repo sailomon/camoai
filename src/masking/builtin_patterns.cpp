@@ -529,6 +529,15 @@ Patterns build_patterns(const Json& config, bool classify,
         pattern.guard = builtin_prefilter(name);
         pattern.fast_scanner = std::move(fast_scanner);
         if (name == "phone") {
+            if (builtins.contains("uk_nhs")) {
+                pattern.validate = [](std::string_view text, std::size_t start, std::size_t end) {
+                    // Let NHS checksum policy decide even when the check digit is wrong.
+                    const auto raw = text.substr(start, end - start);
+                    if (raw.size() == 12 && raw[3] == ' ' && raw[7] == ' ' &&
+                        count_ascii_digits(raw) == 10) return false;
+                    return validate_phone(text, start, end);
+                };
+            }
             pattern.splitter = std::make_shared<Pattern::Splitter>(
                 [](std::string_view text, std::size_t start, std::size_t end,
                    std::vector<Detection>& out) {
