@@ -622,6 +622,7 @@ BOOST_AUTO_TEST_CASE(autoreview_round1_media_inspection_boundaries) {
 
     for (const auto& [path, type] : std::vector<std::pair<std::string, std::string>>{
              {"word/media/image.png", "wordprocessingml.document"},
+             {"assets/figure.dat", "wordprocessingml.document"},
              {"ppt/media/image.png", "presentationml.presentation"},
              {"xl/media/image.png", "spreadsheetml.sheet"}}) {
         BOOST_TEST_CONTEXT(path) {
@@ -638,7 +639,7 @@ BOOST_AUTO_TEST_CASE(autoreview_round1_media_inspection_boundaries) {
             BOOST_CHECK(!inspect(png, false, policy));
             policy.privacy.ocr_command = {"/bin/echo", "approved"};
             BOOST_CHECK(!inspect(png, true, policy));
-            BOOST_CHECK(inspect("broken", false, policy));
+            if (path.contains("/media/")) BOOST_CHECK(inspect("broken", false, policy));
             auto oversized = build_zip(png, "", 0, 0, path, true);
             // High byte of the central record's expanded size (over 16 MiB).
             oversized.at(oversized.find("PK\x01\x02") + 27) = 2;

@@ -306,7 +306,8 @@ bool scan_zip(std::string_view bytes, Masking& masking) {
             continue;
         }
         const auto path = lower(name);
-        if (path.starts_with("word/media/") || path.starts_with("ppt/media/") ||
+        // OOXML relationships can point to image parts outside the usual folders.
+        if (has_raster_magic(payload) || path.starts_with("word/media/") || path.starts_with("ppt/media/") ||
             path.starts_with("xl/media/")) {
             const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
             if (++images > 32 || left.count() <= 0) return true;
