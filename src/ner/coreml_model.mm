@@ -8,6 +8,12 @@
 
 #include "ner/coreml_model.hpp"
 
+#include <CommonCrypto/CommonDigest.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fstream>
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -60,6 +66,111 @@ bool inject_predict_failure(std::string& error) {
     return true;
 }
 #endif
+
+namespace fs = std::filesystem;
+
+// Frame names and contents separately so traversal order and file boundaries
+// cannot alias different packages. Leave symlinked packages to Core ML.
+std::string tree_digest(const fs::path& root) {
+    if (!fs::is_directory(fs::symlink_status(root))) return {};
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::recursive_directory_iterator(root)) {
+        const auto status = entry.symlink_status();
+        if (fs::is_directory(status)) continue;
+        if (!fs::is_regular_file(status)) return {};
+        files.push_back(entry.path());
+    }
+    if (files.empty()) return {};
+    std::sort(files.begin(), files.end());
+    CC_SHA256_CTX hash;
+    CC_SHA256_Init(&hash);
+    std::vector<char> buffer(256 * 1024);
+    for (const auto& file : files) {
+        const auto name = file.lexically_relative(root).string();
+        const auto size = fs::file_size(file);
+        CC_SHA256_Update(&hash, name.c_str(), static_cast<CC_LONG>(name.size() + 1));
+        CC_SHA256_Update(&hash, &size, sizeof(size));
+        std::ifstream input(file, std::ios::binary);
+        std::uintmax_t bytes = 0;
+        while (input.read(buffer.data(), buffer.size()) || input.gcount()) {
+            CC_SHA256_Update(&hash, buffer.data(), static_cast<CC_LONG>(input.gcount()));
+            bytes += input.gcount();
+        }
+        if (!input.eof() || input.bad() || bytes != size) return {};
+    }
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(digest, &hash);
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    for (auto byte : digest) {
+        result += hex[byte >> 4];
+        result += hex[byte & 15];
+    }
+    return result;
+}
+
+bool private_directory(const fs::path& path) {
+    if (::mkdir(path.c_str(), 0700) && errno != EEXIST) return false;
+    struct stat st{};
+    return ::lstat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode) &&
+           st.st_uid == geteuid() && (st.st_mode & 077) == 0;
+}
+
+// One directory lock per package and OS version. Cache errors are always
+// recoverable via the original temporary compilation path.
+struct CompilationCache {
+    int fd = -1;
+    fs::path directory;
+    fs::path published;
+    std::string key;
+
+    ~CompilationCache() { if (fd >= 0) ::close(fd); }
+
+    NSURL* lookup(const fs::path& package) try {
+        NSURL* base = [[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory
+                                                           inDomains:NSUserDomainMask].firstObject;
+        if (!base.fileSystemRepresentation) return nil;
+        auto root = fs::path(base.fileSystemRepresentation) / "camoai-coreml-v1";
+#ifdef CAMOAI_TEST_COREML_FAILURE_INJECTION
+        if (const char* test_root = std::getenv("CAMOAI_TEST_COREML_CACHE")) root = test_root;
+#endif
+        if (!private_directory(root)) return nil;
+        key = tree_digest(package);
+        if (key.empty()) return nil;
+        const auto version = NSProcessInfo.processInfo.operatingSystemVersion;
+        auto dir = root / (std::to_string(version.majorVersion) + "." +
+                           std::to_string(version.minorVersion) + "." +
+                           std::to_string(version.patchVersion) + "-" + key);
+        if (!private_directory(dir)) return nil;
+        fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0 || ::flock(fd, LOCK_EX)) return nil;
+        directory = dir;
+        for (const auto& entry : fs::directory_iterator(dir)) {
+            const auto& path = entry.path();
+            if (path.extension() != ".mlmodelc" || path.stem().string().size() != 64) continue;
+            if (tree_digest(path) == path.stem().string())
+                return [NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:YES relativeToURL:nil];
+        }
+        return nil;
+    } catch (const fs::filesystem_error&) { return nil; }
+
+    void publish(const fs::path& package, const fs::path& compiled) try {
+        if (directory.empty() || compiled.empty() || tree_digest(package) != key) return;
+        const auto digest = tree_digest(compiled);
+        if (digest.empty()) return;
+        const auto target = directory / (digest + ".mlmodelc");
+        const auto stage = directory / "pending";
+        fs::remove_all(stage);
+        std::error_code ec;
+        fs::copy(compiled, stage, fs::copy_options::recursive, ec);
+        if (!ec) {
+            fs::remove_all(target, ec);
+            if (!ec) fs::rename(stage, target, ec);
+        }
+        if (ec) fs::remove_all(stage, ec);
+        else published = target;
+    } catch (const fs::filesystem_error&) {}
+};
 
 float half_to_float(uint16_t bits) {
     const uint32_t sign = static_cast<uint32_t>(bits & 0x8000u) << 16;
@@ -178,7 +289,22 @@ std::unique_ptr<CoreMlModel> CoreMlModel::load(const std::filesystem::path& path
     auto impl = std::make_unique<Impl>();
 
     const auto extension = path.extension().string();
+    MLModelConfiguration* configuration = [[MLModelConfiguration alloc] init];
+    configuration.computeUnits = MLComputeUnitsCPUOnly;
+#if defined(TARGET_CPU_ARM64) && TARGET_CPU_ARM64
+    if (@available(macOS 13.0, *)) {
+        if (prefer_ane) configuration.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
+    }
+#else
+    (void)prefer_ane;
+#endif
+    CompilationCache cache;
     if (extension == ".mlpackage") {
+        if (NSURL* hit = cache.lookup(path)) {
+            impl->model = [MLModel modelWithContentsOfURL:hit configuration:configuration error:nil];
+        }
+    }
+    if (extension == ".mlpackage" && !impl->model) {
         NSURL* compiled = nil;
         if (@available(macOS 13.0, *)) {
             __block NSURL* result_url = nil;
@@ -203,30 +329,26 @@ std::unique_ptr<CoreMlModel> CoreMlModel::load(const std::filesystem::path& path
         const char* compiled_path = compiled.path.UTF8String;
         if (compiled_path) impl->compiled_temp = std::filesystem::path(compiled_path);
         model_url = compiled;
-    } else if (extension != ".mlmodelc") {
+        // Load at the stable URL immediately so Core ML can reuse specialization
+        // on the next launch. Keep the temporary model available for fallback.
+        cache.publish(path, impl->compiled_temp);
+        if (!cache.published.empty()) {
+            NSURL* url = [NSURL fileURLWithFileSystemRepresentation:cache.published.c_str()
+                                                        isDirectory:YES relativeToURL:nil];
+            impl->model = [MLModel modelWithContentsOfURL:url configuration:configuration error:nil];
+        }
+    } else if (extension != ".mlmodelc" && extension != ".mlpackage") {
         error_kind = CoreMlError::incompatible;
         error = "Unsupported NER Core ML model path";
         return nullptr;
     }
 
-    MLModelConfiguration* configuration = [[MLModelConfiguration alloc] init];
-    if (prefer_ane) {
-#if defined(TARGET_CPU_ARM64) && TARGET_CPU_ARM64
-        if (@available(macOS 13.0, *)) {
-            configuration.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
-            used_ane = true;
-        } else {
-            configuration.computeUnits = MLComputeUnitsCPUOnly;
-        }
-#else
-        configuration.computeUnits = MLComputeUnitsCPUOnly;
-#endif
-    } else {
-        configuration.computeUnits = MLComputeUnitsCPUOnly;
+    if (!impl->model) {
+        impl->model = [MLModel modelWithContentsOfURL:model_url configuration:configuration error:&ns_error];
     }
-    impl->model = [MLModel modelWithContentsOfURL:model_url
-                                    configuration:configuration
-                                            error:&ns_error];
+    if (@available(macOS 13.0, *)) {
+        used_ane = configuration.computeUnits == MLComputeUnitsCPUAndNeuralEngine;
+    }
     if (!impl->model) {
         used_ane = false;
         error = error_text(ns_error, "Cannot load NER Core ML model");
