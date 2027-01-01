@@ -34,6 +34,27 @@ export PATH=/opt/camo-ocr/bin:$PATH
 * `--codes-v1` reserves a private stdout format. Each record contains tab-separated x, y, width, height and UTF-8 byte count followed by a tab, newline and the exact payload. `END` on its own line terminates records before page TSV. Never log stdout. Each payload goes through policy independently of OCR text. A block denies the request. Sensitive PNG/JPEG regions are painted over in full. PDF pages are checked for blocks even after earlier matches. Other formats requiring repaint are removed.
 * Decoder errors, unsupported binary payloads, exhausted engines, invalid output, size overflow or timeout prevent forwarding the original media. The worker shares one time budget across engines and PDF inspection shares one deadline across all pages. A timed-out worker cannot retry. Recognition is best effort. A missed symbol or text may produce no detection. Use a policy that disallows media if inspection uncertainty is unacceptable.
 
+## Optional English handwriting recognition
+
+Add `"--handwriting-model", "/opt/camo-ocr/models/trocr"` before `"{input}"` in the worker command. The worker keeps the printed OCR results and adds English line readings for policy checks. A match in a handwritten line masks the whole line. `--lang` only selects Tesseract languages.
+
+Install the extra Python packages and provision the [quantized TrOCR model](https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b) before running offline. Run these commands in the OCR environment during setup.
+
+```sh
+/opt/camo-ocr/bin/python -m pip install numpy onnxruntime
+model=/opt/camo-ocr/models/trocr
+mkdir -p "$model/onnx"
+for file in tokenizer.json onnx/encoder_model_quantized.onnx onnx/decoder_model_quantized.onnx; do
+  curl -fL "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/02bea33ca09a70e2e2d91140a7e6e1a729606a5b/$file" -o "$model/$file" || exit 1
+done
+```
+
+The model reads every horizontal band of dark ink, including printed text. Use high-contrast lines separated by at least three blank pixel rows. Columns, grids, skew and touching lines can merge into one region. More than 64 bands, an incomplete decode after 64 tokens or a score below `--min-confidence` fails inspection.
+
+To test the worker and policy handling with a Tesseract-enabled build, download the [sample handwritten line](https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/handwriting.jpg) and run `python -B tests/ocr_handwriting.py build/camo_core_tests /usr/share/tesseract-ocr/5/tessdata "$model" handwriting.jpg` from the repository root in the OCR environment.
+
+Each active worker loads its own model. Allow extra memory and CPU time, especially on multi-page PDFs. Handwriting recognition may miss or misread names, numbers and addresses. Test representative samples before relying on it for redaction.
+
 ## Optional face and identity document masking
 
 Add `"--visual-pii"` immediately after `"--codes-v1"` in the command above. Install **one** OpenCV 4.x distribution in the worker environment. Both distributions provide `cv2` and the frontal face cascade. The worker loads the model locally on first use.
