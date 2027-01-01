@@ -15,6 +15,13 @@
 
 namespace camo::detail {
 
+// Incremental filter only. The vocabulary still checks every possible match.
+static constexpr std::size_t candidate_bit_count = 1u << 21; // 256 KiB per tokenizer
+static uint32_t extend_hash(uint32_t hash, std::string_view bytes) {
+    for (unsigned char byte : bytes) hash = hash * 16777619u ^ byte;
+    return hash;
+}
+
 int64_t UnigramTokenizer::find_id(std::initializer_list<const char*> names) const {
     for (auto* name : names) {
         if (auto found = added_.find(name); found != added_.end()) return found->second;
@@ -44,6 +51,7 @@ UnigramTokenizer::UnigramTokenizer(const std::filesystem::path& file) {
         if (!vocab.is_array() || vocab.size() < 4 || vocab.size() > 1000000)
             throw std::invalid_argument("Invalid NER tokenizer vocabulary");
         tokens_.reserve(vocab.size());
+        candidate_bits_.resize(candidate_bit_count);
         for (const auto& entry : vocab) {
             if (!entry.is_array() || entry.size() != 2 || !entry.at(0).is_string() ||
                 !entry.at(1).is_number())
@@ -53,6 +61,7 @@ UnigramTokenizer::UnigramTokenizer(const std::filesystem::path& file) {
                 throw std::invalid_argument("Invalid NER tokenizer token");
             const auto id = static_cast<int64_t>(tokens_.size());
             tokens_.push_back(token);
+            candidate_bits_[extend_hash(0, token) % candidate_bit_count] = true;
             const auto score = entry.at(1).get<double>();
             if (!vocabulary_.emplace(std::string_view(tokens_.back()), Entry{id, score}).second)
                 throw std::invalid_argument("Duplicate NER tokenizer token");
@@ -100,6 +109,13 @@ int64_t UnigramTokenizer::sep() const { return sep_id_; }
 std::vector<Piece> UnigramTokenizer::tokenize(std::string_view text) const {
     std::vector<Piece> pieces;
     const auto normalized = normalize_text(normalizer_, text);
+    struct Segment { std::size_t begin, end; int64_t id; };
+    std::vector<Segment> segments, fused;
+    std::string transformed;
+    std::vector<std::size_t> trans;
+    std::vector<double> best;
+    std::vector<int> previous;
+    std::vector<int64_t> token_id;
     std::size_t cursor = 0;
     while (cursor < normalized.size()) {
         while (cursor < normalized.size() && is_unicode_space(normalized[cursor].cp)) ++cursor;
@@ -110,38 +126,31 @@ std::vector<Piece> UnigramTokenizer::tokenize(std::string_view text) const {
         const auto word_start = normalized[word_first].start;
         const auto word_end = normalized[word_last - 1].end;
 
-        struct Unit {
-            std::size_t orig_start;
-            std::size_t orig_end;
-            std::size_t bytes;
-            bool synthetic;
-        };
-        std::string transformed;
-        std::size_t reserve = replacement_.size();
-        for (auto k = word_first; k < word_last; ++k) reserve += normalized[k].bytes.size();
-        transformed.reserve(reserve);
-        std::vector<Unit> units;
-        units.push_back({word_start, word_start, replacement_.size(), true});
-        transformed += replacement_;
+        // Unit zero is synthetic. Unit k > 0 maps to normalized[word_first + k - 1].
+        const auto count = word_last - word_first + 1;
+        transformed = replacement_;
+        trans.resize(count + 1);
+        trans[0] = 0;
+        trans[1] = transformed.size();
         for (auto k = word_first; k < word_last; ++k) {
             transformed += normalized[k].bytes;
-            units.push_back({normalized[k].start, normalized[k].end, normalized[k].bytes.size(), false});
+            trans[k - word_first + 2] = transformed.size();
         }
-        const auto count = units.size();
-        std::vector<std::size_t> trans(count + 1, 0);
-        for (std::size_t u = 0; u < count; ++u) trans[u + 1] = trans[u] + units[u].bytes;
 
         const double unknown_score = min_score_ - 10.0;
-        std::vector<double> best(count + 1, -std::numeric_limits<double>::infinity());
-        std::vector<int> previous(count + 1, -1);
-        std::vector<int64_t> token_id(count + 1, -1);
+        best.assign(count + 1, -std::numeric_limits<double>::infinity());
+        previous.assign(count + 1, -1);
+        token_id.resize(count + 1);
         best[0] = 0;
         for (std::size_t i = 0; i < count; ++i) {
             if (!std::isfinite(best[i])) continue;
             bool has_single = false;
+            uint32_t hash = 0;
             for (std::size_t j = i + 1; j <= count; ++j) {
                 const auto length = trans[j] - trans[i];
                 if (length > max_token_bytes_) break;
+                hash = extend_hash(hash, {transformed.data() + trans[j - 1], trans[j] - trans[j - 1]});
+                if (!candidate_bits_[hash % candidate_bit_count]) continue;
                 const std::string_view candidate(transformed.data() + trans[i], length);
                 if (auto found = vocabulary_.find(candidate); found != vocabulary_.end()) {
                     if (j == i + 1) has_single = true;
@@ -159,8 +168,7 @@ std::vector<Piece> UnigramTokenizer::tokenize(std::string_view text) const {
                 token_id[i + 1] = unk_id_;
             }
         }
-        struct Segment { std::size_t begin, end; int64_t id; };
-        std::vector<Segment> segments;
+        segments.clear();
         for (std::size_t position = count; position > 0;) {
             const auto parent = previous[position];
             if (parent < 0) {
@@ -175,7 +183,7 @@ std::vector<Piece> UnigramTokenizer::tokenize(std::string_view text) const {
             pieces.push_back({unk_id_, word_start, word_end, text.substr(word_start, word_end - word_start)});
             continue;
         }
-        std::vector<Segment> fused;
+        fused.clear();
         for (const auto& segment : segments) {
             if (!fused.empty() && fused.back().id == unk_id_ && segment.id == unk_id_)
                 fused.back().end = segment.end;
@@ -183,19 +191,9 @@ std::vector<Piece> UnigramTokenizer::tokenize(std::string_view text) const {
                 fused.push_back(segment);
         }
         for (const auto& segment : fused) {
-            std::size_t start = word_start;
-            std::size_t end = word_end;
-            bool found = false;
-            for (auto u = segment.begin; u < segment.end; ++u) {
-                if (units[u].synthetic) continue;
-                if (!found) start = units[u].orig_start;
-                end = units[u].orig_end;
-                found = true;
-            }
-            if (!found) {
-                start = word_start;
-                end = word_start;
-            }
+            const bool found = segment.end > 1;
+            const auto start = segment.begin == 0 ? word_start : normalized[word_first + segment.begin - 1].start;
+            const auto end = found ? normalized[word_first + segment.end - 2].end : word_start;
             const auto word = found ? text.substr(start, end - start) : std::string_view{};
             pieces.push_back({segment.id, start, end, word});
         }

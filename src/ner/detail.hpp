@@ -143,6 +143,7 @@ class UnigramTokenizer final : public Tokenizer {
     };
     std::vector<std::string> tokens_;
     std::unordered_map<std::string_view, Entry> vocabulary_;
+    std::vector<bool> candidate_bits_;
     std::unordered_map<std::string, int64_t> added_;
     std::string replacement_;
     PrecompiledNormalizer normalizer_;
