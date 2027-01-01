@@ -442,6 +442,10 @@ Optional local OCR for raster images is configured with `privacy.ocr.command`
 `privacy.ocr.max_output_bytes` (default 1 MiB); see
 [configuration](docs/configuration.md).
 
+With OpenCV 4.x and `--visual-pii`, the [local OCR worker](docs/media-ocr.md#optional-face-and-identity-document-masking)
+masks detected faces and covers the entire image or PDF page when it detects
+an identity card or passport.
+
 ## Architecture
 
 Source code is grouped under `src/`: `app/` (startup, configuration and server),
