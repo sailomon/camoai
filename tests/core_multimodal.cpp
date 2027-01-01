@@ -844,6 +844,39 @@ while h:=s.read(8):
     }
 }
 
+BOOST_AUTO_TEST_CASE(multimodal_ocr_handwriting) {
+    const auto* directory = std::getenv("CAMOAI_HANDWRITING_DIR");
+    if (!directory) return;
+    const std::string root = std::string(directory) + '/';
+    std::ifstream file(root + "handwriting.jpg", std::ios::binary);
+    BOOST_REQUIRE(file);
+    const std::string bytes((std::istreambuf_iterator<char>(file)), {});
+    const Json original = {{"mime_type", "image/jpeg"}, {"data", base64_encode(bytes)}};
+    camo::DetectionPolicy policy{camo::load_patterns(Json{{"patterns", {{"deny", {
+        {"literal", "Brown"}, {"action", "block"}}}}}})};
+    policy.privacy.ocr_timeout_ms = 30000;
+    auto& command = policy.privacy.ocr_command;
+    command = {"/usr/bin/env", "python3", "-I", "scripts/media_ocr.py", "--codes-v1",
+               "--engines", "tesseract", "--tessdata", root + "tessdata",
+               "--handwriting-model", root, "{input}", "tsv"};
+    for (int i = 0; i < 2; ++i) {
+        camo::Masking inspector(policy);
+        auto node = original;
+        BOOST_CHECK_THROW(camo::media::inspect(node, inspector, false), camo::PolicyBlocked);
+    }
+    camo::DetectionPolicy redact{camo::load_patterns(Json{{"patterns", {{"name", {
+        {"literal", "Brown"}}}}}})};
+    redact.privacy = policy.privacy;
+    camo::Masking painter(redact);
+    auto painted = original;
+    BOOST_REQUIRE(camo::media::inspect(painted, painter, false));
+    std::ofstream(root + "painted.b64") << painted.at("data").get<std::string>();
+    command[command.size() - 3] = root + "missing";
+    camo::Masking inspector(policy);
+    auto node = original;
+    BOOST_CHECK(!camo::media::inspect(node, inspector, false));
+}
+
 BOOST_AUTO_TEST_CASE(multimodal_ocr_visual) {
     const auto* directory = std::getenv("CAMOAI_VISUAL_DIR");
     if (!directory) return;
