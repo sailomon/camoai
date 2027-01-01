@@ -2,7 +2,7 @@
 
 ## OCR — P1
 
-- [ ] Stała pula procesów OCR.
+- [x] Stała pula procesów OCR.
 - [ ] Detekcja twarzy i dokumentów tożsamości.
 
 ## OCR — P2

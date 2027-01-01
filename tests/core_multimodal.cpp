@@ -752,8 +752,10 @@ BOOST_AUTO_TEST_CASE(autoreview_round2_media_inspection_boundaries) {
 
 #ifdef CAMOAI_TEST_TESSERACT
 #include "masking/ocr_pool.hpp"
+#include <filesystem>
 #include <future>
 #include <set>
+#include <thread>
 
 BOOST_AUTO_TEST_CASE(multimodal_ocr_pool) {
     auto pool = std::make_unique<camo::media::detail::OcrPool>();
@@ -764,6 +766,11 @@ while h:=s.read(8):
     serial,n=struct.unpack('!II',h)
     data=s.read(n)
     if data==b'crash': os._exit(1)
+    if data.startswith(b'hold:'):
+        marker=data[5:]
+        os.mkdir(marker)
+        while os.path.exists(marker): time.sleep(.005)
+        data=b'released'
     time.sleep(2 if data==b'hang' else .04)
     result=str(os.getpid()).encode()+b':'+data
     sys.stdout.buffer.write(struct.pack('!II',serial,len(result))+result)
@@ -803,6 +810,33 @@ while h:=s.read(8):
         pids.insert(value.substr(0, value.find(':')));
     }
     BOOST_CHECK_EQUAL(pids.size(), 2u);
+
+    // Both workers acknowledge their requests before we test the queue timeout.
+    namespace fs = std::filesystem;
+    char directory[] = "/tmp/camo-ocr-XXXXXX";
+    BOOST_REQUIRE(mkdtemp(directory));
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{directory};
+    auto hold = [&](const char* name) {
+        return std::async(std::launch::async, [&, name] {
+            return run("hold:" + (cleanup.path / name).string(), 5000);
+        });
+    };
+    auto left = hold("left");
+    auto right = hold("right");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!fs::exists(cleanup.path / "left") || !fs::exists(cleanup.path / "right")) {
+        BOOST_REQUIRE(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    BOOST_CHECK(run("queued", 200).empty());
+    fs::remove(cleanup.path / "left");
+    fs::remove(cleanup.path / "right");
+    std::set<std::string> released{left.get(), right.get()};
+    for (const auto& pid : pids) BOOST_CHECK(released.contains(pid + ":released"));
+    BOOST_CHECK(run("after").ends_with(":after"));
     pool.reset();
     for (const auto& pid : pids) {
         BOOST_CHECK_EQUAL(waitpid(std::stoi(pid), nullptr, WNOHANG), -1);

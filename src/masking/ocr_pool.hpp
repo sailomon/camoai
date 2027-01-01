@@ -124,6 +124,11 @@ public:
             }
             return slot != nullptr;
         })) return std::nullopt;
+        // wait_until may find a free worker while reacquiring the lock after timeout.
+        if (Time::now() >= deadline) {
+            available.notify_one();
+            return std::nullopt;
+        }
         auto& w = *slot;
         w.busy = true;
         lock.unlock();
@@ -139,7 +144,6 @@ public:
             }
         } lease{*this, w};
         pollfd event{w.fd, POLLIN, 0};
-        if (Time::now() >= deadline) return std::nullopt;
         if (!matches(w) || poll(&event, 1, 0) != 0) {
             if (!w.start(command, env)) return std::nullopt;
             w.environment = std::move(environment);
