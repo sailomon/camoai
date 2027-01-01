@@ -124,7 +124,27 @@ void BertDetector::run_window(const std::vector<Piece>& pieces, std::size_t begi
         if (!std::isfinite(sum)) throw InferenceFailed();
         const auto label_index = static_cast<std::size_t>(best - scores);
         const auto& label = labels_[label_index];
-        const double probability = 1.0 / sum;
+        double probability = 1.0 / sum;
+#ifdef CAMOAI_EXPERIMENT_ID_MASS
+        // Preserve the winning category and boundary. Pool only subthreshold
+        // evidence for the same action, never an exception or a block decision.
+        const std::string_view tag = label.tag;
+        if (probability < label.threshold && (label.action == Action::mask || label.action == Action::redact) &&
+            !label.exceptions.contains(pieces[i].word) && tag.size() > 2 && tag[1] == '-' &&
+            std::string_view("BIES").find(tag.front()) != std::string_view::npos &&
+            (tag.substr(2) == "RECORD_ID" || tag.substr(2) == "GOV_ID")) {
+            const auto other = tag.substr(2) == "RECORD_ID" ? "GOV_ID" : "RECORD_ID";
+            for (std::size_t j = 0; j < labels_.size(); ++j) {
+                const auto& peer = labels_[j];
+                const std::string_view candidate = peer.tag;
+                if (!candidate.starts_with(tag.substr(0, 2)) || candidate.substr(2) != other) continue;
+                if (peer.action == label.action && peer.threshold == label.threshold &&
+                    !peer.exceptions.contains(pieces[i].word))
+                    probability += std::exp(scores[j] - *best) / sum;
+                break;
+            }
+        }
+#endif
 #ifdef CAMOAI_TEST_NER_DISTRIBUTION
         if (!probe) {
             std::string row = std::to_string(pieces.size()) + " " + std::to_string(begin) + " " +
