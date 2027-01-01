@@ -109,10 +109,11 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
             return std::size_t{0};
         };
         std::vector<WindowToken> stitched;
+        std::vector<std::size_t> shared;
         if (windows.size() == 1) {
             stitched = windows.front();
         } else if (!windows.empty()) {
-            std::vector<std::size_t> shared(windows.size() - 1);
+            shared.resize(windows.size() - 1);
             for (std::size_t r = 0; r + 1 < windows.size(); ++r)
                 shared[r] = shared_run(windows[r], windows[r + 1], overlap);
 #ifdef CAMOAI_EXPERIMENT_ENTITY_MERGE
@@ -375,6 +376,71 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
                 resolved.push_back(span);
             }
         }
+#ifdef CAMOAI_EXPERIMENT_OVERLAP_SPANS
+#ifdef CAMOAI_EXPERIMENT_ENTITY_MERGE
+#error Select only one overlap experiment
+#endif
+        // Freeze baseline decoding, recheck and recovery. Only consider complete
+        // predictions from the discarded side of a matching overlap. Do not
+        // expand their boundaries or use them as evidence for other mentions.
+        const auto baseline = resolved.size();
+        constexpr double min_probability = 0.65;
+        auto collect = [&](const auto& source, std::size_t offset, const auto& other,
+                           std::size_t peer, std::size_t n, bool left) {
+            for (std::size_t i = 1; i + 1 < n; ++i) {
+                const auto& first = source[offset + i];
+                if (!first.active || !word_boundary(first.start)) continue;
+                const auto& label = labels_[first.label];
+                const std::string_view tag = label.tag;
+                if ((tag.front() != 'B' && tag.front() != 'S') ||
+                    (label.action != Action::mask && label.action != Action::redact)) continue;
+                const auto kind = tag.substr(2);
+                auto end = first.end;
+                auto confidence = first.probability;
+                auto j = i + 1;
+                for (; j < n && source[offset + j].active; ++j) {
+                    const auto& token = source[offset + j];
+                    const auto& next = labels_[token.label];
+                    const std::string_view part = next.tag;
+                    if (tag.front() == 'S' || part.front() != 'I' || part.substr(2) != kind ||
+                        next.action != label.action) break;
+                    end = std::max(end, token.end);
+                    confidence = std::min(confidence, token.probability);
+                }
+                // Require visible context on both sides and an unambiguous end.
+                if (j == n || source[offset + j].active || confidence < min_probability ||
+                    first.start >= end || !word_boundary(end)) continue;
+                if (left ? j <= n / 2 : i >= n / 2) continue;
+                bool compatible = true;
+                for (auto k = i; k < j; ++k) {
+                    const auto& alternate = other[peer + k];
+                    if (alternate.active && alternate.label != source[offset + k].label) {
+                        compatible = false;
+                        break;
+                    }
+                }
+                if (!compatible) continue;
+                const auto limit = resolved.begin() + baseline;
+                const auto hit = std::lower_bound(resolved.begin(), limit, first.start,
+                    [](const Detection& d, std::size_t start) { return d.end <= start; });
+                if (hit != limit && hit->start < end) continue;
+                if (resolved.size() > baseline && resolved.back().end > first.start) continue;
+                resolved.push_back({first.start, end, label.action == Action::redact, false, 0,
+                                    static_cast<float>(confidence), DetectionSource::ner});
+                resolved.back().label = canonical_detection_label(kind);
+            }
+        };
+        for (std::size_t r = 1; r < windows.size(); ++r) {
+            const auto& left = windows[r - 1];
+            const auto& right = windows[r];
+            const auto n = shared[r - 1];
+            collect(right, 0, left, left.size() - n, n, false);
+            collect(left, left.size() - n, right, 0, n, true);
+        }
+        if (resolved.size() > baseline)
+            std::inplace_merge(resolved.begin(), resolved.begin() + baseline, resolved.end(),
+                [](const Detection& a, const Detection& b) { return a.start < b.start; });
+#endif
         matches.insert(matches.end(), resolved.begin(), resolved.end());
     } catch (const Ort::Exception&) {
         throw InferenceFailed();
