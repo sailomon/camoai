@@ -68,10 +68,12 @@ ENGINES = {'tesseract': tesseract, 'rapidocr': rapidocr}
 
 def recognize(image, args):
     uncertain = []
+    saw_empty = False
     for name in args.engines.split(','):
         try:
             words = list(ENGINES[name](image, args))
             if not words and (args.retry_empty or uncertain):
+                saw_empty = True
                 continue
             for _, (x, y, r, b), score, text in words:
                 if not (0 <= x < r <= image.width and 0 <= y < b <= image.height
@@ -85,7 +87,86 @@ def recognize(image, args):
             return uncertain + words
         except Exception:
             continue
+    # A successful empty scan may still have handwriting. Do not recover
+    # from failed engines or suppress low-confidence print evidence.
+    if saw_empty and not uncertain and args.handwriting_model is not None:
+        return []
     raise ValueError('OCR unavailable')
+
+
+class Handwriting:
+    """Local Xenova/trocr-small-handwritten, with only model state shared across requests."""
+
+    def __init__(self, directory):
+        import json
+        from pathlib import Path
+        import onnxruntime as ort
+
+        root = Path(directory)
+        if not root.is_absolute():
+            raise ValueError('expected absolute handwriting model directory')
+        with (root / 'tokenizer.json').open(encoding='utf-8') as stream:
+            tokenizer = json.load(stream)
+        if tokenizer['model']['type'] != 'Unigram' or tokenizer['decoder']['type'] != 'Metaspace':
+            raise ValueError('incompatible handwriting tokenizer')
+        self.pieces = [piece for piece, _ in tokenizer['model']['vocab']]
+        self.space = tokenizer['decoder']['replacement']
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+
+        def load(part):
+            path = root / 'onnx' / f'{part}_model_quantized.onnx'
+            return ort.InferenceSession(str(path), options, providers=['CPUExecutionProvider'])
+
+        self.encoder = load('encoder')
+        self.decoder = load('decoder')
+
+    def read_line(self, image):
+        import numpy as np
+        # DeiT preprocessing for this export: RGB, bicubic, mean and std both 0.5.
+        resized = image.convert('RGB').resize((384, 384), Image.Resampling.BICUBIC)
+        pixels = np.asarray(resized, dtype=np.float32).transpose(2, 0, 1)[None] / 127.5 - 1
+        states, = self.encoder.run(['last_hidden_state'], {'pixel_values': pixels})
+        ids = [2]  # This model starts and stops with </s>.
+        log_probability = 0.0
+        for _ in range(64):
+            logits, = self.decoder.run(['logits'], {'input_ids': np.array([ids], dtype=np.int64),
+                                                   'encoder_hidden_states': states})
+            scores = logits[0, -1]
+            token = int(scores.argmax())
+            if token == 2:
+                text = ''.join(self.pieces[i] for i in ids[1:]).replace(self.space, ' ').strip()
+                if not text or not text.isprintable():
+                    raise ValueError('invalid handwriting output')
+                return text, 100 * math.exp(log_probability / (len(ids) - 1))
+            if token < 4 or token >= len(self.pieces):
+                raise ValueError('invalid handwriting token')
+            log_probability -= math.log(float(np.exp(scores - scores[token]).sum()))
+            ids.append(token)
+        raise ValueError('handwriting line exceeded token limit')
+
+
+def handwriting_boxes(image):
+    # Detect separated horizontal ink bands even when print OCR found no words.
+    # TrOCR has no word geometry, so redact the entire padded line on a match.
+    import numpy as np
+    ink = np.asarray(image.convert('L')) < 128
+    bands = []
+    for y, occupied in enumerate(ink.any(axis=1)):
+        if not occupied:
+            continue
+        if bands and y - bands[-1][1] < 3:
+            bands[-1][1] = y + 1
+        elif len(bands) >= 64:
+            raise ValueError('too many handwriting lines')
+        else:
+            bands.append([y, y + 1])
+    for top, bottom in bands:
+        columns = ink[top:bottom].any(axis=0)
+        pad = max(2, (bottom - top) // 5)
+        yield (max(0, int(columns.argmax()) - pad), max(0, top - pad),
+               min(image.width, image.width - int(columns[::-1].argmax()) + pad),
+               min(image.height, bottom + pad))
 
 
 def codes(image):
@@ -145,6 +226,7 @@ def main():
     parser.add_argument('--min-confidence', type=float, default=0)
     parser.add_argument('--retry-empty', action='store_true')
     parser.add_argument('--visual-pii', action='store_true')
+    parser.add_argument('--handwriting-model', metavar='DIRECTORY')
     parser.add_argument('--no-enhance', action='store_true')
     args = parser.parse_args()
     engines = args.engines.split(',')
@@ -180,7 +262,19 @@ def process(source, args, out):
             raise ValueError('transparent image')
         image = src.convert('RGB')
     found = list(codes(image))
-    words = recognize(image if args.no_enhance else enhance(image), args)
+    prepared = image if args.no_enhance else enhance(image)
+    words = recognize(prepared, args)
+    if args.handwriting_model is not None:
+        if not hasattr(args, 'handwriting'):
+            args.handwriting = Handwriting(args.handwriting_model)
+        start = max((word[0] for word in words), default=0) + 1
+        for line, box in enumerate(handwriting_boxes(prepared), start):
+            text, score = args.handwriting.read_line(prepared.crop(box))
+            if not args.min_confidence <= score <= 100:
+                raise ValueError('uncertain handwriting')
+            words.append((line, box, score, text))
+        if args.retry_empty and not words:
+            raise ValueError('empty OCR result')
     if args.visual_pii:
         boxes = [(0, 0, image.width, image.height)] if identity_document(words) else face_boxes(image, args)
         for x, y, r, b in boxes:
