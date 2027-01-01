@@ -844,6 +844,41 @@ while h:=s.read(8):
     }
 }
 
+BOOST_AUTO_TEST_CASE(multimodal_ocr_visual) {
+    const auto* directory = std::getenv("CAMOAI_VISUAL_DIR");
+    if (!directory) return;
+    const std::string root = std::string(directory) + '/';
+    camo::DetectionPolicy policy{camo::default_patterns()};
+    policy.privacy.ocr_command = {"/usr/bin/env", "python3", "-I", "scripts/media_ocr.py",
+        "--codes-v1", "--visual-pii", "--tessdata", root + "tessdata", "{input}", "tsv"};
+    policy.privacy.ocr_timeout_ms = 30000;
+    for (const std::string name : {"face", "card", "blank"}) {
+        std::ifstream file(root + name + ".png", std::ios::binary);
+        BOOST_REQUIRE(file);
+        const std::string bytes((std::istreambuf_iterator<char>(file)), {});
+        Json node = {{"mime_type", "image/png"}, {"data", base64_encode(bytes)}};
+        camo::Masking masking(policy);
+        BOOST_REQUIRE_MESSAGE(camo::media::inspect(node, masking, false), name);
+        BOOST_CHECK_EQUAL(masking.counts.redacted > 0, name != "blank");
+        std::ofstream(root + name + ".b64") << node.at("data").get<std::string>();
+        if (name == "blank") {
+            // A legacy worker must not silently bypass visual inspection.
+            for (const std::string prefix : {"", "END\n", "VISUAL\t0\t0\t1\t1\t1\t\nxVISUAL-END\n",
+                                             "VISUAL\t799\t0\t2\t1\t0\t\nVISUAL-END\n"}) {
+                auto rules = policy;
+                auto& cmd = rules.privacy.ocr_command;
+                cmd = {"/usr/bin/env", "python3", "-I", "-c", "import sys; sys.stdout.write(sys.argv[1])",
+                       prefix + "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+                       "1\t1\t0\t0\t0\t0\t0\t0\t800\t420\t-1\t\n", "--visual-pii", "{input}", "tsv"};
+                if (!prefix.empty()) cmd.insert(cmd.end() - 2, "--codes-v1");
+                camo::Masking inspector(rules);
+                auto copy = node;
+                BOOST_CHECK(!camo::media::inspect(copy, inspector, false));
+            }
+        }
+    }
+}
+
 BOOST_AUTO_TEST_CASE(multimodal_ocr_codes) {
     const auto* directory = std::getenv("CAMOAI_CODES_DIR");
     if (!directory) return;

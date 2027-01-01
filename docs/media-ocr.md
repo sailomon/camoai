@@ -34,6 +34,25 @@ export PATH=/opt/camo-ocr/bin:$PATH
 * `--codes-v1` reserves a private stdout format. Each record contains tab-separated x, y, width, height and UTF-8 byte count followed by a tab, newline and the exact payload. `END` on its own line terminates records before page TSV. Never log stdout. Each payload goes through policy independently of OCR text. A block denies the request. Sensitive PNG/JPEG regions are painted over in full. PDF pages are checked for blocks even after earlier matches. Other formats requiring repaint are removed.
 * Decoder errors, unsupported binary payloads, exhausted engines, invalid output, size overflow or timeout prevent forwarding the original media. The worker shares one time budget across engines and PDF inspection shares one deadline across all pages. A timed-out worker cannot retry. Recognition is best effort. A missed symbol or text may produce no detection. Use a policy that disallows media if inspection uncertainty is unacceptable.
 
+## Optional face and identity document masking
+
+Add `"--visual-pii"` immediately after `"--codes-v1"` in the command above. Install **one** OpenCV 4.x distribution in the worker environment. Both distributions provide `cv2` and the frontal face cascade. The worker loads the model locally on first use.
+
+* With RapidOCR, add `'opencv-python>=4.10,<5'` to the installation command above. RapidOCR already depends on `opencv-python`.
+* For Tesseract alone, use `"--engines", "tesseract"` and replace `rapidocr-onnxruntime==1.2.3` in the installation command with `'opencv-python-headless>=4.10,<5'`.
+
+OpenCV detects frontal faces and the painter masks each detected region with padding. The detector does not identify people. It can miss small, rotated, obscured or side-facing faces. The worker scales the longer edge down to at most 1600 pixels and searches for faces at least 24 pixels across at that scale.
+
+A machine-readable zone pattern or a Polish or English identity card or passport heading with at least two distinct field labels triggers masking of the **entire image or PDF page**. Use `pol+eng` and install both language packs for Polish documents. This heuristic can miss unreadable or unfamiliar documents and can cover unrelated content on the same page. It does not authenticate documents. Text and code checks still run, including block rules.
+
+The option extends the private protocol with `VISUAL` followed by a tab and a geometry record with zero payload length. `VISUAL-END` replaces `END` even when there are no detections. Mismatched workers and detector errors fail inspection.
+
+Run the optional integration test from the repository root with a Tesseract-enabled test build. Only the test needs `scikit-image` for its sample portrait.
+
+```sh
+uv run --no-project --with 'opencv-python-headless>=4.10,<5' --with pillow --with zxing-cpp --with tesserocr --with scikit-image python -B tests/ocr_visual.py build/camo_core_tests /usr/share/tesseract-ocr/5/tessdata
+```
+
 ## Worker lifetime and PDF output
 
 The bundled `media_ocr.py --codes-v1` command uses two process slots per proxy, started on demand. Each slot serves one image at a time over a private socket. Request and response frames use a network-order 32-bit sequence number and 32-bit payload length. Engines load on first use. Tesseract clears its page and adaptive classifier between images. A command change replaces the selected worker. Queueing counts against the timeout. A crash, incomplete frame or timeout discards the worker and fails the current inspection. The next request can start a replacement. Proxy shutdown terminates and reaps both workers. Restart the proxy after replacing model files in place.

@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Local OCR worker. stdout is a private, length-prefixed stream followed by TSV."""
 import argparse
+from itertools import groupby
 import math
+import re
 import sys
 import unicodedata
 
@@ -97,6 +99,41 @@ def codes(image):
         yield box, code.bytes
 
 
+def identity_document(words):
+    text = ' '.join(word[3] for word in words).upper()
+    # Keep MRZ candidates on one OCR line. Allow some lost trailing fillers
+    # but never join unrelated prose across the page around a << operator.
+    for _, line in groupby(words, key=lambda word: word[0]):
+        compact = ''.join(''.join(word[3].split()) for word in line).upper()
+        if 20 <= len(compact) <= 44 and re.fullmatch(
+                r'[PIAC][A-Z<][A-Z]{3}[A-Z<]{2,36}<<[A-Z<]{3,}|'
+                r'[IAC][A-Z<][A-Z]{3}[A-Z0-9<]{9}[0-9<][A-Z0-9<]*<<[A-Z0-9<]*', compact):
+            return True
+    if not re.search(r'\b(?:DOW[ÓO]D OSOBISTY|IDENTITY CARD|PASZPORT|PASSPORT)\b', text):
+        return False
+    fields = (r'NAZWISKO|SURNAME', r'IMI[ĘE]|IMIONA|GIVEN NAMES?',
+              r'DATA URODZENIA|DATE OF BIRTH', r'OBYWATELSTWO|NATIONALITY',
+              r'PESEL', r'DATE OF EXPIRY|DATA WA[ŻZ]NO[ŚS]CI')
+    return sum(bool(re.search(r'\b(?:' + field + r')\b', text)) for field in fields) >= 2
+
+
+def face_boxes(image, args):
+    import cv2
+    import numpy as np
+    if not hasattr(args, 'faces'):
+        args.faces = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+        if args.faces.empty():
+            raise ValueError('face detector unavailable')
+    gray = image.convert('L')
+    gray.thumbnail((1600, 1600))
+    sx, sy = image.width / gray.width, image.height / gray.height
+    pixels = cv2.equalizeHist(np.asarray(gray))
+    for x, y, w, h in args.faces.detectMultiScale(pixels, 1.1, 5, minSize=(24, 24)):
+        # Extend beyond the classifier window to cover the edges of the face.
+        yield rectangle([((x - .2*w)*sx, (y - .25*h)*sy),
+                         ((x + 1.2*w)*sx, (y + 1.2*h)*sy)], image)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('input')
@@ -107,6 +144,7 @@ def main():
     parser.add_argument('--lang', default='eng')
     parser.add_argument('--min-confidence', type=float, default=0)
     parser.add_argument('--retry-empty', action='store_true')
+    parser.add_argument('--visual-pii', action='store_true')
     parser.add_argument('--no-enhance', action='store_true')
     args = parser.parse_args()
     engines = args.engines.split(',')
@@ -143,9 +181,14 @@ def process(source, args, out):
         image = src.convert('RGB')
     found = list(codes(image))
     words = recognize(image if args.no_enhance else enhance(image), args)
+    if args.visual_pii:
+        boxes = [(0, 0, image.width, image.height)] if identity_document(words) else face_boxes(image, args)
+        for x, y, r, b in boxes:
+            out.write(f'VISUAL\t{x}\t{y}\t{r-x}\t{b-y}\t0\t\n'.encode())
     for (x, y, r, b), data in found:
         out.write(f'{x}\t{y}\t{r-x}\t{b-y}\t{len(data)}\t\n'.encode() + data)
-    out.write(b'END\nlevel\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n')
+    out.write(b'VISUAL-END\n' if args.visual_pii else b'END\n')
+    out.write(b'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n')
     out.write(f'1\t1\t0\t0\t0\t0\t0\t0\t{image.width}\t{image.height}\t-1\t\n'.encode())
     for i, (line, (x, y, r, b), score, text) in enumerate(words, 1):
         out.write(f'5\t1\t1\t1\t{line}\t{i}\t{x}\t{y}\t{r-x}\t{b-y}\t{score}\t{text}\n'.encode())

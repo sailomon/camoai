@@ -328,8 +328,11 @@ std::optional<OcrResult> inspect_page(std::string_view bytes, std::string_view m
                                       std::vector<std::string>& sensitive_boxes) {
     const auto& policy = masking.privacy;
     const auto& command = policy.ocr_command;
-    if (std::find(command.begin(), command.end(), "--codes-v1") == command.end())
+    const bool visual = std::find(command.begin(), command.end(), "--visual-pii") != command.end();
+    if (std::find(command.begin(), command.end(), "--codes-v1") == command.end()) {
+        if (visual) return std::nullopt;
         return run_ocr(command, timeout, policy.ocr_max_output_bytes, bytes, mime);
+    }
     if (command.back() != "tsv") return std::nullopt;
     auto output = execute(command, timeout, policy.ocr_max_output_bytes, bytes, mime);
     if (!output || output->find('\0') != output->npos) return std::nullopt;
@@ -338,14 +341,16 @@ std::optional<OcrResult> inspect_page(std::string_view bytes, std::string_view m
     std::vector<Code> codes;
     while (true) {
         auto row = take_line(input);
-        if (row == "END") break;
+        if (row == (visual ? "VISUAL-END" : "END")) break;
+        const bool region = visual && row.starts_with("VISUAL\t");
+        if (region) row.remove_prefix(7);
         Code code{};
         std::size_t length = 0;
         if (codes.size() >= 4096 || !take_number(row, code.x) || !take_number(row, code.y) ||
             !take_number(row, code.w) || !take_number(row, code.h) || !take_number(row, length) ||
-            !row.empty() || !length || length > input.size()) return std::nullopt;
+            !row.empty() || region != (length == 0) || length > input.size()) return std::nullopt;
         code.data = input.substr(0, length);
-        if (!looks_utf8_text(code.data)) return std::nullopt;
+        if (!region && !looks_utf8_text(code.data)) return std::nullopt;
         input.remove_prefix(length);
         codes.push_back(code);
     }
@@ -355,7 +360,11 @@ std::optional<OcrResult> inspect_page(std::string_view bytes, std::string_view m
     for (const auto& [x, y, w, h, data] : codes) {
         if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > result->width - w || y > result->height - h)
             return std::nullopt;
-        if (masking.has_detection(std::string(data)))
+        if (data.empty()) {
+            if (masking.shadow()) ++masking.counts.would_redacted;
+            else ++masking.counts.redacted;
+        }
+        if (data.empty() || masking.has_detection(std::string(data)))
             sensitive_boxes.push_back(std::to_string(x) + ',' + std::to_string(y) + ',' +
                                       std::to_string(w) + ',' + std::to_string(h));
     }
