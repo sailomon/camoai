@@ -87,8 +87,16 @@ def compare(name, overrides):
             rows, seconds = native(cfg, [d.text for d in docs])
             if base is None:
                 base = rows
-            print(name, enabled, thresholds, round(seconds, 2),
-                  json.dumps(score(docs, regex, base, rows)), flush=True)
+                base_seconds = seconds
+            metrics = score(docs, regex, base, rows)
+            print(name, enabled, thresholds, round(seconds, 2), json.dumps(metrics), flush=True)
+            if metrics['raw_lost']:
+                # Coverage only. This does not resolve competing mask/redact actions.
+                union = [old + new for old, new in zip(base, rows, strict=True)]
+                combined = score(docs, regex, base, union)
+                assert not combined['raw_lost']
+                print(name, enabled, 'union', round(base_seconds + seconds, 2),
+                      json.dumps(combined), flush=True)
             if enabled:
                 probe(cfg)
             if not overrides:
