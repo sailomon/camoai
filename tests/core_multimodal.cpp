@@ -826,6 +826,29 @@ BOOST_AUTO_TEST_CASE(multimodal_ocr_codes) {
             BOOST_REQUIRE(file);
             const std::string bytes((std::istreambuf_iterator<char>(file)), {});
             const bool pdf = name.ends_with("pdf");
+            if (name == "text.pdf") {
+                // Simulate a worker that still sees sensitive content after painting.
+                const auto simulate = [&](std::string prefix, int width, std::string word,
+                                          camo::DetectionPolicy rules) {
+                    rules.privacy.ocr_timeout_ms = 10000;
+                    rules.privacy.ocr_command = {"/usr/bin/env", "python3", "-I", "-c",
+                        "import sys; sys.stdout.write(sys.argv[1])",
+                        prefix + "END\nlevel\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+                        "1\t1\t0\t0\t0\t0\t0\t0\t" + std::to_string(width) + "\t1200\t-1\t\n"
+                        "5\t1\t1\t1\t1\t1\t0\t0\t30\t30\t99\t" + word + "\n",
+                        "--codes-v1", "{input}", "tsv"};
+                    camo::Masking inspector(rules);
+                    auto copy = bytes;
+                    bool rewritten = false;
+                    BOOST_CHECK(!camo::media::detail::redact_pdf(copy, rewritten, inspector));
+                    BOOST_CHECK(!rewritten && copy == bytes);
+                };
+                simulate("", 2400, "alice@example.org", policy);
+                simulate("0\t0\t30\t30\t17\t\nalice@example.org", 2400, "public", policy);
+                camo::DetectionPolicy deny{camo::load_patterns(Json{{"patterns", {{"deny", {
+                    {"literal", "BLOCKME"}, {"action", "block"}}}}}})};
+                BOOST_CHECK_THROW(simulate("", 2399, "BLOCKME", deny), camo::PolicyBlocked);
+            }
             Json node = {{"mime_type", pdf ? "application/pdf" : "image/png"}, {"data", base64_encode(bytes)}};
             if (!name.starts_with("clean") && !invalid) {
                 camo::DetectionPolicy deny{camo::load_patterns(Json{{"patterns", {{"deny", {

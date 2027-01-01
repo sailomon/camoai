@@ -371,6 +371,7 @@ bool paint_page(std::string& bytes, std::string_view mime, bool& rewritten, Mask
     auto recognized = inspect_page(bytes, mime, timeout, masking, boxes);
     if (!recognized || (native && (native->width != recognized->width || native->height != recognized->height))) {
         if (native) (void)masking.has_detection(native->text);
+        if (recognized) (void)masking.has_detection(recognized->text);
         return false;
     }
 
@@ -419,7 +420,8 @@ with Image.open(path, formats=['PNG', 'JPEG']) as src:
     }
     return true;
     };
-    if (!append(native) || !append(&*recognized)) return false;
+    const bool native_ok = append(native);
+    if (!append(&*recognized) || !native_ok) return false;
     if (args.size() == fixed_args) return true;
     if (masking.shadow()) return false;
     auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
@@ -493,22 +495,28 @@ with pdf.open(sys.argv[1], filetype='pdf') as doc:
         auto row = take_line(input);
         size_t text_size = 0, image_size = 0;
         if (!take_number(row, text_size) || !take_number(row, image_size) ||
-            text_size > masking.privacy.ocr_max_output_bytes || text_size > input.size() ||
+            text_size > input.size() ||
             image_size > input.size() - text_size) return false;
-        auto native = parse_tsv(input.substr(0, text_size));
+        auto native = text_size <= masking.privacy.ocr_max_output_bytes
+            ? parse_tsv(input.substr(0, text_size)) : std::nullopt;
         input.remove_prefix(text_size);
         std::string png(input.substr(0, image_size));
         input.remove_prefix(image_size);
         bool changed = false;
-        if (!native || !paint_page(png, "image/png", changed, masking, left(), &*native)) {
+        if (!native) {
+            valid = false;
+            (void)inspect_embedded_image(png, left(), masking);
+            continue;
+        }
+        if (!paint_page(png, "image/png", changed, masking, left(), &*native)) {
             valid = false;
             continue;
         }
         if (changed) {
             std::vector<std::string> boxes;
             auto check = inspect_page(png, "image/png", left(), masking, boxes);
-            if (!check || check->width != native->width || check->height != native->height ||
-                masking.has_detection(check->text) || !boxes.empty()) valid = false;
+            if (!check || masking.has_detection(check->text) || !boxes.empty() ||
+                check->width != native->width || check->height != native->height) valid = false;
         }
         if (!valid) continue;
         clean += std::to_string(png.size()) + ' ' + std::string(row) + '\n';
