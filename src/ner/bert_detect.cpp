@@ -8,6 +8,7 @@
 #include "structured_recovery.hpp"
 #include "detection/work_sharing.hpp"
 
+#include <re2/re2.h>
 #include <algorithm>
 #include <map>
 #include <string>
@@ -191,6 +192,48 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
         }
         flush();
         if (recheck_enabled_ && recheck_max_fragments_ > 0) recheck(text, stitched, decoded);
+        // Long windows can suppress an entire record ID. Retry compact fields
+        // in isolation, requiring model evidence across the full value.
+        if (count > 1 && text.find(':') != std::string_view::npos) {
+            static const RE2 field(
+                R"((?:^|\s)((?i:numer pacjenta|nr pacjenta|id pacjenta|patient id|record id):[ \t]{0,8}([A-Za-z0-9][A-Za-z0-9-]{4,30}[A-Za-z0-9])\.?)(?:$|[\s,;]))");
+            std::string_view remaining = text, context, value;
+            // Bound both the coverage checks and additional model calls.
+            for (unsigned i = 0; i < 8 && RE2::FindAndConsume(&remaining, field, &context, &value); ++i) {
+                // The separator can also introduce the next field.
+                const auto base = static_cast<std::size_t>(context.data() - text.data());
+                remaining = text.substr(base + context.size());
+                const auto start = static_cast<std::size_t>(value.data() - text.data());
+                const auto end = start + value.size();
+                if (value.find_first_of("0123456789") == value.npos ||
+                    std::any_of(decoded.begin(), decoded.end(), [&](const Detection& d) {
+                        return d.start <= start && end <= d.end && d.label == "record_id";
+                    })) continue;
+                const auto isolated = tokenizer_->tokenize(context);
+                if (isolated.empty() || isolated.size() > capacity) continue;
+                ++inferences_;
+                std::vector<WindowToken> tokens;
+                run_window(isolated, 0, isolated.size(), tokens, nullptr);
+                auto covered = start;
+                bool redact = false;
+                float confidence = 1;
+                for (const auto& token : tokens) {
+                    if (base + token.end <= start || base + token.start >= end) continue;
+                    if (!token.active || base + token.start > covered) break;
+                    const auto& label = labels_[token.label];
+                    if (!std::string_view(label.tag).ends_with("-RECORD_ID") ||
+                        label.action == Action::allow) break;
+                    if (label.action == Action::block) throw PolicyBlocked();
+                    redact |= label.action == Action::redact;
+                    confidence = std::min(confidence, static_cast<float>(token.probability));
+                    covered = base + token.end;
+                }
+                if (covered >= end) {
+                    decoded.push_back({start, end, redact, false, 0, confidence, DetectionSource::ner});
+                    decoded.back().label = "record_id";
+                }
+            }
+        }
         std::sort(decoded.begin(), decoded.end(), [](const Detection& a, const Detection& b) {
             return a.start < b.start || (a.start == b.start && a.end < b.end);
         });
