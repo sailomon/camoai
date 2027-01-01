@@ -9,6 +9,7 @@
 /AGENTS.md
 /opencode.json
 __pycache__/
+/.cache/
 /tests/fixtures/test_camo.jsonl
 /tests/fixtures/test_competitor.jsonl
 /tests/fixtures/test_corpus.jsonl
