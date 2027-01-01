@@ -776,6 +776,19 @@ while h:=s.read(8):
     auto first = run("a");
     BOOST_REQUIRE(first.ends_with(":a"));
     BOOST_CHECK_EQUAL(first, run("a"));
+    {
+        std::string path = std::string("PATH=") + std::getenv("PATH");
+        std::string lang = "LANG=C";
+        char* env[]{path.data(), lang.data(), nullptr};
+        auto second = pool->run(command, env, 3000, 128, "a");
+        BOOST_REQUIRE(second);
+        BOOST_CHECK_NE(*second, first);
+        BOOST_CHECK_EQUAL(first, run("a"));
+        auto alternate = command;
+        alternate.push_back("alternate");
+        BOOST_REQUIRE(pool->run(alternate, env, 3000, 128, "b"));
+        BOOST_CHECK_EQUAL(first, run("a"));
+    }
     BOOST_CHECK(run("crash").empty());
     BOOST_CHECK_NE(first, run("a"));
     BOOST_CHECK(run("hang", 100).empty());

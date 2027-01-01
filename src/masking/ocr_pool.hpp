@@ -24,7 +24,8 @@ class OcrPool {
         int fd = -1;
         pid_t pid = -1;
         uint32_t serial = 0;
-        std::vector<std::string> key;
+        std::vector<std::string> key, environment;
+        Time::time_point last_used{};
         ~Worker() { reset(); }
         void reset() {
             if (fd >= 0) close(fd);
@@ -103,12 +104,23 @@ public:
     std::optional<std::string> run(const std::vector<std::string>& command, char** env,
                                    unsigned timeout, unsigned limit, std::string_view input) {
         auto deadline = Time::now() + std::chrono::milliseconds(timeout);
+        if (command.empty() || !timeout || !limit || input.empty() || input.size() > UINT32_MAX)
+            return std::nullopt;
+        std::vector<std::string> environment;
+        for (auto item = env; item && *item; ++item) environment.emplace_back(*item);
+        const auto matches = [&](const Worker& w) {
+            return w.fd >= 0 && w.key == command && w.environment == environment;
+        };
         Worker* slot = nullptr;
         std::unique_lock lock(mutex);
         if (!available.wait_until(lock, deadline, [&] {
             for (auto& w : workers) if (!w.busy) {
-                slot = &w;
-                if (w.key == command) break;
+                if (matches(w)) {
+                    slot = &w;
+                    break;
+                }
+                if (!slot || w.fd < 0 || (slot->fd >= 0 && w.last_used < slot->last_used))
+                    slot = &w;
             }
             return slot != nullptr;
         })) return std::nullopt;
@@ -127,8 +139,11 @@ public:
             }
         } lease{*this, w};
         pollfd event{w.fd, POLLIN, 0};
-        if ((w.fd < 0 || w.key != command || poll(&event, 1, 0) != 0) && !w.start(command, env))
-            return std::nullopt;
+        if (Time::now() >= deadline) return std::nullopt;
+        if (!matches(w) || poll(&event, 1, 0) != 0) {
+            if (!w.start(command, env)) return std::nullopt;
+            w.environment = std::move(environment);
+        }
         uint32_t frame[]{htonl(++w.serial), htonl(static_cast<uint32_t>(input.size()))};
         if (!w.transfer(frame, sizeof frame, true, deadline) ||
             !w.transfer(const_cast<char*>(input.data()), input.size(), true, deadline) ||
@@ -136,6 +151,8 @@ public:
             !ntohl(frame[1]) || ntohl(frame[1]) > limit) return std::nullopt;
         std::string output(ntohl(frame[1]), '\0');
         if (!w.transfer(output.data(), output.size(), false, deadline)) return std::nullopt;
+        w.last_used = Time::now();
+        if (w.last_used >= deadline) return std::nullopt;
         lease.success = true;
         return output;
     }
