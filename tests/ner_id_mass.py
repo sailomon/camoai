@@ -34,7 +34,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
     parser.add_argument('config', type=Path, help='MiniLM config providing tokenizer and architecture')
-    parser.add_argument('--enabled', action='store_true')
     args = parser.parse_args()
     model = json.loads(args.config.read_text())['ner']['models']['privaite']
     metadata = json.loads((args.config.parent / model['config']).read_text())
@@ -55,7 +54,7 @@ def main():
                 Path(model['config']).write_text(json.dumps(metadata))
                 output = subprocess.check_output([args.binary], text=True, input='"ABC"\n',
                                                  env=dict(os.environ, CAMOAI_CONFIG=str(config)))
-                pooled = args.enabled and boundary == 'B' and winner == peer and winner in ('mask', 'redact')
+                pooled = boundary == 'B' and winner == peer and winner in ('mask', 'redact')
                 expected = [[0, 3, winner]] if pooled else []
                 assert json.loads(output) == expected, (winner, peer, boundary, output)
 

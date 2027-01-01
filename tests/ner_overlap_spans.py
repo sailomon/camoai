@@ -18,7 +18,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
     parser.add_argument('config', type=Path)
-    parser.add_argument('--enabled', action='store_true')
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
     options, = config['ner']['models'].values()
@@ -68,11 +67,10 @@ def main():
         output = subprocess.check_output([args.binary], input=json.dumps(text) + '\n',
                                          text=True, env=dict(os.environ, CAMOAI_CONFIG=str(path)))
     spans = json.loads(output)
-    expected = [[25, 34, 'mask'], [270, 274, 'redact'], [1220, 1224, 'redact'],
+    expected = [[25, 34, 'mask'], [270, 274, 'redact'], [975, 984, 'mask'],
+                [1150, 1159, 'redact'], [1220, 1224, 'redact'],
                 [2100, 2109, 'redact'], [2120, 2124, 'mask'],
                 [2135, 2144, 'mask'], [2170, 2174, 'mask'], [2215, 2219, 'mask']]
-    if args.enabled:
-        expected[2:2] = [[975, 984, 'mask'], [1150, 1159, 'redact']]
     assert spans == expected, spans
 
 

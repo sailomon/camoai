@@ -1,6 +1,6 @@
 # Eksperymenty P0 z MiniLM
 
-Pozostawiamy dotychczasowe ustawienia. Merge poprawia F2, ale traci wcześniej chronione bajty. Agregacja ID przynosi niewielki zysk i nie rozwiązuje przypadku z ABC na pozycji 380.
+Historyczny raport P0. Opisane tu flagi i opcja `--enabled` testów dotyczą wersji `063bf9e`. Obecnie używamy [overlapu 0,65](ner-overlap.md) i agregacji ID. Merge poprawia F2, ale traci wcześniej chronione bajty. Agregacja ID przynosi niewielki zysk i nie rozwiązuje przypadku z ABC na pozycji 380.
 
 ## Metoda
 

@@ -54,7 +54,7 @@ Próby 650 tokenów z recheckiem dla B, K i C nie zmieniły wyniku. John Smith 1
 
 ## Odtworzenie
 
-Standardowa kompilacja bez makr eksperymentalnych. Korpusy w `~/.cache/privaite-bench/corpora`, regexy w `../pii-ner/reports/v2/bench/regex_spans.jsonl`, konfiguracje `../pii-ner/camoai-*-ane.json`. Użyto pyarrow 27.0.0, tokenizers 0.23.3 i numpy 2.5.5.
+Do odtworzenia historycznej bazy użyj standardowej kompilacji `063bf9e`. Nowsza wersja włącza [overlap i agregację ID](ner-overlap.md). Korpusy w `~/.cache/privaite-bench/corpora`, regexy w `../pii-ner/reports/v2/bench/regex_spans.jsonl`, konfiguracje `../pii-ner/camoai-*-ane.json`. Użyto pyarrow 27.0.0, tokenizers 0.23.3 i numpy 2.5.5.
 
 ```sh
 cmake --build build --target camo_exact_spans -j8

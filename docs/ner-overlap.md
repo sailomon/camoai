@@ -1,8 +1,19 @@
 # Dodawanie encji z nakładających się okien MiniLM
 
-Eksperyment jest domyślnie wyłączony. `CAMOAI_EXPERIMENT_OVERLAP_SPANS` w `src/ner/bert_detect.cpp` zostawia cięcie w połowie, dekodowanie, recheck i odzyskiwanie powtórzeń bez zmian. Dopiero do posortowanego wyniku dodaje rozłączne zakresy. Nie uruchamia modelu ani nie zmienia listy fragmentów do rechecku. Zachowanie bazowych detekcji jest własnością tego etapu. Dalej w potoku pokrycie trzeba sprawdzać na wyniku końcowym.
+Standardowa kompilacja używa progu 0,65 dla dodatkowych encji oraz agregacji RECORD_ID i GOV_ID. Usunięto wariant M przesuwający cięcie. Kod w `src/ner/bert_detect.cpp` zostawia cięcie w połowie, dekodowanie, recheck i odzyskiwanie powtórzeń bez zmian. Dopiero do posortowanego wyniku dodaje rozłączne zakresy. Nie uruchamia modelu ani nie zmienia listy fragmentów do rechecku. Zachowanie bazowych detekcji jest własnością tego etapu. Dalej w potoku pokrycie trzeba sprawdzać na wyniku końcowym.
 
 Kandydat musi zaczynać się od B lub S, zawierać tylko zgodne kontynuacje I, mieścić się wewnątrz wspólnego zakresu i kończyć przed nieaktywnym tokenem. Obie granice muszą wypadać poza wnętrzem słowa. Obowiązuje minimum prawdopodobieństwa po tokenach, ta sama akcja mask lub redact i brak sprzecznej aktywnej etykiety w drugim oknie. Brak aktywności drugiego okna nie jest potwierdzeniem. Kandydat nie może zmieniać zakresu ani akcji już zaakceptowanych detekcji. To konserwatywny wariant dla BIO z P0. Pomija między innymi ciągi zakończone E, stykające się encje i częściowo pokryte identyfikatory.
+
+## Standardowy wariant z agregacją ID
+
+Porównanie z bazą `063bf9e` na 1607 dokumentach ner_regex według [P0](ner-p0.md), z recheckiem i progiem bazowym 0,50. W każdym modelu zachowano wszystkie maskowane bajty bazy i samego overlapu, także przed dodaniem regexów. To wynik na tym zbiorze. Na 109 dokumentach bez adnotacji przybyły tylko 4 znaki FP w v7. W v9 sama agregacja dodała 17 znaków FP bez zysku pełnych encji direct.
+
+|Model|P|R|F1|F2|PD|N|FP|Δ N względem bazy|Δ FP względem bazy|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|upstream|.864781|.715038|.752870|.712774|.945720|4496|19595|+2|+155|
+|v7|.849394|.713405|.728186|.696919|.935269|4443|19448|+6|+70|
+|v9|.855631|.707859|.728868|.693747|.934721|4449|18366|+3|+156|
+|v10|.857397|.711228|.730678|.696064|.933509|4442|18254|+5|+231|
 
 ## Diagnoza przesuwania cięcia
 
@@ -45,4 +56,4 @@ S i T nie tracą ani bajtu w żadnej klasie ani poza adnotacjami, również prze
 
 `tests/ner_seam_probe.py` przy 650 tokenach daje we wszystkich wariantach i modelach John Smith 15/15 oraz negatyw abc 0/15. Upstream odzyskuje ABC w M i T tylko przy prefiksie 189. Lipowa 12 ma 2/15 w M i 1/15 w B, S i T. Inne modele mają 0/15 dla ID i adresu. Na pozycji 380 nadal brak aktywnej encji ID do rozszerzenia w obu oknach. Nie dodano rozszerzania granic ani zmian polityki.
 
-Uruchom `../pii-ner/.venv/bin/python tests/ner_overlap_spans.py build/camo_exact_spans ../pii-ner/camoai-privaite-ft-ane.json` dla B, dodaj `--enabled` dla T. Test tworzy tymczasowy model ONNX, sprawdza obie strony cięcia, mask i redact, konflikt aktywnych klas, allow, osierocone I, słabą kontynuację i brzeg okna. Przy zmianie flag przebuduj obiekt `bert_detect.cpp` oraz binarkę. Makra M i T wzajemnie się wykluczają.
+Uruchom `../pii-ner/.venv/bin/python tests/ner_overlap_spans.py build/camo_exact_spans ../pii-ner/camoai-privaite-ft-ane.json` oraz analogicznie `tests/ner_id_mass.py` dla standardowej kompilacji. Test tworzy tymczasowy model ONNX, sprawdza obie strony cięcia, mask i redact, konflikt aktywnych klas, allow, osierocone I, słabą kontynuację i brzeg okna. Historyczne warianty z tabeli można odtworzyć na `063bf9e`.

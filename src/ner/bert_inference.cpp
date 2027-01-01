@@ -125,7 +125,6 @@ void BertDetector::run_window(const std::vector<Piece>& pieces, std::size_t begi
         const auto label_index = static_cast<std::size_t>(best - scores);
         const auto& label = labels_[label_index];
         double probability = 1.0 / sum;
-#ifdef CAMOAI_EXPERIMENT_ID_MASS
         // Preserve the winning category and boundary. Pool only subthreshold
         // evidence for the same action, never an exception or a block decision.
         const std::string_view tag = label.tag;
@@ -144,7 +143,6 @@ void BertDetector::run_window(const std::vector<Piece>& pieces, std::size_t begi
                 break;
             }
         }
-#endif
 #ifdef CAMOAI_TEST_NER_DISTRIBUTION
         if (!probe) {
             std::string row = std::to_string(pieces.size()) + " " + std::to_string(begin) + " " +
