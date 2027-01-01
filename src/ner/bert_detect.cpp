@@ -115,10 +115,49 @@ void BertDetector::detect(std::string_view text, std::vector<Detection>& matches
             std::vector<std::size_t> shared(windows.size() - 1);
             for (std::size_t r = 0; r + 1 < windows.size(); ++r)
                 shared[r] = shared_run(windows[r], windows[r + 1], overlap);
+#ifdef CAMOAI_EXPERIMENT_ENTITY_MERGE
+            auto cuts = shared;
+            for (auto& cut : cuts) cut /= 2;
+            // Move a seam only across matching offsets. Never drop an active
+            // token or change its category to gain coverage elsewhere.
+            auto inside = [&](const auto& tokens, std::size_t i) {
+                if (!i || i == tokens.size()) return false;
+                const auto& a = tokens[i - 1];
+                const auto& b = tokens[i];
+                if (!a.active || !b.active) return false;
+                const std::string_view x = labels_[a.label].tag, y = labels_[b.label].tag;
+                return (x.front() == 'B' || x.front() == 'I') &&
+                       (y.front() == 'I' || y.front() == 'E') && x.substr(2) == y.substr(2);
+            };
+            for (std::size_t r = 0; r < shared.size(); ++r) {
+                const auto& left = windows[r];
+                const auto& right = windows[r + 1];
+                const auto n = shared[r], start = left.size() - n, mid = n / 2;
+                int best = inside(left, start + mid) || inside(right, mid) ? -1 : 0;
+                for (int direction : {-1, 1}) {
+                    int gain = 0;
+                    for (auto cut = mid; direction < 0 ? cut > 0 : cut < n;) {
+                        const auto i = direction < 0 ? --cut : cut++;
+                        const auto& old = direction < 0 ? left[start + i] : right[i];
+                        const auto& next = direction < 0 ? right[i] : left[start + i];
+                        if (old.active && (!next.active || old.label != next.label)) break;
+                        gain += next.active && !old.active;
+                        if (gain <= best || inside(left, start + cut) || inside(right, cut)) continue;
+                        // At an outer edge the other half of an entity is unobservable.
+                        if ((!cut && right.front().active) || (cut == n && left.back().active)) continue;
+                        cuts[r] = cut;
+                        best = gain;
+                    }
+                }
+            }
+            auto seam = [&](std::size_t r) { return cuts[r]; };
+#else
+            auto seam = [&](std::size_t r) { return shared[r] / 2; };
+#endif
             for (std::size_t r = 0; r < windows.size(); ++r) {
-                const auto head = r > 0 ? shared[r - 1] / 2 : 0;
+                const auto head = r > 0 ? seam(r - 1) : 0;
                 auto tail = windows[r].size();
-                if (r + 1 < windows.size()) tail -= shared[r] - shared[r] / 2;
+                if (r + 1 < windows.size()) tail -= shared[r] - seam(r);
                 if (head < tail)
                     stitched.insert(stitched.end(), windows[r].begin() + head, windows[r].begin() + tail);
             }
