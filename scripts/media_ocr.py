@@ -69,6 +69,7 @@ ENGINES = {'tesseract': tesseract, 'rapidocr': rapidocr}
 def recognize(image, args):
     uncertain = []
     saw_empty = False
+    failed = False
     for name in args.engines.split(','):
         try:
             words = list(ENGINES[name](image, args))
@@ -86,10 +87,11 @@ def recognize(image, args):
                 continue
             return uncertain + words
         except Exception:
+            failed = True
             continue
     # A successful empty scan may still have handwriting. Do not recover
     # from failed engines or suppress low-confidence print evidence.
-    if saw_empty and not uncertain and args.handwriting_model is not None:
+    if saw_empty and not failed and not uncertain and args.handwriting_model is not None:
         return []
     raise ValueError('OCR unavailable')
 

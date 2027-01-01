@@ -11,6 +11,36 @@ import tempfile
 
 from PIL import Image, ImageDraw, ImageFont
 
+sys.path.insert(0, str(Path('scripts').resolve()))
+from media_ocr import ENGINES, recognize
+
+saved_engines = dict(ENGINES)
+try:
+    def empty(image, args):
+        return iter(())
+
+    def fail(image, args):
+        raise RuntimeError('unavailable')
+
+    class Arguments:
+        engines = ''
+        retry_empty = True
+        min_confidence = 0
+        handwriting_model = '/model'
+
+    ENGINES.update(empty=empty, fail=fail)
+    for engines, ok in [('empty', True), ('empty,fail', False)]:
+        Arguments.engines = engines
+        try:
+            result = recognize(None, Arguments())
+        except ValueError:
+            assert not ok
+        else:
+            assert ok and result == []
+finally:
+    ENGINES.clear()
+    ENGINES.update(saved_engines)
+
 binary, tessdata, model, sample = map(Path, sys.argv[1:])
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
