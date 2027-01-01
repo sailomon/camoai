@@ -3,6 +3,9 @@
 
 #ifdef CAMOAI_WITH_ONNX
 #include "bert_detector.hpp"
+#ifdef CAMOAI_TEST_NER_DISTRIBUTION
+#include <cstdio>
+#endif
 #include "ner/ner_context.hpp"
 #include "detection/work_sharing.hpp"
 
@@ -122,6 +125,15 @@ void BertDetector::run_window(const std::vector<Piece>& pieces, std::size_t begi
         const auto label_index = static_cast<std::size_t>(best - scores);
         const auto& label = labels_[label_index];
         const double probability = 1.0 / sum;
+#ifdef CAMOAI_TEST_NER_DISTRIBUTION
+        if (!probe) {
+            std::string row = std::to_string(pieces.size()) + " " + std::to_string(begin) + " " +
+                std::to_string(i) + " " + std::to_string(pieces[i].start) + " " + std::to_string(pieces[i].end);
+            for (std::size_t j = 0; j < labels_.size(); ++j)
+                row += " " + labels_[j].tag + "=" + std::to_string(std::exp(scores[j] - *best) / sum);
+            std::fprintf(stderr, "%s\n", row.c_str());
+        }
+#endif
 #ifdef CAMOAI_TEST_NER_TRACE
         if (!probe) std::cout << begin << ' ' << i << ' ' << label_index << ' '
                               << std::setprecision(17) << probability << '\n';
