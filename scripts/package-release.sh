@@ -118,14 +118,85 @@ if [ "$platform" = "linux" ]; then
 
     # Stage ONNX Runtime libraries (including providers shared libraries)
     # before dependency discovery so the binary's bundled RPATH can resolve
-    # them from bundle/lib.
+    # them from bundle/lib. Preserve symlink chains: copy real files before
+    # links, never chmod a symlink (chmod follows it to a target that may not
+    # be staged yet, aborting under set -e), and verify every link resolves
+    # inside bundle/lib.
     if [ -n "$onnxruntime_root" ]; then
+        ort_link_target() {
+            local target
+            target=$(readlink "$1") || return 1
+            case "$target" in
+                ./*) target=${target#./} ;;
+            esac
+            case "$target" in
+                ""|/*|*/*|..) return 1 ;;
+            esac
+            printf '%s\n' "$target"
+        }
+
+        stage_ort_entry() {
+            local src=$1
+            local base dest
+            base=$(basename "$src")
+            dest="$bundle/lib/$base"
+            if [ -L "$src" ]; then
+                if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+                    cp -P "$src" "$dest" || return 1
+                fi
+            elif [ ! -e "$dest" ]; then
+                cp -L "$src" "$dest" || return 1
+                chmod u+w "$dest" || return 1
+            fi
+        }
+
+        stage_ort_chain() {
+            local src=$1
+            local dir target link next hops=0
+            dir=$(dirname "$src")
+            target=$src
+            while [ -L "$target" ]; do
+                next=$(ort_link_target "$target") || return 1
+                target="$dir/$next"
+                hops=$((hops + 1))
+                [ "$hops" -le 16 ] || return 1
+            done
+            [ -f "$target" ] || return 1
+            stage_ort_entry "$target" || return 1
+            link=$src
+            while [ -L "$link" ]; do
+                next=$(ort_link_target "$link") || return 1
+                stage_ort_entry "$link" || return 1
+                link="$dir/$next"
+            done
+        }
+
+        verify_ort_lib() {
+            local current=$1
+            local next hops=0
+            while [ -L "$bundle/lib/$current" ]; do
+                next=$(ort_link_target "$bundle/lib/$current") || return 1
+                current=$next
+                hops=$((hops + 1))
+                [ "$hops" -le 16 ] || return 1
+            done
+            [ -f "$bundle/lib/$current" ]
+        }
+
         for lib in "$onnxruntime_root"/lib/libonnxruntime*.so*; do
-            [ -e "$lib" ] || continue
+            [ -e "$lib" ] || [ -L "$lib" ] || continue
+            if ! stage_ort_chain "$lib"; then
+                echo "Invalid ONNX Runtime library or symlink chain: $lib" >&2
+                exit 1
+            fi
+        done
+
+        for lib in "$onnxruntime_root"/lib/libonnxruntime*.so*; do
+            [ -e "$lib" ] || [ -L "$lib" ] || continue
             base=$(basename "$lib")
-            if [ ! -e "$bundle/lib/$base" ]; then
-                cp -P "$lib" "$bundle/lib/$base"
-                chmod u+w "$bundle/lib/$base"
+            if ! verify_ort_lib "$base"; then
+                echo "Unresolved ONNX Runtime library in bundle: $base" >&2
+                exit 1
             fi
         done
     fi
@@ -134,6 +205,7 @@ if [ "$platform" = "linux" ]; then
     # staged ONNX Runtime libraries and the relocatable RPATHs.
     for lib in "$bundle"/lib/*; do
         [ -f "$lib" ] || continue
+        [ ! -L "$lib" ] || continue
         patchelf --set-rpath '$ORIGIN' "$lib"
     done
     patchelf --set-rpath '$ORIGIN/../lib' "$bundle/bin/camoai"
@@ -163,6 +235,7 @@ if [ "$platform" = "linux" ]; then
 
     for lib in "$bundle"/lib/*; do
         [ -f "$lib" ] || continue
+        [ ! -L "$lib" ] || continue
         patchelf --set-rpath '$ORIGIN' "$lib"
     done
     patchelf --set-rpath '$ORIGIN/../lib' "$bundle/bin/camoai"
