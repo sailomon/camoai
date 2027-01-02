@@ -8,13 +8,15 @@ python3 tests/test_ablation.py
 python3 scripts/benchmark_ablation.py --repeats 10
 ```
 
-The script starts a fresh test process per variant using the [example profile](../examples/camoai.ner.privaite.example.json), with cache disabled, repeated mentions enabled and recheck margin 0.3. It streams 13 fixed synthetic requests through pipes. Fragments in one request share masking state. The [fixtures](../scripts/benchmark_ablation.py) include English, Polish and Finnish names, filenames, credentials, IDs and negative controls. The report contains aggregates only. Only configuration goes to temporary disk.
+The script starts a fresh test process per variant using the [example profile](../examples/camoai.ner.example.json), with cache disabled, repeated mentions enabled and recheck margin 0.3. It streams 13 fixed synthetic requests through pipes. Fragments in one request share masking state. The [fixtures](../scripts/benchmark_ablation.py) include English, Polish and Finnish names, filenames, credentials, IDs and negative controls. The report contains aggregates only. Only configuration goes to temporary disk.
 
 Each bracketed character in the fixtures counts toward recall, including spaces within full names. Precision counts the fraction of all masked or redacted characters inside these labels. Both use pooled Unicode code points converted from exact byte spans. One warm-up pass precedes ten measured passes. Timing spans the write through the final reply for each request, including pipe and JSON overhead. Startup, scoring and HTTP are excluded. The script checks per-fragment counts across passes.
 
 ## Local run
 
-Release build on macOS arm64, ONNX Runtime 1.22.0, four inference threads, MiniLM int8 SHA-256 `35cb6a950f5b278e7e1b351a7a8b2c5abd568748b85cfdf86765bff4b5a81fe8`. Deltas are disabled minus all, in percentage points and milliseconds. JSON also includes mean latency.
+These results were measured on the earlier `privaite-pii-minilm` `model_int8.onnx` checkpoint (SHA-256 `35cb6a950f5b278e7e1b351a7a8b2c5abd568748b85cfdf86765bff4b5a81fe8`), not on the current CamoAI PII model pinned in [`scripts/camoai_assets.json`](../scripts/camoai_assets.json) (SHA-256 `23e3d512a5552dba75d55d89083477f4cf4a7d76303a9f9623e28b4153571fa9`). The example profile above now points to the current checkpoint, so the table has not been re-measured against it.
+
+Release build on macOS arm64, ONNX Runtime 1.22.0, four inference threads. Deltas are disabled minus all, in percentage points and milliseconds. JSON also includes mean latency.
 
 | Disabled | Precision | Recall | Median ms | Δ precision | Δ recall | Δ median ms |
 |---|---:|---:|---:|---:|---:|---:|
