@@ -998,6 +998,9 @@ if(BUILD_TESTING)
         add_test(NAME config_schema_cli COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_config_schema.py)
         set_tests_properties(config_schema_cli PROPERTIES TIMEOUT 60)
+        add_test(NAME packaging_contracts COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_packaging_contracts.py)
+        set_tests_properties(packaging_contracts PROPERTIES TIMEOUT 60)
         find_program(CAMOAI_OPENSSL openssl)
         if(CAMOAI_OPENSSL)
             add_test(NAME tls_proxy COMMAND ${CAMOAI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_proxy_test.py)

@@ -41,6 +41,10 @@ Secret discovery is opt-in. Paths resolve from the configuration directory. A ru
 
 Entropy detection defaults to off. It measures Shannon entropy in bits per character for mixed-case ASCII tokens with digits, up to 256 characters. Hex strings and common checksum, generated-code and public ID contexts are excluded. This heuristic can miss real keys and flag benign data. Prefer explicit discovery for known values.
 
+## Optional legacy BERT profile
+
+The default [NER example](../examples/camoai.ner.example.json), `scripts/quickstart.sh` and the Homebrew package use the pinned CamoAI PII MiniLM model. The [legacy BERT example](../examples/camoai.ner.bert.example.json) remains available as an optional single-model English profile for the generic WordPiece `bert-base-NER` baseline. Quickstart and Homebrew do not download it: place `model_quantized.onnx`, `vocab.txt` and `config.json` under `build-assets/bert`, then point `CAMOAI_CONFIG` at the example when that baseline is wanted.
+
 ## Detection benchmark
 
 ```sh
