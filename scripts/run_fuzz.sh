@@ -57,7 +57,7 @@ positive_int() {
     esac
 }
 
-mode=time
+mode="time"
 mode_set=0
 time_sec=60
 runs=0
@@ -77,7 +77,7 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || die "--time requires a value"
             positive_int "$2" || die "--time must be a positive integer"
             [ "$mode_set" -eq 0 ] || [ "$mode" = time ] || die "--time and --runs are mutually exclusive"
-            mode=time
+            mode="time"
             mode_set=1
             time_sec="$2"
             shift 2
