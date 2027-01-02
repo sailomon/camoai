@@ -11,9 +11,10 @@ version=""
 platform=""
 arch=""
 out_dir="dist"
+onnxruntime_root=""
 
 usage() {
-    echo "usage: $0 --binary PATH --version VERSION --platform linux|macos --arch ARCH [--out-dir DIR]" >&2
+    echo "usage: $0 --binary PATH --version VERSION --platform linux|macos --arch ARCH [--onnxruntime-root DIR] [--out-dir DIR]" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -32,6 +33,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --arch)
             arch=${2:?}
+            shift 2
+            ;;
+        --onnxruntime-root)
+            onnxruntime_root=${2:?}
             shift 2
             ;;
         --out-dir)
@@ -71,6 +76,10 @@ case "$version" in
         exit 2
         ;;
 esac
+if [ -n "$onnxruntime_root" ] && [ ! -d "$onnxruntime_root/lib" ]; then
+    echo "ONNX Runtime root is missing lib/: $onnxruntime_root" >&2
+    exit 1
+fi
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 name="camoai-${version}-${platform}-${arch}"
@@ -106,6 +115,28 @@ if [ "$platform" = "linux" ]; then
         echo "patchelf is required to package Linux binaries" >&2
         exit 1
     fi
+
+    # Stage ONNX Runtime libraries (including providers shared libraries)
+    # before dependency discovery so the binary's bundled RPATH can resolve
+    # them from bundle/lib.
+    if [ -n "$onnxruntime_root" ]; then
+        for lib in "$onnxruntime_root"/lib/libonnxruntime*.so*; do
+            [ -e "$lib" ] || continue
+            base=$(basename "$lib")
+            if [ ! -e "$bundle/lib/$base" ]; then
+                cp -P "$lib" "$bundle/lib/$base"
+                chmod u+w "$bundle/lib/$base"
+            fi
+        done
+    fi
+
+    # Use the final bundle layout while discovering dependencies so ldd sees
+    # staged ONNX Runtime libraries and the relocatable RPATHs.
+    for lib in "$bundle"/lib/*; do
+        [ -f "$lib" ] || continue
+        patchelf --set-rpath '$ORIGIN' "$lib"
+    done
+    patchelf --set-rpath '$ORIGIN/../lib' "$bundle/bin/camoai"
 
     # Keep glibc and the dynamic loader from the target system; bundle every
     # other shared library and make the bundle self-contained via $ORIGIN.
@@ -171,7 +202,16 @@ elif [ "$platform" = "macos" ]; then
         local dep=$3
         local src base
         case "$dep" in
-            /usr/lib/*|/System/Library/*|@rpath/*|@executable_path/*)
+            @rpath/*)
+                [ -n "$onnxruntime_root" ] || return 0
+                base=$(basename "$dep")
+                src="$onnxruntime_root/lib/$base"
+                if [ -f "$src" ] && [ ! -f "$bundle/lib/$base" ]; then
+                    copy_mac_lib "$src"
+                fi
+                return 0
+                ;;
+            /usr/lib/*|/System/Library/*|@executable_path/*)
                 return 0
                 ;;
             @loader_path/*)
@@ -216,6 +256,15 @@ elif [ "$platform" = "macos" ]; then
         codesign --force --sign - "$lib"
     done
     codesign --force --sign - "$bundle/bin/camoai"
+fi
+
+if [ -n "$onnxruntime_root" ]; then
+    mkdir -p "$bundle/licenses/onnxruntime"
+    for doc in LICENSE ThirdPartyNotices.txt; do
+        if [ -f "$onnxruntime_root/$doc" ]; then
+            cp "$onnxruntime_root/$doc" "$bundle/licenses/onnxruntime/$doc"
+        fi
+    done
 fi
 
 # Verify the packaged executable can start before producing the archive.
