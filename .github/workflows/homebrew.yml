@@ -75,6 +75,20 @@ jobs:
           sha256="$(shasum -a 256 "$archive_path" | awk '{print $1}')"
           echo "url=$archive_url" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+      - name: Verify release archive supports models
+        run: |
+          archive_path="$RUNNER_TEMP/camoai-release.tar.gz"
+          extract_dir="$RUNNER_TEMP/camoai-release-src"
+          rm -rf "$extract_dir"
+          mkdir -p "$extract_dir"
+          tar -xzf "$archive_path" -C "$extract_dir"
+          source_dir="$(find "$extract_dir" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          if [ -z "$source_dir" ] \
+            || [ ! -f "$source_dir/scripts/camoai_assets.json" ] \
+            || ! grep -q 'build-assets/camoai/config.json' "$source_dir/CMakeLists.txt"; then
+            echo "::error::Release archive does not contain the CMake/model support required by Formula/camoai.rb"
+            exit 1
+          fi
       - name: Update formula
         env:
           ARCHIVE_URL: ${{ steps.archive.outputs.url }}
