@@ -179,6 +179,7 @@ fi
 
 version=${tag#v}
 asset="camoai-${version}-${platform}-${arch}.tar.gz"
+model_asset="camoai-pii-minilm.tar.gz"
 base_url="https://github.com/$REPO/releases/download/$tag"
 
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/camoai-install.XXXXXX")
@@ -189,40 +190,48 @@ trap cleanup EXIT INT TERM
 
 echo "Downloading CamoAI $tag for $platform-$arch..."
 curl -fsSL --retry 3 "$base_url/$asset" -o "$tmpdir/$asset"
+echo "Downloading CamoAI PII MiniLM model..."
+curl -fsSL --retry 3 "$base_url/$model_asset" -o "$tmpdir/$model_asset"
 curl -fsSL --retry 3 "$base_url/SHA256SUMS" -o "$tmpdir/SHA256SUMS"
 
-expected=$(awk -v target="$asset" '
-    {
-        name = $2
-        sub(/^\.\//, "", name)
-        if (name == target) {
-            print $1
-            exit
+verify_checksum() {
+    target=$1
+    expected=$(awk -v target="$target" '
+        {
+            name = $2
+            sub(/^\.\//, "", name)
+            if (name == target) {
+                print $1
+                exit
+            }
         }
-    }
-' "$tmpdir/SHA256SUMS")
-if [ -z "$expected" ]; then
-    echo "No checksum entry for $asset in SHA256SUMS" >&2
-    exit 1
-fi
-case "$expected" in
-    *[!0-9a-fA-F]*)
-        echo "Invalid checksum entry for $asset in SHA256SUMS" >&2
+    ' "$tmpdir/SHA256SUMS")
+    if [ -z "$expected" ]; then
+        echo "No checksum entry for $target in SHA256SUMS" >&2
         exit 1
-        ;;
-esac
-if [ "${#expected}" -ne 64 ]; then
-    echo "Invalid checksum entry for $asset in SHA256SUMS" >&2
-    exit 1
-fi
+    fi
+    case "$expected" in
+        *[!0-9a-fA-F]*)
+            echo "Invalid checksum entry for $target in SHA256SUMS" >&2
+            exit 1
+            ;;
+    esac
+    if [ "${#expected}" -ne 64 ]; then
+        echo "Invalid checksum entry for $target in SHA256SUMS" >&2
+        exit 1
+    fi
 
-(
-    cd "$tmpdir"
-    printf '%s  %s\n' "$expected" "$asset" | sha256_check >/dev/null
-) || {
-    echo "Checksum verification failed for $asset" >&2
-    exit 1
+    (
+        cd "$tmpdir"
+        printf '%s  %s\n' "$expected" "$target" | sha256_check >/dev/null
+    ) || {
+        echo "Checksum verification failed for $target" >&2
+        exit 1
+    }
 }
+
+verify_checksum "$asset"
+verify_checksum "$model_asset"
 
 tar -xzf "$tmpdir/$asset" -C "$tmpdir"
 bundle="$tmpdir/camoai-${version}-${platform}-${arch}"
@@ -230,6 +239,15 @@ if [ ! -x "$bundle/bin/camoai" ]; then
     echo "Archive $asset does not contain bin/camoai" >&2
     exit 1
 fi
+
+mkdir -p "$tmpdir/model"
+tar -xzf "$tmpdir/$model_asset" -C "$tmpdir/model"
+for required in config.json tokenizer.json model_int8.onnx camoai.ner.json LICENSE NOTICE; do
+    if [ ! -f "$tmpdir/model/$required" ]; then
+        echo "Model archive $model_asset does not contain $required" >&2
+        exit 1
+    fi
+done
 
 libexec="$PREFIX/lib/camoai"
 bindir="$PREFIX/bin"
@@ -243,12 +261,18 @@ for doc in LICENSE NOTICE RUNNING.md; do
         cp "$bundle/$doc" "$staged/"
     fi
 done
+mkdir -p "$staged/models/camoai"
+cp -R "$tmpdir/model/." "$staged/models/camoai/"
 rm -rf "$libexec"
 mv "$staged" "$libexec"
 
 wrapper="$bindir/camoai"
 cat > "$wrapper" <<EOF
 #!/bin/sh
+if [ -z "\${CAMOAI_CONFIG:-}" ] && [ -f "$libexec/models/camoai/camoai.ner.json" ]; then
+    CAMOAI_CONFIG="$libexec/models/camoai/camoai.ner.json"
+    export CAMOAI_CONFIG
+fi
 exec "$libexec/bin/camoai" "\$@"
 EOF
 chmod 755 "$wrapper"

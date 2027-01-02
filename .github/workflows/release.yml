@@ -113,21 +113,29 @@ jobs:
             uname_arch: x86_64
             runner: ubuntu-24.04
             cxx: g++-14
+            runtime: onnxruntime-linux-x64-1.22.0
+            runtime_sha256: 8344d55f93d5bc5021ce342db5f62079daf39aaafb5d311a451846228be49b3
           - platform: linux
             arch: arm64
             uname_arch: aarch64
             runner: ubuntu-24.04-arm
             cxx: g++-14
+            runtime: onnxruntime-linux-aarch64-1.22.0
+            runtime_sha256: bb76395092d150b52c7092dc6b8f2fe4d80f0f3bf0416d2f269193e347e24702
           - platform: macos
             arch: arm64
             uname_arch: arm64
             runner: macos-15
             cxx: clang++
+            runtime: onnxruntime-osx-arm64-1.22.0
+            runtime_sha256: cab6dcbd77e7ec775390e7b73a8939d45fec3379b017c7cb74f5b204c1a1cc07
           - platform: macos
             arch: x86_64
             uname_arch: x86_64
             runner: macos-15-intel
             cxx: clang++
+            runtime: onnxruntime-osx-x86_64-1.22.0
+            runtime_sha256: e4ec94a7696de74fb1b12846569aa94e499958af6ffa186022cfde16c9d617f0
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,6 +166,20 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.arch }}-release-deps-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.arch }}-release-deps-
+      - name: Fetch ONNX Runtime
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+          RUNTIME_SHA256: ${{ matrix.runtime_sha256 }}
+        run: |
+          mkdir -p build-assets
+          curl -fsSL --retry 3 "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/${RUNTIME}.tgz" \
+            -o build-assets/ort.tgz
+          if command -v sha256sum >/dev/null 2>&1; then
+            printf '%s  %s\n' "${RUNTIME_SHA256}" build-assets/ort.tgz | sha256sum -c -
+          else
+            printf '%s  %s\n' "${RUNTIME_SHA256}" build-assets/ort.tgz | shasum -a 256 -c -
+          fi
+          tar -xzf build-assets/ort.tgz -C build-assets
       - name: Configure
         env:
           CXX: ${{ matrix.cxx }}
@@ -166,6 +188,7 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
             -DCAMOAI_ENABLE_LTO=ON -DCAMOAI_ENABLE_NATIVE_ARCH=OFF \
             -DCAMOAI_STATIC_ZLIB_ZSTD_YAML=ON \
+            -DCAMOAI_ONNXRUNTIME_ROOT="$PWD/build-assets/${{ matrix.runtime }}" \
             -DCMAKE_INSTALL_PREFIX="$PWD/stage"
       - name: Build
         run: cmake --build build --parallel 2 --target camoai
@@ -186,6 +209,7 @@ jobs:
             --version "$VERSION" \
             --platform "$PLATFORM" \
             --arch "$ARCH" \
+            --onnxruntime-root "$PWD/build-assets/${{ matrix.runtime }}" \
             --out-dir dist
       - name: Verify packaged archive
         env:
@@ -238,6 +262,16 @@ jobs:
             -o "dist/camoai-${VERSION}-source.tar.gz" HEAD
       - name: Stage installer
         run: cp install.sh dist/install.sh
+      - name: Stage PII MiniLM model assets
+        run: |
+          python3 scripts/fetch_camoai_model.py --dest build-assets/camoai
+          python3 scripts/fetch_camoai_model.py --dest build-assets/camoai --check
+          stage_model="$(mktemp -d)"
+          trap 'rm -rf "$stage_model"' EXIT
+          cp -R build-assets/camoai/. "$stage_model/"
+          sed 's#\.\./build-assets/camoai/##g' \
+            examples/camoai.ner.example.json > "$stage_model/camoai.ner.json"
+          tar -czf dist/camoai-pii-minilm.tar.gz -C "$stage_model" .
       - name: Generate checksums
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -274,9 +308,10 @@ jobs:
             echo "curl -fsSL https://raw.githubusercontent.com/sailomon/camoai/main/install.sh | sh"
             echo "\`\`\`"
             echo
-            echo "The installer detects the platform, downloads the matching archive,"
-            echo "verifies it against \`SHA256SUMS\` and installs into \`\$HOME/.local\`"
-            echo "(override with \`CAMOAI_PREFIX\`; pin a release with \`CAMOAI_VERSION=${VERSION}\`)."
+            echo "The installer detects the platform, downloads the matching archive"
+            echo "and the pinned PII model, verifies both against \`SHA256SUMS\` and"
+            echo "installs into \`\$HOME/.local\` (override with \`CAMOAI_PREFIX\`; pin"
+            echo "a release with \`CAMOAI_VERSION=${VERSION}\`)."
             echo
             echo "## Downloads"
             echo
@@ -294,6 +329,7 @@ jobs:
             if grep -qx macos-x86_64 available-targets.txt; then
               echo "| macOS x86_64 | \`camoai-${VERSION}-macos-x86_64.tar.gz\` |"
             fi
+            echo "| PII model | \`camoai-pii-minilm.tar.gz\` |"
             echo "| Installer | \`install.sh\` |"
             echo "| Source | \`camoai-${VERSION}-source.tar.gz\` |"
             echo "| Checksums | \`SHA256SUMS\` |"

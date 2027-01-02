@@ -143,8 +143,11 @@ sudo dnf install ./camoai-0.1.0-1.x86_64.rpm
 ```
 
 On systems without `dnf`, install the RPM with
-`sudo rpm -Uvh ./camoai-0.1.0-1.x86_64.rpm`. Both packages install
-`/usr/bin/camoai` and documentation under `/usr/share/doc/camoai/`. Runtime
+`sudo rpm -Uvh ./camoai-0.1.0-1.x86_64.rpm`. Packages install
+`/usr/bin/camoai`, documentation under `/usr/share/doc/camoai/`, and the
+pinned CamoAI PII MiniLM model with its NER configuration under
+`/usr/share/camoai/models/camoai/`. To enable it, start with
+`CAMOAI_CONFIG=/usr/share/camoai/models/camoai/camoai.ner.json`. Runtime
 shared-library dependencies are detected automatically when the packages are
 built. Debian/Ubuntu packages suggest `tesseract-ocr`; on RPM-based
 distributions install `tesseract` separately when `privacy.ocr` is enabled,
@@ -170,11 +173,15 @@ brew install camoai
 camoai doctor --json
 ```
 
-The formula builds CamoAI from source with CMake and installs its runtime
-dependencies with Homebrew. It follows Homebrew's shared-library convention,
-so RE2, Abseil, yyjson and the other dependencies are linked dynamically from
-Homebrew rather than statically bundled. Xcode Command Line Tools are required,
-and there are no prebuilt bottles yet. Update an existing installation with
+The formula builds CamoAI from source with CMake, downloads the pinned
+CamoAI PII MiniLM model resources with SHA-256 verification, and installs the
+model and NER configuration under `$(brew --prefix)/share/camoai/models/camoai/`.
+Start with `CAMOAI_CONFIG="$(brew --prefix)/share/camoai/models/camoai/camoai.ner.json"`
+to enable it. The formula installs its runtime dependencies with Homebrew and
+follows Homebrew's shared-library convention, so RE2, Abseil, yyjson and the
+other dependencies are linked dynamically from Homebrew rather than statically
+bundled. Xcode Command Line Tools are required, and there are no prebuilt
+bottles yet. Update an existing installation with
 `brew update && brew upgrade camoai`. New stable GitHub releases update the
 formula automatically through [homebrew.yml](.github/workflows/homebrew.yml),
 which validates it on a hosted macOS runner before committing.
@@ -192,6 +199,7 @@ and ICU stay dynamically linked (and bundled in `lib/`) because static ICU is
 large and ties Unicode data and ABI to the build, while static libcurl would
 pull in TLS, CA-store and distribution-specific transport dependencies; Linux
 archives also bundle OpenSSL. Releases include
+`camoai-pii-minilm.tar.gz` (the pinned model and NER configuration),
 `camoai-VERSION-source.tar.gz`, `install.sh` and a `SHA256SUMS` file.
 
 ### One-line installer
@@ -203,8 +211,10 @@ curl -fsSL https://raw.githubusercontent.com/sailomon/camoai/main/install.sh | s
 ```
 
 The installer detects the platform and architecture, downloads the matching
-archive, verifies it against `SHA256SUMS` and installs the bundle into
-`$HOME/.local/lib/camoai` with a `$HOME/.local/bin/camoai` launcher. Override
+archive and `camoai-pii-minilm.tar.gz`, verifies both against `SHA256SUMS` and
+installs the bundle plus model assets into `$HOME/.local/lib/camoai` with a
+`$HOME/.local/bin/camoai` launcher. The launcher selects the installed
+`camoai.ner.json` automatically unless `CAMOAI_CONFIG` is already set. Override
 the prefix with `CAMOAI_PREFIX=/some/prefix` or pin a release with
 `CAMOAI_VERSION=0.1.0`; the installer also accepts `--prefix` and `--version`.
 Add `$HOME/.local/bin` to `PATH` if it is not already there.
@@ -221,14 +231,18 @@ needed):
 version=0.1.0
 base=https://github.com/sailomon/camoai/releases/latest/download
 curl -fsSLO "$base/camoai-$version-linux-x86_64.tar.gz"
+curl -fsSLO "$base/camoai-pii-minilm.tar.gz"
 curl -fsSLO "$base/SHA256SUMS"
 grep "camoai-$version-linux-x86_64.tar.gz" SHA256SUMS | sha256sum -c -
+grep "camoai-pii-minilm.tar.gz" SHA256SUMS | sha256sum -c -
 tar -xzf "camoai-$version-linux-x86_64.tar.gz"
-CAMOAI_API_KEY=sk-... "./camoai-$version-linux-x86_64/bin/camoai"
+mkdir -p camoai-model && tar -xzf camoai-pii-minilm.tar.gz -C camoai-model
+CAMOAI_CONFIG=./camoai-model/camoai.ner.json \
+  CAMOAI_API_KEY=sk-... "./camoai-$version-linux-x86_64/bin/camoai"
 ```
 
-The executable works from the extracted directory without installing anything
-else; `--help` lists the CLI commands. Optional OCR support uses the `tesseract`
+The executable works from the extracted directory together with the model
+assets; `--help` lists the CLI commands. Optional OCR support uses the `tesseract`
 executable from `PATH` when `privacy.ocr` is configured.
 
 ## Build
@@ -351,7 +365,7 @@ Restart CamoAI after changing environment variables.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CAMOAI_CONFIG` | Unset | Path to a JSON file with proxy settings. Defaults to all built-in detectors. |
+| `CAMOAI_CONFIG` | Unset (installer launcher sets the installed NER profile) | Path to a JSON file with proxy settings. Unset defaults to all built-in detectors. |
 | `CAMOAI_HOST` | `127.0.0.1` | IPv4 listen address. Set to `0.0.0.0` inside a container or when a reverse proxy connects from another network. Host header validation still accepts only `localhost` and `127.0.0.1`. |
 | `CAMOAI_PORT` | `8080` | Listen on this port. Set to `0` to select an available port. |
 | `CAMOAI_UPSTREAM` | `https://api.openai.com/v1` | Provider base URL. CamoAI appends `/chat/completions`. Use HTTPS or local HTTP on `127.0.0.1`. |

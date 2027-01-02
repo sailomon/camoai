@@ -13,7 +13,10 @@ on:
       - LICENSE
       - NOTICE
       - README.md
+      - examples/camoai.ner.example.json
       - packaging/**
+      - scripts/camoai_assets.json
+      - scripts/fetch_camoai_model.py
       - src/**
       - .github/workflows/packages.yml
   workflow_dispatch:
@@ -39,11 +42,15 @@ jobs:
             arch: x86_64
             deb_arch: amd64
             rpm_arch: x86_64
+            runtime: onnxruntime-linux-x64-1.22.0
+            runtime_sha256: 8344d55f93d5bc5021ce342db5f62079daf39aaafb5d311a451846228be49b3
           - name: linux-arm64
             os: ubuntu-24.04-arm
             arch: aarch64
             deb_arch: arm64
             rpm_arch: aarch64
+            runtime: onnxruntime-linux-aarch64-1.22.0
+            runtime_sha256: bb76395092d150b52c7092dc6b8f2fe4d80f0f3bf0416d2f269193e347e24702
     env:
       CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
     steps:
@@ -76,12 +83,27 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.arch }}-packages-deps-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.arch }}-packages-deps-
+      - name: Fetch PII MiniLM model assets
+        run: |
+          python3 scripts/fetch_camoai_model.py --dest build-assets/camoai
+          python3 scripts/fetch_camoai_model.py --dest build-assets/camoai --check
+      - name: Fetch ONNX Runtime
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+          RUNTIME_SHA256: ${{ matrix.runtime_sha256 }}
+        run: |
+          mkdir -p build-assets
+          curl -fsSL --retry 3 "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/${RUNTIME}.tgz" \
+            -o build-assets/ort.tgz
+          printf '%s  %s\n' "${RUNTIME_SHA256}" build-assets/ort.tgz | sha256sum -c -
+          tar -xzf build-assets/ort.tgz -C build-assets
       - name: Configure
         env:
           CXX: g++-14
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           -DCAMOAI_ENABLE_LTO=ON -DCAMOAI_ENABLE_NATIVE_ARCH=OFF
+          -DCAMOAI_ONNXRUNTIME_ROOT="$PWD/build-assets/${{ matrix.runtime }}"
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build
         run: cmake --build build --parallel 2
@@ -146,6 +168,9 @@ jobs:
           test -f "$root/usr/share/doc/camoai/LICENSE"
           test -f "$root/usr/share/doc/camoai/NOTICE"
           test -f "$root/usr/share/doc/camoai/copyright"
+          test -f "$root/usr/share/camoai/models/camoai/camoai.ner.json"
+          test -f "$root/usr/share/camoai/models/camoai/model_int8.onnx"
+          test -f "$root/usr/lib/camoai/libonnxruntime.so.1.22.0"
       - name: Upload packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -46,13 +46,13 @@ run_expect_failure() {
 
 write_checksums() {
     checksum_dir=$1
-    checksum_file=$2
+    shift
     (
         cd "$checksum_dir"
         if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "./$checksum_file" > SHA256SUMS
+            sha256sum "$@" > SHA256SUMS
         else
-            shasum -a 256 "./$checksum_file" > SHA256SUMS
+            shasum -a 256 "$@" > SHA256SUMS
         fi
     )
 }
@@ -126,8 +126,19 @@ printf 'license\n' > "$bundle_dir/LICENSE"
 printf 'notice\n' > "$bundle_dir/NOTICE"
 printf 'running\n' > "$bundle_dir/RUNNING.md"
 
+model_asset=camoai-pii-minilm.tar.gz
+model_stage="$tmpdir/model-stage"
+mkdir -p "$model_stage"
+printf '{"model_type":"xlm-roberta"}\n' > "$model_stage/config.json"
+printf 'tokenizer\n' > "$model_stage/tokenizer.json"
+printf 'onnx-weights\n' > "$model_stage/model_int8.onnx"
+printf '{"ner":{}}\n' > "$model_stage/camoai.ner.json"
+printf 'model license\n' > "$model_stage/LICENSE"
+printf 'model notice\n' > "$model_stage/NOTICE"
+tar -czf "$asset_dir/$model_asset" -C "$model_stage" .
+
 tar -czf "$asset_dir/$asset" -C "$tmpdir/bundle" "$bundle_name"
-write_checksums "$asset_dir" "$asset"
+write_checksums "$asset_dir" "./$asset" "./$model_asset"
 
 sim="$tmpdir/install-sim.sh"
 sed "s#https://github.com/\$REPO/releases/download/\$tag#file://${release_root}/\$tag#" \
@@ -144,6 +155,8 @@ run_expect_status 0 install env CAMOAI_VERSION="$version" CAMOAI_PREFIX="$prefix
 [ -x "$prefix/bin/camoai" ] || fail "wrapper was not installed"
 [ -f "$prefix/lib/camoai/lib/libcamoai-stub.txt" ] || fail "bundle libraries were not installed"
 [ -f "$prefix/lib/camoai/LICENSE" ] || fail "bundle license was not installed"
+[ -f "$prefix/lib/camoai/models/camoai/model_int8.onnx" ] || fail "model assets were not installed"
+[ -f "$prefix/lib/camoai/models/camoai/camoai.ner.json" ] || fail "model config was not installed"
 grep -q "Installed CamoAI $tag" "$tmpdir/install.out" ||
     fail "installer did not report a successful install"
 output=$("$prefix/bin/camoai" hello)
@@ -187,8 +200,9 @@ chmod 755 "$upgrade_bundle_dir/bin/camoai"
 printf 'v2 library\n' > "$upgrade_bundle_dir/lib/libcamoai-v2.txt"
 printf 'license v2\n' > "$upgrade_bundle_dir/LICENSE"
 printf 'notice v2\n' > "$upgrade_bundle_dir/NOTICE"
+cp "$asset_dir/$model_asset" "$upgrade_asset_dir/$model_asset"
 tar -czf "$upgrade_asset_dir/$upgrade_asset" -C "$tmpdir/upgrade-bundle" "$upgrade_bundle_name"
-write_checksums "$upgrade_asset_dir" "$upgrade_asset"
+write_checksums "$upgrade_asset_dir" "./$upgrade_asset" "./$model_asset"
 run_expect_status 0 upgrade sh "$sim" --version "$upgrade_version" --prefix "$prefix"
 output=$("$prefix/bin/camoai" upgraded)
 [ "$output" = "camoai-stub-v2 upgraded" ] ||
@@ -225,7 +239,7 @@ grep -q "Checksum verification failed" "$tmpdir/bad-checksum.err" ||
     fail "checksum mismatch was not reported"
 [ ! -e "$bad_prefix" ] || fail "installer created prefix despite checksum mismatch"
 
-write_checksums "$asset_dir" "$asset"
+write_checksums "$asset_dir" "./$asset" "./$model_asset"
 printf '0000000000000000000000000000000000000000000000000000000000000000  ./other.tar.gz\n' \
     > "$asset_dir/SHA256SUMS"
 missing_entry_prefix="$tmpdir/missing-entry-prefix"
@@ -247,7 +261,7 @@ grep -qF "Invalid checksum entry for $asset in SHA256SUMS" \
 [ ! -e "$malformed_prefix" ] ||
     fail "installer created prefix with a malformed checksum manifest"
 
-write_checksums "$asset_dir" "$asset"
+write_checksums "$asset_dir" "./$asset" "./$model_asset"
 mv "$asset_dir/$asset" "$tmpdir/$asset.missing"
 missing_tarball_prefix="$tmpdir/missing-tarball-prefix"
 run_expect_failure missing-tarball env CAMOAI_VERSION="$version" \
@@ -263,6 +277,30 @@ run_expect_failure missing-checksum-file env CAMOAI_VERSION="$version" \
 [ ! -e "$missing_manifest_prefix" ] ||
     fail "installer created prefix without SHA256SUMS"
 mv "$tmpdir/SHA256SUMS.missing" "$asset_dir/SHA256SUMS"
+
+mv "$asset_dir/$model_asset" "$tmpdir/$model_asset.missing"
+missing_model_prefix="$tmpdir/missing-model-prefix"
+run_expect_failure missing-model env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$missing_model_prefix" sh "$sim"
+[ ! -e "$missing_model_prefix" ] ||
+    fail "installer created prefix without the model archive"
+mv "$tmpdir/$model_asset.missing" "$asset_dir/$model_asset"
+
+write_checksums "$asset_dir" "./$asset" "./$model_asset"
+{
+    awk -v keep="./$asset" '$2 == keep { print }' "$asset_dir/SHA256SUMS"
+    printf '0000000000000000000000000000000000000000000000000000000000000000  ./%s\n' \
+        "$model_asset"
+} > "$tmpdir/SHA256SUMS.bad-model"
+mv "$tmpdir/SHA256SUMS.bad-model" "$asset_dir/SHA256SUMS"
+bad_model_prefix="$tmpdir/bad-model-prefix"
+run_expect_status 1 bad-model-checksum env CAMOAI_VERSION="$version" \
+    CAMOAI_PREFIX="$bad_model_prefix" sh "$sim"
+grep -qF "Checksum verification failed for $model_asset" "$tmpdir/bad-model-checksum.err" ||
+    fail "model checksum mismatch was not reported"
+[ ! -e "$bad_model_prefix" ] ||
+    fail "installer created prefix with a bad model checksum"
+write_checksums "$asset_dir" "./$asset" "./$model_asset"
 
 if [ "$arch" = arm64 ]; then
     other_arch=x86_64
@@ -280,8 +318,9 @@ echo "wrong-arch-stub $*"
 STUBWRONG
 chmod 755 "$wrong_bundle_dir/bin/camoai"
 printf 'wrong arch library\n' > "$wrong_bundle_dir/lib/libwrong.txt"
+cp "$asset_dir/$model_asset" "$wrong_asset_dir/$model_asset"
 tar -czf "$wrong_asset_dir/$asset" -C "$tmpdir/wrong-bundle" "$wrong_bundle_name"
-write_checksums "$wrong_asset_dir" "$asset"
+write_checksums "$wrong_asset_dir" "./$asset" "./$model_asset"
 wrong_sim="$tmpdir/install-sim-wrong-arch.sh"
 sed "s#https://github.com/\$REPO/releases/download/\$tag#file://${wrong_release_root}/\$tag#" \
     "$installer" > "$wrong_sim"

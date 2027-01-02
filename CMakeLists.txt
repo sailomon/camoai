@@ -588,8 +588,13 @@ if(NOT APPLE)
 endif()
 
 if(CAMOAI_ONNXRUNTIME_ROOT)
+    if(EXISTS "${CAMOAI_ONNXRUNTIME_ROOT}/include/onnxruntime")
+        set(CAMOAI_ORT_INCLUDE_DIR "${CAMOAI_ONNXRUNTIME_ROOT}/include/onnxruntime")
+    else()
+        set(CAMOAI_ORT_INCLUDE_DIR "${CAMOAI_ONNXRUNTIME_ROOT}/include")
+    endif()
     find_library(CAMOAI_ORT_LIBRARY onnxruntime PATHS "${CAMOAI_ONNXRUNTIME_ROOT}/lib" NO_DEFAULT_PATH REQUIRED NO_CACHE)
-    target_include_directories(camo_core SYSTEM PRIVATE "${CAMOAI_ONNXRUNTIME_ROOT}/include")
+    target_include_directories(camo_core SYSTEM PRIVATE "${CAMOAI_ORT_INCLUDE_DIR}")
     target_link_libraries(camo_core PRIVATE "${CAMOAI_ORT_LIBRARY}")
     target_compile_definitions(camo_core PRIVATE CAMOAI_WITH_ONNX)
     if(CAMO_COREML_LIBS)
@@ -622,9 +627,34 @@ endif()
 add_dependencies(camoai camoai_dashboard_assets)
 target_compile_definitions(camoai PRIVATE CAMOAI_VERSION="${PROJECT_VERSION}")
 target_link_libraries(camoai PRIVATE camo_core Boost::headers CURL::libcurl Threads::Threads)
+if(NOT APPLE AND CAMOAI_ONNXRUNTIME_ROOT)
+    set_target_properties(camoai PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/camoai")
+    install(DIRECTORY "${CAMOAI_ONNXRUNTIME_ROOT}/lib/"
+        DESTINATION lib/camoai
+        FILES_MATCHING PATTERN "libonnxruntime*.so*")
+    foreach(ort_doc LICENSE ThirdPartyNotices.txt)
+        if(EXISTS "${CAMOAI_ONNXRUNTIME_ROOT}/${ort_doc}")
+            install(FILES "${CAMOAI_ONNXRUNTIME_ROOT}/${ort_doc}"
+                DESTINATION share/doc/camoai/onnxruntime)
+        endif()
+    endforeach()
+endif()
 install(TARGETS camoai RUNTIME DESTINATION bin)
 install(FILES LICENSE NOTICE README.md packaging/debian/copyright
     DESTINATION share/doc/camoai)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/camoai/config.json")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/examples/camoai.ner.example.json"
+        CAMOAI_NER_EXAMPLE)
+    string(REPLACE "../build-assets/camoai/" ""
+        CAMOAI_INSTALLED_NER "${CAMOAI_NER_EXAMPLE}")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/camoai.ner.json"
+        "${CAMOAI_INSTALLED_NER}")
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/camoai/"
+        DESTINATION share/camoai/models/camoai)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/camoai.ner.json"
+        DESTINATION share/camoai/models/camoai)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
