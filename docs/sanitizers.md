@@ -38,6 +38,17 @@ the default build or test run. [fuzz.yml](../.github/workflows/fuzz.yml) runs
 short libFuzzer smoke sessions for both harnesses on pushes to `main` and pull
 requests.
 
+For longer local runs, [run_fuzz.sh](../scripts/run_fuzz.sh) configures and
+builds the harnesses, then runs both with a shared time or iteration budget and
+parallel jobs. Findings do not stop the remaining harnesses. Logs, a summary
+and reproducer commands are written under `fuzz-artifacts/<timestamp>/`, and
+inputs and the corpus persist in `fuzz-artifacts/` and `.cache/fuzz-corpus/`:
+
+```sh
+./scripts/run_fuzz.sh --time 600 --jobs 4
+./scripts/run_fuzz.sh --runs 100000 --jobs 4
+```
+
 On macOS, when `leaks` is available, the regular uninstrumented suite also checks the core test process and the offline scanner at exit. Run those checks separately with `ctest --test-dir build -L memory --output-on-failure`. These checks do not inspect spawned proxy processes. On supported Linux toolchains, ASan can run LeakSanitizer at exit.
 
 macOS CoreFoundation can report a one-time preferences initialization leak (`__CFTSDGetTable`/`_CFPrefsSearchListSource`) at process exit in custom fuzz harnesses, with no project frames on the stack. Treat it as a system-library allocation and suppress that symbol when running LSan on affected macOS hosts, for example via `LSAN_OPTIONS=suppressions=lsan-suppress.txt` containing `leak:__CFTSDGetTable` and `leak:_CFPrefsSearchListSource`; keep suppressions for project code out of the file. Reproduce by running the affected harness with ASan/LSan enabled and inspect the full allocation stack before adding any suppression.

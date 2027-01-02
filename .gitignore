@@ -1,4 +1,5 @@
 /build*/
+/fuzz-artifacts/
 /dist/
 /CMakeUserPresets.json
 /.env
