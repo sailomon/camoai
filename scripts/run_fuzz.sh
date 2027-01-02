@@ -12,9 +12,10 @@ usage() {
     cat <<'EOF'
 Usage: scripts/run_fuzz.sh [OPTIONS]
 
-Build and run camo_fuzz_masking and camo_fuzz_stream. A finding in one
-harness does not stop the remaining harnesses or fuzz jobs. Crash/timeout
-inputs, logs and a summary are written to fuzz-artifacts/<timestamp>/.
+Build and run the camo_fuzz_* harnesses (masking, stream, config,
+compression, text, usage). A finding in one harness does not stop the
+remaining harnesses or fuzz jobs. Crash/timeout inputs, logs and a summary
+are written to fuzz-artifacts/<timestamp>/.
 
 Options:
   --time SECONDS       Wall-clock budget per harness (default: 60)
@@ -23,7 +24,8 @@ Options:
   --jobs N             Parallel libFuzzer worker processes (default: 1)
   --max-len BYTES      Maximum generated input size (default: 4096)
   --timeout SECONDS    Per-input timeout in seconds (default: 10)
-  --harness NAME       Run only masking or stream (repeatable)
+  --harness NAME       Run only masking, stream, config, compression, text,
+                       or usage (repeatable)
   --build-dir DIR      CMake build directory (default: build-fuzz)
   --corpus-dir DIR     Persistent corpus root (default: .cache/fuzz-corpus)
   --artifact-dir DIR   Findings/log root (default: fuzz-artifacts)
@@ -38,7 +40,7 @@ Environment:
 Examples:
   ./scripts/run_fuzz.sh --time 600 --jobs 4
   ./scripts/run_fuzz.sh --runs 100000 --jobs 4
-  ./scripts/run_fuzz.sh --time 300 --harness masking
+  ./scripts/run_fuzz.sh --time 60 --harness config
 EOF
 }
 
@@ -110,10 +112,14 @@ while [ $# -gt 0 ]; do
         --harness)
             [ $# -ge 2 ] || die "--harness requires a value"
             case "$2" in
-                masking|stream) harnesses+=("$2") ;;
+                masking|stream|config|compression|text|usage) harnesses+=("$2") ;;
                 camo_fuzz_masking) harnesses+=(masking) ;;
                 camo_fuzz_stream) harnesses+=(stream) ;;
-                *) die "--harness must be masking or stream" ;;
+                camo_fuzz_config) harnesses+=(config) ;;
+                camo_fuzz_compression) harnesses+=(compression) ;;
+                camo_fuzz_text) harnesses+=(text) ;;
+                camo_fuzz_usage) harnesses+=(usage) ;;
+                *) die "--harness must be masking, stream, config, compression, text, or usage" ;;
             esac
             shift 2
             ;;
@@ -147,7 +153,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ ${#harnesses[@]} -eq 0 ]; then
-    harnesses=(masking stream)
+    harnesses=(masking stream config compression text usage)
 fi
 
 if [ "$do_build" -eq 1 ]; then
@@ -177,7 +183,11 @@ if [ "$do_build" -eq 1 ]; then
     elif ! grep -q '^CAMOAI_FUZZING:BOOL=ON$' "$build_dir/CMakeCache.txt"; then
         die "$build_dir was configured without CAMOAI_FUZZING=ON; use a fresh --build-dir"
     fi
-    cmake --build "$build_dir" --target camo_fuzz_masking camo_fuzz_stream --parallel "$build_jobs"
+    build_targets=()
+    for name in "${harnesses[@]}"; do
+        build_targets+=("camo_fuzz_$name")
+    done
+    cmake --build "$build_dir" --target "${build_targets[@]}" --parallel "$build_jobs"
 fi
 
 mkdir -p "$artifact_base"

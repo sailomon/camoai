@@ -30,23 +30,33 @@ cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCAMOAI_FUZZING=ON \
 cmake --build build-fuzz --parallel
 ./build-fuzz/camo_fuzz_masking -max_total_time=30 corpus/masking
 ./build-fuzz/camo_fuzz_stream -max_total_time=30 corpus/stream
+./build-fuzz/camo_fuzz_config -max_total_time=30 corpus/config
+./build-fuzz/camo_fuzz_compression -max_total_time=30 corpus/compression
+./build-fuzz/camo_fuzz_text -max_total_time=30 corpus/text
+./build-fuzz/camo_fuzz_usage -max_total_time=30 corpus/usage
 ```
 
-The fuzz targets accept arbitrary bytes, bound input to 64 KiB and catch policy
-exceptions; crashes or sanitizer findings are failures. They are not part of
-the default build or test run. [fuzz.yml](../.github/workflows/fuzz.yml) runs
-short libFuzzer smoke sessions for both harnesses on pushes to `main` and pull
-requests.
+The fuzz targets accept arbitrary bytes, bound input to 64 KiB and only catch
+controlled policy, parse, decompression and restoration exceptions; crashes or
+sanitizer findings are failures. They cover protocol masking/SSE streaming
+(`fuzz_masking`, `fuzz_stream`), settings parsing and validation
+(`fuzz_config`), decompression output limits (`fuzz_compression`), raw-text
+masking/restoration invariants (`fuzz_text`), and SSE usage counter parsing
+(`fuzz_usage`). They are not part of the default build or test run.
+[fuzz.yml](../.github/workflows/fuzz.yml) runs short libFuzzer smoke sessions
+for all six harnesses on pushes to `main` and pull requests.
 
 For longer local runs, [run_fuzz.sh](../scripts/run_fuzz.sh) configures and
-builds the harnesses, then runs both with a shared time or iteration budget and
-parallel jobs. Findings do not stop the remaining harnesses. Logs, a summary
-and reproducer commands are written under `fuzz-artifacts/<timestamp>/`, and
-inputs and the corpus persist in `fuzz-artifacts/` and `.cache/fuzz-corpus/`:
+builds the harnesses, then runs all six with a shared time or iteration budget
+and parallel jobs; `--harness` selects one. Findings do not stop the remaining
+harnesses. Logs, a summary and reproducer commands are written under
+`fuzz-artifacts/<timestamp>/`, and inputs and the corpus persist in
+`fuzz-artifacts/` and `.cache/fuzz-corpus/`:
 
 ```sh
 ./scripts/run_fuzz.sh --time 600 --jobs 4
 ./scripts/run_fuzz.sh --runs 100000 --jobs 4
+./scripts/run_fuzz.sh --time 60 --harness config
 ```
 
 On macOS, when `leaks` is available, the regular uninstrumented suite also checks the core test process and the offline scanner at exit. Run those checks separately with `ctest --test-dir build -L memory --output-on-failure`. These checks do not inspect spawned proxy processes. On supported Linux toolchains, ASan can run LeakSanitizer at exit.

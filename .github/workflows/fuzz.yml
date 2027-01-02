@@ -55,7 +55,7 @@ jobs:
           CXX: clang++-19
         run: cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON -DCAMOAI_FUZZING=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build harnesses
-        run: cmake --build build-fuzz --target camo_fuzz_masking camo_fuzz_stream --parallel 2
+        run: cmake --build build-fuzz --target camo_fuzz_masking camo_fuzz_stream camo_fuzz_config camo_fuzz_compression camo_fuzz_text camo_fuzz_usage --parallel 2
       - name: Run fuzz smoke
         env:
           ASAN_OPTIONS: abort_on_error=1:detect_leaks=0
@@ -63,3 +63,7 @@ jobs:
         run: |
           ./build-fuzz/camo_fuzz_masking -max_total_time=30 -max_len=4096
           ./build-fuzz/camo_fuzz_stream -max_total_time=30 -max_len=4096
+          ./build-fuzz/camo_fuzz_config -max_total_time=30 -max_len=4096
+          ./build-fuzz/camo_fuzz_compression -max_total_time=30 -max_len=4096
+          ./build-fuzz/camo_fuzz_text -max_total_time=30 -max_len=4096
+          ./build-fuzz/camo_fuzz_usage -max_total_time=30 -max_len=4096
