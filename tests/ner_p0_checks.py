@@ -30,7 +30,7 @@ class Calibration(unittest.TestCase):
             spans = {None: [0, 1], .45: [0, 2], .35: [0, 4], .25: [1, 2], .6: [0, 1]}
             return [[spans[params.get('PERSON')]] for _ in texts], 0
 
-        with patch.object(grid, 'config', return_value={'ner': {'models': {'privaite': spec}}}), \
+        with patch.object(grid, 'config', return_value={'ner': {'models': {'camoai': spec}}}), \
                 patch.object(grid, 'native', predictions), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(grid.fit('test', data), {'PERSON': .45})
 

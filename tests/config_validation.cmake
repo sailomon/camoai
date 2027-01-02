@@ -396,10 +396,10 @@ if(NOT report MATCHES "Expected ner.backend string")
     message(FATAL_ERROR "Expected non-string NER backend error: ${report}")
 endif()
 if(DEFINED SOURCE_DIR AND "${ONNX_ENABLED}"
-   AND EXISTS "${SOURCE_DIR}/examples/camoai.ner.privaite.example.json"
-   AND EXISTS "${SOURCE_DIR}/build-assets/privaite/model_int8.onnx")
+   AND EXISTS "${SOURCE_DIR}/examples/camoai.ner.example.json"
+   AND EXISTS "${SOURCE_DIR}/build-assets/camoai/model_int8.onnx")
     execute_process(COMMAND "${PROXY}" config validate --json
-        --config "${SOURCE_DIR}/examples/camoai.ner.privaite.example.json"
+        --config "${SOURCE_DIR}/examples/camoai.ner.example.json"
         RESULT_VARIABLE code OUTPUT_VARIABLE result TIMEOUT 120)
     if(NOT "${code}" STREQUAL "0")
         message(FATAL_ERROR "Expected NER example config validation to pass, got ${code}: ${result}")

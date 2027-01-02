@@ -246,10 +246,10 @@ jobs:
             curl -fsSL --retry 3 "$model_url/$file" -o "build-assets/bert/${file##*/}"
             printf '%s  %s\n' "$expected" "build-assets/bert/${file##*/}" | sha256sum -c -
           done
-      - name: Download and verify pinned PrivAiTe Core ML assets
+      - name: Download and verify pinned CamoAI PII Core ML assets
         run: |
-          python3 scripts/fetch_privaite_model.py --dest build-assets/privaite
-          python3 scripts/fetch_privaite_model.py --dest build-assets/privaite --check
+          python3 scripts/fetch_camoai_model.py --dest build-assets/camoai
+          python3 scripts/fetch_camoai_model.py --dest build-assets/camoai --check
       - name: Cache ccache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -270,11 +270,11 @@ jobs:
       - name: Test
         run: >
           ctest --test-dir build --output-on-failure --parallel 2
-          -R '^(core_ner_internals|ner|ner_regressions|ner_parity_comparison|privaite_asset_manifest|config_regressions_ner_backend)$'
+          -R '^(core_ner_internals|ner|ner_regressions|ner_parity_comparison|camoai_asset_manifest|config_regressions_ner_backend)$'
       - name: Validate pinned Core ML profile fallback
         run: |
-          ./build/camoai config validate --config examples/camoai.ner.privaite.example.json
-          ./build/camoai config validate --json --config examples/camoai.ner.privaite.example.json \
+          ./build/camoai config validate --config examples/camoai.ner.example.json
+          ./build/camoai config validate --json --config examples/camoai.ner.example.json \
             | python3 -c 'import json, sys; payload = json.load(sys.stdin); assert payload["valid"] is True, payload'
 
   lint:

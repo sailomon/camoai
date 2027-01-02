@@ -1,13 +1,13 @@
 {
   "ner": {
     "models": {
-      "privaite": {
-        "model": "../build-assets/privaite/model_int8.onnx",
+      "camoai": {
+        "model": "../build-assets/camoai/model_int8.onnx",
         "tokenizer": {
           "type": "unigram",
-          "path": "../build-assets/privaite/tokenizer.json"
+          "path": "../build-assets/camoai/tokenizer.json"
         },
-        "config": "../build-assets/privaite/config.json",
+        "config": "../build-assets/camoai/config.json",
         "architecture": "xlm-roberta",
         "max_tokens": 256,
         "threshold": 0.5,

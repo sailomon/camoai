@@ -11,9 +11,9 @@ import tempfile
 
 
 def main(tmp):
-    assets = Path('build-assets/privaite').resolve()
+    assets = Path('build-assets/camoai').resolve()
     package = tmp / 'pilot.mlpackage'
-    shutil.copytree(assets / 'pilot_ane_256.mlpackage', package)
+    shutil.copytree(assets / 'pii_ane_256.mlpackage', package)
     cache = tmp / 'cache'
 
     def scan(model=package, root=cache):

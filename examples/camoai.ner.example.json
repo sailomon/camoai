@@ -1,17 +1,38 @@
 {
   "ner": {
-    "model": "../build-assets/bert/model_quantized.onnx",
-    "vocab": "../build-assets/bert/vocab.txt",
-    "config": "../build-assets/bert/config.json",
-    "max_tokens": 512,
-    "intra_op_threads": 4,
-    "threshold": 0.85,
-    "default_action": "mask",
-    "actions": {
-      "PER": "mask",
-      "ORG": "redact",
-      "LOC": "block",
-      "MISC": "allow"
+    "models": {
+      "camoai": {
+        "model": "../build-assets/camoai/pii_ane_256.mlpackage",
+        "fallback_model": "../build-assets/camoai/model_int8.onnx",
+        "backend": "auto",
+        "tokenizer": {
+          "type": "unigram",
+          "path": "../build-assets/camoai/tokenizer.json"
+        },
+        "config": "../build-assets/camoai/config.json",
+        "architecture": "xlm-roberta",
+        "max_tokens": 256,
+        "threshold": 0.5,
+        "intra_op_threads": 4,
+        "default_action": "allow",
+        "actions": {
+          "PERSON": "mask",
+          "ORGANIZATION": "redact",
+          "LOCATION": "mask",
+          "CONTACT": "mask",
+          "ADDRESS": "mask",
+          "GOV_ID": "mask",
+          "FINANCIAL": "mask",
+          "NETWORK_ID": "mask",
+          "RECORD_ID": "mask",
+          "DATE_OF_BIRTH": "mask",
+          "SECRET": "redact",
+          "DATE": "allow",
+          "AGE": "allow",
+          "DEMOGRAPHIC": "allow",
+          "OTHER": "allow"
+        }
+      }
     }
   }
 }

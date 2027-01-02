@@ -943,9 +943,9 @@ if(BUILD_TESTING)
         else()
             message(STATUS "Skipping config_schema test: Python jsonschema module not found")
         endif()
-        add_test(NAME privaite_asset_manifest COMMAND ${CAMOAI_PYTHON3}
-            ${CMAKE_CURRENT_SOURCE_DIR}/tests/privaite_assets.py)
-        set_tests_properties(privaite_asset_manifest PROPERTIES TIMEOUT 120)
+        add_test(NAME camoai_asset_manifest COMMAND ${CAMOAI_PYTHON3}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/camoai_assets.py)
+        set_tests_properties(camoai_asset_manifest PROPERTIES TIMEOUT 120)
         add_test(NAME ner_ablation_scripts COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ablation.py)
         set_tests_properties(ner_ablation_scripts PROPERTIES TIMEOUT 180
@@ -1080,11 +1080,11 @@ if(BUILD_TESTING)
         set_tests_properties(agent_workflow_replay PROPERTIES TIMEOUT 300)
         add_test(NAME ner_parity_comparison COMMAND ${CAMOAI_PYTHON3}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/ner_parity.py)
-        if(CAMOAI_ONNXRUNTIME_ROOT AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/privaite/model_int8.onnx")
+        if(CAMOAI_ONNXRUNTIME_ROOT AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/camoai/model_int8.onnx")
             add_test(NAME recheck_probe COMMAND ${CAMOAI_PYTHON3}
                 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/measure_recheck.py
                 --binary $<TARGET_FILE:camoai>
-                --config ${CMAKE_CURRENT_SOURCE_DIR}/examples/camoai.ner.privaite.example.json
+                --config ${CMAKE_CURRENT_SOURCE_DIR}/examples/camoai.ner.example.json
                 --threshold 0.99 --margin 0.49 --min-fragments 1 --requests 2
                 --output ${CMAKE_CURRENT_BINARY_DIR}/recheck_probe.json)
             set_tests_properties(recheck_probe PROPERTIES TIMEOUT 300)
@@ -1188,8 +1188,8 @@ if(BUILD_TESTING)
             ner_recheck_discards_fragment_past_deadline
             ner_privacy_profile_actions
             ner_coreml_backend_validation_and_fallback)
-        set(coremml_assets_dir "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/privaite")
-        set(coremml_test_model "${coremml_assets_dir}/pilot_ane_256.mlpackage")
+        set(coremml_assets_dir "${CMAKE_CURRENT_SOURCE_DIR}/build-assets/camoai")
+        set(coremml_test_model "${coremml_assets_dir}/pii_ane_256.mlpackage")
         set(coremml_test_env "")
         if(CAMO_COREML_LIBS AND EXISTS "${coremml_test_model}"
                 AND EXISTS "${coremml_assets_dir}/model_int8.onnx"
@@ -1200,7 +1200,7 @@ if(BUILD_TESTING)
                 ner_coreml_runtime_failure_degrades_once)
             set(coremml_test_env
                 "CAMOAI_TEST_COREML_MODEL=${coremml_test_model}"
-                "CAMOAI_TEST_PRIVAITE_DIR=${coremml_assets_dir}")
+                "CAMOAI_TEST_CAMOAI_DIR=${coremml_assets_dir}")
         endif()
         set(ner_filter "")
         foreach(case IN LISTS ner_regression_cases)

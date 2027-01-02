@@ -4,7 +4,7 @@
 
 """Benchmark local ONNX NER quality and latency across window sizes.
 
-The script drives the real CamoAI HTTP proxy with the pinned PrivAiTe MiniLM
+The script drives the real CamoAI HTTP proxy with the pinned CamoAI PII MiniLM
 int8 ONNX model for quality metrics, and a small C++ helper
 (`camo_ner_window_bench`) for tokenization/model latency breakdown, window
 counts, warm-up and repeated runs. It writes only aggregate counts, ratios,
@@ -32,14 +32,14 @@ from independent_eval import parse as parse_independent  # noqa: E402
 from measure_multilingual_ner import _parse_metrics  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MODEL_DIR = ROOT / "build-assets" / "privaite"
+DEFAULT_MODEL_DIR = ROOT / "build-assets" / "camoai"
 DEFAULT_HELPER = ROOT / "build" / "camo_ner_window_bench"
 DEFAULT_BINARY = ROOT / "build" / "camoai"
 DEFAULT_WINDOWS = (256, 192, 128)
 DEFAULT_THREADS = (1, 4, 8)
 QUALITY_THREADS = 4
 THRESHOLD = 0.5
-TARGET_MODEL = "privaite"
+TARGET_MODEL = "camoai"
 
 BUILTINS = [
     "private_key", "email", "openai", "aws", "github", "gitlab", "azure", "google",

@@ -89,8 +89,9 @@ needed. A server-side conversation ID alone cannot recover prior values.
 
 ## Local named entity recognition
 
-The optional [NER configuration](../examples/camoai.ner.example.json) uses a local cased
-BERT WordPiece token classifier with BIO labels. Paths are relative to the
+The optional [NER configuration](../examples/camoai.ner.example.json) uses the
+local multilingual CamoAI PII MiniLM token classifier with BIO labels, Core ML
+on Apple Silicon and an int8 ONNX fallback elsewhere. Paths are relative to the
 configuration file. Add the `ner` object to any provider configuration. Omit it
 for regex-only processing. The model loads once during startup. The application
 does not fetch model files or send text to a remote detector.
@@ -105,17 +106,12 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64) runtime=onnxruntime-linux-aarch64-1.22.0 ;;
   *) echo "Select a runtime for your platform" >&2; exit 1 ;;
 esac
-mkdir -p build-assets/bert
 curl -fL "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/$runtime.tgz" -o build-assets/ort.tgz
 tar -xzf build-assets/ort.tgz -C build-assets
-model_url=https://huggingface.co/Xenova/bert-base-NER/resolve/8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa
-for file in config.json vocab.txt onnx/model_quantized.onnx
-do
-  curl -fL "$model_url/$file" -o "build-assets/bert/${file##*/}"
-done
+python3 scripts/fetch_camoai_model.py --dest build-assets/camoai
+python3 scripts/fetch_camoai_model.py --dest build-assets/camoai --check
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-  -DCAMOAI_ONNXRUNTIME_ROOT="$PWD/build-assets/$runtime" \
-  -DCAMOAI_TEST_NER_DIR="$PWD/build-assets/bert"
+  -DCAMOAI_ONNXRUNTIME_ROOT="$PWD/build-assets/$runtime"
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 CAMOAI_CONFIG=./examples/camoai.ner.example.json ./build/camoai
@@ -124,8 +120,9 @@ CAMOAI_CONFIG=./examples/camoai.ner.example.json ./build/camoai
 The NER build requires the ONNX Runtime shared library at runtime. Select
 the distribution for your OS and CPU. The model needs int64 input IDs,
 attention mask and optionally token type IDs, with float logits shaped
-`[1, sequence, labels]`. The example uses an English model trained on CoNLL-2003.
-[Model card](https://huggingface.co/dslim/bert-base-NER) · [ONNX weights](https://huggingface.co/Xenova/bert-base-NER)
+`[1, sequence, labels]`. The example uses the multilingual 15-category model
+with 31 BIO labels and an XLM-R Unigram tokenizer.
+[Model card](https://huggingface.co/sailomon/camoai-pii-minilm)
 
 Multiple local models can run together under `ner.models`. Each named model
 validates its own paths, tokenizer, inputs, outputs, labels, thresholds and
@@ -148,9 +145,9 @@ emoji and inflected names.
         "actions": {"PER": "mask", "ORG": "redact", "LOC": "mask", "MISC": "allow"}
       },
       "multilingual": {
-        "model": "models/privaite/model_int8.onnx",
-        "tokenizer": {"type": "unigram", "path": "models/privaite/tokenizer.json"},
-        "config": "models/privaite/config.json",
+        "model": "models/camoai/model_int8.onnx",
+        "tokenizer": {"type": "unigram", "path": "models/camoai/tokenizer.json"},
+        "config": "models/camoai/config.json",
         "architecture": "xlm-roberta",
         "max_tokens": 256,
         "threshold": 0.5,
@@ -175,13 +172,13 @@ examples and model notes are in [model evaluation](model-evaluation.md).
 
 ### Core ML on Apple Silicon
 
-The pinned PrivAiTe profile uses `backend: auto` with the fixed-shape
-`pilot_ane_256.mlpackage` and an ONNX CPU `fallback_model`. Fetch and verify the
+The pinned CamoAI PII profile uses `backend: auto` with the fixed-shape
+`pii_ane_256.mlpackage` and an ONNX CPU `fallback_model`. Fetch and verify the
 pinned assets, including the license notices, with:
 
 ```sh
-python3 scripts/fetch_privaite_model.py --dest build-assets/privaite
-python3 scripts/fetch_privaite_model.py --dest build-assets/privaite --check
+python3 scripts/fetch_camoai_model.py --dest build-assets/camoai
+python3 scripts/fetch_camoai_model.py --dest build-assets/camoai --check
 ```
 
 On macOS 13+ ARM64 builds with Core ML, startup precompiles and warms up the
@@ -192,15 +189,15 @@ without per-request backend switching. On other platforms `auto` uses the ONNX
 fallback when Core ML is unavailable. Validate the example before starting:
 
 ```sh
-./build/camoai config validate --config examples/camoai.ner.privaite.example.json
+./build/camoai config validate --config examples/camoai.ner.example.json
 ```
 
 `backend: ane` requires a Core ML model and uses CPU fallback; `backend: cpu`
 forces CPU only, and `fallback_model` requires a Core ML primary with a `.onnx`
 fallback at `max_tokens: 256` matching the packaged model shape. Existing ONNX
 model configurations are unchanged. The pinned revision, checksums and
-BSD-3-Clause license are in
-[`scripts/privaite_assets.json`](../scripts/privaite_assets.json).
+MIT license are in
+[`scripts/camoai_assets.json`](../scripts/camoai_assets.json).
 
 | Setting | Meaning |
 |---|---|

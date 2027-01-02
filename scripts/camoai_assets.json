@@ -1,0 +1,60 @@
+{
+  "schema": "camoai-assets-v1",
+  "repository": "sailomon/camoai-pii-minilm",
+  "revision": "b0797cc0f300edc9c99d95450e01443d3203fb2b",
+  "license": {
+    "name": "MIT",
+    "file": "LICENSE",
+    "sha256": "139c1a7ccaf107396e38a6985991ec01fc34a89c60259ba5baf1cf020d4ad42a"
+  },
+  "files": [
+    {
+      "source": "config.json",
+      "destination": "config.json",
+      "sha256": "3c10513a68a750fabb97c32af5b7902e1d75a7a4f49b8ca568e6cbdd94af2ac4",
+      "size": 2144
+    },
+    {
+      "source": "tokenizer.json",
+      "destination": "tokenizer.json",
+      "sha256": "acbd420e2269cdc1ef45332d3d5c418be4aef6b8cb5a0b7ccae0893485307153",
+      "size": 17098086
+    },
+    {
+      "source": "onnx/model_int8.onnx",
+      "destination": "model_int8.onnx",
+      "sha256": "23e3d512a5552dba75d55d89083477f4cf4a7d76303a9f9623e28b4153571fa9",
+      "size": 118076937
+    },
+    {
+      "source": "coreml/pii_ane_256.mlpackage/Manifest.json",
+      "destination": "pii_ane_256.mlpackage/Manifest.json",
+      "sha256": "e8afa5bb8e58e43d2cf2054ba55709b04cb9db822a7af0d9a08afe22e9ad01c9",
+      "size": 617
+    },
+    {
+      "source": "coreml/pii_ane_256.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+      "destination": "pii_ane_256.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+      "sha256": "b270f5bbe390779d2d853192e7eb59e08ef79326bd0adc1612746062372a760c",
+      "size": 429920
+    },
+    {
+      "source": "coreml/pii_ane_256.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+      "destination": "pii_ane_256.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+      "sha256": "150828c42cbb22b31701f36e7949b1a20250a0efa39e1b11da580e93f63da5d8",
+      "size": 234856574
+    },
+    {
+      "source": "LICENSE",
+      "destination": "LICENSE",
+      "sha256": "139c1a7ccaf107396e38a6985991ec01fc34a89c60259ba5baf1cf020d4ad42a",
+      "size": 1065
+    },
+    {
+      "source": "NOTICE",
+      "destination": "NOTICE",
+      "sha256": "345cc096972953b6f4c4144994c6369fc2ae3562dadbddff90b5b3a02b946275",
+      "size": 2309
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""Run from repo root with local Release binaries and Privaite assets.
+"""Run from repo root with local Release binaries and CamoAI assets.
 
 python3 tests/ner_documents.py BASELINE CANDIDATE [--bench]
 """

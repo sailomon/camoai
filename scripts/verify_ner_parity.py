@@ -30,8 +30,8 @@ from camoai_pbench import System  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FIXTURE = ROOT / "tests" / "fixtures" / "ner_parity.json"
-DEFAULT_MODEL_DIR = ROOT / "build-assets" / "privaite"
-DEFAULT_CONFIG = ROOT / "examples/camoai.ner.privaite.example.json"
+DEFAULT_MODEL_DIR = ROOT / "build-assets" / "camoai"
+DEFAULT_CONFIG = ROOT / "examples/camoai.ner.example.json"
 WINDOW = 254
 OVERLAP = 64
 
@@ -302,7 +302,7 @@ def main() -> int:
 
     config = copy.deepcopy(json.loads(args.config.read_text()))
     absolute = args.config.resolve().parent
-    spec = config["ner"]["models"]["privaite"] if "models" in config["ner"] else config["ner"]
+    spec = config["ner"]["models"]["camoai"] if "models" in config["ner"] else config["ner"]
     for key, value in list(spec.items()):
         if key in ("model", "config", "vocab", "path", "file") and isinstance(value, str):
             spec[key] = str((absolute / value).resolve())

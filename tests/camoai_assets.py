@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 sailomon
 # SPDX-License-Identifier: Apache-2.0
 
-"""Check the pinned PrivAiTe asset manifest and default Core ML fallback profile."""
+"""Check the pinned CamoAI PII asset manifest and default Core ML fallback profile."""
 from __future__ import annotations
 
 import hashlib
@@ -15,24 +15,25 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import fetch_privaite_model as assets  # noqa: E402
+import fetch_camoai_model as assets  # noqa: E402
 
 
-class PrivaiteAssetManifestTest(unittest.TestCase):
+class CamoaiAssetManifestTest(unittest.TestCase):
     def test_pinned_manifest_and_license(self):
         manifest = assets.load_manifest()
-        self.assertEqual(manifest["repository"], "crp4222/privaite-pii-minilm")
-        self.assertEqual(manifest["revision"], "e5f6a01d465c9a2489a74a95ff1151359b759213")
-        self.assertEqual(manifest["license"]["name"], "BSD-3-Clause")
+        self.assertEqual(manifest["schema"], "camoai-assets-v1")
+        self.assertEqual(manifest["repository"], "sailomon/camoai-pii-minilm")
+        self.assertEqual(manifest["revision"], "b0797cc0f300edc9c99d95450e01443d3203fb2b")
+        self.assertEqual(manifest["license"]["name"], "MIT")
         self.assertEqual(manifest["license"]["file"], "LICENSE")
         by_destination = {entry["destination"]: entry for entry in manifest["files"]}
         for required in (
             "config.json",
             "tokenizer.json",
             "model_int8.onnx",
-            "pilot_ane_256.mlpackage/Manifest.json",
-            "pilot_ane_256.mlpackage/Data/com.apple.CoreML/model.mlmodel",
-            "pilot_ane_256.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
+            "pii_ane_256.mlpackage/Manifest.json",
+            "pii_ane_256.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+            "pii_ane_256.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
             "LICENSE",
             "NOTICE",
         ):
@@ -41,12 +42,12 @@ class PrivaiteAssetManifestTest(unittest.TestCase):
                          manifest["license"]["sha256"])
 
     def test_example_uses_pinned_coreml_and_fallback(self):
-        example = json.loads((ROOT / "examples" / "camoai.ner.privaite.example.json").read_text())
-        spec = example["ner"]["models"]["privaite"]
+        example = json.loads((ROOT / "examples" / "camoai.ner.example.json").read_text())
+        spec = example["ner"]["models"]["camoai"]
         self.assertEqual(spec["backend"], "auto")
         base = (ROOT / "examples").resolve()
         self.assertEqual((base / spec["model"]).resolve(),
-                         (assets.DEFAULT_DEST / "pilot_ane_256.mlpackage").resolve())
+                         (assets.DEFAULT_DEST / "pii_ane_256.mlpackage").resolve())
         self.assertEqual((base / spec["fallback_model"]).resolve(),
                          (assets.DEFAULT_DEST / "model_int8.onnx").resolve())
         self.assertEqual((base / spec["config"]).resolve(),
@@ -59,9 +60,9 @@ class PrivaiteAssetManifestTest(unittest.TestCase):
         specialist = (ROOT / "docs" / "specialist-model.md").read_text()
         privacy = (ROOT / "docs" / "privacy.md").read_text()
         for text in (specialist, privacy):
-            self.assertIn("scripts/fetch_privaite_model.py --dest build-assets/privaite", text)
-            self.assertIn("scripts/fetch_privaite_model.py --dest build-assets/privaite --check", text)
-        self.assertIn("config validate --config examples/camoai.ner.privaite.example.json", privacy)
+            self.assertIn("scripts/fetch_camoai_model.py --dest build-assets/camoai", text)
+            self.assertIn("scripts/fetch_camoai_model.py --dest build-assets/camoai --check", text)
+        self.assertIn("config validate --config examples/camoai.ner.example.json", privacy)
 
     def test_verify_file_reports_missing_and_mismatch(self):
         with tempfile.TemporaryDirectory() as directory:

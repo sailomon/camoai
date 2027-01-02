@@ -1,6 +1,6 @@
 """Run from repo root: python3 tests/ner_overlap.py [build/camoai]
 
-Requires the local Privaite assets and Release camo_ner_tokens. Run once
+Requires the local CamoAI assets and Release camo_ner_tokens. Run once
 per binary to compare the same inputs for 64 and 32 tokens of overlap.
 """
 
@@ -10,7 +10,7 @@ import subprocess
 
 
 CONFIG = 'examples/camoai.ner_regex.apple-6p.example.json'
-TOKENIZER = 'build-assets/privaite/tokenizer.json'
+TOKENIZER = 'build-assets/camoai/tokenizer.json'
 
 
 def probe(name, position):

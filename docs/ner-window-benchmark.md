@@ -3,15 +3,15 @@
 [Documentation](README.md) · [Model evaluation](model-evaluation.md) · [Specialist model comparison](specialist-model.md)
 
 This note records the ONNX-only comparison of local NER window sizes
-(`ner.max_tokens`) for **PrivAiTe MiniLM int8**, so the same sweep does not need
+(`ner.max_tokens`) for **CamoAI PII MiniLM int8**, so the same sweep does not need
 to be repeated. No Core ML/ANE backend was used. Measurements were taken on
 2026-12-24 on an Apple M3 Pro (12 logical CPUs, macOS arm64) with CPU-only ONNX
 Runtime, threshold `0.5`, built-in detectors disabled and the detection cache
 disabled. Quality and end-to-end runs used 4 intra-op threads; core latency was
 also measured with 1 and 8 threads.
 
-Model files: `build-assets/privaite/model_int8.onnx`
-(`sha256 35cb6a950f5b278e7e1b351a7a8b2c5abd568748b85cfdf86765bff4b5a81fe8`),
+Model files: `build-assets/camoai/model_int8.onnx`
+(`sha256 23e3d512a5552dba75d55d89083477f4cf4a7d76303a9f9623e28b4153571fa9`),
 `tokenizer.json` and `config.json` (`max_position_embeddings: 512`). Inputs were
 2/8/32 KiB prose assembled from repository documentation and, when available,
 pinned `privaite-bench` prose. Only aggregate counts, timings and hashes were
@@ -150,7 +150,7 @@ short runs showed transient CPU contention; the table above is the clean
 
 ## Decision
 
-- Keep the default `max_tokens: 256` and `intra_op_threads: 4` for PrivAiTe.
+- Keep the default `max_tokens: 256` and `intra_op_threads: 4` for CamoAI PII MiniLM.
   Short-text quality is identical across 128/192/256, while 256 has the best
   long-document `specialist_long` recall and tie-level cold core latency at 4
   threads.
@@ -170,7 +170,7 @@ Build the helper (`--target camo_ner_window_bench`) and run:
 ```sh
 python3 scripts/benchmark_ner_windows.py \
   --binary build/camoai --helper build/camo_ner_window_bench \
-  --model-dir build-assets/privaite \
+  --model-dir build-assets/camoai \
   --sizes 2048,8192,32768 \
   --e2e-iterations-2k 100 --e2e-iterations-8k 100 --e2e-iterations-32k 100 \
   --output build/ner-window-benchmark.json

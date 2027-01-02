@@ -44,29 +44,29 @@ python3 scripts/measure_multilingual_ner.py --binary build/camoai \
 | Generic `bert-base-NER` quantized | pl | 1/3 | — | 0/5 | 1/1 | 7 | 0 |
 | Generic `bert-base-NER` quantized | fi | 2/2 | — | 0/3 | 1/1 | 3 | 0 |
 | Generic `bert-base-NER` quantized | mixed | 2/4 | 2/2 | 0/3 | — | 5 | 0 |
-| PrivAiTe MiniLM int8 ONNX (example config thresholds) | en | 1/1 | 1/1 | 2/2 | 1/1 | 0 | 0 |
-| PrivAiTe MiniLM int8 ONNX | pl | 3/3 | — | 4/5 | 1/1 | 1 | 0 |
-| PrivAiTe MiniLM int8 ONNX | fi | 2/2 | — | 2/3 | 1/1 | 1 | 0 |
-| PrivAiTe MiniLM int8 ONNX | mixed | 4/4 | 1/2 | 3/3 | — | 1 | 0 |
+| CamoAI PII MiniLM int8 ONNX (example config thresholds) | en | 1/1 | 1/1 | 2/2 | 1/1 | 0 | 0 |
+| CamoAI PII MiniLM int8 ONNX | pl | 3/3 | — | 4/5 | 1/1 | 1 | 0 |
+| CamoAI PII MiniLM int8 ONNX | fi | 2/2 | — | 2/3 | 1/1 | 1 | 0 |
+| CamoAI PII MiniLM int8 ONNX | mixed | 4/4 | 1/2 | 3/3 | — | 1 | 0 |
 
 Overall on the 29-sample fixture (26 positives, 3 negative controls): generic
 BERT detected 11/26 positive labels and missed 15 (mostly Polish/Finnish
-inflected locations and mixed-language names/locations); PrivAiTe MiniLM
+inflected locations and mixed-language names/locations); CamoAI PII MiniLM
 detected 23/26 and missed 3 (one Polish location, one Finnish location and one
 mixed-language organization). Both kept the negative controls (Polish
 `dzień`, English `live`, Finnish `tavallisessa`) as true negatives in this
 sample set. The generic BERT model's Polish/Finnish misses are expected from
 its English-only CoNLL training; the XLM-R tokenizer and multilingual training
-of PrivAiTe are what the `tokenizer.json` + Unigram multi-model path unlocks. The
-PrivAiTe run used the per-category thresholds from
-`examples/camoai.ner.privaite.example.json` with the category names mapped to
+of CamoAI PII MiniLM are what the `tokenizer.json` + Unigram multi-model path unlocks. The
+CamoAI PII MiniLM run used the per-category thresholds from
+`examples/camoai.ner.example.json` with the category names mapped to
 `PERSON`/`ORGANIZATION`/`LOCATION`.
 
 ## Reproducing with local models
 
 The fixture uses CoNLL category names (`PER`, `ORG`, `LOC`) so it can be injected
 into a generic BERT NER policy directly. For a multilingual model whose labels
-use different category names (for example PrivAiTe's `PERSON`, `ORGANIZATION`,
+use different category names (for example CamoAI PII MiniLM's `PERSON`, `ORGANIZATION`,
 `LOCATION`), map those names in a local copy of the fixture or configuration as
 shown by the measured table. The fixture is synthetic test data; no real PII was
 used.

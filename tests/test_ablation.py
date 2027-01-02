@@ -29,11 +29,11 @@ class AblationTests(unittest.TestCase):
 
     def test_model_config(self):
         self.assertNotIn('ner', bench.config('model'))
-        example = json.loads((bench.ROOT / 'examples/camoai.ner.privaite.example.json').read_text())
-        expected = example['ner']['models']['privaite']
+        example = json.loads((bench.ROOT / 'examples/camoai.ner.example.json').read_text())
+        expected = example['ner']['models']['camoai']
         base = bench.ROOT / 'examples'
         for variant in set(bench.VARIANTS) - {'model'}:
-            spec = bench.config(variant)['ner']['models']['privaite']
+            spec = bench.config(variant)['ner']['models']['camoai']
             self.assertEqual(spec['recheck']['enabled'], variant != 'recheck')
             self.assertEqual(spec['backend'], 'auto')
             for field in ('model', 'fallback_model', 'config'):
@@ -49,8 +49,8 @@ class AblationTests(unittest.TestCase):
             config = {
                 'ner': {
                     'models': {
-                        'privaite': {
-                            'model': 'pilot_ane_256.mlpackage',
+                        'camoai': {
+                            'model': 'pii_ane_256.mlpackage',
                             'fallback_model': 'model_int8.onnx',
                             'backend': 'auto',
                             'config': 'config.json',
@@ -61,8 +61,8 @@ class AblationTests(unittest.TestCase):
                 'pinned': absolute,
             }
             result = calibration._absolutize(config, base)
-            spec = result['ner']['models']['privaite']
-            self.assertEqual(spec['model'], str((base / 'pilot_ane_256.mlpackage').resolve()))
+            spec = result['ner']['models']['camoai']
+            self.assertEqual(spec['model'], str((base / 'pii_ane_256.mlpackage').resolve()))
             self.assertEqual(spec['fallback_model'], str((base / 'model_int8.onnx').resolve()))
             self.assertEqual(spec['config'], str((base / 'config.json').resolve()))
             self.assertEqual(spec['tokenizer']['path'], str((base / 'tokenizer.json').resolve()))
@@ -78,8 +78,8 @@ class AblationTests(unittest.TestCase):
             config_path.write_text(json.dumps({
                 'ner': {
                     'models': {
-                        'privaite': {
-                            'model': 'models/pilot_ane_256.mlpackage',
+                        'camoai': {
+                            'model': 'models/pii_ane_256.mlpackage',
                             'fallback_model': 'models/model_int8.onnx',
                             'backend': 'auto',
                             'config': 'models/config.json',
@@ -113,8 +113,8 @@ class AblationTests(unittest.TestCase):
                     mock.patch.object(sys, 'argv', argv), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(measure.main(), 0)
-            spec = captured['config']['ner']['models']['privaite']
-            self.assertEqual(Path(spec['model']), (base / 'models/pilot_ane_256.mlpackage').resolve())
+            spec = captured['config']['ner']['models']['camoai']
+            self.assertEqual(Path(spec['model']), (base / 'models/pii_ane_256.mlpackage').resolve())
             self.assertEqual(Path(spec['fallback_model']), (base / 'models/model_int8.onnx').resolve())
             self.assertEqual(Path(spec['config']), (base / 'models/config.json').resolve())
             self.assertEqual(Path(spec['tokenizer']['path']), (base / 'models/tokenizer.json').resolve())
@@ -158,11 +158,11 @@ class AblationTests(unittest.TestCase):
         if probe.returncode != 0:
             self.skipTest('camo_exact_spans was built without ONNX Runtime')
         base = bench.config('all')
-        spec = base['ner']['models']['privaite']
+        spec = base['ner']['models']['camoai']
         required = [Path(spec['fallback_model']), Path(spec['config']),
                     Path(spec['tokenizer']['path'])]
         if not all(path.exists() for path in required):
-            self.skipTest('privaite model assets are not available')
+            self.skipTest('camoai model assets are not available')
         requests = [
             ['dev@example.org'],
             ['Reviewed by Ada Thompson in London.'],
@@ -170,7 +170,7 @@ class AblationTests(unittest.TestCase):
         ]
         self.assertEqual(self._run_ablate(binary, 'all', requests, base), [
             [[0, 15, 'mask']],
-            [[12, 15, 'mask'], [16, 24, 'mask'], [28, 34, 'mask']],
+            [[12, 24, 'mask'], [28, 34, 'mask']],
             [[11, 14, 'mask'], [15, 23, 'mask']],
             [[0, 8, 'mask']],
             [[0, 11, 'mask']],
@@ -182,30 +182,30 @@ class AblationTests(unittest.TestCase):
             self._run_ablate(binary, 'recheck', requests, bench.config('recheck')),
             [
                 [[0, 15, 'mask']],
-                [[12, 15, 'mask'], [28, 34, 'mask']],
+                [[12, 24, 'mask'], [28, 34, 'mask']],
                 [[11, 14, 'mask'], [15, 23, 'mask']],
                 [[0, 8, 'mask']],
                 [[0, 11, 'mask']],
             ])
         isolated = bench.config('all')
-        isolated['ner']['models']['privaite']['recheck']['enabled'] = False
+        isolated['ner']['models']['camoai']['recheck']['enabled'] = False
         self.assertEqual(self._run_ablate(binary, 'all', requests, isolated), [
             [[0, 15, 'mask']],
-            [[12, 15, 'mask'], [28, 34, 'mask']],
+            [[12, 24, 'mask'], [28, 34, 'mask']],
             [[11, 14, 'mask'], [15, 23, 'mask']],
             [[0, 8, 'mask']],
             [[0, 11, 'mask']],
         ])
         self.assertEqual(self._run_ablate(binary, 'repeated', requests, isolated), [
             [[0, 15, 'mask']],
-            [[12, 15, 'mask'], [28, 34, 'mask']],
+            [[12, 24, 'mask'], [28, 34, 'mask']],
             [[11, 14, 'mask'], [15, 23, 'mask']],
             [],
             [],
         ])
         self.assertEqual(self._run_ablate(binary, 'inflection', requests, isolated), [
             [[0, 15, 'mask']],
-            [[12, 15, 'mask'], [28, 34, 'mask']],
+            [[12, 24, 'mask'], [28, 34, 'mask']],
             [[11, 14, 'mask'], [15, 23, 'mask']],
             [[0, 8, 'mask']],
             [],

@@ -62,7 +62,7 @@ python3 scripts/verify_ner_parity.py --output build/ner-parity.json
 ```
 
 The helper alone compiles the detector trace. Keep its raw output private.
-Both paths use `build-assets/privaite/model_int8.onnx` and the same fixtures.
+Both paths use `build-assets/camoai/model_int8.onnx` and the same fixtures.
 The report gives the first affected fixture, then the earliest differing token
 ID or byte offset, window position, winning label or softmax score (absolute
 tolerance `1e-6`), merged detector span or proxy span. Indices start at zero.
@@ -130,7 +130,7 @@ crosses window boundaries. The default `0` keeps the calibrated behaviour unchan
 held-out fixtures into the calibrated configuration, sweeps
 `continuation_margin` from `0` to `0.3` in `0.05` steps on validation, freezes
 the best macro-F1 margin and evaluates it on held-out data. With the pinned
-PrivAiTe model every margin tied on validation (30 true positives, 0 false
+CamoAI PII model every margin tied on validation (30 true positives, 0 false
 positives, 3 false negatives), so `0.0` was frozen; the held-out result stayed
 identical to the calibrated baseline (30 true positives, 22 true negatives, 0 false positives,
 3 false negatives) and every per-language/per-category recall and precision
@@ -253,5 +253,5 @@ widened probe (`--threshold 0.99 --margin 0.49`) the pass evaluated 12
 fragments (3 per request), added no detections or false positives, lost 0
 detections, and baseline p50/p95/p99 4.246/6.361/7.287 ms versus recheck
 5.155/6.604/6.654 ms (+0.063 ms mean). The optional `recheck_probe` CTest
-runs this widened probe when ONNX Runtime and the local PrivAiTe model are
+runs this widened probe when ONNX Runtime and the local CamoAI PII model are
 present.

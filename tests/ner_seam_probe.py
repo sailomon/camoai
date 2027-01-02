@@ -24,7 +24,7 @@ def main():
     parser.add_argument('binary')
     parser.add_argument('config', type=Path)
     args = parser.parse_args()
-    model = json.loads(args.config.read_text())['ner']['models']['privaite']
+    model = json.loads(args.config.read_text())['ner']['models']['camoai']
     tokenizer = Tokenizer.from_file(str(args.config.parent / model['tokenizer']['path']))
     tokenizer.no_truncation()
     tokenizer.no_padding()

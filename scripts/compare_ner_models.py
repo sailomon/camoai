@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 sailomon
 # SPDX-License-Identifier: Apache-2.0
 
-"""Compare the generic BERT and PrivAiTe MiniLM NER profiles on pinned inputs.
+"""Compare the generic BERT and CamoAI PII MiniLM NER profiles on pinned inputs.
 
 Both profiles run through the real local CamoAI HTTP proxy with an in-process
 recording provider. The same pinned documents are evaluated as free text and as
@@ -72,13 +72,13 @@ def bert_config(model_dir: Path) -> dict:
     }
 
 
-def privaite_config(model_dir: Path) -> dict:
+def camoai_config(model_dir: Path) -> dict:
     model_dir = model_dir.resolve()
     return {
         "cache": {"enabled": False},
         "ner": {
             "models": {
-                "privaite": {
+                "camoai": {
                     "model": str(model_dir / "model_int8.onnx"),
                     "tokenizer": {"type": "unigram", "path": str(model_dir / "tokenizer.json")},
                     "config": str(model_dir / "config.json"),
@@ -362,7 +362,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build" / "camoai")
     parser.add_argument("--bert-dir", type=Path, default=ROOT / "build-assets" / "bert")
-    parser.add_argument("--privaite-dir", type=Path, default=ROOT / "build-assets" / "privaite")
+    parser.add_argument("--camoai-dir", type=Path, default=ROOT / "build-assets" / "camoai")
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--output", type=Path)
@@ -376,8 +376,8 @@ def main() -> int:
     }
     report["profiles"]["bert"] = _evaluate_profile(
         "bert", bert_config(args.bert_dir), fixture, args.binary, args.repeats)
-    report["profiles"]["privaite"] = _evaluate_profile(
-        "privaite", privaite_config(args.privaite_dir), fixture, args.binary, args.repeats)
+    report["profiles"]["camoai"] = _evaluate_profile(
+        "camoai", camoai_config(args.camoai_dir), fixture, args.binary, args.repeats)
     rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

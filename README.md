@@ -87,8 +87,11 @@ git clone https://github.com/sailomon/camoai.git && cd camoai
 OPENAI_API_KEY=sk-... ./scripts/quickstart.sh
 ```
 
-The first build compiles pinned RE2 and Abseil and takes a few minutes; later
-runs start immediately. To use a local Ollama instance instead:
+The script downloads the pinned CamoAI PII MiniLM model with SHA-256
+verification into `build-assets/camoai` and starts with the local NER profile
+(`CAMOAI_CONFIG=examples/camoai.ner.example.json`) unless you set
+`CAMOAI_CONFIG` yourself. The first build compiles pinned RE2 and Abseil and
+takes a few minutes; later runs start immediately. To use a local Ollama instance instead:
 
 ```sh
 CAMOAI_PORT=8081 CAMOAI_UPSTREAM=http://127.0.0.1:11434/v1 CAMOAI_API_KEY= ./scripts/quickstart.sh
@@ -279,6 +282,18 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
+
+Download the pinned PII model (SHA-256 verified) when you want local NER:
+
+```sh
+python3 scripts/fetch_camoai_model.py --dest build-assets/camoai
+python3 scripts/fetch_camoai_model.py --dest build-assets/camoai --check
+CAMOAI_CONFIG=examples/camoai.ner.example.json ./build/camoai
+```
+
+The pinned model revision and per-file digests live in
+`scripts/camoai_assets.json`; `--check` verifies an existing download without
+network access. Run `./build/camoai init` to generate a client configuration.
 
 Run the suite in parallel (four jobs by default) for a quick local check with
 `scripts/quick_test.sh`.

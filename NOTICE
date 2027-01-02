@@ -37,7 +37,7 @@ download them on request into ignored build-assets directories.
 
 | Model | Source / revision | License | Source and notes |
 |---|---|---|---|
-| PrivAiTe MiniLM | crp4222/privaite-pii-minilm at e5f6a01d465c9a2489a74a95ff1151359b759213 (int8 ONNX used by scripts/fetch_privaite_model.py) | BSD-3-Clause | https://huggingface.co/crp4222/privaite-pii-minilm/tree/e5f6a01d465c9a2489a74a95ff1151359b759213 |
+| CamoAI PII MiniLM | sailomon/camoai-pii-minilm at b0797cc0f300edc9c99d95450e01443d3203fb2b (int8 ONNX and Core ML used by scripts/fetch_camoai_model.py) | MIT | https://huggingface.co/sailomon/camoai-pii-minilm/tree/b0797cc0f300edc9c99d95450e01443d3203fb2b |
 | Generic BERT NER fixture (optional tests) | Xenova/bert-base-NER at 8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa; ONNX conversion of dslim/bert-base-NER at d1a3e8f13f8c3566299d95fcfc9a8d2382a9affc | MIT | https://huggingface.co/Xenova/bert-base-NER/tree/8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa and https://huggingface.co/dslim/bert-base-NER/tree/d1a3e8f13f8c3566299d95fcfc9a8d2382a9affc |
 
 The models evaluated in docs/model-evaluation.md but not selected for CamoAI
@@ -58,16 +58,16 @@ All optional models come from Hugging Face model repositories at the pinned
 revisions listed above. CamoAI downloads them into ignored build-assets
 directories rather than bundling or redistributing their weights.
 
-PrivAiTe MiniLM is fine-tuned from microsoft/Multilingual-MiniLM-L12-H384 at
+CamoAI PII MiniLM is fine-tuned from microsoft/Multilingual-MiniLM-L12-H384 at
 revision 6e8c1ec6b4ec4e3fc6eb7d2cd834fcd582b61daf, released under the MIT
 License. Its XLM-R SentencePiece/Unigram tokenizer comes from
 FacebookAI/xlm-roberta-base at revision e73636d4f797dec63c3081bb6ed5c7b0bb3f2089,
-also released under the MIT License. The upstream PrivAiTe model card declares
-BSD-3-Clause and includes LICENSE and NOTICE files; the NOTICE lists the model's
+also released under the MIT License. The model repository is released under the
+MIT License and includes LICENSE and NOTICE files; the NOTICE lists the model's
 training datasets and their licenses and states that no dataset is redistributed.
-The BSD-3-Clause, MIT base-model and MIT tokenizer terms are compatible with
-CamoAI's Apache-2.0 license. Anyone redistributing a bundle containing the model
-or tokenizer should preserve the upstream copyright, license and attribution
+The MIT base-model, tokenizer and model terms are compatible with CamoAI's
+Apache-2.0 license. Anyone redistributing a bundle containing the model or
+tokenizer should preserve the upstream copyright, license and attribution
 notices.
 
 Generic BERT NER fixture is the ONNX conversion published as Xenova/bert-base-NER

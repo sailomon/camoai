@@ -2,13 +2,13 @@
 # SPDX-FileCopyrightText: 2026 sailomon
 # SPDX-License-Identifier: Apache-2.0
 
-"""Fetch the pinned PrivAiTe MiniLM ONNX and Core ML assets selected in B03/B49.
+"""Fetch the pinned CamoAI PII MiniLM ONNX and Core ML assets.
 
 Downloads the model metadata, XLM-R Unigram tokenizer, int8 ONNX fallback,
 fixed-shape 256-token Core ML package and license notices from revision
-e5f6a01d465c9a2489a74a95ff1151359b759213 of crp4222/privaite-pii-minilm.
+b0797cc0f300edc9c99d95450e01443d3203fb2b of sailomon/camoai-pii-minilm.
 Every file, destination, size and SHA-256 digest is pinned in
-scripts/privaite_assets.json. Files are written to build-assets/privaite
+scripts/camoai_assets.json. Files are written to build-assets/camoai
 (ignored by git). No benchmark text or raw PII is involved.
 """
 from __future__ import annotations
@@ -22,8 +22,8 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MANIFEST = ROOT / "scripts" / "privaite_assets.json"
-DEFAULT_DEST = ROOT / "build-assets" / "privaite"
+DEFAULT_MANIFEST = ROOT / "scripts" / "camoai_assets.json"
+DEFAULT_DEST = ROOT / "build-assets" / "camoai"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -38,32 +38,32 @@ def _safe_relative(value: object, label: str) -> str:
 
 def load_manifest(path: Path = DEFAULT_MANIFEST) -> dict:
     manifest = json.loads(path.read_text())
-    if not isinstance(manifest, dict) or manifest.get("schema") != "camoai-privaite-assets-v1":
-        raise ValueError("Unsupported PrivAiTe asset manifest schema")
+    if not isinstance(manifest, dict) or manifest.get("schema") != "camoai-assets-v1":
+        raise ValueError("Unsupported CamoAI asset manifest schema")
     repository = manifest.get("repository")
     revision = manifest.get("revision")
     if not isinstance(repository, str) or not repository or "/" not in repository:
-        raise ValueError("PrivAiTe asset manifest has an invalid repository")
+        raise ValueError("CamoAI asset manifest has an invalid repository")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("PrivAiTe asset manifest has an invalid revision")
+        raise ValueError("CamoAI asset manifest has an invalid revision")
     license_info = manifest.get("license")
     if not isinstance(license_info, dict):
-        raise ValueError("PrivAiTe asset manifest is missing license metadata")
+        raise ValueError("CamoAI asset manifest is missing license metadata")
     if not isinstance(license_info.get("name"), str) or not license_info["name"]:
-        raise ValueError("PrivAiTe asset manifest is missing license name")
+        raise ValueError("CamoAI asset manifest is missing license name")
     license_file = _safe_relative(license_info.get("file"), "license.file")
     license_sha = license_info.get("sha256")
     if not isinstance(license_sha, str) or not SHA256_RE.fullmatch(license_sha):
-        raise ValueError("PrivAiTe asset manifest has an invalid license digest")
+        raise ValueError("CamoAI asset manifest has an invalid license digest")
     files = manifest.get("files")
     if not isinstance(files, list) or not files:
-        raise ValueError("PrivAiTe asset manifest has no files")
+        raise ValueError("CamoAI asset manifest has no files")
     seen_sources: set[str] = set()
     seen_destinations: set[str] = set()
     found_license = False
     for entry in files:
         if not isinstance(entry, dict):
-            raise ValueError("PrivAiTe asset manifest file entry must be an object")
+            raise ValueError("CamoAI asset manifest file entry must be an object")
         source = _safe_relative(entry.get("source"), "file.source")
         destination = _safe_relative(entry.get("destination"), "file.destination")
         sha = entry.get("sha256")
@@ -73,7 +73,7 @@ def load_manifest(path: Path = DEFAULT_MANIFEST) -> dict:
         if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
             raise ValueError(f"Invalid size for {source}")
         if source in seen_sources or destination in seen_destinations:
-            raise ValueError(f"Duplicate path in PrivAiTe asset manifest: {source}")
+            raise ValueError(f"Duplicate path in CamoAI asset manifest: {source}")
         seen_sources.add(source)
         seen_destinations.add(destination)
         if destination == license_file:
@@ -81,7 +81,7 @@ def load_manifest(path: Path = DEFAULT_MANIFEST) -> dict:
             if sha != license_sha:
                 raise ValueError("License digest does not match the manifest license file")
     if not found_license:
-        raise ValueError("PrivAiTe asset manifest license file is not listed in files")
+        raise ValueError("CamoAI asset manifest license file is not listed in files")
     return manifest
 
 
@@ -162,15 +162,15 @@ def main() -> int:
         download(base + entry["source"], target, entry)
         print(f"{name}: downloaded")
     if failures:
-        print(f"PrivAiTe MiniLM asset check failed for {failures} file(s) at {args.dest}",
+        print(f"CamoAI PII MiniLM asset check failed for {failures} file(s) at {args.dest}",
               file=sys.stderr)
         return 1
     license_info = manifest["license"]
     if args.check:
-        print(f"PrivAiTe MiniLM asset manifest verified at {args.dest} "
+        print(f"CamoAI PII MiniLM asset manifest verified at {args.dest} "
               f"(revision {manifest['revision']}, license {license_info['name']})")
     else:
-        print(f"PrivAiTe MiniLM ready at {args.dest} (revision {manifest['revision']}, "
+        print(f"CamoAI PII MiniLM ready at {args.dest} (revision {manifest['revision']}, "
               f"license {license_info['name']}, {len(manifest['files'])} files)")
     return 0
 

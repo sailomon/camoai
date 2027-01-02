@@ -1,6 +1,6 @@
 # Kalibracja bazowych progów MiniLM
 
-Zostawiamy 0,50 i recheck. Oba profile zmienione przez kalibrację poprawiają recall i F2, ale tracą wcześniej maskowane bajty. Nie włączamy ich domyślnie. Eksperyment podaje `ner.models.privaite.thresholds` przez tymczasowy `CAMOAI_CONFIG`. Natywna baza `44b8339`, skrypty `05057dc` i `46e5bcc`, privaite-bench `4d43921`. Bez [merge’a](ner-overlap.md), agregacji ID i zmian granic.
+Zostawiamy 0,50 i recheck. Oba profile zmienione przez kalibrację poprawiają recall i F2, ale tracą wcześniej maskowane bajty. Nie włączamy ich domyślnie. Eksperyment podaje `ner.models.camoai.thresholds` przez tymczasowy `CAMOAI_CONFIG`. Natywna baza `44b8339`, skrypty `05057dc` i `46e5bcc`, privaite-bench `4d43921`. Bez [merge’a](ner-overlap.md), agregacji ID i zmian granic.
 
 ## Wybór przed oceną
 

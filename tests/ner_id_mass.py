@@ -35,7 +35,7 @@ def main():
     parser.add_argument('binary')
     parser.add_argument('config', type=Path, help='MiniLM config providing tokenizer and architecture')
     args = parser.parse_args()
-    model = json.loads(args.config.read_text())['ner']['models']['privaite']
+    model = json.loads(args.config.read_text())['ner']['models']['camoai']
     metadata = json.loads((args.config.parent / model['config']).read_text())
     model['tokenizer']['path'] = str((args.config.parent / model['tokenizer']['path']).resolve())
     model.pop('fallback_model', None)
@@ -48,7 +48,7 @@ def main():
                              ('mask', 'redact'), ('block', 'block'), ('mask', 'block'), ('block', 'mask')]:
             model['actions'] = {'RECORD_ID': winner, 'GOV_ID': peer}
             config = path / 'test.json'
-            config.write_text(json.dumps({'ner': {'models': {'privaite': model}}}))
+            config.write_text(json.dumps({'ner': {'models': {'camoai': model}}}))
             for boundary in ('B', 'I'):
                 metadata['id2label'] = {'0': 'O', '1': 'B-RECORD_ID', '2': boundary + '-GOV_ID'}
                 Path(model['config']).write_text(json.dumps(metadata))

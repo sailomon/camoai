@@ -23,7 +23,7 @@ def config(name):
 
 
 def model(cfg):
-    return cfg['ner']['models']['privaite']
+    return cfg['ner']['models']['camoai']
 
 
 def native(cfg, texts):
