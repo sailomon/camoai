@@ -199,6 +199,8 @@ class LinuxPackageContractTest(unittest.TestCase):
             onnx_lib = onnx_root / "lib"
             onnx_lib.mkdir(parents=True)
             (onnx_lib / "libonnxruntime.so.1").write_text("ort")
+            (onnx_lib / "libonnxruntime.so").symlink_to("libonnxruntime.so.0")
+            (onnx_lib / "libonnxruntime.so.0").symlink_to("libonnxruntime.so.1")
             (onnx_lib / "libonnxruntime_providers_shared.so").write_text("provider")
             (onnx_root / "LICENSE").write_text("ort-license")
             (onnx_root / "ThirdPartyNotices.txt").write_text("ort-notices")
@@ -312,6 +314,8 @@ printf 'libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000)\\n'
                 names = set(bundle.getnames())
                 expected = {
                     f"{top}/bin/camoai",
+                    f"{top}/lib/libonnxruntime.so",
+                    f"{top}/lib/libonnxruntime.so.0",
                     f"{top}/lib/libonnxruntime.so.1",
                     f"{top}/lib/libonnxruntime_providers_shared.so",
                     f"{top}/lib/libexternal.so.1",
@@ -330,6 +334,14 @@ printf 'libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0000)\\n'
                         member = bundle.extractfile(name)
                         self.assertIsNotNone(member)
                         self.assertEqual(member.read(), payload)
+                for name, target in (
+                    (f"{top}/lib/libonnxruntime.so", "libonnxruntime.so.0"),
+                    (f"{top}/lib/libonnxruntime.so.0", "libonnxruntime.so.1"),
+                ):
+                    with self.subTest(symlink=name):
+                        member = bundle.getmember(name)
+                        self.assertTrue(member.issym())
+                        self.assertEqual(member.linkname, target)
 
 
 class FormulaWorkflowContractTest(unittest.TestCase):
